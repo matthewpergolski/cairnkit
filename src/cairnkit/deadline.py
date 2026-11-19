@@ -24,6 +24,8 @@ COMMAND_BUDGET = {
     "prompt": 3.0,  # timeout 5
     "pre-compact": 3.0,  # timeout 5
     "stop": 20.0,  # timeout 30
+    # No hook runs it. An owner waits at a terminal, but never for a stuck git.
+    "board": 5.0,
     # No hook runs these, but a tool that runs one should get an answer as fast as its shortest
     # hook. With the wait for the write lock (`store.WRITE_LOCK_FLOOR`), they stay under 5.
     "add": 3.0,
@@ -35,6 +37,7 @@ COMMAND_BUDGET = {
 _end: float | None = None
 _git_stuck = False
 _git_cuts = 0
+_cuts_at_start = 0
 
 
 def left() -> float:
@@ -60,6 +63,12 @@ def git_cuts() -> int:
     return _git_cuts
 
 
+def git_cuts_in_budget() -> int:
+    """How many git calls got no answer since the outermost budget with a limit began, as in the
+    project discovery of a command (COMMAND_BUDGET)."""
+    return _git_cuts - _cuts_at_start
+
+
 def note_git_cut() -> None:
     global _git_cuts
     _git_cuts += 1
@@ -73,9 +82,11 @@ def note_git_timeout() -> None:
 @contextlib.contextmanager
 def within(seconds: float | None) -> Iterator[None]:
     """Run the block with at most this many seconds left. None adds no limit."""
-    global _end, _git_stuck
+    global _end, _git_stuck, _cuts_at_start
     before = _end
     if seconds is not None:
+        if before is None:
+            _cuts_at_start = _git_cuts
         end = time.monotonic() + seconds
         _end = end if before is None else min(before, end)
     try:

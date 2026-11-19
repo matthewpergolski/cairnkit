@@ -346,6 +346,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--explain", action="store_true", help="also print the rank of each fact and why"
     )
 
+    p = sub.add_parser(
+        "board",
+        parents=[common],
+        help="show what the agent and its helpers work on, what waits and what is left",
+        description="Print the work in groups: In progress, Blocked, Next, Backlog, and Done "
+        "with work left. It reads the helper records, the sessions at work, the checkouts with "
+        "changes, git, and the head of notes/status.md. It writes no file. A git that does not "
+        "answer in time gives an unknown line.",
+    )
+    p.add_argument(
+        "--agent",
+        metavar="WHO",
+        help="only the rows of one holder: lead (a session), a helper id or its start, "
+        "or a helper type",
+    )
+    p.add_argument("--here", action="store_true", help="only the rows of this checkout")
+    p.add_argument("--all", action="store_true", help="also list the backlog")
+    p.add_argument("--json", action="store_true", help="print JSON, for a script")
+
     p = sub.add_parser("show", parents=[common], help="print one fact and its history")
     p.add_argument("id")
 
@@ -603,6 +622,12 @@ def run(args) -> int:
             return run_repair(memory)
         elif args.command == "show":
             return run_show(memory, args.id)
+        elif args.command == "board":
+            from cairnkit.board import run_board
+
+            if args.agent is not None and not args.agent.strip():
+                return fail("--agent needs a value: lead, a helper id or its start, or a type")
+            return run_board(memory, args.agent, args.here, args.all, args.json)
         elif args.command == "tidy":
             if args.dry_run and not args.auto:
                 return fail("--dry-run goes with --auto")

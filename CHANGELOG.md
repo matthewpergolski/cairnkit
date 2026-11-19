@@ -7,8 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `memory board` shows what the agent and its helpers work on, like a kanban board that the
+  owner only looks at. It prints groups in this order: In progress (helpers with no end, sessions
+  at work, and checkouts with changes where no agent is at work), Blocked, Next (the first 8
+  lines of `notes/status.md`), Backlog (a count of the other lines; `--all` lists them) and Done
+  with work left (helpers that ended and left commits that no landing branch holds, or
+  uncommitted changes). Each row names its holder, checkout, branch and badges.
+  `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script,
+  each with `commits`, `files` and `work_known` beside the badge text.
+  Only `lead` matches a session, and an empty `--agent` is refused. `--session` and a filter by
+  tool name come with phase 2, when cards record the tool of their holder. Stored text is masked
+  and made one line, and a title or a line of the status note is cut at 200 characters.
+  It reads only what cairnkit records today, and it writes no file. The whole command, with the
+  search for the project and its checkouts, has a budget of 5 seconds. A git that is slow or
+  fails gives an unknown badge and keeps the helper on the board, so unknown work never reads as
+  no work. When `git worktree list` gives no answer, a helper whose folder is not a listed
+  checkout stays as unknown work, and no git runs in that folder. No record says yet what work
+  waits on, so Blocked says so in one line.
+
 ### Fixed
 
+- A helper record with a field of the wrong type, such as `"kind": null` or
+  `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
+  `memory board` fail, and the load left out all of its live work.
+- A helper record with no start commit (`base` is null, because the start could not read
+  `HEAD`) has its commits counted from the main branches alone, as for a start commit that gc
+  removed. Before, its count was 0, so `memory board` hid an ended helper with unlanded commits,
+  and a load removed its record.
 - A helper whose start commit is gone, as after gc, has its commits counted from the main
   branches alone: the commits that no `main`, `master`, `dev` or `develop` ref holds. When git
   cannot count them at all, the record stays and the line says that the commits could not be

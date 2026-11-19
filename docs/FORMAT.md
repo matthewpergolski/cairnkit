@@ -614,7 +614,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   `agent_transcript_path` when it is in the folder of `transcript_path`, else
   `<transcript_path without .jsonl>/subagents/agent-<agent_id>.jsonl`), and `ended` (true after
   an end event that kept the record, below). A reader leaves out a
-  field that it does not know, so a record of a later build is still read. Each text field is
+  field that it does not know, so a record of a later build is still read. It skips a record
+  with a field of the wrong type (such as `"kind": null` or a `started_at` that is not a finite
+  number) or with a NUL in a path, and the next write leaves it out. Each text field is
   masked and made one line before it is written. The file
   holds at most 50 records, under the lock `.sessions/helpers/.lock`. Each write leaves out a
   record with `"ended": true` whose `checkout` is not there. `subagent-stop` removes the
@@ -626,24 +628,49 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout still
   holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or `develop`
   ref (local or `origin`) holds. The refs of the checkout's own branch do not count, and for a
-  `base` that git does not know it counts the commits that those refs do not hold. That count can
-  be too high until the work lands. A count that git cannot give even so is unknown: the line says
-  that the commits could not be counted, and the load keeps the record. A record whose `transcript`
-  file exists and has a file time older than 30 minutes ended, as a record with `"ended": true`
-  did: it is named only while its checkout holds such work, and its line says that it ended. The
-  load reads only that file time. It reads the checkouts of at most 3 records that are past 24
-  hours, ended or quiet, newest first. When git answers in time and such a checkout holds no such
-  work, the load removes the record if it ended or is past 24 hours. It is inside the frame of
-  stored notes, because the text came from an agent. A load for `compact` or `reload` puts the
-  records of its own session first, says "started by this session" on their lines, and does not add
-  its session to their `told`, so its next stop does not end them. The load of a helper
-  (`subagent-start`) leaves out the records of its own session, which are its siblings.
+  `base` that git does not know, or for no `base`, it counts the commits that those refs do not
+  hold. That count can be too high until the work lands. A count that git cannot give even so is
+  unknown: the line says that the commits could not be counted, and the load keeps the record. A
+  record whose `transcript` file exists and has a file time older than 30 minutes ended, as a
+  record with `"ended": true` did: it is named only while its checkout holds such work, and its
+  line says that it ended. The load reads only that file time. It reads the checkouts of at most 3
+  records that are past 24 hours, ended or quiet, newest first. When git answers in time and such a
+  checkout holds no such work, the load removes the record if it ended or is past 24 hours. It is
+  inside the frame of stored notes, because the text came from an agent. A load for `compact` or
+  `reload` puts the records of its own session first, says "started by this session" on their
+  lines, and does not add its session to their `told`, so its next stop does not end them. The load
+  of a helper (`subagent-start`) leaves out the records of its own session, which are its siblings.
 - `prompt` and `after-shell` also write the marker in `.sessions/live/` for this session and
   checkout. `stop` removes the markers of its session, except for the stop of a subagent. Before
   it removes them, it adds each other checkout that they name to `helpers` in
   `.sessions/<session>.json`: a map from the checkout path to a hash of the work seen there at the
   last capture check, empty before the first. A Claude Code subagent with its own worktree writes
   such a marker. The capture check reads at most 8 of these checkouts that still exist.
+- `memory board` reads `.sessions/helpers/open.json`, the markers in `.sessions/live/` and
+  `notes/status.md`, and writes no file. It leaves out a marker older than 30 minutes, and does not
+  remove it. It shows a record that ended, or whose `started_at` is older than 24 hours, only while
+  git says that its own checkout holds commits since `base` that no landing ref holds, or
+  uncommitted changes, or while git gives no answer, or while its folder is there but is not a
+  checkout that `git worktree list` names. It runs no git in such a folder. It reads the checkouts
+  of at most 12 records, newest first. The whole command, with the search for the project and its
+  checkouts, has a budget of 5 seconds (`deadline.COMMAND_BUDGET`). The first 8 lines of the status
+  note that the load would show (no title, no blank line, no line that starts with `<!--`) are
+  Next, and the other lines are Backlog. Each stored text (an id, a type, a title, a line of the
+  note, a branch) is masked and made one line, and is cut at 200 characters with `...`. A marker
+  whose text holds a NUL is left out. `--agent WHO` keeps the helper rows whose id starts with WHO
+  or whose type is WHO; only `--agent lead` keeps the session rows, and an empty WHO is refused.
+  `--session` and a filter by tool name come with phase 2, when cards record the tool of their
+  holder. `--json` prints an object with `project`, `memory`, `filters`, `groups` (`key` and
+  `title`, in print order: `doing`, `blocked`, `next`, `backlog`, `done`), `counts` (the rows of
+  each group before the filters), `complete` (false when a checkout or a helper was not read, or
+  when git gave no answer before the board began) and `rows`. Each row has `group`, `holder`
+  (`helper`, `session`, `none` or `""` for a line of the status note), `agent` (the helper id or
+  the session key of the marker), `kind`, `title`, `checkout` (the resolved real path, the same
+  form for a helper and a checkout, or `""`), `branch`, `badges` (a list of text for a person, not
+  a contract), `card` (`""`), `commits` (the helper's commits that no landing ref holds, or null
+  when they were not counted; always null for a `session` or `none` row), `files` (the changed file
+  names, or null when git did not read them) and `work_known` (true when git read the checkout and,
+  for a helper, counted its commits).
 - `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches

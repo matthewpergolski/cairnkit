@@ -27,6 +27,7 @@ COMMAND_MODULES = frozenset(
         "refresh",
         "autotidy",
         "followups",
+        "board",
     }
 )
 
