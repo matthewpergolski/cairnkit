@@ -126,7 +126,10 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
             title="Fact lifecycle",
             kind="statechart",
             status="implemented",
-            summary="A fact starts active, then can be superseded, expired, wrong, or promoted.",
+            summary=(
+                "A fact starts active, can be superseded, expired, wrong, or promoted, "
+                "and can be made active again."
+            ),
             parent=root_id,
             sources=("src/cairnkit/schema.py", "src/cairnkit/state.py")
             if modules
@@ -135,7 +138,11 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
             body=(
                 "# Fact lifecycle\n\n"
                 "New facts are active. Later change records move them to another "
-                "status. Nothing is deleted except a purge for secrets.\n\n"
+                "status. No status is final: `memory change ID --status STATUS` sets "
+                "any status from any other, and `--status active` brings an ended fact "
+                "back. A short-term fact past its end date or merged branch reads as "
+                "expired until `memory keep ID` makes it long-term. Nothing is deleted "
+                "except a purge for secrets.\n\n"
                 "```mermaid\n"
                 "stateDiagram-v2\n"
                 "    [*] --> Active: memory add\n"
@@ -143,10 +150,10 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
                 "    Active --> Expired: short-term end date or merged branch\n"
                 "    Active --> Wrong: marked wrong\n"
                 "    Active --> Promoted: held by a tracked file\n"
-                "    Superseded --> [*]\n"
-                "    Expired --> [*]\n"
-                "    Wrong --> [*]\n"
-                "    Promoted --> [*]\n"
+                "    Superseded --> Active: memory change --status active\n"
+                "    Expired --> Active: memory change --status active, or memory keep\n"
+                "    Wrong --> Active: memory change --status active\n"
+                "    Promoted --> Active: memory change --status active\n"
                 "```\n"
             ),
         ),

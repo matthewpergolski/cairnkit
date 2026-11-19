@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A helper record stays when git cannot count the helper's commits, as when gc removed its start
+  commit. The line says that the commits could not be counted. Before, a failed count was 0
+  commits, so a load removed an ended record whose checkout still held unlanded commits.
+- A helper that the parent resumes (SendMessage) is tracked again. Claude Code then runs
+  `SubagentStart` with the same `agent_id` and no call. The start removes the end mark of its
+  record. When a load removed that record, the start writes a new one with no purpose for a
+  helper in a checkout of its own, so its next commits are named. Before, the resumed helper had
+  no record, and its commits were not named.
+- The refresh notice for a new build shows when the compare of the files fails, for example on a
+  hook config that is not valid. Before, the error hid the line. The kept compare answer now
+  also holds the guard patterns, so a change to `[commit_msg_guard]` compares again. Before, it
+  used the old answer.
+- The stash refusal and the fact refusal before a shell command do not read a shell comment.
+  Before, `echo done # tidy; git stash pop` was refused, and a quote in a comment hid a real
+  `git stash pop` on the next line.
+- `docs/FORMAT.md` says what a load for `compact` or `reload` does with the helper records of its
+  own session: it puts them first, as the code and the README do. Before, it said that the load
+  left them out.
+- The fact lifecycle page (`docs/state/fact-lifecycle.md`, written by `memory docs`) shows that
+  `memory change ID --status active` brings an ended fact back. Before, it showed the other
+  statuses as final.
+
 ## [0.3.2] - 2026-11-15
 
 ### Added
