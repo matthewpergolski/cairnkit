@@ -10,6 +10,7 @@ import time
 import pytest
 from conftest import add_worktree, git
 
+from cairnkit import board as board_module
 from cairnkit import live
 from cairnkit.cli import main
 from cairnkit.memory import Memory
@@ -291,3 +292,46 @@ def board_load(capsys):
     capsys.readouterr()
     assert main(["load"]) == 0
     return capsys.readouterr().out
+
+
+def test_an_id_with_terminal_codes_is_cleaned(team, mem, capsys):
+    path = mem / ".sessions" / "helpers" / "open.json"
+    rows = json.loads(path.read_text())
+    rows[0]["agent"] = "\x1b[2J\nX"
+    path.write_text(json.dumps(rows))
+    text = board(capsys)
+    assert "\x1b" not in text and "\nX" not in text
+    [row] = [
+        r for r in json.loads(board(capsys, "--json"))["rows"] if r["title"].endswith("parser")
+    ]
+    assert row["agent"] == "X"
+
+
+def test_a_long_title_and_a_long_queue_line_are_cut(team, mem, capsys):
+    path = mem / ".sessions" / "helpers" / "open.json"
+    rows = json.loads(path.read_text())
+    rows[0]["about"] = "x" * 500
+    path.write_text(json.dumps(rows))
+    (mem / "notes" / "status.md").write_text("- " + "y" * 500 + "\n")
+    data = json.loads(board(capsys, "--json"))
+    titles = [row["title"] for row in data["rows"] if row["title"][:1] in "xy" and row["title"]]
+    assert len(titles) == 2
+    assert all(len(title) == board_module.MAX_CHARS and title.endswith("...") for title in titles)
+
+
+def test_a_nul_in_a_live_marker_is_skipped(team, mem, capsys):
+    (mem / ".sessions" / "live" / "1111111111111111-2222222222222222").write_text("/tmp/a\0b")
+    text = board(capsys)
+    assert '"Build the parser"' in text and "at work 1m ago" in text
+
+
+def test_an_empty_agent_is_refused(team, capsys):
+    assert main(["board", "--agent", ""]) == 1
+    assert "--agent needs a value" in capsys.readouterr().err
+
+
+def test_only_lead_matches_a_session(team, mem, capsys):
+    data = json.loads(board(capsys, "--json"))
+    [session] = [row for row in data["rows"] if row["holder"] == "session"]
+    text = board(capsys, "--agent", session["agent"][:4])
+    assert "session " not in text and "in this checkout, branch main" not in text

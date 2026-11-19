@@ -625,6 +625,8 @@ def run(args) -> int:
         elif args.command == "board":
             from cairnkit.board import run_board
 
+            if args.agent is not None and not args.agent.strip():
+                return fail("--agent needs a value: lead, a helper id or its start, or a type")
             return run_board(memory, args.agent, args.here, args.all, args.json)
         elif args.command == "tidy":
             if args.dry_run and not args.auto:

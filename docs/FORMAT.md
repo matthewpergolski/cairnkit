@@ -655,13 +655,18 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   of at most 12 records, newest first. The whole command, with the search for the project and its
   checkouts, has a budget of 5 seconds (`deadline.COMMAND_BUDGET`). The first 8 lines of the status
   note that the load would show (no title, no blank line, no line that starts with `<!--`) are
-  Next, and the other lines are Backlog. `--json` prints an object with `project`, `memory`,
-  `filters`, `groups` (`key` and `title`, in print order: `doing`, `blocked`, `next`, `backlog`,
-  `done`), `counts` (the rows of each group before the filters), `complete` (false when a checkout
-  or a helper was not read, or when git gave no answer before the board began) and `rows`. Each row
-  has `group`, `holder` (`helper`, `session`, `none` or `""` for a line of the status note),
-  `agent` (the helper id or the session key of the marker), `kind`, `title`, `checkout` (a full
-  path or `""`), `branch`, `badges` (a list of text) and `card` (`""`).
+  Next, and the other lines are Backlog. Each stored text (an id, a type, a title, a line of the
+  note, a branch) is masked and made one line, and is cut at 200 characters with `...`. A marker
+  whose text holds a NUL is left out. `--agent WHO` keeps the helper rows whose id starts with WHO
+  or whose type is WHO; only `--agent lead` keeps the session rows, and an empty WHO is refused.
+  `--session` and a filter by tool name come with phase 2, when cards record the tool of their
+  holder. `--json` prints an object with `project`, `memory`, `filters`, `groups` (`key` and
+  `title`, in print order: `doing`, `blocked`, `next`, `backlog`, `done`), `counts` (the rows of
+  each group before the filters), `complete` (false when a checkout or a helper was not read, or
+  when git gave no answer before the board began) and `rows`. Each row has `group`, `holder`
+  (`helper`, `session`, `none` or `""` for a line of the status note), `agent` (the helper id or
+  the session key of the marker), `kind`, `title`, `checkout` (a full path or `""`), `branch`,
+  `badges` (a list of text) and `card` (`""`).
 - `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches

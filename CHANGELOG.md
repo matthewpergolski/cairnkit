@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with work left (helpers that ended and left commits that no landing branch holds, or
   uncommitted changes). Each row names its holder, checkout, branch and badges.
   `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script.
+  Only `lead` matches a session, and an empty `--agent` is refused. `--session` and a filter by
+  tool name come with phase 2, when cards record the tool of their holder. Stored text is masked
+  and made one line, and a title or a line of the status note is cut at 200 characters.
   It reads only what cairnkit records today, and it writes no file. The whole command, with the
   search for the project and its checkouts, has a budget of 5 seconds. A git that is slow or
   fails gives an unknown badge and keeps the helper on the board, so unknown work never reads as
