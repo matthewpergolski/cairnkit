@@ -18,9 +18,11 @@ An event ends a record, not the time since its call:
   itself: on a Ctrl+C, Claude Code removes the worktree of a killed helper that changed nothing.
 
 `SubagentStart` runs again, with the same id, when the parent resumes a helper (SendMessage), and
-no call comes before it. The start clears the end of the helper's record. When a load removed
-that record, the start writes a new one, keyed by the helper id and with no purpose, but only for
-a helper in a checkout of its own, so that its next commits are named.
+no call comes before it. The start clears the end of the helper's record while the record's
+checkout is there. When a load removed that record, the start writes a new one, keyed by the
+helper id and with no purpose, but only for a helper in the worktree that Claude Code makes for
+it (`.claude/worktrees/agent-<agent_id>`), so that its next commits are named. A plain helper runs
+in the parent's checkout, which can be a linked worktree on the owner's own branch.
 
 TaskStop does not always fire SubagentStop, so a stopped helper can leave its record. Claude Code
 writes each step of a helper to the helper's own transcript, `<parent transcript without
@@ -252,7 +254,7 @@ def on_start(memory: Memory, session: str, payload: dict) -> None:
 
     def join(helpers: list[Helper]) -> list[Helper]:
         mine = next((h for h in helpers if h.agent == agent), None)
-        if mine is not None and mine.ended:  # resumed: its checkout can get work again
+        if mine is not None and mine.ended and mine.has_checkout:  # resumed: it can work again
             return [replace(h, ended=False) if h.call == mine.call else h for h in helpers]
         if mine is None:
             waiting = [
@@ -263,12 +265,14 @@ def on_start(memory: Memory, session: str, payload: dict) -> None:
             mine = min(waiting, key=lambda h: h.started_at, default=None)
         if mine is not None and mine.checkout:
             return helpers
-        # A helper resumed after a load removed its record has no record and no call. Only its
-        # own checkout makes it worth a record, and the parent's checkout is not known here.
+        # A helper resumed after a load removed its record has no record and no call, and the
+        # parent's checkout is not known: a plain helper runs in it, and it can be a linked
+        # worktree. Only the worktree that Claude Code names for the helper is surely its own.
         parent = mine.parent if mine else str(memory.project.main_root)
         here = cwd and not _same(cwd, parent) and is_checkout(memory.project, cwd)
         own = cwd if here else None
-        if mine is None and not own:
+        isolated = Path(cwd).name == f"agent-{agent.removeprefix('agent-')}"
+        if mine is None and not (own and isolated):
             return helpers
         base = run_git(Path(own), "rev-parse", "HEAD", timeout=GIT_TIMEOUT) if own else None
         transcript = _own_transcript(payload, agent)
