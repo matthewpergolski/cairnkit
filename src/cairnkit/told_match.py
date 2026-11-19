@@ -3,7 +3,8 @@
 An agent that writes `memory add --basis told` claims that a person said the text. The claim binds
 only when it is a near-verbatim copy of the owner's own evidence of this session (see
 owner_evidence.py): a sentence the owner typed, the label of the option the owner picked in an
-agent question, or the agent's closing question that the owner answered with a short "yes".
+agent question, or the agent's closing question that the owner answered with a short "yes" (for
+"go with your recs", the agent's sentences that recommend).
 
 The data shape. A text splits into units at `.`, `!`, `?`, `;`, `:` and line breaks. A unit is an
 ordered list of tokens. A token is a word with its ending cut (`commits` and `committing` are one
@@ -60,10 +61,13 @@ _CONTRACTIONS = (
     (re.compile(r"(?i)\bwon['\u2019]t\b"), "will not"),
     (re.compile(r"(?i)n['\u2019]t\b"), " not"),
 )
-_UNIT_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
+# The marks that close bold, italics, a quote or a bracket can stand between the end mark and the
+# space: `- **Keep the order.** It is safe.` is two sentences.
+_CLOSE = "[*_\"'\u2019\u201d)]*"
+_UNIT_END = re.compile(rf"(?<=[.!?;:]){_CLOSE}\s+|\n+")
 # Only in a claim. `main...dev` is a range of commits, not a gap in a quote.
 _GAP = re.compile(r"\s*\u2026\s*|\s+\.{3}\s*|\.{3}(?:\s+|$)")
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+_SENTENCE_END = re.compile(rf"(?<=[.!?]){_CLOSE}\s+|\n+")
 _DOUBLE_END = re.compile(r"([b-df-hj-np-tv-z])\1$")
 _RULE_FRAME = (
     r"from now on|going forward|in (?:the )?future|for the future|as a rule|"
@@ -91,6 +95,10 @@ _ASK_REST = re.compile(
     r"(?:\s+(?:it|this|that|a|the|this|one))?(?:\s+(?:rule|note|memory|fact))?"
     r"(?:\s+as a rule)?(?:\s+(?:that|saying|to say))?)?[\s,:]*"
 )
+# How an agent recommends, before the recommendation: `I recommend keeping that order`.
+_RECOMMEND_LEAD = re.compile(
+    r"(?i)^\W*i(?:['\u2019]d| would)? (?:recommend|suggest)(?: that| we| you)?\s+"
+)
 _QUESTION = re.compile(
     r"(?i)^(?:(?:can|could|would|will|should|shall|do|does|did|is|are|was|were|may|might|have"
     r"|has|had|am)\s+(?:you|we|i|it|they|this|that|there|someone|anyone|he|she)\b"
@@ -100,17 +108,24 @@ _QUESTION = re.compile(
 # FORMAT.md" is a rule, and `if` is a strict word, so a claim that drops the condition fails.
 _CONDITION = re.compile(r"(?i)^(?:what if|suppose|imagine)\b")
 APPROVALS = frozenset(
-    {"yes", "y", "yep", "go ahead", "do it", "do that", "approved", "sounds good", "ok do it"}
+    {"yes", "y", "yep", "go ahead", "do it", "do that", "approved", "sounds good", "ok do it",
+     "go with that", "go with it"}
+)  # fmt: skip
+# These approve the agent's recommendation, not its closing question: that question is often not
+# the recommendation. So they bind only the sentences that recommend (`recommended`).
+REC_APPROVALS = frozenset(
+    f"go with {whose} {what}"
+    for whose in ("your", "the")
+    for what in ("rec", "recs", "recommendation", "recommendations")
 )
 # A claim of only these words tells a later reader nothing, so it confirms nothing. The list is
 # wider than APPROVALS: a word here that is no yes costs one refused empty claim, but a word in
-# APPROVALS makes the closing question of the agent bind. `go with your rec` and `whatever is
-# recommended` are no approval: the closing question is often not the recommendation.
-SAYS_NOTHING = APPROVALS | {
+# APPROVALS makes the closing question of the agent bind. `whatever is recommended` is no
+# approval.
+SAYS_NOTHING = APPROVALS | REC_APPROVALS | {
     "ok", "okay", "k", "sure", "yeah", "yup", "lgtm", "ship it", "go for it", "please do",
     "do", "proceed", "agreed", "correct", "right", "fine", "great", "perfect", "cool", "done",
-    "thanks", "thank you", "ty", "go with your rec", "go with your recommendation",
-    "whatever is recommended", "whatever you recommend",
+    "thanks", "thank you", "ty", "whatever is recommended", "whatever you recommend",
 }  # fmt: skip
 
 
@@ -124,6 +139,13 @@ def _run_of(phrases: frozenset[str], lead: str) -> re.Pattern[str]:
 # `I'll do it` is the owner who takes the task, so it approves no question.
 _APPROVAL_RUN = _run_of(APPROVALS, r"let s |lets ")
 _NOTHING_RUN = _run_of(SAYS_NOTHING, r"i ll |i will |let s |lets ")
+# `I'll go with your recs` is no task that the owner takes.
+_REC_RUN = re.compile(
+    rf"(?:(?:ok|okay|sure|fine|{_APPROVAL_RUN.pattern}) )?"
+    rf"{_run_of(REC_APPROVALS, r'i ll |i will |let s |lets ').pattern}"
+)
+# An approval after a question of the owner: "What is X? Otherwise, go ahead."
+_APPROVAL_LEAD = re.compile(r"^(?:otherwise|else|if not) ")
 # A word that is no a-z word: a digit or a letter of another script. `yes 2` picks something.
 _OTHER_WORD = re.compile(r"[^\Wa-zA-Z]")
 # Past the a-z words and the marks of a sentence, a claim with anything else (`#42`, `0018`) says
@@ -212,10 +234,12 @@ def states_a_rule(unit: str) -> bool:
 
 
 def _asked(unit: str) -> str:
-    """The rule in a unit of the agent's question, with the asking words gone."""
+    """The rule in a unit of the agent's proposal, with the asking or recommending words gone."""
     text = unit.strip().rstrip("?")
     asking = _ASK.match(text)
-    return _ASK_REST.sub("", text[asking.end() :], count=1) if asking else text
+    if asking:
+        return _ASK_REST.sub("", text[asking.end() :], count=1)
+    return _RECOMMEND_LEAD.sub("", text, count=1)
 
 
 def units(evidence: Evidence) -> list[tuple[Token, ...]]:
@@ -313,12 +337,37 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
     return None
 
 
+def _statements(prompt: str) -> list[str]:
+    """The letters of each sentence of the prompt that is no question, or [] when one of them
+    holds a word that is no a-z word."""
+    found = []
+    for sentence in sentences(prompt):
+        if sentence.rstrip("*_\"')\u2019\u201d").endswith("?"):
+            continue
+        if _OTHER_WORD.search(sentence):
+            return []
+        found.append(_APPROVAL_LEAD.sub("", _letters(sentence)))
+    return found
+
+
 def is_approval(prompt: str) -> bool:
-    """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`.
+    """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`. Questions of
+    the owner can stand beside it: "What is X? Otherwise, go ahead."
 
     `ok thanks`, `correct`, `I'll do it`, `yes 2` and `yes, and also ...` approve no rule.
     """
-    return not _OTHER_WORD.search(prompt) and bool(_APPROVAL_RUN.fullmatch(_letters(prompt)))
+    said = _statements(prompt)
+    return bool(said) and all(_APPROVAL_RUN.fullmatch(part) for part in said)
+
+
+def approves_recs(prompt: str) -> bool:
+    """True for a prompt that is a short yes to the agent's recommendation: `go with your recs`,
+    `What is X? Otherwise, I'll go with your recs`. `go with your rec, but skip the docs` is
+    not."""
+    said = _statements(prompt)
+    return any(_REC_RUN.fullmatch(part) for part in said) and all(
+        _APPROVAL_RUN.fullmatch(part) or _REC_RUN.fullmatch(part) for part in said
+    )
 
 
 def only_approval(text: str) -> bool:
@@ -343,7 +392,31 @@ def final_question(message: str) -> str | None:
     """
     found = sentences(message)
     last = found[-1] if found else ""
-    return last if last.endswith("?") else None
+    return last if last.rstrip("*_\"')\u2019\u201d").endswith("?") else None
+
+
+# A word that recommends, and the start of a list item.
+_RECOMMENDS = re.compile(r"(?i)\b(?:recommend\w*|recs?|suggest\w*)\b")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
+
+
+def recommended(message: str) -> list[str]:
+    """The sentences of the agent's message that recommend: each sentence with a word such as
+    `recommend`, and each list item under a line with one that ends in `:` ("**My
+    recs:**"). A blank line keeps that list open, and another line ends it. A report in the
+    same message recommends nothing."""
+    found: list[str] = []
+    listed = False
+    for line in message.splitlines():
+        if not line.strip():
+            continue
+        if listed and _LIST_ITEM.match(line):
+            found += sentences(line)
+            continue
+        said = [sentence for sentence in sentences(line) if _RECOMMENDS.search(sentence)]
+        found += said
+        listed = bool(said) and line.rstrip("*_ ").endswith(":")
+    return found
 
 
 def sentences(text: str) -> list[str]:

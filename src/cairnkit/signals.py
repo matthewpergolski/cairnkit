@@ -76,14 +76,15 @@ NOT_TYPED = re.compile(
 )
 # Each pattern stops at the next opening mark, so an unmatched mark costs one scan. A straight
 # single quote and a backtick are no quote marks: an apostrophe, and a code span. An apostrophe
-# in a word does not end a quote in \u2018 \u2019.
+# in a word does not end a quote in \u2018 \u2019. A mark after a digit is an inch mark (`the 6"
+# board`), so it opens no quote.
 QUOTE_PAIR = re.compile(
-    '"[^"]*"'
+    '(?<!\\d)"[^"]*"'
     "|\u201c[^\u201c\u201d]*\u201d"
     "|\u2018(?:[^\u2018\u2019]|\u2019(?=\\w))*\u2019"
     "|\u00ab[^\u00ab\u00bb]*\u00bb"
     "|\u201e[^\u201e\u201c\u201d]*[\u201c\u201d]"
-    "|\u201d[^\u201c\u201d]*\u201c"
+    "|(?<!\\d)\u201d[^\u201c\u201d]*\u201c"
 )
 # A quote with a sentence end and QUOTE_WORDS words or more is a quoted sentence: often the agent's
 # text that the owner quotes back. A command, a label or a short sentence that the owner quotes

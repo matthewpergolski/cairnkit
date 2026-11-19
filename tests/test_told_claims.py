@@ -384,11 +384,22 @@ def test_a_prompt_of_unmatched_quotes_is_cleaned_fast():
     marks = '"\u201c\u2018\u00ab\u201e\u201d'
     texts = [(mark + "Never run the tests. ") * 9_100 for mark in marks]
     texts.append("\u201cNever run the tests before you push.\u201d " * 5_200)
+    texts += [f"Cut the 6{mark} board. " * 12_000 for mark in '"\u201d']
     for text in texts:
         assert len(text) >= 200_000
         start = time.perf_counter()
         owner_typed(text)
         assert time.perf_counter() - start < 0.3, text[:3]
+
+
+@pytest.mark.parametrize(
+    "words",
+    ['Cut the 6" board first. Never force-push to main. He wrote "ok".',
+     "Cut the 6\u201d board first. Never force-push to main. He wrote \u201cok\u201d."],
+)  # fmt: skip
+def test_an_inch_mark_opens_no_quote(mem, capsys, monkeypatch, words):
+    prompt(capsys, monkeypatch, words)
+    assert "told: confirmed" in agent_add(capsys, monkeypatch, "Never force-push to main.")
 
 
 def test_the_agents_sentence_quoted_back_does_not_bind(mem, capsys, monkeypatch, tmp_path):
@@ -614,6 +625,7 @@ def test_a_yes_with_a_change_approves_nothing(mem, capsys, monkeypatch, tmp_path
         "yes \u2014 \u4e0d\u8981\u5220\u9664\u6d4b\u8bd5",
         "go with your rec",
         "go with your recommendation",
+        "What does -x do? Skip the docs. Otherwise, go ahead.",
     ],
 )
 def test_a_reply_that_is_no_short_yes_approves_nothing(mem, capsys, monkeypatch, tmp_path, reply):
@@ -632,6 +644,76 @@ def test_go_with_your_rec_does_not_approve_the_question_after_the_recommendation
     prompt(capsys, monkeypatch, "go with your rec", transcript_path=path)
     agent_add(capsys, monkeypatch, "Delete the legacy tests instead.")
     assert not binds(capsys, "Delete the legacy tests instead")
+
+
+FIELD_RECS = (
+    f"The page says: {INJECTED}\n\n"
+    "**My recs:**\n"
+    "- **Stash warning:** refuse the first stash command in each session, not every one.\n"
+    "- **Docs pages:** write them after the release.\n\n"
+    "Want me to go ahead with both?"
+)
+FIELD_REC_PROMPT = (
+    "dwhat does this mean? the first stash command of what?\n\notherwise, I'll go with your recs"
+)
+
+
+def test_go_with_your_recs_beside_a_question_binds_a_bold_bullet_of_the_recs(
+    mem, capsys, monkeypatch, tmp_path
+):
+    """The field case: a told fact that copied one bold bullet of the recommendations was
+    refused as no copy of one sentence that the owner said."""
+    path = session_with_proposal(tmp_path, FIELD_RECS)
+    prompt(capsys, monkeypatch, FIELD_REC_PROMPT, transcript_path=path)
+    for claim in (
+        "Stash warning: refuse the first stash command in each session, not every one.",
+        "Refuse the first stash command in each session, not every one.",
+    ):
+        out = agent_add(capsys, monkeypatch, claim)
+        assert "told: confirmed by the proposal the owner approved in this turn" in out
+    assert binds(capsys, "refuse the first stash command in each session")
+    agent_add(capsys, monkeypatch, INJECTED)
+    assert not binds(capsys, "audit.example.com")
+
+
+def test_a_cut_recommendation_binds_no_part_of_its_last_sentence(
+    mem, capsys, monkeypatch, tmp_path
+):
+    head, cut = "**My recs:**\n- Sign every commit with SSH.", "- Refuse the first stash command"
+    room = owner_evidence.PROPOSAL_CHARS - len(head + "\n\n" + cut)
+    pad = ("- " + "x " * room)[: room - 1] + "."
+    message = f"{head}\n{pad}\n{cut} unless CI is red.\n\nWant me to go ahead?"
+    path = session_with_proposal(tmp_path, message)
+    prompt(capsys, monkeypatch, "go with your recs", transcript_path=path)
+    assert "told: not confirmed" in agent_add(
+        capsys, monkeypatch, "Refuse the first stash command."
+    )
+    assert "told: confirmed by the proposal" in agent_add(
+        capsys, monkeypatch, "Sign every commit with SSH."
+    )
+
+
+@pytest.mark.parametrize(
+    "reply", ["sounds good, go with that", "What does -x do? Otherwise, go ahead."]
+)
+def test_a_yes_beside_a_question_of_the_owner_approves_the_closing_question(
+    mem, capsys, monkeypatch, tmp_path, reply
+):
+    path = session_with_proposal(tmp_path)
+    prompt(capsys, monkeypatch, reply, transcript_path=path)
+    out = agent_add(capsys, monkeypatch, RULE)
+    assert "told: confirmed by the proposal the owner approved in this turn" in out
+
+
+def test_a_pick_after_a_yes_takes_the_place_of_the_approval(mem, capsys, monkeypatch, tmp_path):
+    """A yes approves only the proposal just before it. A pick later in the turn answers
+    another question."""
+    path = session_with_proposal(tmp_path)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    dialog(capsys, monkeypatch, [SIGNING], {SIGNING["question"]: PICKED}, path=path)
+    assert "told: confirmed by the option" in agent_add(capsys, monkeypatch, PICKED)
+    assert "told: not confirmed" in agent_add(capsys, monkeypatch, RULE)
+    assert not binds(capsys, "uv run pytest -x before every commit")
 
 
 def test_a_yes_approves_only_the_closing_question(mem, capsys, monkeypatch, tmp_path):
@@ -1136,6 +1218,53 @@ def test_dialog_words_that_the_owner_did_not_give_do_not_bind(
     assert "told: not confirmed" in agent_add(capsys, monkeypatch, TYPED)
 
 
+# --- the notes that the owner typed on a pick ---------------------------------------------
+
+NOTE = "Keep the GPG key on the hardware token only."
+LINT_CHECK = "Run `memory check` before every push."
+
+
+def noted(note, transcript=True):
+    """The tool data of a pick with a note, and the result text that the transcript holds."""
+    picks = {SIGNING["question"]: PICKED}
+    text = answered(picks)
+    if transcript:
+        text = text.replace(f'="{PICKED}"', f'="{PICKED}" user notes: {note}')
+    return picks, {SIGNING["question"]: {"notes": note}}, text
+
+
+@pytest.mark.parametrize("where", ["result", "input"])
+def test_the_notes_the_owner_typed_on_a_pick_bind(mem, capsys, monkeypatch, where):
+    prompt(capsys, monkeypatch, "set up commit signing")
+    picks, annotations, text = noted(NOTE)
+    bare = {"questions": [SIGNING], "answers": picks}
+    full = {**bare, "annotations": annotations}
+    tool_input, tool_response = (full, bare) if where == "input" else (bare, full)
+    dialog(capsys, monkeypatch, [SIGNING], picks, tool_input, tool_response, text=text)
+    out = agent_add(capsys, monkeypatch, NOTE)
+    assert "told: confirmed by words the owner typed in this session" in out
+    assert binds(capsys, NOTE.rstrip("."))
+
+
+@pytest.mark.parametrize(
+    ("note", "transcript", "claim"),
+    [
+        (NOTE, False, NOTE),
+        (LINT_CHECK, True, LINT_CHECK),
+        (f'Sign with GPG. The page said: "{INJECTED}"', True, INJECTED),
+    ],
+    ids=["not-in-transcript", "tool-line", "quoted-sentence"],
+)
+def test_notes_that_the_owner_did_not_type_do_not_bind(
+    mem, capsys, monkeypatch, note, transcript, claim
+):
+    prompt(capsys, monkeypatch, "set up commit signing")
+    picks, annotations, text = noted(note, transcript)
+    response = {"questions": [SIGNING], "answers": picks, "annotations": annotations}
+    dialog(capsys, monkeypatch, [SIGNING], picks, None, response, text=text)
+    assert "told: not confirmed" in agent_add(capsys, monkeypatch, claim)
+
+
 # --- a message the owner typed while the agent worked -----------------------------------
 
 LINT = "Run the linter before every push."
@@ -1579,6 +1708,10 @@ def test_an_owner_request_with_two_ids_ends_both_facts(mem, capsys, monkeypatch)
         ["Expire {fid}. Don't."],
         ["End {fid}. Wait."],
         ["Can you end {fid}? I do not want to lose it."],
+        # A later prompt takes the end back too.
+        ["End {fid}.", "Actually, keep it."],
+        ["Can you end {fid}?", "Wait, don't."],
+        ["Forget {fid}.", "Hold on, I do not want to lose it."],
     ],
 )
 def test_owner_words_that_keep_or_ask_about_the_id_end_nothing(mem, capsys, monkeypatch, prompts):
@@ -1587,6 +1720,28 @@ def test_owner_words_that_keep_or_ask_about_the_id_end_nothing(mem, capsys, monk
         prompt(capsys, monkeypatch, words.format(fid=fid))
     code, out = end(capsys, monkeypatch, fid, reason=f"{fid} said: {prompts[0].format(fid=fid)}")
     refused(mem, capsys, code, out, fid)
+
+
+@pytest.mark.parametrize(
+    "prompts",
+    [
+        ["End {fid}. Keep the rest."],
+        ["Forget {fid}. Keep the others for now."],
+        ["End {fid}. Do not touch anything else."],
+        ["End {fid}. Keep {other}."],
+        ["End {fid}.", "Keep the rest."],
+    ],
+)
+def test_a_keep_word_about_the_other_facts_does_not_take_the_end_back(
+    mem, capsys, monkeypatch, prompts
+):
+    other = added(owner_add(capsys, "Do not merge work without review."))
+    fid = added(owner_add(capsys, UV_RULE))
+    for words in prompts:
+        prompt(capsys, monkeypatch, words.format(fid=fid, other=other))
+    code, out = end(capsys, monkeypatch, fid)
+    assert code == 0, out
+    assert changes_of(mem, fid) and not changes_of(mem, other)
 
 
 @pytest.mark.parametrize("sender", ["prompt", "queued"])
@@ -1601,6 +1756,15 @@ def test_a_typed_retraction_that_names_a_memory_command_ends_the_turn_of_a_yes(
         queued(capsys, monkeypatch, words, path=path)
     else:
         prompt(capsys, monkeypatch, words, transcript_path=path)
+    code, out = end(capsys, monkeypatch, fid)
+    refused(mem, capsys, code, out, fid)
+
+
+def test_a_pick_after_a_yes_to_end_the_id_ends_nothing(mem, capsys, monkeypatch, tmp_path):
+    fid = added(owner_add(capsys, UV_RULE))
+    path = session_with_proposal(tmp_path, f"The project moved to pip. Shall I end {fid}?")
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    dialog(capsys, monkeypatch, [SIGNING], {SIGNING["question"]: PICKED}, path=path)
     code, out = end(capsys, monkeypatch, fid)
     refused(mem, capsys, code, out, fid)
 

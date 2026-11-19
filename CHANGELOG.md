@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A keep word after an end request takes the end back only when it is about that fact.
+  "End ID. Keep the rest." now ends the fact. A later sentence that names another id, or a word
+  such as rest, other or else, does not take the end back. A plain take-back ("Wait, don't.",
+  "Actually, keep it.") still does, also in a later prompt. Before, a take-back in a later prompt
+  did not cancel an end that an earlier prompt asked for.
+- An inch mark after a digit (`the 6" board`) opens no quote. Before, it paired with a later quote
+  mark, and the typed sentences between them were removed as a quote, also a request to remove
+  files.
+- The notes that the owner types on a pick in an agent question (`annotations` → `notes`, in the
+  tool input or result) count as words that the owner typed, with the same clean-up as a prompt.
+  The transcript must hold them (`notes: ...` in the result text).
+- A pick in an agent question after a "yes" in the same turn ends that approval. A "yes" approves
+  only the proposal just before it.
+- "Go with your recs" (also "I'll go with your recs", "go with your recommendation(s)") approves
+  the agent's recommendation: each sentence with a word such as recommend, and each list item
+  under a line such as "**My recs:**". The closing question does not count for it. "Sounds good,
+  go with that" approves the closing question as "yes" does. Questions of the owner can stand
+  beside the approval sentence: "What does this mean? Otherwise, I'll go with your recs." Any
+  other sentence still makes the prompt no approval. A sentence now ends before the marks that
+  close bold or a quote (`**Keep the order.** It is safe.`), so a told fact can copy one bold
+  bullet. A proposal past the size limit keeps only whole sentences. Before, a told fact that
+  copied one bold bullet of the recommendations was refused as "no copy of one sentence the owner
+  said".
+
 ## [0.3.2] - 2026-11-15
 
 ### Added

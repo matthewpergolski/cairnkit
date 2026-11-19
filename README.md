@@ -538,14 +538,19 @@ holds `, ` or `"` in JSON quotes; an answer that holds the text of a label in an
 counts as a pick, never as typed words, so no label of the agent ends a fact; the words that
 the owner types in the dialog instead of a pick count as a free answer; a dialog that closed
 while the owner was away from the keyboard, and a
-question that Claude Code marks as unanswered, count nothing), and, when the whole prompt is a short yes (`yes`,
-`y`, `yep`, `go ahead`, `do it`, `do that`, `approved`, `sounds good`, `ok do it`, or a
-few of them in a row such as `yes, go ahead` or `let's do it`), the question that ends the
-agent's message just before it, read from the transcript that the hook names. Only that
+question that Claude Code marks as unanswered, count nothing; the notes that the owner types on
+a pick count as typed words), and, when the prompt is a short yes (`yes`,
+`y`, `yep`, `go ahead`, `do it`, `do that`, `approved`, `sounds good`, `ok do it`, `go with
+that`, or a few of them in a row such as `yes, go ahead` or `let's do it`), the question that
+ends the agent's message just before it, read from the transcript that the hook names. Only that
 closing question counts, so the claim must be in it. A message that ends in no question, or
-a tool step after it, gives no approval. `ok thanks`, `correct`, `yes, and also ...`, `I'll
-do it` (the owner takes the task), `go with your rec` (the closing question is often not the
-recommendation) and a prompt with a digit or a word of another script (`yes 2`) approve
+a tool step after it, gives no approval. `go with your rec(s)` or `go with your
+recommendation(s)` approves the agent's recommendation instead: each sentence with a word such
+as recommend, and each list item under a line such as `**My recs:**`, not the closing question.
+Questions of the owner can stand beside the approval sentence ("What does this mean? Otherwise,
+I'll go with your recs."). A pick in an agent question later in the turn ends the approval.
+`ok thanks`, `correct`, `yes, and also ...`, `I'll do it` (the owner takes the task), any other
+sentence beside the yes, and a yes with a digit or a word of another script (`yes 2`) approve
 nothing. Only the words that the owner typed count, for a `told` claim and for the end of a
 fact that a person stated. A fenced block, a paste that Claude Code wraps in
 `<pasted_content id="...">`, a quoted line (a line that starts with `> ` or is only `>`), a
@@ -787,9 +792,10 @@ owner's words"). `--reason` is the agent's text and does not count, and a senten
 shares a word with the fact ("forget the uv rule") names nothing. The sentence with the id must
 have no word such as not, never, keep or unless. A question that the owner typed does not
 count, except a request that only names ids: "Can you end ID?", "Could you please forget ID?",
-"Please end ID?". "Will you" and "would you" do not count. A later sentence of the same prompt
-with such a word, or with wait, cancel, hold or scratch, takes the end back: "End ID. Wait,
-don't." ends nothing. The record names the agent as `author`, and the output names each ended fact with its
+"Please end ID?". "Will you" and "would you" do not count. A later sentence with such a word,
+or with wait, cancel, hold or scratch, takes the end back, also in a later prompt: "End ID. Wait,
+don't." ends nothing. A later sentence that names another id, or a word such as rest, other or
+else, does not: "End ID. Keep the rest." ends the fact. The record names the agent as `author`, and the output names each ended fact with its
 text. Anything else refuses, and the refusal says to ask "Shall I end ID?", or that the owner
 types the id or runs the command from their own shell.
 

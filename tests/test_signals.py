@@ -532,6 +532,11 @@ def test_a_bad_memory_path_file_does_not_break_an_agent_hook(repo, mem, monkeypa
     assert main(["hook", event, "--agent", "claude"]) == 0
 
 
+def test_an_inch_mark_does_not_hide_a_removal_request():
+    words = 'The 6" board is in the photo. Remove the build files. He wrote "ok".'
+    assert removal_words(words) == {"build"}
+
+
 def test_a_side_agent_note_is_no_correction_and_asks_no_removal():
     note = "Here is a note offered by a side agent:\n\n> You deleted it. Remove scratch files."
     assert not is_correction(note) and not removal_words(note)
