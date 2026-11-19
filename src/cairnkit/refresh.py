@@ -17,6 +17,7 @@ from pathlib import Path
 
 from cairnkit import __version__, adapters, githook, instructions, markers, plainfile, rules_target
 from cairnkit.clock import now, stamp
+from cairnkit.config import load_config
 from cairnkit.ignore import exclude
 from cairnkit.paths import Project, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
@@ -365,12 +366,23 @@ def _is_plain(step: str) -> bool:
 def _writes_other_files(
     project: Project, flag: str | None, memdir: Path, recorded: str, running: str
 ) -> bool:
-    """True when this build would rewrite a repo file. It writes no repo file.
+    """True when this build would rewrite a repo file, or when the compare fails. It writes no
+    repo file.
 
-    The answer holds until the record or the running build changes, so it is kept in the user
-    cache, one small file for each repo. When the cache cannot be read or written, it compares.
+    The answer holds until the record, the running build or the guard patterns change, so it is
+    kept in the user cache, one small file for each repo. When the cache cannot be read or
+    written, it compares.
     """
-    key = (str(project.root), str(memdir), recorded, running)
+    try:
+        return _compare(project, flag, memdir, recorded, running)
+    except Exception:
+        return True
+
+
+def _compare(project: Project, flag: str | None, memdir: Path, recorded: str, running: str) -> bool:
+    config = load_config(memdir)
+    patterns = json.dumps([config["guard_patterns"], config["guard_identity_patterns"]])
+    key = (str(project.root), str(memdir), recorded, running, patterns)
     if key in _compared:
         return _compared[key]
     path = cache_dir() / COMPARED / f"{hashlib.sha1(key[0].encode()).hexdigest()[:16]}.json"
