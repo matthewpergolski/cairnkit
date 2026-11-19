@@ -299,20 +299,28 @@ def _landed_refs(path: Path, branch: str | None) -> list[str]:
 def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool]:
     """The branch of the helper's checkout, what that checkout holds now, and False when it
     holds no commit since the start and no uncommitted change. A commit that a landing branch
-    holds landed, so it is no live work. A missing base counts no commit."""
+    holds landed, so it is no live work. A missing base counts no commit. When the count fails,
+    as for a base that gc removed, it counts again from the landing branches alone. That count
+    can be too high, but it falls to 0 once the work landed. When it fails too, the count is
+    unknown, and unknown counts as work."""
     path = Path(helper.checkout or "")
     status = _read_status(path)
     if status is None:
         return "", "its checkout could not be read in time", True
     branch, files = _work_in(memory, path, status)
-    commits = 0
+    commits: int | None = 0
     if helper.base:
         landed = [f"^{ref}" for ref in _landed_refs(path, branch)]
-        args = ("rev-list", "--count", "HEAD", f"^{helper.base}", *landed)
-        count = run_git(path, *args, timeout=GIT_TIMEOUT)
-        commits = int(count) if count and count.strip().isdigit() else 0
+        count = run_git(
+            path, "rev-list", "--count", "HEAD", f"^{helper.base}", *landed, timeout=GIT_TIMEOUT
+        )
+        if not (count and count.strip().isdigit()):
+            count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
+        commits = int(count) if count and count.strip().isdigit() else None
     parts = []
-    if commits:
+    if commits is None:
+        parts.append("its commits since it started could not be counted")
+    elif commits:
         parts.append(f"{commits} commit(s) since it started")
     if files:
         shown = ", ".join(name(entry) for entry in files[:MAX_FILES])
@@ -377,7 +385,11 @@ def _helper_line(
     running: bool = False,
 ) -> str:
     """One line. `work` is what `_helper_work` read, for a helper in a checkout of the project."""
-    about = '"' + helper.about.replace('"', "'") + '"'
+    about = (
+        '"' + helper.about.replace('"', "'") + '"'
+        if helper.about
+        else "a helper with no recorded purpose"
+    )
     kind = f" ({name(helper.kind)})" if helper.kind else ""
     ago = _ago(helper.started_at)
     ended = ENDED if helper.ended else QUIET_END if helper.quiet else None

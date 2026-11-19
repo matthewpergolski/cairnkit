@@ -597,7 +597,13 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   "additionalContext": TEXT}}`, where TEXT is a load of 300 words with no helper of its own
   session. It adds the `agent_id`, the checkout (`cwd`, when it is not the parent's) and that
   checkout's HEAD to the record of the call: the record that a background launch named, else the
-  oldest call of the session for that `agent_type` with no helper yet.
+  oldest call of the session for that `agent_type` with no helper yet. A resume (SendMessage)
+  starts the same `agent_id` again with no call: it sets `"ended": false` on the record of that
+  `agent_id` while the record's `checkout` is there. When no record and no call fit and `cwd` is a
+  checkout of the project named `agent-<agent_id>`, as Claude Code names the worktree of an
+  isolated helper (`.claude/worktrees/agent-<agent_id>`), it adds a record with `call` set to the
+  `agent_id` and no `about` or `task`. A plain helper runs in the parent's checkout, which can be a
+  linked worktree on the owner's own branch, so it gets no such record.
 - `helper-call` (Claude Code `PreToolUse`, matcher `Agent|Task`) and `subagent-stop` (Claude Code
   `SubagentStop`): print nothing and exit 0, so they never allow, deny or stop anything. They give
   up after 2.5 seconds. `helper-call` adds a record to `.sessions/helpers/open.json`: a JSON list
@@ -617,16 +623,21 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   there, these two set `"ended": true` in place of the removal. `stop` removes the calls of its turn with
   no helper, and each record that its session's load named whose checkout is not there.
 - The load adds one `- [helper]` line under `## Live work` for each of the 3 newest records (with
-  the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout
-  still holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or
-  `develop` ref (local or `origin`) holds. The refs of the checkout's own branch do not count, and
-  a `base` that git does not know counts no commit. A record whose `transcript` file exists and has
-  a file time older than 30 minutes ended, as a record with `"ended": true` did: it is named only while its checkout holds such work, and
-  its line says that it ended. The load reads only that file time. It reads the checkouts of at
-  most 3 records that are past 24 hours, ended or quiet, newest first. When git answers in time
-  and such a checkout holds no such work, the load removes the record if it ended or is past 24
-  hours. It is inside the frame of
-  stored notes, because the text came from an agent. A load for `compact` or `reload` leaves out the records of its own session.
+  the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout still
+  holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or `develop`
+  ref (local or `origin`) holds. The refs of the checkout's own branch do not count, and for a
+  `base` that git does not know it counts the commits that those refs do not hold. That count can
+  be too high until the work lands. A count that git cannot give even so is unknown: the line says
+  that the commits could not be counted, and the load keeps the record. A record whose `transcript`
+  file exists and has a file time older than 30 minutes ended, as a record with `"ended": true`
+  did: it is named only while its checkout holds such work, and its line says that it ended. The
+  load reads only that file time. It reads the checkouts of at most 3 records that are past 24
+  hours, ended or quiet, newest first. When git answers in time and such a checkout holds no such
+  work, the load removes the record if it ended or is past 24 hours. It is inside the frame of
+  stored notes, because the text came from an agent. A load for `compact` or `reload` puts the
+  records of its own session first, says "started by this session" on their lines, and does not add
+  its session to their `told`, so its next stop does not end them. The load of a helper
+  (`subagent-start`) leaves out the records of its own session, which are its siblings.
 - `prompt` and `after-shell` also write the marker in `.sessions/live/` for this session and
   checkout. `stop` removes the markers of its session, except for the stop of a subagent. Before
   it removes them, it adds each other checkout that they name to `helpers` in
@@ -711,8 +722,9 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   the notice to once per version pair.
 - `build-compare/<16 hex of the repo path>.json`: the last answer of the
   compare with another build of the same version (`key`: the repo, the memory
-  folder, the recorded commit and the running commit; `differs`). A different
-  key compares again.
+  folder, the recorded commit, the running commit and the guard patterns;
+  `differs`). A different key compares again. A compare that fails shows the
+  line and keeps no answer.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
 - `wheels/update.lock`: the lock that one update holds from the check to the

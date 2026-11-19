@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A helper whose start commit is gone, as after gc, has its commits counted from the main
+  branches alone: the commits that no `main`, `master`, `dev` or `develop` ref holds. When git
+  cannot count them at all, the record stays and the line says that the commits could not be
+  counted. Before, a failed count was 0 commits, so a load removed an ended record whose checkout
+  still held unlanded commits.
+- A helper that the parent resumes (SendMessage) is tracked again. Claude Code then runs
+  `SubagentStart` with the same `agent_id` and no call. The start removes the end mark of its
+  record while the record's checkout is there. When a load removed that record, the start writes
+  a new one with no purpose for a helper in the worktree that Claude Code made for it
+  (`.claude/worktrees/agent-<agent_id>`), so its next commits are named. A plain helper in the
+  parent's linked worktree gets no record, so the owner's own branch is not named as helper work.
+  Before, the resumed helper had no record, and its commits were not named.
+- The refresh notice for a new build shows when the compare of the files fails, for example on a
+  hook config that is not valid. Before, the error hid the line. The kept compare answer now
+  also holds the guard patterns, so a change to `[commit_msg_guard]` compares again. Before, it
+  used the old answer.
+- The stash refusal and the fact refusal before a shell command do not read a shell comment.
+  Before, `echo done # tidy; git stash pop` was refused, and a quote in a comment hid a real
+  `git stash pop` on the next line. A `#` inside a word, after a backslash, or in `$( )`, `${ }`
+  or backticks is no comment, so the step after it is still read.
+- `docs/FORMAT.md` says what a load for `compact` or `reload` does with the helper records of its
+  own session: it puts them first, as the code and the README do. Before, it said that the load
+  left them out.
+- The fact lifecycle page (`docs/state/fact-lifecycle.md`, written by `memory docs`) shows that
+  `memory change ID --status active` brings an ended fact back. A stored `expired` comes back
+  that way, and a short-term fact past its end date or merged branch comes back with
+  `memory keep`. The page also says that an agent ends a fact that a person stated only on the
+  owner's own words. Before, it showed the other statuses as final.
+
 ## [0.3.2] - 2026-11-15
 
 ### Added

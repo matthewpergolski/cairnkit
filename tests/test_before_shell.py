@@ -14,7 +14,7 @@ import pytest
 from conftest import add_worktree, make_fact, write_facts
 
 from cairnkit import live
-from cairnkit.beforeshell import hits
+from cairnkit.beforeshell import all_steps, hits
 from cairnkit.cli import main
 from cairnkit.live import takes_shared_stash
 
@@ -516,6 +516,50 @@ def test_a_stash_step_in_a_subshell_or_behind_sudo_or_env_takes_the_stash(comman
 )
 def test_a_named_or_reading_stash_step_in_a_subshell_takes_nothing(command):
     assert not takes_shared_stash(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo done # git stash",
+        "echo done # tidy; git stash pop",
+        "make test # then git stash pop && git stash drop",
+        'git commit -m "drop the stash note"',
+        "git commit -m 'drop; git stash pop'",
+        "# git stash pop\necho done",
+    ],
+)
+def test_stash_in_a_comment_or_a_quoted_argument_takes_nothing(command):
+    assert not takes_shared_stash(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo done # don't tidy\ngit stash pop",
+        "echo a#b; git stash pop",
+        "echo $#; git stash pop",
+        "echo ${#x}; git stash pop",
+        "echo '#' \"#\" \\#; git stash pop",
+        "git stash # pop",
+        # Each `#` here is in a word or in an expansion, so the shell reads it as text.
+        "echo $(date)#tag; git stash pop",
+        "echo foo\\ #x; git stash pop",
+        "echo ${x:- #y}; git stash pop",
+        "echo `echo #`; git stash pop",
+        "echo a\\\n#x; git stash pop",
+    ],
+)
+def test_a_real_stash_step_next_to_a_hash_still_takes_the_stash(command):
+    assert takes_shared_stash(command)
+
+
+def test_a_pipe_goes_on_over_a_comment_and_a_newline():
+    def piped(command: str) -> list[bool]:
+        return [step.piped for step in all_steps(command)]
+
+    assert piped("pytest -q |# show the end\n tail -5") == [False, True]
+    assert piped("a | echo done # note\nnext") == [False, True, False]
 
 
 def test_a_helper_of_the_same_session_in_another_worktree_counts(repo, mem, monkeypatch):

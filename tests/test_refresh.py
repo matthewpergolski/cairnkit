@@ -346,3 +346,26 @@ def test_a_build_with_no_commit_keeps_the_version_compare(repo, monkeypatch, cap
     new_rules_text(monkeypatch)
     monkeypatch.setattr(refresh, "build_commit", lambda: None)
     assert "memory init --refresh" not in load_text(capsys)
+
+
+def test_a_compare_that_fails_still_asks_for_a_refresh(repo, monkeypatch, capsys):
+    """An error must not hide a new build: the line fails toward telling."""
+    files_from_another_build(monkeypatch)
+
+    def bad_plan(*args, **kwargs):
+        raise adapters.BadConfig("the hook config is not valid JSON")
+
+    monkeypatch.setattr(refresh, "_plan", bad_plan)
+    origin = f"come from memory {__version__} @6b4bdf0; this is {__version__} @81f8499"
+    assert origin in load_text(capsys)
+
+
+def test_new_guard_patterns_compare_the_builds_again(repo, monkeypatch, capsys):
+    files_from_another_build(monkeypatch)
+    plans = counted_plans(monkeypatch)
+    assert "memory init --refresh" not in load_text(capsys)
+    config = repo.parent / "proj.memory" / "config.toml"
+    config.write_text(config.read_text() + '\n[commit_msg_guard]\npatterns = ["^Robot:"]\n')
+    new_process(monkeypatch)
+    load_text(capsys)
+    assert len(plans) == 2

@@ -51,6 +51,9 @@ WRAPPERS = (
     ("bunx",),
 )
 OPENERS = "`'\"("
+# A `#` that starts a word starts a comment, and these end a word. A `)` is not here, as it ends
+# `$(date)` in `$(date)#tag`, and a `#` inside `$( )`, `${ }` or backticks is never read as one.
+WORD_BREAKS = " \t\n;&|("
 # After the core: the text ends, a space, a closing mark, or a stop that ends a sentence.
 AFTER_CORE = r"(?=$|[\s`'\"),;:]|[.!?](?:\s|$))"
 TOLD_LOCK = ".before-shell.lock"
@@ -117,38 +120,65 @@ def _parts(command: str) -> list[tuple[str, bool]]:
 
     Each part comes with True when a pipe (`|` or `|&`, not `||`) leads into it. Empty if a quote
     or a heredoc is open. A split inside quotes would make a step of a grep pattern such as
-    `'check\\.py|manage\\.py'`, and a heredoc body is text, not commands.
+    `'check\\.py|manage\\.py'`, and a heredoc body is text, not commands. A comment (a `#` that
+    starts a word, to the end of its line) is no part of a step: the shell does not run it. A `#`
+    in `$( )`, `${ }` or backticks is never read as a comment, so a doubt keeps the text a step.
     """
     parts, start, quote, index, ends, piped = [], 0, "", 0, [], False
+    closers, tick, word_start, cut = [], False, True, None
     while index < len(command):
         char = command[index]
         if char == "\\" and quote != "'":
             index += 2
+            word_start = False
             continue
         heredoc = None if quote else HEREDOC.match(command, index)
         if heredoc:
             ends.append(heredoc.group(2))
             index = heredoc.end()
+            word_start = False
             continue
         if quote:
             quote = "" if char == quote else quote
         elif char in "'\"":
             quote = char
+        elif char == "$" and command[index + 1 : index + 2] in ("(", "{"):
+            closers.append(")" if command[index + 1] == "(" else "}")
+            index += 2
+            word_start = False
+            continue
+        elif closers and char == closers[-1]:
+            closers.pop()
+        elif closers and char == "(":
+            closers.append(")")
+        elif char == "`":
+            tick = not tick
+        elif char == "#" and word_start and not closers and not tick:
+            cut = index
+            stop = command.find("\n", index)
+            index = len(command) if stop < 0 else stop
+            continue
         elif char in ";|\n" or (char == "&" and not _redirect_amp(command, index)):
-            parts.append((command[start:index], piped))
+            text = command[start : index if cut is None else cut]
+            parts.append((text, piped))
             pair = command[index : index + 2]
-            piped = char == "|" and pair != "||"
+            # The shell carries a pipe over a newline: in `a | # note` and `tail` on the next line,
+            # tail reads a.
+            piped = (char == "|" and pair != "||") or (char == "\n" and piped and not text.strip())
             index += 1 if pair in ("||", "|&", "&&") else 0
-            start = index + 1
+            start, cut = index + 1, None
             if char == "\n" and ends:
                 after = _past_heredocs(command, start, ends)
                 if after is None:
                     return []
                 start, ends = after, []
                 index = after
+                word_start = True
                 continue
+        word_start = not quote and char in WORD_BREAKS
         index += 1
-    return [] if quote or ends else [*parts, (command[start:], piped)]
+    rest = command[start:] if cut is None else command[start:cut]
+    return [] if quote or ends else [*parts, (rest, piped)]
 
 
 def _plain_core(core: list[str]) -> bool:
