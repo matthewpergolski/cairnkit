@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A helper record with a field of the wrong type, such as `"kind": null` or
+  `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
+  `memory board` fail, and the load left out all of its live work.
 - A helper record with no start commit (`base` is null, because the start could not read
   `HEAD`) has its commits counted from the main branches alone, as for a start commit that gc
   removed. Before, its count was 0, so `memory board` hid an ended helper with unlanded commits,

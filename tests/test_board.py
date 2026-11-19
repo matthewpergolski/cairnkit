@@ -271,3 +271,23 @@ def test_an_ended_helper_with_no_base_shows_its_commits(team, mem, capsys):
     path.write_text(json.dumps(rows))
     done = "\n".join(section(board(capsys), "Done with work left"))
     assert '"Build the loader"' in done and "1 commit(s) not landed" in done
+
+
+@pytest.mark.parametrize(
+    "bad", [{"kind": None}, {"started_at": "yesterday"}, {"checkout": "/tmp/a\0b"}, {"told": 3}]
+)
+def test_a_record_with_a_wrong_type_is_skipped(team, mem, capsys, bad):
+    path = mem / ".sessions" / "helpers" / "open.json"
+    rows = json.loads(path.read_text())
+    rows.append({**helper_row("broken", "9z9z9z9z", team["docs"], "HEAD"), **bad})
+    path.write_text(json.dumps(rows))
+    text = board(capsys)
+    assert '"Build the parser"' in text and "broken" not in text
+    load = board_load(capsys)
+    assert "## Live work" in load and '"Build the parser"' in load and "broken" not in load
+
+
+def board_load(capsys):
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    return capsys.readouterr().out

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import tempfile
 import time
@@ -127,6 +128,29 @@ def _file(memory: Memory) -> Path:
     return _folder(memory) / "open.json"
 
 
+# The type of each field that a file can hold. A path holds no NUL, which Path.resolve refuses.
+_TEXT = ("call", "session", "kind", "about", "task", "parent")
+_TEXT_OR_NONE = ("agent", "checkout", "base", "transcript")
+_PATHS = ("parent", "checkout", "transcript")
+
+
+def _well_typed(row: dict) -> bool:
+    """True when each field that the row holds has its type, so no caller fails on it."""
+    if any(not isinstance(row[key], str) for key in _TEXT if key in row):
+        return False
+    if any(not isinstance(row[key], (str, type(None))) for key in _TEXT_OR_NONE if key in row):
+        return False
+    if any("\0" in (row.get(key) or "") for key in _PATHS):
+        return False
+    started = row.get("started_at")
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        return False
+    told = row.get("told") or []
+    if not isinstance(told, list) or not all(isinstance(item, str) for item in told):
+        return False
+    return math.isfinite(started) and isinstance(row.get("ended", False), bool)
+
+
 def _read(memory: Memory) -> list[Helper]:
     try:
         rows = json.loads(plainfile.read_text(_file(memory), encoding="utf-8"))
@@ -135,6 +159,8 @@ def _read(memory: Memory) -> list[Helper]:
     known = {item.name for item in fields(Helper)}
     found = []
     for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not _well_typed(row):
+            continue
         with contextlib.suppress(TypeError, ValueError, AttributeError):
             # A field of a later build is left out, so its records are still read.
             kept = {key: value for key, value in row.items() if key in known}

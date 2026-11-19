@@ -614,7 +614,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   `agent_transcript_path` when it is in the folder of `transcript_path`, else
   `<transcript_path without .jsonl>/subagents/agent-<agent_id>.jsonl`), and `ended` (true after
   an end event that kept the record, below). A reader leaves out a
-  field that it does not know, so a record of a later build is still read. Each text field is
+  field that it does not know, so a record of a later build is still read. It skips a record
+  with a field of the wrong type (such as `"kind": null` or a `started_at` that is not a finite
+  number) or with a NUL in a path, and the next write leaves it out. Each text field is
   masked and made one line before it is written. The file
   holds at most 50 records, under the lock `.sessions/helpers/.lock`. Each write leaves out a
   record with `"ended": true` whose `checkout` is not there. `subagent-stop` removes the
