@@ -645,18 +645,21 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   last capture check, empty before the first. A Claude Code subagent with its own worktree writes
   such a marker. The capture check reads at most 8 of these checkouts that still exist.
 - `memory board` reads `.sessions/helpers/open.json`, the markers in `.sessions/live/` and
-  `notes/status.md`, and writes no file. It leaves out a marker older than 30 minutes, and does
-  not remove it. It shows a record that ended, or whose `started_at` is older than 24 hours, only
-  while git says that its own checkout holds commits since `base` that no landing ref holds, or
-  uncommitted changes, or while git gives no answer. It reads the checkouts of at most 12
-  records, newest first. The first 8 lines of the status note that the load would show (no
-  title, no blank line, no line that starts with `<!--`) are Next, and the other lines are
-  Backlog. `--json` prints an object with `project`, `memory`, `filters`, `groups` (`key` and
-  `title`, in print order: `doing`, `blocked`, `next`, `backlog`, `done`), `counts` (the rows of
-  each group before the filters), `complete` (false when a checkout or a helper was not read) and
-  `rows`. Each row has `group`, `holder` (`helper`, `session`, `none` or `""` for a line of the
-  status note), `agent` (the helper id or the session key of the marker), `kind`, `title`,
-  `checkout` (a full path or `""`), `branch`, `badges` (a list of text) and `card` (`""`).
+  `notes/status.md`, and writes no file. It leaves out a marker older than 30 minutes, and does not
+  remove it. It shows a record that ended, or whose `started_at` is older than 24 hours, only while
+  git says that its own checkout holds commits since `base` that no landing ref holds, or
+  uncommitted changes, or while git gives no answer, or while its folder is there but is not a
+  checkout that `git worktree list` names. It runs no git in such a folder. It reads the checkouts
+  of at most 12 records, newest first. The whole command, with the search for the project and its
+  checkouts, has a budget of 5 seconds (`deadline.COMMAND_BUDGET`). The first 8 lines of the status
+  note that the load would show (no title, no blank line, no line that starts with `<!--`) are
+  Next, and the other lines are Backlog. `--json` prints an object with `project`, `memory`,
+  `filters`, `groups` (`key` and `title`, in print order: `doing`, `blocked`, `next`, `backlog`,
+  `done`), `counts` (the rows of each group before the filters), `complete` (false when a checkout
+  or a helper was not read, or when git gave no answer before the board began) and `rows`. Each row
+  has `group`, `holder` (`helper`, `session`, `none` or `""` for a line of the status note),
+  `agent` (the helper id or the session key of the marker), `kind`, `title`, `checkout` (a full
+  path or `""`), `branch`, `badges` (a list of text) and `card` (`""`).
 - `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches

@@ -3,7 +3,8 @@
 The owner only looks. This view reads what cairnkit records today and writes no file: the helper
 records (`helpers.py`), the markers of sessions at work and the checkouts with changes
 (`live.py`), and the head of `notes/status.md` as the queue. Git says the rest at read time, under
-one time budget. A git that is slow or fails gives an "unknown" badge, never "no work".
+one time budget (`deadline.COMMAND_BUDGET`), with the project discovery. A git that is slow or
+fails gives an "unknown" badge, never "no work".
 
 Each item is one `Row`, in one of GROUPS. A card store can add its cards as rows of the same
 groups, with a `card` id and a `title`.
@@ -32,8 +33,6 @@ GROUPS = (
     ("backlog", "Backlog"),
     ("done", "Done with work left"),
 )
-# All git of one board. An owner waits at a terminal, but never for a stuck git.
-BUDGET = 5.0
 # Each helper checkout costs up to four git calls. Past this count, a helper is not read.
 MAX_HELPER_READS = live.MAX_CHECKOUTS
 LINE_WORDS = 30
@@ -69,6 +68,7 @@ class Board:
     rows: list[Row]
     counts: dict[str, int]  # before the filters
     unread: int  # checkouts and helpers that were not read, so rows can be missing
+    cut: bool = False  # git gave no answer before the board began, so the checkouts can be wrong
 
 
 def _safe(memory: Memory, text: str, words: int | None = None) -> str:
@@ -143,8 +143,14 @@ def _helper_rows(memory: Memory, at_work) -> tuple[list[Row], set[Path], int]:
             else:
                 unread += 1
         # Only git's "no work" hides an ended or old record. Unknown work keeps it on the board.
-        if (ended or old) and not (inside and (work is None or work.held)):
+        # When `git worktree list` fails, the project lists no other checkout, so a folder that
+        # is not listed is unknown work too. No git runs there: a folder can hold a git config
+        # that runs a command.
+        unlisted = helper.launched and helper.has_checkout and not inside
+        no_work = inside and work is not None and not work.held
+        if (ended or old) and (no_work or not helper.has_checkout):
             continue
+        unread += unlisted
         badges = [f"started {live._ago(helper.started_at)} ago"]
         checkout = helper.checkout if helper.checkout else helper.parent
         if not helper.launched:
@@ -158,12 +164,10 @@ def _helper_rows(memory: Memory, at_work) -> tuple[list[Row], set[Path], int]:
             badges.append(f"at work {live._ago(seen)} ago")
         if inside:
             badges += _work_badges(work, cut)
+        elif unlisted:
+            badges.append("work unknown: its folder is not a listed checkout")
         elif helper.checkout:
-            badges.append(
-                "its folder is no checkout of this project"
-                if helper.has_checkout
-                else "its checkout is gone"
-            )
+            badges.append("its checkout is gone")
         elif helper.launched:
             badges.append("works in the checkout of the session that started it")
         rows.append(
@@ -229,14 +233,14 @@ def _queue_rows(memory: Memory) -> list[Row]:
 def read_board(memory: Memory) -> Board:
     rows: list[Row] = []
     unread = 0
-    with deadline.within(BUDGET):
-        at_work = _sessions_at_work(memory)
-        if memory.project.is_git:
-            found, held, unread = _helper_rows(memory, at_work)
-            rows += found
-            found, more = _checkout_rows(memory, at_work, held)
-            rows += found
-            unread += more
+    cut = deadline.git_cuts_in_budget() > 0
+    at_work = _sessions_at_work(memory)
+    if memory.project.is_git:
+        found, held, unread = _helper_rows(memory, at_work)
+        rows += found
+        found, more = _checkout_rows(memory, at_work, held)
+        rows += found
+        unread += more
     rows += _queue_rows(memory)
     order = [key for key, _ in GROUPS]
     rows.sort(key=lambda row: order.index(row.group))
@@ -247,6 +251,7 @@ def read_board(memory: Memory) -> Board:
         rows=rows,
         counts=counts,
         unread=unread,
+        cut=cut,
     )
 
 
@@ -305,6 +310,11 @@ def board_text(memory: Memory, board: Board, rows: list[Row], show_all: bool, fi
             out += ["", f"{heading}: {EMPTY[key]}"]
     if filtered:
         out += ["", f"{len(board.rows) - len(rows)} row(s) hidden by the filter."]
+    if board.cut:
+        out += [
+            "",
+            "Git did not answer in time while it found the checkouts, so this board can miss work.",
+        ]
     if board.unread:
         unread = f"{board.unread} checkout(s) or helper(s) not read"
         out += ["", f"{unread}, so this board can miss work."]
@@ -319,7 +329,7 @@ def board_json(board: Board, rows: list[Row], agent: str | None, here: bool, sho
         "filters": {"agent": agent, "here": here, "all": show_all},
         "groups": [{"key": key, "title": title} for key, title in GROUPS],
         "counts": board.counts,
-        "complete": board.unread == 0,
+        "complete": board.unread == 0 and not board.cut,
         "rows": [asdict(row) for row in rows],
     }
     return json.dumps(data, indent=2) + "\n"

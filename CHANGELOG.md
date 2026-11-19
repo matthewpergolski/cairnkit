@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with work left (helpers that ended and left commits that no landing branch holds, or
   uncommitted changes). Each row names its holder, checkout, branch and badges.
   `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script.
-  It reads only what cairnkit records today, and it writes no file. All git reads share a budget
-  of 5 seconds. A git that is slow or fails gives an unknown badge and keeps the helper on the
-  board, so unknown work never reads as no work. No record says yet what work waits on, so
+  It reads only what cairnkit records today, and it writes no file. The whole command, with the
+  search for the project and its checkouts, has a budget of 5 seconds. A git that is slow or
+  fails gives an unknown badge and keeps the helper on the board, so unknown work never reads as
+  no work. When `git worktree list` gives no answer, a helper whose folder is not a listed
+  checkout stays as unknown work, and no git runs in that folder. No record says yet what work waits on, so
   Blocked says so in one line.
 
 ### Fixed

@@ -220,3 +220,45 @@ def test_a_secret_in_a_helper_purpose_is_masked(team, mem, capsys):
     rows[0]["about"] = "Use api_key=sk-abcdefghijklmnopqrstuvwxyz123456 for the parser"
     path.write_text(json.dumps(rows))
     assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in board(capsys)
+
+
+def test_a_failed_worktree_list_keeps_the_helpers_as_unknown(team, capsys, monkeypatch):
+    """With no list, the project names no other checkout. An unlisted folder is unknown work."""
+    from cairnkit import paths
+
+    run_git = paths.run_git
+    monkeypatch.setattr(
+        paths, "run_git", lambda cwd, *a, **kw: None if "worktree" in a else run_git(cwd, *a, **kw)
+    )
+    text = board(capsys)
+    done = "\n".join(section(text, "Done with work left"))
+    assert '"Build the loader"' in done and '"Build the docs"' in done
+    assert "work unknown: its folder is not a listed checkout" in done
+    assert "Done with work left: none" not in text
+    doing = "\n".join(section(text, "In progress"))
+    assert '"Build the parser"' in doing and "no checkout of this project" not in doing
+    assert "work unknown: its folder is not a listed checkout" in doing
+    assert "3 checkout(s) or helper(s) not read" in text
+    assert json.loads(board(capsys, "--json"))["complete"] is False
+
+
+def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(
+    team, capsys, monkeypatch, tmp_path
+):
+    real = git(team["parser"], "--exec-path").strip() + "/git"
+    slow = tmp_path / "slowbin"
+    slow.mkdir()
+    (slow / "git").write_text(
+        '#!/bin/sh\ncase "$1" in worktree) sleep 20;; esac\nexec "' + real + '" "$@"\n'
+    )
+    (slow / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{slow}{os.pathsep}{os.environ['PATH']}")
+    begun = time.monotonic()
+    data = json.loads(board(capsys, "--json"))
+    assert time.monotonic() - begun < 10
+    assert data["complete"] is False
+    done = [row for row in data["rows"] if row["group"] == "done"]
+    assert {row["title"] for row in done} == {"Build the loader", "Build the docs"}
+    text = board(capsys)
+    assert "Git did not answer in time while it found the checkouts" in text
+    assert "Done with work left: none" not in text
