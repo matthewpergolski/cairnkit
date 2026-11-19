@@ -57,10 +57,13 @@ class Row:
     agent: str = ""  # the helper id, or the key of the session's marker
     kind: str = ""  # the helper's agent type
     title: str = ""  # the helper's purpose, a branch note, or a line of the status note
-    checkout: str = ""  # the full path, or "" when there is none
+    checkout: str = ""  # the resolved real path, or "" when there is none
     branch: str = ""
-    badges: tuple[str, ...] = ()  # what git and the hooks say now
+    badges: tuple[str, ...] = ()  # what git and the hooks say now, as text
     card: str = ""  # no card store yet
+    commits: int | None = None  # a helper's commits that did not land; None: not counted
+    files: tuple[str, ...] | None = None  # the changed files; None: not read
+    work_known: bool = False  # git read the checkout, and the count of a helper's commits
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,15 @@ def _sessions_at_work(memory: Memory) -> dict[str, list[tuple[str, float]]]:
 
 def _resolved(path: str | None) -> Path:
     return Path(path or "").resolve()
+
+
+def _real(path: str | Path | None) -> str:
+    return str(Path(path).resolve()) if path else ""
+
+
+def _files(memory: Memory, files: list[str]) -> tuple[str, ...]:
+    """File names keep their spaces, so that a script can find the file."""
+    return tuple(clean_path(mask(entry, memory.env)) for entry in files)
 
 
 def _seen(at_work: dict[str, list[tuple[str, float]]], path: str | None) -> float | None:
@@ -175,6 +187,7 @@ def _helper_rows(memory: Memory, at_work) -> tuple[list[Row], set[Path], int]:
             badges.append("its checkout is gone")
         elif helper.launched:
             badges.append("works in the checkout of the session that started it")
+        read = work if work is not None and work.read else None
         rows.append(
             Row(
                 group="done" if ended else "doing",
@@ -182,9 +195,12 @@ def _helper_rows(memory: Memory, at_work) -> tuple[list[Row], set[Path], int]:
                 agent=_safe(memory, helper.agent or ""),
                 kind=_safe(memory, helper.kind),
                 title=_safe(memory, helper.about),
-                checkout=checkout,
+                checkout=_real(checkout),
                 branch=_safe(memory, work.branch) if work and work.branch else "",
                 badges=tuple(_safe(memory, badge) for badge in badges),
+                commits=read.commits if read else None,
+                files=_files(memory, read.files) if read else None,
+                work_known=read is not None and read.commits is not None,
             )
         )
     return rows, held, unread
@@ -216,9 +232,11 @@ def _checkout_rows(memory: Memory, at_work, skip: set[Path]) -> tuple[list[Row],
                 holder="session" if entries else "none",
                 agent=_safe(memory, entries[0][0]) if entries else "",
                 title=_safe(memory, note, live.NOTE_WORDS) if note else "",
-                checkout=str(checkout.path),
+                checkout=_real(checkout.path),
                 branch=_safe(memory, checkout.branch or ""),
                 badges=tuple(_safe(memory, badge) for badge in badges),
+                files=_files(memory, checkout.files),
+                work_known=True,
             )
         )
     return rows, unread

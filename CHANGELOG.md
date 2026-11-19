@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lines of `notes/status.md`), Backlog (a count of the other lines; `--all` lists them) and Done
   with work left (helpers that ended and left commits that no landing branch holds, or
   uncommitted changes). Each row names its holder, checkout, branch and badges.
-  `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script.
+  `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script,
+  each with `commits`, `files` and `work_known` beside the badge text.
   Only `lead` matches a session, and an empty `--agent` is refused. `--session` and a filter by
   tool name come with phase 2, when cards record the tool of their holder. Stored text is masked
   and made one line, and a title or a line of the status note is cut at 200 characters.

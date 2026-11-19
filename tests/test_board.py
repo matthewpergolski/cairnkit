@@ -141,20 +141,28 @@ def test_the_board_writes_no_file(team, repo, mem, capsys):
     assert stale.exists(), "a load removes an old marker; the board only leaves it out"
 
 
-def test_json_has_the_groups_counts_and_typed_rows(team, capsys):
+def test_json_has_the_groups_counts_and_typed_rows(team, repo, capsys):
     data = json.loads(board(capsys, "--json"))
     assert [g["key"] for g in data["groups"]] == ["doing", "blocked", "next", "backlog", "done"]
     assert data["counts"] == {"doing": 2, "blocked": 0, "next": 8, "backlog": 2, "done": 1}
     assert data["complete"] is True
     assert data["filters"] == {"agent": None, "here": False, "all": False}
     keys = {"group", "holder", "agent", "kind", "title", "checkout", "branch", "badges", "card"}
+    keys |= {"commits", "files", "work_known"}
     assert all(set(row) == keys for row in data["rows"])
     assert "backlog" not in {row["group"] for row in data["rows"]}
     [parser] = [row for row in data["rows"] if row["agent"].startswith("a1b2")]
     assert parser["group"] == "doing" and parser["holder"] == "helper"
-    assert parser["checkout"] == str(team["parser"]) and parser["branch"] == "parser"
+    assert parser["checkout"] == str(team["parser"].resolve()) and parser["branch"] == "parser"
     assert "1 commit(s) not landed" in parser["badges"]
     assert parser["card"] == ""
+    assert parser["commits"] == 1 and parser["files"] == ["parser.py"]
+    assert parser["work_known"] is True
+    [session] = [row for row in data["rows"] if row["holder"] == "session"]
+    assert session["checkout"] == str(repo.resolve()) and session["work_known"] is True
+    assert session["commits"] is None and session["files"] == []
+    queue = [row for row in data["rows"] if row["group"] == "next"]
+    assert all(row["files"] is None and row["work_known"] is False for row in queue)
     all_rows = json.loads(board(capsys, "--json", "--all"))["rows"]
     assert sum(row["group"] == "backlog" for row in all_rows) == 2
 
@@ -240,7 +248,12 @@ def test_a_failed_worktree_list_keeps_the_helpers_as_unknown(team, capsys, monke
     assert '"Build the parser"' in doing and "no checkout of this project" not in doing
     assert "work unknown: its folder is not a listed checkout" in doing
     assert "3 checkout(s) or helper(s) not read" in text
-    assert json.loads(board(capsys, "--json"))["complete"] is False
+    data = json.loads(board(capsys, "--json"))
+    assert data["complete"] is False
+    helper_rows = [row for row in data["rows"] if row["holder"] == "helper"]
+    assert len(helper_rows) == 3
+    for row in helper_rows:
+        assert row["work_known"] is False and row["commits"] is None and row["files"] is None
 
 
 def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(

@@ -665,8 +665,12 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   each group before the filters), `complete` (false when a checkout or a helper was not read, or
   when git gave no answer before the board began) and `rows`. Each row has `group`, `holder`
   (`helper`, `session`, `none` or `""` for a line of the status note), `agent` (the helper id or
-  the session key of the marker), `kind`, `title`, `checkout` (a full path or `""`), `branch`,
-  `badges` (a list of text) and `card` (`""`).
+  the session key of the marker), `kind`, `title`, `checkout` (the resolved real path, the same
+  form for a helper and a checkout, or `""`), `branch`, `badges` (a list of text for a person, not
+  a contract), `card` (`""`), `commits` (the helper's commits that no landing ref holds, or null
+  when they were not counted; always null for a `session` or `none` row), `files` (the changed file
+  names, or null when git did not read them) and `work_known` (true when git read the checkout and,
+  for a helper, counted its commits).
 - `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches
