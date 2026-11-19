@@ -217,10 +217,15 @@ def test_a_helper_on_dev_counts_its_own_commits(repo, mem, capsys):
     assert "1 commit(s) since it started" in plain_load(capsys)
 
 
-def test_a_helper_whose_start_commit_is_gone_counts_no_commit(repo, mem, capsys):
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_helper_whose_start_commit_is_gone_keeps_its_record(repo, mem, capsys, ended):
+    """A failed count is unknown, not zero: the commits can still be unlanded work."""
     tree, _ = committed_helper(repo)
-    record(mem, tree, started_at=time.time() - DAYS_AGO, base="1" * 40)
-    assert "[helper]" not in plain_load(capsys)
+    record(mem, tree, started_at=time.time() - DAYS_AGO, base="1" * 40, ended=ended)
+    for _ in range(2):
+        [line] = [line for line in plain_load(capsys).splitlines() if "[helper]" in line]
+        assert "its commits since it started could not be counted" in line
+    assert [h.call for h in helpers._read(Memory.open(find_project()))] == ["c1"]
 
 
 def test_an_old_helper_whose_checkout_holds_nothing_or_is_gone_leaves_the_load(repo, mem, capsys):

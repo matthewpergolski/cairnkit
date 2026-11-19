@@ -304,6 +304,34 @@ def test_an_ended_record_whose_worktree_went_leaves_the_file_at_the_next_write(r
     assert [row["call"] for row in json.loads(stored.read_text())] == ["toolu_2"]
 
 
+def test_a_helper_resumed_after_its_record_went_gets_its_commits_named(repo, hooks):
+    """SendMessage resumes a helper with a new SubagentStart of the same id and no call."""
+    path = killed_mid_helper(repo, hooks)
+    hooks.subagent_stop(repo, "a1", path)
+    assert not helper_lines(hooks.load(repo, "s2")), "a clean checkout: the record goes"
+    hooks.start(repo, "a1", path)
+    (path / "hostlink.py").write_text("def link(): pass\n")
+    git(path, "add", "hostlink.py")
+    git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "link")
+    [line] = helper_lines(hooks.load(repo, "s3"))
+    assert "no recorded purpose" in line and ".worktrees/host-link-per-invitation" in line
+    assert "1 commit(s) since it started" in line
+
+
+def test_a_resumed_helper_is_no_longer_marked_ended(repo, hooks):
+    path = killed_mid_helper(repo, hooks)
+    (path / "hostlink.py").write_text("def link(): pass\n")
+    hooks.subagent_stop(repo, "a1", path)
+    hooks.start(repo, "a1", path)
+    [line] = helper_lines(hooks.load(repo, "s2"))
+    assert PURPOSE in line and live.ENDED not in line and live.NO_END in line
+
+
+def test_a_start_with_no_call_in_the_parent_checkout_writes_no_record(repo, mem, hooks):
+    hooks.start(repo, "a1", repo)
+    assert not (mem / ".sessions" / "helpers" / "open.json").exists()
+
+
 def test_a_background_helper_outlives_the_turn_and_ends_at_its_own_stop(repo, hooks):
     path = worktree(repo)
     hooks.call(repo, "toolu_1", isolation="worktree", run_in_background=True)
