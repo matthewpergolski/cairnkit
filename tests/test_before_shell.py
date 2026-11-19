@@ -518,6 +518,29 @@ def test_a_named_or_reading_stash_step_in_a_subshell_takes_nothing(command):
     assert not takes_shared_stash(command)
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo done # git stash",
+        "echo done # tidy; git stash pop",
+        "make test # then git stash pop && git stash drop",
+        'git commit -m "drop the stash note"',
+        "git commit -m 'drop; git stash pop'",
+        "# git stash pop\necho done",
+    ],
+)
+def test_stash_in_a_comment_or_a_quoted_argument_takes_nothing(command):
+    assert not takes_shared_stash(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["echo done # don't tidy\ngit stash pop", "echo a#b; git stash pop", "echo $#; git stash pop"],
+)
+def test_a_real_stash_step_next_to_a_hash_still_takes_the_stash(command):
+    assert takes_shared_stash(command)
+
+
 def test_a_helper_of_the_same_session_in_another_worktree_counts(repo, mem, monkeypatch):
     assert main(["hooks", "install", "--agent", "claude"]) == 0
     live_in_worktree(repo, monkeypatch, "s1")

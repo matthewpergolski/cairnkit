@@ -51,6 +51,8 @@ WRAPPERS = (
     ("bunx",),
 )
 OPENERS = "`'\"("
+# A `#` after one of these starts a word, so it starts a comment. `$#` and `${#x}` do not.
+COMMENT_AFTER = " \t\n;&|()<>"
 # After the core: the text ends, a space, a closing mark, or a stop that ends a sentence.
 AFTER_CORE = r"(?=$|[\s`'\"),;:]|[.!?](?:\s|$))"
 TOLD_LOCK = ".before-shell.lock"
@@ -117,7 +119,8 @@ def _parts(command: str) -> list[tuple[str, bool]]:
 
     Each part comes with True when a pipe (`|` or `|&`, not `||`) leads into it. Empty if a quote
     or a heredoc is open. A split inside quotes would make a step of a grep pattern such as
-    `'check\\.py|manage\\.py'`, and a heredoc body is text, not commands.
+    `'check\\.py|manage\\.py'`, and a heredoc body is text, not commands. A comment (a `#` that
+    starts a word, to the end of its line) is no part of a step: the shell does not run it.
     """
     parts, start, quote, index, ends, piped = [], 0, "", 0, [], False
     while index < len(command):
@@ -134,6 +137,12 @@ def _parts(command: str) -> list[tuple[str, bool]]:
             quote = "" if char == quote else quote
         elif char in "'\"":
             quote = char
+        elif char == "#" and (index == 0 or command[index - 1] in COMMENT_AFTER):
+            parts.append((command[start:index], piped))
+            stop = command.find("\n", index)
+            start = index = len(command) if stop < 0 else stop
+            piped = False
+            continue
         elif char in ";|\n" or (char == "&" and not _redirect_amp(command, index)):
             parts.append((command[start:index], piped))
             pair = command[index : index + 2]
