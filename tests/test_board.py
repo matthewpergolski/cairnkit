@@ -134,6 +134,10 @@ def test_the_board_writes_no_file(team, repo, mem, capsys):
                         found[path] = (info.st_size, info.st_mtime_ns)
         return found
 
+    # A stat-dirty index makes `git status` write the index, unless it takes no optional lock.
+    dirty = time.time() - 3600
+    for tree in (repo, team["docs"]):
+        os.utime(tree / "README.md", (dirty, dirty))
     before = snapshot()
     for args in ([], ["--all"], ["--json"], ["--here"], ["--agent", "lead"]):
         board(capsys, *args)
@@ -348,3 +352,29 @@ def test_only_lead_matches_a_session(team, mem, capsys):
     [session] = [row for row in data["rows"] if row["holder"] == "session"]
     text = board(capsys, "--agent", session["agent"][:4])
     assert "session " not in text and "in this checkout, branch main" not in text
+
+
+def test_more_helpers_than_it_reads_say_the_board_is_incomplete(team, mem, capsys):
+    """Each record past MAX_HELPER_READS costs no git, and the board says that it can miss work."""
+    path = mem / ".sessions" / "helpers" / "open.json"
+    rows = json.loads(path.read_text())
+    extra = board_module.MAX_HELPER_READS
+    rows += [
+        helper_row(f"extra{n}", f"e{n:09d}", team["docs"], "HEAD", ended=True) for n in range(extra)
+    ]
+    path.write_text(json.dumps(rows))
+    text = board(capsys)
+    assert "work unknown: more helpers than the board reads" in text
+    assert "checkout(s) or helper(s) not read, so this board can miss work" in text
+    assert "Done with work left: none" not in text
+    assert json.loads(board(capsys, "--json"))["complete"] is False
+
+
+def test_the_board_runs_no_git_in_a_folder_that_is_no_listed_checkout(repo, mem, capsys, tmp_path):
+    from test_helper_checkout_bound import planted_git, record
+
+    marker = tmp_path / "MARKER"
+    record(mem, planted_git(repo / "evil", marker), ended=True)
+    text = board(capsys)
+    assert '"a helper"' in text and "work unknown: its folder is not a listed checkout" in text
+    assert not marker.exists()
