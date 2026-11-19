@@ -296,17 +296,30 @@ def _landed_refs(path: Path, branch: str | None) -> list[str]:
     return (out or "").split()
 
 
-def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool]:
-    """The branch of the helper's checkout, what that checkout holds now, and False when it
-    holds no commit since the start and no uncommitted change. A commit that a landing branch
-    holds landed, so it is no live work. A missing base counts no commit. When the count fails,
-    as for a base that gc removed, it counts again from the landing branches alone. That count
-    can be too high, but it falls to 0 once the work landed. When it fails too, the count is
-    unknown, and unknown counts as work."""
+@dataclass(frozen=True)
+class HelperWork:
+    """What the helper's own checkout holds now. None and False are unknown, never "no work"."""
+
+    branch: str | None
+    files: list[str]
+    commits: int | None  # since the start, that no landing branch holds; None: not counted
+    read: bool = True  # False: git gave no status of the checkout
+
+    @property
+    def held(self) -> bool:
+        """False only when git said that the checkout holds no commit and no change."""
+        return not self.read or self.commits is None or bool(self.commits or self.files)
+
+
+def helper_work(memory: Memory, helper: helpers.Helper) -> HelperWork:
+    """A commit that a landing branch holds landed, so it is no live work. A missing base counts
+    no commit. When the count fails, as for a base that gc removed, it counts again from the
+    landing branches alone. That count can be too high, but it falls to 0 once the work landed.
+    When it fails too, the count is unknown, and unknown counts as work."""
     path = Path(helper.checkout or "")
     status = _read_status(path)
     if status is None:
-        return "", "its checkout could not be read in time", True
+        return HelperWork(None, [], None, read=False)
     branch, files = _work_in(memory, path, status)
     commits: int | None = 0
     if helper.base:
@@ -317,17 +330,30 @@ def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool
         if not (count and count.strip().isdigit()):
             count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
         commits = int(count) if count and count.strip().isdigit() else None
+    return HelperWork(branch, files, commits)
+
+
+def files_text(files: list[str]) -> str:
+    shown = ", ".join(name(entry) for entry in files[:MAX_FILES])
+    more = len(files) - MAX_FILES
+    return f"uncommitted {shown}" + (f" and {more} more" if more > 0 else "")
+
+
+def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool]:
+    """The branch of the helper's checkout, what that checkout holds now, and False when it
+    holds no commit since the start and no uncommitted change (`helper_work`)."""
+    work = helper_work(memory, helper)
+    if not work.read:
+        return "", "its checkout could not be read in time", True
     parts = []
-    if commits is None:
+    if work.commits is None:
         parts.append("its commits since it started could not be counted")
-    elif commits:
-        parts.append(f"{commits} commit(s) since it started")
-    if files:
-        shown = ", ".join(name(entry) for entry in files[:MAX_FILES])
-        more = len(files) - MAX_FILES
-        parts.append(f"uncommitted {shown}" + (f" and {more} more" if more > 0 else ""))
+    elif work.commits:
+        parts.append(f"{work.commits} commit(s) since it started")
+    if work.files:
+        parts.append(files_text(work.files))
     held = ", ".join(parts) or "no uncommitted change and no commit there"
-    return (f", branch {name(branch)}" if branch else ""), held, bool(parts)
+    return (f", branch {name(work.branch)}" if work.branch else ""), held, work.held
 
 
 # Only an end that the hooks saw ends a record. A missed one is no proof that the helper runs.
@@ -442,9 +468,7 @@ def _line(memory: Memory, checkout: Checkout) -> str:
         minutes = max(int((time.time() - checkout.seen_at) // 60), 1)
         parts.append(f"a session worked here {minutes}m ago")
     if checkout.files:
-        shown = ", ".join(name(entry) for entry in checkout.files[:MAX_FILES])
-        more = len(checkout.files) - MAX_FILES
-        parts.append(f"uncommitted {shown}" + (f" and {more} more" if more > 0 else ""))
+        parts.append(files_text(checkout.files))
     note = _branch_note(memory, checkout.branch)
     if note:
         parts.append(f"note: {' '.join(note.split()[:NOTE_WORDS])}")

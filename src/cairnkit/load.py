@@ -79,14 +79,14 @@ def changed_paths(root: Path, branch: str | None) -> list[str]:
     return paths
 
 
-def note_head(path: Path, env: EnvValues | None = None, words: int | None = None) -> list[str]:
-    """The first NOTE_LINES lines, and at most `words` words, then where the rest is."""
+def note_lines(path: Path) -> list[str] | None:
+    """The lines of a note that say something, or None when the file could not be read."""
     try:
         text = plainfile.read_bytes(path).decode("utf-8", errors="replace")
     except (FileNotFoundError, NotADirectoryError):
         return []
     except OSError:
-        return [f"(This file could not be read: {clean_path(path)}.)"]
+        return None
     body = [
         line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("<!--")
     ]
@@ -94,6 +94,14 @@ def note_head(path: Path, env: EnvValues | None = None, words: int | None = None
     # list its meaning, so both stay.
     if body and TITLE.match(body[0]):
         body = body[1:]
+    return body
+
+
+def note_head(path: Path, env: EnvValues | None = None, words: int | None = None) -> list[str]:
+    """The first NOTE_LINES lines, and at most `words` words, then where the rest is."""
+    body = note_lines(path)
+    if body is None:
+        return [f"(This file could not be read: {clean_path(path)}.)"]
     # Masked before the cut, so that a cut cannot split a secret.
     head = [mask(line, env) for line in body[:NOTE_LINES]]
     rest = f"The rest is in {clean_path(path)}."

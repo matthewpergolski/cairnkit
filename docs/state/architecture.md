@@ -9,6 +9,7 @@ sources:
   - src/cairnkit/adapters.py
   - src/cairnkit/autotidy.py
   - src/cairnkit/beforeshell.py
+  - src/cairnkit/board.py
   - src/cairnkit/branchgate.py
   - src/cairnkit/candidates.py
   - src/cairnkit/check.py
@@ -88,6 +89,7 @@ flowchart TB
     CLI[cli] --> Commands[command modules]
     CLI --> Library[library modules]
     Commands --> autotidy[autotidy]
+    Commands --> board[board]
     Commands --> check[check]
     Commands --> docs_cmd[docs_cmd]
     Commands --> followups[followups]

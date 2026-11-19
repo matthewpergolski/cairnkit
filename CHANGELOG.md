@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `memory board` shows what the agent and its helpers work on, like a kanban board that the
+  owner only looks at. It prints groups in this order: In progress (helpers with no end, sessions
+  at work, and checkouts with changes where no agent is at work), Blocked, Next (the first 8
+  lines of `notes/status.md`), Backlog (a count of the other lines; `--all` lists them) and Done
+  with work left (helpers that ended and left commits that no landing branch holds, or
+  uncommitted changes). Each row names its holder, checkout, branch and badges.
+  `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script.
+  It reads only what cairnkit records today, and it writes no file. All git reads share a budget
+  of 5 seconds. A git that is slow or fails gives an unknown badge and keeps the helper on the
+  board, so unknown work never reads as no work. No record says yet what work waits on, so
+  Blocked says so in one line.
+
 ### Fixed
 
 - A helper whose start commit is gone, as after gc, has its commits counted from the main
