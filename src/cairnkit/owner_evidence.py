@@ -22,13 +22,14 @@ that the owner picked in an agent question; that pick ends the approval of the t
 add` reads it (`check_claim`), and so does `memory change` when an agent ends a fact that a
 person stated (`names_ids`).
 
-The approval. When the owner's prompt is a short yes (see `is_approval`; questions of the owner
-can stand beside it), the prompt hook reads the agent's last message from the transcript that the
-payload names. Only the sentence that ends that message counts, and only when it is a question:
-that is what the "yes" answers. The rest of the message is often a report of what a tool or a page
-said, which the owner did not approve. A tool step after the message, or a message that ends in no
-question, gives no approval. A yes to the recommendation ("go with your recs", `approves_recs`)
-approves only the sentences that recommend (`recommended`), not the closing question.
+The approval. When the owner's own words are a short yes (see `is_approval`; a question that
+asks for information can stand beside it), the prompt hook reads the agent's last message from
+the transcript that the payload names. Only the sentence that ends that message counts, and only
+when it is a question: that is what the "yes" answers. The rest of the message is often a report
+of what a tool or a page said, which the owner did not approve. A tool step after the message, or
+a message that ends in no question, gives no approval. A yes to the recommendation ("go with your
+recs", `approves_recs`) approves only the sentences that recommend (`recommended`), not the
+closing question. The proof must find the whole proposal in one agent message.
 
 The transcript proves the evidence. Any process of the same user can pipe a payload into
 `memory hook prompt`, so for a tool whose transcript cairnkit reads (READERS), `check_claim`
@@ -76,7 +77,7 @@ from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
 from cairnkit.session import state_path, write_state
-from cairnkit.signals import owner_typed, starts_a_turn
+from cairnkit.signals import owner_typed, starts_a_turn, without_quoted_sentences
 from cairnkit.told_match import (
     NOT,
     Evidence,
@@ -118,10 +119,19 @@ AGENT_ENV = {
 SESSION_ENV = tuple(AGENT_ENV.values())
 QUESTION_TOOL = "AskUserQuestion"
 ANSWER_PAIR = re.compile(r'"([^"]*)"="([^"]*)"')
-# How the tool result text that the model reads holds an answer: a pick, the words that the
-# owner typed instead of a pick (Claude Code 2.1.325; "They also wrote" in a follow-up round), and
-# the notes that the owner added to a pick (2.1.328).
-ANSWER_FORMS = ('="{}"', "The user responded: {}", 'They also wrote: "{}"', "notes: {}")
+# How the tool result text that the model reads holds an answer: a pick, and the words that the
+# owner typed instead of a pick (Claude Code 2.1.325; "They also wrote" in a follow-up round).
+ANSWER_FORMS = ('="{}"', "The user responded: {}", 'They also wrote: "{}"')
+# The answer row of a question with the notes that the owner added to a pick, as Claude Code
+# (2.1.328) writes it in the result text: the pick, the preview of the pick, then the notes. An
+# answer of NOTES_ONLY is no pick, and the row then shows NO_PICK.
+NOTE_ROW = '"{question}"={pick}{preview} notes: {note}'
+NO_PICK = "(no option selected)"
+NOTES_ONLY = "(notes only)"
+# What follows a row: the next row, or the end of the answers. A row that a longer note goes on
+# from (`... notes: Push to main` in `... notes: Push to main unless CI is red`) is no proof.
+NOTE_ROW_END = r'(?=, "|\.(?: You can now continue| They also wrote| Call |\Z))'
+ANSWER_MARKS = (*(form.partition("{}")[0] for form in ANSWER_FORMS), " notes: ")
 RESPONDED = "The user responded: "
 # The result text of a dialog that closed while the owner was away (Claude Code 2.1.325).
 AWAY = ("the user may be away from keyboard", "Before going idle the user had selected: ")
@@ -231,8 +241,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     if own:
         prompts.append({"at": moment, "text": own})
     approval = None
-    recs = own and approves_recs(prompt)
-    if recs or (own and is_approval(prompt)):
+    # Both the owner's own words and the prompt with only its quoted sentences gone must
+    # approve: a quoted "> yes" approves nothing, and a paste or a quoted line beside a yes
+    # vetoes it. The quoted sentences go from both, so a question about a quote still stands.
+    typed, unquoted = owner_typed(prompt), without_quoted_sentences(prompt)
+    recs = bool(own) and approves_recs(typed) and approves_recs(unquoted)
+    if recs or (own and is_approval(typed) and is_approval(unquoted)):
         message = last_agent_message(agent, transcript, prompt) or ""
         proposal = recommended(message) if recs else [final_question(message) or ""]
         text = _kept(memory, "\n".join(proposal), PROPOSAL_CHARS + 1)
@@ -311,14 +325,23 @@ def _response(*sources: object) -> str:
     return found.strip()
 
 
-def _annotations(*sources: object) -> dict:
-    """{question: annotation} from the tool input and the tool result. A later source wins."""
-    found: dict = {}
-    for source in sources:
-        holder = _holder(source) or source
-        value = holder.get("annotations") if isinstance(holder, dict) else None
-        found.update(value if isinstance(value, dict) else {})
-    return found
+def _annotations(response: object) -> dict:
+    """{question: annotation} from the tool result. The agent writes the tool input, so the
+    input gives no annotation."""
+    holder = _holder(response) or response
+    value = holder.get("annotations") if isinstance(holder, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _note_row(question: str, reply: str, note: dict) -> str:
+    """The answer row that the result text must hold for the notes on a pick (NOTE_ROW)."""
+    preview = note.get("preview")
+    return NOTE_ROW.format(
+        question=question,
+        pick=f'"{reply}"' if reply and reply != NOTES_ONLY else NO_PICK,
+        preview=f" selected preview:\n{preview}" if isinstance(preview, str) and preview else "",
+        note=note["notes"],
+    )
 
 
 def note_answer(memory: Memory, key: str, payload: dict) -> None:
@@ -337,7 +360,7 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
     texts = _texts(payload.get("tool_response"), ("text",))
     if result.get("afkTimeoutMs") or any(mark in text for text in texts for mark in AWAY):
         return
-    notes = _annotations(tool_input, payload.get("tool_response"))
+    notes = _annotations(payload.get("tool_response"))
     answers = _answers(tool_input, payload.get("tool_response"))
     found = []
     for item in questions if isinstance(questions, list) else []:
@@ -353,14 +376,17 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
         )
         labels = [str(opt.get("label") or "") for opt in options]
         reply = answers.get(question, "")
-        evidence = choice_evidence(labels, reply)
+        evidence = choice_evidence(labels, reply) if reply != NOTES_ONLY else None
         if evidence and evidence.kind == "prompt":
             evidence = Evidence("prompt", owner_typed(evidence.text, veto=False))
         if evidence and evidence.text:
             found.append((evidence, reply))
         typed_note = note.get("notes") if isinstance(note, dict) else None
         if isinstance(typed_note, str) and (typed := owner_typed(typed_note)):
-            found.append((Evidence("prompt", typed), typed_note))
+            row = _note_row(question, reply, note)
+            # The proof finds the whole row, so a row that the cut would shorten is not kept.
+            if len(mask(row, memory.env)) <= CHOICE_CHARS:
+                found.append((Evidence("note", typed), row))
     response = _response(tool_input, payload.get("tool_response"))
     if typed := owner_typed(response, veto=False):
         found.append((Evidence("prompt", typed), response))
@@ -606,7 +632,7 @@ def transcript_seen(memory: Memory, data: dict) -> Seen | None:
         tuple(
             mask(text, memory.env)
             for text in texts["tool"]
-            if any(form.partition("{}")[0] in text for form in ANSWER_FORMS)
+            if any(mark in text for mark in ANSWER_MARKS)
         ),
     )
 
@@ -619,6 +645,9 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
         if seen is None:
             return True
         answer = str(row.get("answer") or "")
+        if row.get("kind") == "note":
+            whole = re.compile(re.escape(answer) + NOTE_ROW_END)
+            return bool(answer) and any(whole.search(text) for text in seen.tool)
         forms = [form.format(answer) for form in ANSWER_FORMS]
         return bool(answer) and any(form in text for text in seen.tool for form in forms)
 
@@ -642,9 +671,9 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
         seen is None
         or (
             approval.get("prompt") in seen.owner
-            and all(
-                any(line in text for text in seen.agent)
-                for line in str(approval.get("text")).splitlines()
+            and any(
+                all(line in text for line in str(approval.get("text")).splitlines())
+                for text in seen.agent
             )
         )
     ):
@@ -686,8 +715,14 @@ _KEEP_TEXT = "keep stay retain stop skip avoid refuse except unless until withou
 _KEEPS = frozenset([NOT, *map(stem, _KEEP_TEXT.split())])
 # A later sentence with one of these words takes an end back: "Wait, don't."
 _TAKES_BACK = _KEEPS | {*map(stem, ["wait", "cancel", "hold", "scratch"])}
-# Unless it points them at the other facts: "End ID. Keep the rest."
+# Unless its only take-back word is one of _KEEP_ONLY and it points that at the other facts, by
+# another id or a word of _ELSEWHERE: "End ID. Keep the rest." "End ID. Wait, I meant ID2." still
+# takes the end back: the owner may have named the wrong fact.
+_KEEP_ONLY = frozenset(map(stem, ["keep", "stay", "retain"]))
 _ELSEWHERE = frozenset(map(stem, ["rest", "other", "others", "else", "remaining"]))
+# A proposal that the owner approved ends a fact only when it says so in the sentence with the id:
+# "I recommend we revisit ID after the release" ends nothing.
+_END_VERBS = frozenset(map(stem, ["end", "expire", "forget", "drop", "remove", "retire", "delete"]))
 # A request in the form of a question: "Can you end ID?", "Please end ID?". Only the ids follow
 # the verb, so "Can you end the note in ID?" asks for no end. "Will you" and "would you" often ask
 # about the agent's plan, so they do not count.
@@ -701,15 +736,16 @@ def names_ids(memory: Memory, ids: list[str]) -> Verdict:
     """Does the owner's own evidence of this session hold each id, so that an agent may end
     the fact that a person stated?
 
-    Only a sentence that the owner typed (a prompt, or an answer that is no option) or the
-    closing question that the owner approved with a short yes in this turn counts, with the
-    transcript proof of `check_claim`. The id must be in that sentence itself: words that only
-    share a word with the fact name nothing. The newest such sentence decides, so "Keep ID" after
-    "End ID" keeps it. A sentence with a word of _KEEPS ("Do not end ID") keeps the fact, and so
-    does a later sentence with no id and a word of _TAKES_BACK ("End ID. Wait, don't."), also in
-    a later prompt, unless it names another id or a word of _ELSEWHERE ("Keep the rest."). A
-    question that the owner typed ("Should we end ID?") counts for nothing, unless it is a request
-    of _END_REQUEST ("Can you end ID?").
+    Only a sentence that the owner typed (a prompt, or an answer that is no option) or a
+    sentence of the proposal that the owner approved in this turn counts, with the transcript
+    proof of `check_claim`. The id must be in that sentence itself: words that only share a word
+    with the fact name nothing, and a sentence of a proposal must hold a word of _END_VERBS too.
+    The newest such sentence decides, so "Keep ID" after "End ID" keeps it. A sentence with a word
+    of _KEEPS ("Do not end ID") keeps the fact, and so does a later sentence without that id and
+    with a word of _TAKES_BACK ("End ID. Wait, I meant ID2."), also in a later prompt. Only a
+    sentence whose take-back words are all of _KEEP_ONLY, and that names another id or a word of
+    _ELSEWHERE ("Keep the rest."), leaves the end. A question that the owner typed ("Should we
+    end ID?") counts for nothing, unless it is a request of _END_REQUEST ("Can you end ID?").
     """
     items = _session_evidence(memory)
     if isinstance(items, Verdict):
@@ -725,14 +761,16 @@ def names_ids(memory: Memory, ids: list[str]) -> Verdict:
                 keys = {key for key, _ in tokens(sentence)}
                 named = re.findall(ID, sentence.lower())
                 if fact_id not in named:
-                    if ended and keys & _TAKES_BACK and not named and not keys & _ELSEWHERE:
+                    back = keys & _TAKES_BACK
+                    elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
+                    if ended and back and not elsewhere:
                         newest, ended = "keep", False
                     continue
                 if keys & _KEEPS:
                     newest, ended = "keep", False
                 elif (
-                    item.kind == "approval"
-                    or states_a_rule(sentence)
+                    (item.kind == "approval" and keys & _END_VERBS)
+                    or (item.kind != "approval" and states_a_rule(sentence))
                     or _END_REQUEST.fullmatch(" ".join(sentence.split()))
                 ):
                     newest, ended = item.kind, True

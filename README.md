@@ -539,19 +539,27 @@ counts as a pick, never as typed words, so no label of the agent ends a fact; th
 the owner types in the dialog instead of a pick count as a free answer; a dialog that closed
 while the owner was away from the keyboard, and a
 question that Claude Code marks as unanswered, count nothing; the notes that the owner types on
-a pick count as typed words), and, when the prompt is a short yes (`yes`,
+a pick count as typed words, read from the tool result, never from the tool input that the agent
+writes, and only when the transcript holds the answer row `"question"="pick" notes: ...`), and, when the prompt is a short yes (`yes`,
 `y`, `yep`, `go ahead`, `do it`, `do that`, `approved`, `sounds good`, `ok do it`, `go with
 that`, or a few of them in a row such as `yes, go ahead` or `let's do it`), the question that
 ends the agent's message just before it, read from the transcript that the hook names. Only that
 closing question counts, so the claim must be in it. A message that ends in no question, or
-a tool step after it, gives no approval. `go with your rec(s)` or `go with your
-recommendation(s)` approves the agent's recommendation instead: each sentence with a word such
-as recommend, and each list item under a line such as `**My recs:**`, not the closing question.
-Questions of the owner can stand beside the approval sentence ("What does this mean? Otherwise,
-I'll go with your recs."). A pick in an agent question later in the turn ends the approval.
-`ok thanks`, `correct`, `yes, and also ...`, `I'll do it` (the owner takes the task), any other
-sentence beside the yes, and a yes with a digit or a word of another script (`yes 2`) approve
-nothing. Only the words that the owner typed count, for a `told` claim and for the end of a
+a tool step after it, gives no approval. `go with your rec(s)`, `go with your
+recommendation(s)`, `whatever is recommended` or `whatever you recommend(ed)` approves the
+agent's recommendation instead, not the closing question: each sentence in which the agent
+recommends in its own words (`I recommend`, `we'd suggest`, `my recs`, or `, and I recommend` at
+the start of a clause), and each list item under such a line that ends in `:` or under a heading
+line such as `**Recommendations:**`. A report of what a page or a README recommends is no
+recommendation. A question that asks for information can stand beside the approval sentence
+("What does this mean? Otherwise, I'll go with your recs."): it starts with what, why, how,
+which, who, where or when (not `what about`, `how about`, `why not` or `what if`) and holds no
+fact id and no word such as not, only or before. The approval must be in the words that the owner
+typed (a quoted `> yes` approves nothing), and the transcript must hold the whole proposal in one
+agent message. A pick in an agent question later in the turn ends the approval. `ok thanks`,
+`correct`, `yes, and also ...`, `I'll do it` (the owner takes the task), any other question or
+sentence beside the yes (`Can you leave out the stash rule? Go with your recs.`, `If not, go
+ahead`), and a yes with a digit or a word of another script (`yes 2`) approve nothing. Only the words that the owner typed count, for a `told` claim and for the end of a
 fact that a person stated. A fenced block, a paste that Claude Code wraps in
 `<pasted_content id="...">`, a quoted line (a line that starts with `> ` or is only `>`), a
 notification, the note of a side agent, and a quoted sentence are not the owner's words. A
@@ -794,8 +802,10 @@ have no word such as not, never, keep or unless. A question that the owner typed
 count, except a request that only names ids: "Can you end ID?", "Could you please forget ID?",
 "Please end ID?". "Will you" and "would you" do not count. A later sentence with such a word,
 or with wait, cancel, hold or scratch, takes the end back, also in a later prompt: "End ID. Wait,
-don't." ends nothing. A later sentence that names another id, or a word such as rest, other or
-else, does not: "End ID. Keep the rest." ends the fact. The record names the agent as `author`, and the output names each ended fact with its
+don't." and "End ID. Wait, I meant ID2." end nothing. Only a later sentence whose take-back words
+are keep, stay or retain, and that names another id or a word such as rest, other or else, leaves
+the end: "End ID. Keep the rest." ends the fact. A sentence of an approved proposal ends a fact
+only with an end verb (end, expire, forget, drop, remove, retire or delete) beside the id. The record names the agent as `author`, and the output names each ended fact with its
 text. Anything else refuses, and the refusal says to ask "Shall I end ID?", or that the owner
 types the id or runs the command from their own shell.
 

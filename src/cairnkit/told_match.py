@@ -47,7 +47,7 @@ NEGATIONS = frozenset({"not", "no", "never", "nor", "neither", "none"})
 # Words that turn or limit a rule. They must be the same in the claim and the owner's unit.
 _STRICT_TEXT = (
     "not stop skip quit refuse disallow forbid avoid except unless until without "
-    "only all always every any must may can before after yet if"
+    "only all always every any must may can before after yet if against"
 )
 _FRAME_TEXT = (
     "a an the please i we you me us my our your yours it its they them their he she him his her "
@@ -62,9 +62,11 @@ _CONTRACTIONS = (
     (re.compile(r"(?i)n['\u2019]t\b"), " not"),
 )
 # The marks that close bold, italics, a quote or a bracket can stand between the end mark and the
-# space: `- **Keep the order.** It is safe.` is two sentences.
+# space: `- **Keep the order.** It is safe.` is two sentences. A bracket after `:` or `;` is a
+# smiley (`:)`), so it ends no unit: "Never push to main :) unless CI is red." keeps its `unless`.
 _CLOSE = "[*_\"'\u2019\u201d)]*"
-_UNIT_END = re.compile(rf"(?<=[.!?;:]){_CLOSE}\s+|\n+")
+_CLOSE_NO_BRACKET = "[*_\"'\u2019\u201d]*"
+_UNIT_END = re.compile(rf"(?<=[.!?]){_CLOSE}\s+|(?<=[;:]){_CLOSE_NO_BRACKET}\s+|\n+")
 # Only in a claim. `main...dev` is a range of commits, not a gap in a quote.
 _GAP = re.compile(r"\s*\u2026\s*|\s+\.{3}\s*|\.{3}(?:\s+|$)")
 _SENTENCE_END = re.compile(rf"(?<=[.!?]){_CLOSE}\s+|\n+")
@@ -95,9 +97,11 @@ _ASK_REST = re.compile(
     r"(?:\s+(?:it|this|that|a|the|this|one))?(?:\s+(?:rule|note|memory|fact))?"
     r"(?:\s+as a rule)?(?:\s+(?:that|saying|to say))?)?[\s,:]*"
 )
-# How an agent recommends, before the recommendation: `I recommend keeping that order`.
+# How an agent recommends, before the recommendation: `I recommend keeping that order`. In "I
+# recommend against X" the words after the lead are no recommendation of X, so the lead stays.
 _RECOMMEND_LEAD = re.compile(
     r"(?i)^\W*i(?:['\u2019]d| would)? (?:recommend|suggest)(?: that| we| you)?\s+"
+    r"(?!(?:against|not|never|no)\b)"
 )
 _QUESTION = re.compile(
     r"(?i)^(?:(?:can|could|would|will|should|shall|do|does|did|is|are|was|were|may|might|have"
@@ -112,20 +116,21 @@ APPROVALS = frozenset(
      "go with that", "go with it"}
 )  # fmt: skip
 # These approve the agent's recommendation, not its closing question: that question is often not
-# the recommendation. So they bind only the sentences that recommend (`recommended`).
+# the recommendation. So they bind only the sentences that recommend (`recommended`), never the
+# closing question.
 REC_APPROVALS = frozenset(
-    f"go with {whose} {what}"
-    for whose in ("your", "the")
-    for what in ("rec", "recs", "recommendation", "recommendations")
-)
+    {f"go with {whose} {what}"
+     for whose in ("your", "the")
+     for what in ("rec", "recs", "recommendation", "recommendations")}
+    | {"whatever is recommended", "whatever you recommend", "whatever you recommended"}
+)  # fmt: skip
 # A claim of only these words tells a later reader nothing, so it confirms nothing. The list is
 # wider than APPROVALS: a word here that is no yes costs one refused empty claim, but a word in
-# APPROVALS makes the closing question of the agent bind. `whatever is recommended` is no
-# approval.
+# APPROVALS makes the closing question of the agent bind.
 SAYS_NOTHING = APPROVALS | REC_APPROVALS | {
     "ok", "okay", "k", "sure", "yeah", "yup", "lgtm", "ship it", "go for it", "please do",
     "do", "proceed", "agreed", "correct", "right", "fine", "great", "perfect", "cool", "done",
-    "thanks", "thank you", "ty", "whatever is recommended", "whatever you recommend",
+    "thanks", "thank you", "ty",
 }  # fmt: skip
 
 
@@ -144,8 +149,15 @@ _REC_RUN = re.compile(
     rf"(?:(?:ok|okay|sure|fine|{_APPROVAL_RUN.pattern}) )?"
     rf"{_run_of(REC_APPROVALS, r'i ll |i will |let s |lets ').pattern}"
 )
-# An approval after a question of the owner: "What is X? Otherwise, go ahead."
-_APPROVAL_LEAD = re.compile(r"^(?:otherwise|else|if not) ")
+# An approval after a question of the owner: "What is X? Otherwise, go ahead." `If not, go
+# ahead` approves only on one answer to the question, so it gives no approval.
+_APPROVAL_LEAD = re.compile(r"^(?:otherwise|else) ")
+# The only question that may stand beside an approval asks for information. "Can you leave out
+# the stash rule?" or "What about the docs?" changes what the yes approves. One stray letter
+# before a wh word is a typo ("dwhat does this mean?").
+_INFO_QUESTION = re.compile(
+    r"(?i)^[^\w\"\u201c\u2018]*(?:[a-z]?wh(?:at|y|ich|o|ere|en)|how)\b(?!\W+(?:about|not|if)\b)"
+)
 # A word that is no a-z word: a digit or a letter of another script. `yes 2` picks something.
 _OTHER_WORD = re.compile(r"[^\Wa-zA-Z]")
 # Past the a-z words and the marks of a sentence, a claim with anything else (`#42`, `0018`) says
@@ -337,12 +349,25 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
     return None
 
 
+def _info_question(sentence: str) -> bool:
+    """A question that only asks for information: it opens with a wh word or `how`, and holds no
+    word that turns or limits a rule and no fact id."""
+    keys = {key for key, _ in tokens(sentence)}
+    return (
+        bool(_INFO_QUESTION.match(sentence))
+        and not keys & (STRICT | {NOT})
+        and not FACT_ID.search(sentence.lower())
+    )
+
+
 def _statements(prompt: str) -> list[str]:
-    """The letters of each sentence of the prompt that is no question, or [] when one of them
-    holds a word that is no a-z word."""
+    """The letters of each sentence of the prompt that is no question, or [] when a statement
+    holds a word that is no a-z word, or when a question asks for more than information."""
     found = []
     for sentence in sentences(prompt):
         if sentence.rstrip("*_\"')\u2019\u201d").endswith("?"):
+            if not _info_question(sentence):
+                return []
             continue
         if _OTHER_WORD.search(sentence):
             return []
@@ -395,16 +420,25 @@ def final_question(message: str) -> str | None:
     return last if last.rstrip("*_\"')\u2019\u201d").endswith("?") else None
 
 
-# A word that recommends, and the start of a list item.
-_RECOMMENDS = re.compile(r"(?i)\b(?:recommend\w*|recs?|suggest\w*)\b")
+# The agent recommends in its own words: "I recommend ...", "we'd suggest ...", "my recs", or
+# "..., and I recommend ..." at the start of a clause. A report of what a page or a README
+# recommends is no recommendation of the agent. A clause after `:` does not count: "The page
+# says: we recommend ..." is a report.
+_RECOMMENDS = re.compile(
+    r"(?i)(?:^[^\w\"\u201c\u2018]*|[,;\u2013\u2014]\s*(?:(?:and|so|but|then)\s+)?)"
+    r"(?:i|we)(?:['\u2019]d| would)? (?:recommend|suggest)\b"
+    r"|\bmy (?:recs?|recommendations?|suggestions?)\b"
+)
+# A line that is only a heading such as `**Recommendations:**` or `## Recs`.
+_REC_HEADING = re.compile(r"(?i)^[\s#*_]*(?:recs?|recommendations?)[\s*_]*:?[\s*_]*$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
 
 
 def recommended(message: str) -> list[str]:
-    """The sentences of the agent's message that recommend: each sentence with a word such as
-    `recommend`, and each list item under a line with one that ends in `:` ("**My
-    recs:**"). A blank line keeps that list open, and another line ends it. A report in the
-    same message recommends nothing."""
+    """The sentences of the agent's message that recommend (_RECOMMENDS), and each list item
+    under a line that opens a list: a line with such a sentence that ends in `:` ("**My
+    recs:**"), or a heading line (_REC_HEADING). A blank line keeps that list open, and another
+    line ends it. A report in the same message recommends nothing."""
     found: list[str] = []
     listed = False
     for line in message.splitlines():
@@ -412,6 +446,10 @@ def recommended(message: str) -> list[str]:
             continue
         if listed and _LIST_ITEM.match(line):
             found += sentences(line)
+            continue
+        if _REC_HEADING.match(line):
+            found.append(line.strip())
+            listed = True
             continue
         said = [sentence for sentence in sentences(line) if _RECOMMENDS.search(sentence)]
         found += said

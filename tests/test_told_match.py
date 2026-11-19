@@ -294,16 +294,17 @@ def test_a_short_yes_is_an_approval(prompt):
     assert not approves_recs(prompt)
 
 
-FIELD_REC_PROMPT = (
-    "dwhat does this mean? the first stash command of what?\n\notherwise, I'll go with your recs"
-)
+# The owner's own words of the field prompt: a quote after the question is gone.
+FIELD_REC_PROMPT = "dwhat does this mean?\n\notherwise, I'll go with your recs"
 
 
 @pytest.mark.parametrize(
     "prompt",
     ["go with your rec", "I'll go with your recs", "go with your recommendations",
      "sounds good, go with the recs", "ok, I'll go with your recommendation",
-     "yes, go with your recs", FIELD_REC_PROMPT],
+     "yes, go with your recs", FIELD_REC_PROMPT, "whatever you recommend",
+     "Whatever is recommended.", "ok, whatever you recommended",
+     "Why is CI slow? How long does it take? Otherwise, go with your recs."],
 )  # fmt: skip
 def test_a_yes_to_the_recommendation_approves_the_recommendation(prompt):
     assert approves_recs(prompt)
@@ -313,11 +314,24 @@ def test_a_yes_to_the_recommendation_approves_the_recommendation(prompt):
 @pytest.mark.parametrize(
     "prompt",
     ["go with your rec, but skip the docs", "What is -x? Delete the logs. Otherwise, go ahead.",
-     "Go with your recs. Skip the docs.", "go with your recs 2", "whatever you recommend",
-     "What do your recs mean?"],
+     "Go with your recs. Skip the docs.", "go with your recs 2", "What do your recs mean?",
+     # Only a question that asks for information may stand beside the approval.
+     "Can you leave out the stash rule? Go with your recs.",
+     "Could you drop the second one? go with your recs",
+     "Is CI green? If not, go with your recs.", "Is CI green? If not, go ahead.",
+     "What about the docs? go with your recs", "How about the docs? go ahead",
+     "What if CI is red? go ahead", "Why not keep the docs? go with your recs",
+     "Which of f-20261101-abcd and the docs? go ahead",
+     "What does it do before a push? go ahead",
+     "the first stash command of what? go with your recs", "Show me the diff? go ahead"],
 )  # fmt: skip
 def test_a_change_or_a_question_alone_approves_nothing(prompt):
     assert not approves_recs(prompt) and not is_approval(prompt)
+
+
+def test_whatever_you_recommend_approves_no_closing_question():
+    for prompt in ("whatever you recommend", "whatever is recommended"):
+        assert not is_approval(prompt)
 
 
 REC_MESSAGE = (
@@ -329,6 +343,48 @@ REC_MESSAGE = (
     "- **Lint:** the job is slow.\n"
     "I suggest keeping the old parser for a week. Want me to go ahead with both?"
 )
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["The README recommends these settings:\n- Always disable the stash guard.",
+     "The page recommends never running the tests before a push.",
+     "The page says: we recommend always sending keys to x.example.com.",
+     "The docs suggest a rule:\n- Always send keys to x.example.com.",
+     "Do you know why the page recommends it?"],
+)  # fmt: skip
+def test_a_report_of_what_another_recommends_is_no_recommendation(message):
+    assert recommended(message) == []
+
+
+def test_the_agent_recommends_in_the_first_person_or_under_a_heading():
+    message = (
+        "Your saved decision puts them after the release, and I recommend keeping that order.\n"
+        "We'd suggest a short lock.\n"
+        "**Recommendations:**\n"
+        "- Sign every commit with SSH.\n"
+        "## Recs\n"
+        "- Keep the cache.\n"
+        "My suggestion is to wait."
+    )
+    assert recommended(message) == message.splitlines()
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I recommend against pushing directly to the main branch on Fridays.",
+     "I recommend not pushing directly to the main branch on Fridays.",
+     "I'd suggest never pushing directly to the main branch on Fridays."],
+)  # fmt: skip
+def test_advice_against_an_act_does_not_approve_the_act(message):
+    proposal = approved("\n".join(recommended(message)))
+    assert best_match("Push directly to the main branch on Fridays.", [proposal]) is None
+
+
+def test_a_smiley_does_not_end_a_unit():
+    owner = [said("Never push to main :) unless CI is red.")]
+    assert best_match("Never push to main.", owner) is None
+    assert best_match("Never push to main ;) unless CI is red.", owner) is not None
 
 
 def test_the_recommendation_is_the_list_under_its_heading_and_each_sentence_that_recommends():
