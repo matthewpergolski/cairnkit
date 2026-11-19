@@ -299,8 +299,10 @@ def _landed_refs(path: Path, branch: str | None) -> list[str]:
 def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool]:
     """The branch of the helper's checkout, what that checkout holds now, and False when it
     holds no commit since the start and no uncommitted change. A commit that a landing branch
-    holds landed, so it is no live work. A missing base counts no commit. A count that fails,
-    as for a base that gc removed, is unknown, and unknown counts as work."""
+    holds landed, so it is no live work. A missing base counts no commit. When the count fails,
+    as for a base that gc removed, it counts again from the landing branches alone. That count
+    can be too high, but it falls to 0 once the work landed. When it fails too, the count is
+    unknown, and unknown counts as work."""
     path = Path(helper.checkout or "")
     status = _read_status(path)
     if status is None:
@@ -309,8 +311,11 @@ def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool
     commits: int | None = 0
     if helper.base:
         landed = [f"^{ref}" for ref in _landed_refs(path, branch)]
-        args = ("rev-list", "--count", "HEAD", f"^{helper.base}", *landed)
-        count = run_git(path, *args, timeout=GIT_TIMEOUT)
+        count = run_git(
+            path, "rev-list", "--count", "HEAD", f"^{helper.base}", *landed, timeout=GIT_TIMEOUT
+        )
+        if not (count and count.strip().isdigit()):
+            count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
         commits = int(count) if count and count.strip().isdigit() else None
     parts = []
     if commits is None:

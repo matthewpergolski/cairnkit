@@ -623,10 +623,11 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   there, these two set `"ended": true` in place of the removal. `stop` removes the calls of its turn with
   no helper, and each record that its session's load named whose checkout is not there.
 - The load adds one `- [helper]` line under `## Live work` for each of the 3 newest records (with
-  the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout
-  still holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or
-  `develop` ref (local or `origin`) holds. The refs of the checkout's own branch do not count, and
-  a count that git cannot give, as for a `base` that git does not know, is unknown: the line says
+  the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout still
+  holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or `develop`
+  ref (local or `origin`) holds. The refs of the checkout's own branch do not count, and for a
+  `base` that git does not know it counts the commits that those refs do not hold. That count can
+  be too high until the work lands. A count that git cannot give even so is unknown: the line says
   that the commits could not be counted, and the load keeps the record. A record whose `transcript`
   file exists and has a file time older than 30 minutes ended, as a record with `"ended": true`
   did: it is named only while its checkout holds such work, and its line says that it ended. The

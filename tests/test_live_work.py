@@ -211,17 +211,43 @@ def test_a_helper_whose_transcript_went_quiet_keeps_its_commits_in_the_load(
     assert "1 commit(s) since it started" in line and live.ENDED in line
 
 
-def test_a_helper_on_dev_counts_its_own_commits(repo, mem, capsys):
+def test_a_helper_on_dev_counts_its_own_commits(repo, mem, capsys, monkeypatch):
     tree, base = committed_helper(repo, "dev")
     record(mem, tree, started_at=time.time() - DAYS_AGO, base=base)
+    counts, run_git = [], live.run_git
+
+    def counted(path, *args, **kw):
+        counts.extend(["rev-list"] if "rev-list" in args else [])
+        return run_git(path, *args, **kw)
+
+    monkeypatch.setattr(live, "run_git", counted)
     assert "1 commit(s) since it started" in plain_load(capsys)
+    assert counts == ["rev-list"], "a count that works runs no second count"
+
+
+def test_a_helper_whose_start_commit_is_gone_counts_what_no_landing_branch_holds(repo, mem, capsys):
+    tree, _ = committed_helper(repo)
+    record(mem, tree, started_at=time.time() - DAYS_AGO, base="1" * 40, ended=True)
+    [line] = [line for line in plain_load(capsys).splitlines() if "[helper]" in line]
+    assert "1 commit(s) since it started" in line
+    git(repo, "merge", "-q", "--ff-only", "helper")
+    assert "[helper]" not in plain_load(capsys)
+    assert helpers._read(Memory.open(find_project())) == []
 
 
 @pytest.mark.parametrize("ended", [False, True])
-def test_a_helper_whose_start_commit_is_gone_keeps_its_record(repo, mem, capsys, ended):
+def test_a_helper_whose_commits_cannot_be_counted_keeps_its_record(
+    repo, mem, capsys, monkeypatch, ended
+):
     """A failed count is unknown, not zero: the commits can still be unlanded work."""
     tree, _ = committed_helper(repo)
     record(mem, tree, started_at=time.time() - DAYS_AGO, base="1" * 40, ended=ended)
+    run_git = live.run_git
+    monkeypatch.setattr(
+        live,
+        "run_git",
+        lambda path, *args, **kw: None if "rev-list" in args else run_git(path, *args, **kw),
+    )
     for _ in range(2):
         [line] = [line for line in plain_load(capsys).splitlines() if "[helper]" in line]
         assert "its commits since it started could not be counted" in line

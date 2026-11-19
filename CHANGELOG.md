@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A helper record stays when git cannot count the helper's commits, as when gc removed its start
-  commit. The line says that the commits could not be counted. Before, a failed count was 0
-  commits, so a load removed an ended record whose checkout still held unlanded commits.
+- A helper whose start commit is gone, as after gc, has its commits counted from the main
+  branches alone: the commits that no `main`, `master`, `dev` or `develop` ref holds. When git
+  cannot count them at all, the record stays and the line says that the commits could not be
+  counted. Before, a failed count was 0 commits, so a load removed an ended record whose checkout
+  still held unlanded commits.
 - A helper that the parent resumes (SendMessage) is tracked again. Claude Code then runs
   `SubagentStart` with the same `agent_id` and no call. The start removes the end mark of its
   record while the record's checkout is there. When a load removed that record, the start writes
