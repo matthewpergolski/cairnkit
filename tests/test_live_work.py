@@ -188,6 +188,27 @@ def test_an_old_helper_whose_commits_landed_in_dev_leaves_the_load(repo, mem, ca
     assert "[helper]" not in plain_load(capsys)
 
 
+def test_an_ended_helper_with_no_base_keeps_its_commits_and_its_record(repo, mem, capsys):
+    """The start could not read HEAD, so the record has no base. Its commits are counted from the
+    landing branches alone, and the load does not remove the record."""
+    tree, _ = committed_helper(repo, "nobase")
+    record(mem, tree, base=None, ended=True)
+    out = plain_load(capsys)
+    assert '[helper] "a helper"' in out and "1 commit(s) since it started" in out
+    assert [h.call for h in helpers._read(Memory.open(find_project(repo)))] == ["c1"]
+
+
+def test_an_ended_helper_with_no_base_and_no_count_is_unknown(repo, mem, capsys, monkeypatch):
+    tree, _ = committed_helper(repo, "nobase")
+    record(mem, tree, base=None, ended=True)
+    run_git = live.run_git
+    monkeypatch.setattr(
+        live, "run_git", lambda path, *a, **kw: None if "rev-list" in a else run_git(path, *a, **kw)
+    )
+    assert "its commits since it started could not be counted" in plain_load(capsys)
+    assert [h.call for h in helpers._read(Memory.open(find_project(repo)))] == ["c1"]
+
+
 def committed_helper(repo, branch="helper"):
     tree = add_worktree(repo, branch)
     base = git(tree, "rev-parse", "HEAD").strip()

@@ -312,24 +312,25 @@ class HelperWork:
 
 
 def helper_work(memory: Memory, helper: helpers.Helper) -> HelperWork:
-    """A commit that a landing branch holds landed, so it is no live work. A missing base counts
-    no commit. When the count fails, as for a base that gc removed, it counts again from the
-    landing branches alone. That count can be too high, but it falls to 0 once the work landed.
-    When it fails too, the count is unknown, and unknown counts as work."""
+    """A commit that a landing branch holds landed, so it is no live work. When the count from
+    the base fails, as for a base that gc removed, or when there is no base, as when the start
+    could not read HEAD, it counts from the landing branches alone. That count can be too high,
+    but it falls to 0 once the work landed. When it fails too, the count is unknown, and unknown
+    counts as work."""
     path = Path(helper.checkout or "")
     status = _read_status(path)
     if status is None:
         return HelperWork(None, [], None, read=False)
     branch, files = _work_in(memory, path, status)
-    commits: int | None = 0
+    landed = [f"^{ref}" for ref in _landed_refs(path, branch)]
+    count = None
     if helper.base:
-        landed = [f"^{ref}" for ref in _landed_refs(path, branch)]
         count = run_git(
             path, "rev-list", "--count", "HEAD", f"^{helper.base}", *landed, timeout=GIT_TIMEOUT
         )
-        if not (count and count.strip().isdigit()):
-            count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
-        commits = int(count) if count and count.strip().isdigit() else None
+    if not (count and count.strip().isdigit()):
+        count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
+    commits = int(count) if count and count.strip().isdigit() else None
     return HelperWork(branch, files, commits)
 
 

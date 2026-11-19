@@ -20,11 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   search for the project and its checkouts, has a budget of 5 seconds. A git that is slow or
   fails gives an unknown badge and keeps the helper on the board, so unknown work never reads as
   no work. When `git worktree list` gives no answer, a helper whose folder is not a listed
-  checkout stays as unknown work, and no git runs in that folder. No record says yet what work waits on, so
-  Blocked says so in one line.
+  checkout stays as unknown work, and no git runs in that folder. No record says yet what work
+  waits on, so Blocked says so in one line.
 
 ### Fixed
 
+- A helper record with no start commit (`base` is null, because the start could not read
+  `HEAD`) has its commits counted from the main branches alone, as for a start commit that gc
+  removed. Before, its count was 0, so `memory board` hid an ended helper with unlanded commits,
+  and a load removed its record.
 - A helper whose start commit is gone, as after gc, has its commits counted from the main
   branches alone: the commits that no `main`, `master`, `dev` or `develop` ref holds. When git
   cannot count them at all, the record stays and the line says that the commits could not be

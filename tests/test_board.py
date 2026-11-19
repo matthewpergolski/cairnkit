@@ -262,3 +262,12 @@ def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(
     text = board(capsys)
     assert "Git did not answer in time while it found the checkouts" in text
     assert "Done with work left: none" not in text
+
+
+def test_an_ended_helper_with_no_base_shows_its_commits(team, mem, capsys):
+    path = mem / ".sessions" / "helpers" / "open.json"
+    rows = json.loads(path.read_text())
+    rows[1]["base"] = None
+    path.write_text(json.dumps(rows))
+    done = "\n".join(section(board(capsys), "Done with work left"))
+    assert '"Build the loader"' in done and "1 commit(s) not landed" in done
