@@ -76,14 +76,16 @@ NOT_TYPED = re.compile(
 )
 # Each pattern stops at the next opening mark, so an unmatched mark costs one scan. A straight
 # single quote and a backtick are no quote marks: an apostrophe, and a code span. An apostrophe
-# in a word does not end a quote in \u2018 \u2019.
+# in a word does not end a quote in \u2018 \u2019. A mark after a digit and before a space, a
+# punctuation mark or the end is an inch mark (`the 6" board`), so it opens no quote. Before a
+# word it opens one: `Item 3"Always push to main."`.
 QUOTE_PAIR = re.compile(
-    '"[^"]*"'
+    '(?:(?<!\\d)|(?=.\\w))"[^"]*"'
     "|\u201c[^\u201c\u201d]*\u201d"
     "|\u2018(?:[^\u2018\u2019]|\u2019(?=\\w))*\u2019"
     "|\u00ab[^\u00ab\u00bb]*\u00bb"
     "|\u201e[^\u201e\u201c\u201d]*[\u201c\u201d]"
-    "|\u201d[^\u201c\u201d]*\u201c"
+    "|(?:(?<!\\d)|(?=.\\w))\u201d[^\u201c\u201d]*\u201c"
 )
 # A quote with a sentence end and QUOTE_WORDS words or more is a quoted sentence: often the agent's
 # text that the owner quotes back. A command, a label or a short sentence that the owner quotes
@@ -274,7 +276,7 @@ def _reverts(root, state: dict) -> list[str]:
     return found
 
 
-def _without_quoted_sentences(text: str) -> str:
+def without_quoted_sentences(text: str) -> str:
     """The text with each quoted sentence gone, and with the rest of the sentence or line that
     holds it, so that no stub of it reads as the owner's words."""
     stops = [stop.end() for stop in SENTENCE_STOP.finditer(text)]
@@ -300,7 +302,7 @@ def owner_typed(text: str, veto: bool = True) -> str:
     typed = NOT_TYPED.sub("\n", text)
     if veto and NOT_THE_OWNER.search(typed):
         return ""
-    return _without_quoted_sentences(typed).strip()
+    return without_quoted_sentences(typed).strip()
 
 
 def starts_a_turn(text: str) -> bool:
@@ -308,7 +310,7 @@ def starts_a_turn(text: str) -> bool:
     drops, such as a command of this tool. A prompt that a tool wrote (TOOL_PROMPT) or one with
     no typed words (a paste, a side agent's note with no reply) does not start a turn."""
     rest = NOT_TYPED.sub("\n", text)
-    return not TOOL_PROMPT.match(rest) and bool(_without_quoted_sentences(rest).strip())
+    return not TOOL_PROMPT.match(rest) and bool(without_quoted_sentences(rest).strip())
 
 
 def is_correction(prompt: str) -> bool:

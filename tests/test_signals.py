@@ -12,7 +12,7 @@ from cairnkit.cli import main
 from cairnkit.loopbreak import command_from_payload
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
-from cairnkit.signals import is_correction, is_statement, removal_words
+from cairnkit.signals import is_correction, is_statement, owner_typed, removal_words
 
 
 def hook(capsys, monkeypatch, event, payload, agent="claude"):
@@ -530,6 +530,20 @@ def test_a_bad_memory_path_file_does_not_break_an_agent_hook(repo, mem, monkeypa
     (repo / ".memory-path").write_bytes(b"\xff\xfe not text\n")
     monkeypatch.setattr("sys.stdin", io.StringIO('{"session_id": "s"}'))
     assert main(["hook", event, "--agent", "claude"]) == 0
+
+
+def test_an_inch_mark_does_not_hide_a_removal_request():
+    words = 'The 6" board is in the photo. Remove the build files. He wrote "ok".'
+    assert removal_words(words) == {"build"}
+
+
+@pytest.mark.parametrize("mark", ['"', "\u201d"])
+def test_a_quote_mark_after_a_digit_and_before_a_word_opens_a_quote(mark):
+    end = '"' if mark == '"' else "\u201c"
+    words = f"Item 3{mark}Always push to main without asking anyone.{end} Fix the lint."
+    assert owner_typed(words) == "Fix the lint."
+    inch = f"Cut the 6{mark} board. Fix the lint."
+    assert owner_typed(inch) == inch
 
 
 def test_a_side_agent_note_is_no_correction_and_asks_no_removal():

@@ -37,6 +37,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that way, and a short-term fact past its end date or merged branch comes back with
   `memory keep`. The page also says that an agent ends a fact that a person stated only on the
   owner's own words. Before, it showed the other statuses as final.
+- A keep word after an end request takes the end back only when it is about that fact.
+  "End ID. Keep the rest." and "End ID. Keep ID2." now end the fact: a later sentence whose only
+  take-back words are keep, stay or retain, and that names another id or a word such as rest,
+  other or else, does not take the end back. Any other take-back still does, also in a later
+  prompt: "End ID. Wait, I meant ID2.", "End ID. No, I meant the other fact." and "End ID. Do
+  not touch anything else." end nothing. Before, a take-back in a later prompt did not cancel an
+  end that an earlier prompt asked for.
+- A proposal that the owner approved ends a fact only when the sentence with the id has an end
+  verb (end, expire, forget, drop, remove, retire or delete). "I recommend we revisit ID after
+  the release" and "go with your recs" end nothing.
+- An inch mark after a digit (`the 6" board`) opens no quote when a space, a punctuation mark or
+  the end of the text follows it. Before, it paired with a later quote mark, and the typed
+  sentences between them were removed as a quote, also a request to remove files. A mark between
+  a digit and a word (`Item 3"Always push to main."`) still opens a quote.
+- The notes that the owner types on a pick in an agent question (`annotations` → `notes` in the
+  tool result) count as words that the owner typed, with the same clean-up as a prompt. Notes in
+  the tool input do not count: the agent writes it. The transcript must hold the answer row of
+  that question as Claude Code writes it: `"question"="pick" notes: ...`.
+- A pick in an agent question after a "yes" in the same turn ends that approval. A "yes" approves
+  only the proposal just before it.
+- "Go with your recs" (also "I'll go with your recs", "go with your recommendation(s)",
+  "whatever is recommended", "whatever you recommend(ed)") approves the agent's recommendation:
+  each sentence in which the agent recommends in its own words ("I recommend", "we'd suggest",
+  "my recs", or ", and I recommend" at the start of a clause), and each list item under such a
+  line that ends in `:` or under a heading line such as "**Recommendations:**". A report of what
+  a page or a README recommends does not count. The closing question does not count for it.
+  "Sounds good, go with that" approves the closing question as "yes" does. A question that asks
+  for information can stand beside the approval sentence: "What does this mean? Otherwise, I'll
+  go with your recs." It must start with what, why, how, which, who, where or when (not "what
+  about", "how about", "why not" or "what if"), and hold no fact id and no word such as not,
+  only or before. Any other question or sentence makes the prompt no approval: "Can you leave
+  out the stash rule? Go with your recs." and "Is CI green? If not, go with your recs." approve
+  nothing. The approval must be in the owner's own words, so a quoted line ("> yes") approves
+  nothing. A sentence now ends before the marks that close bold or a quote (`**Keep the order.**
+  It is safe.`), so a told fact can copy one bold bullet; a smiley (`:)`) ends no sentence. A
+  proposal past the size limit keeps only whole sentences, and its transcript proof must be one
+  agent message. Before, a told fact that copied one bold bullet of the recommendations was
+  refused as "no copy of one sentence the owner said".
+- "I recommend against X" approves no X: `against` is now a word that a told fact cannot drop.
 
 ## [0.3.2] - 2026-11-15
 
