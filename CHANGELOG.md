@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used the old answer.
 - The stash refusal and the fact refusal before a shell command do not read a shell comment.
   Before, `echo done # tidy; git stash pop` was refused, and a quote in a comment hid a real
-  `git stash pop` on the next line.
+  `git stash pop` on the next line. A `#` inside a word, after a backslash, or in `$( )`, `${ }`
+  or backticks is no comment, so the step after it is still read.
 - `docs/FORMAT.md` says what a load for `compact` or `reload` does with the helper records of its
   own session: it puts them first, as the code and the README do. Before, it said that the load
   left them out.

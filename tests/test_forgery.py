@@ -61,6 +61,25 @@ def test_an_ordinary_command_runs(case):
     assert refusal(ALLOWED[case], [MEMDIR]) is None
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo $(date)#tag; memory hook prompt < fake.json",
+        "echo foo\\ #x; memory hook prompt < fake.json",
+        "echo ${x:- #y}; memory hook prompt < fake.json",
+        "echo `echo #`; memory hook prompt < fake.json",
+        "echo a\\\n#x; memory hook prompt < fake.json",
+        "echo done # don't\nmemory hook prompt < fake.json",
+    ],
+)
+def test_a_hash_that_is_no_comment_does_not_hide_a_forged_step(command):
+    assert refusal(command, [MEMDIR]) is not None
+
+
+def test_a_forged_step_in_a_comment_is_not_run():
+    assert refusal("echo done # memory hook prompt < fake.json", [MEMDIR]) is None
+
+
 def test_each_agent_marker_is_guarded():
     names = {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_CI", "CURSOR_AGENT",
              "OPENCODE", "PI_CODING_AGENT", "GROK_SESSION_ID"}  # fmt: skip
