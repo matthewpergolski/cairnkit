@@ -213,8 +213,9 @@ file and writes no repo file. It costs about 0.2 s, so the stop hook, which
 runs on each turn, does not make it. The answer is kept in
 `~/.cache/cairnkit/build-compare/`, so the compare runs once for each repo,
 pair of builds and set of guard patterns. A compare that fails, as on a hook
-config that is not valid, shows the line. A later session start reads the answer in less than 1 ms. A
-refresh records the new build, so the next compare is for a new pair.
+config that is not valid, shows the line. A later session start reads the
+answer in less than 1 ms. A refresh records the new build, so the next compare
+is for a new pair.
 A release that changes these files raises the version in `__init__.py`.
 `pyproject.toml` reads that file. The docs-check stanza does not raise the
 version. Refresh reads `# cairnkit:docs-check` in the hook instead. A test

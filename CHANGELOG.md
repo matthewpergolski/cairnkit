@@ -33,8 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own session: it puts them first, as the code and the README do. Before, it said that the load
   left them out.
 - The fact lifecycle page (`docs/state/fact-lifecycle.md`, written by `memory docs`) shows that
-  `memory change ID --status active` brings an ended fact back. Before, it showed the other
-  statuses as final.
+  `memory change ID --status active` brings an ended fact back. A stored `expired` comes back
+  that way, and a short-term fact past its end date or merged branch comes back with
+  `memory keep`. The page also says that an agent ends a fact that a person stated only on the
+  owner's own words. Before, it showed the other statuses as final.
 
 ## [0.3.2] - 2026-11-15
 
