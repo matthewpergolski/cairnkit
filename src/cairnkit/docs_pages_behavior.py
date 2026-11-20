@@ -50,7 +50,7 @@ def _n(count: int, word: str) -> str:
     return f"{count} {word if count == 1 else word + 's'}"
 
 
-def _shortest(names: set[str], least: int) -> dict[str, str]:
+def shortest(names: set[str], least: int) -> dict[str, str]:
     """The shortest dotted ending of each name that no other name has, with at least `least`
     parts: `shop.models.Item` and `blog.models.Item` stay whole, a lone `Item` is `Item`."""
     endings = Counter(
@@ -96,9 +96,9 @@ class Names:
             elif isinstance(item, (Model, StateField)):
                 classes.add(item.name if isinstance(item, Model) else item.model)
         self._shown = {
-            **_shortest(gates, 1),
-            **_shortest(classes, 1),
-            **_shortest(functions, 2),
+            **shortest(gates, 1),
+            **shortest(classes, 1),
+            **shortest(functions, 2),
         }
 
     def __call__(self, name: str) -> str:

@@ -27,6 +27,10 @@ from cairnkit.selection import clean
 # Names in the new layout. A path that starts with one of these is not an old path.
 OLD_SUFFIX = ".memory-old"
 NEW_DIRS = ("notes", "facts", "branches", "proposals", "board")
+# In docs/ only what `memory docs` writes is new layout (docs_story: STORIES, INDEX and its
+# moved-aside copies, VIEW). An old memory bank's docs/api.md is still an old note.
+DOCS_DIR = "docs"
+DOCS_NAMES = ("stories", "index.json", "view.html")
 # The tool's own files: autotidy.LOG_NAME, refresh.STAMP, and the copies of a bad config.toml
 # (config.py). Tool state starts with a dot. A test reads the names in the code and from a run.
 NEW_FILES = ("config.toml", "README.md", "auto-tidy.log", "tool-version.json")
@@ -176,7 +180,11 @@ def dropped_checks(scripts: dict[str, Path]) -> list[str]:
 
 
 def is_new_layout(rel: str) -> bool:
-    first = rel.split("/")[0]
+    parts = rel.split("/")
+    first = parts[0]
+    if first == DOCS_DIR:
+        second = parts[1] if len(parts) > 1 else ""
+        return second in DOCS_NAMES or second.startswith((".", "index.json.bad-"))
     return first in NEW_DIRS or first in NEW_FILES or first.startswith(NEW_PREFIXES)
 
 
@@ -258,7 +266,13 @@ def outside_layout(memdir: Path) -> list[Path]:
         # A link is no file of this memory, and a walk into one would leave the folder.
         if not child.name.startswith(".") and not is_new_layout(child.name):
             found += child.rglob("*") if child.is_dir() and not child.is_symlink() else [child]
-    return sorted(p for p in found if p.is_file() and not p.is_symlink())
+    return sorted(
+        p
+        for p in found
+        if p.is_file()
+        and not p.is_symlink()
+        and not is_new_layout(p.relative_to(memdir).as_posix())
+    )
 
 
 def stray_files(memdir: Path) -> list[str]:

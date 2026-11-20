@@ -28,6 +28,10 @@ sources:
   - src/cairnkit/docs_python.py
   - src/cairnkit/docs_script.py
   - src/cairnkit/docs_shape.py
+  - src/cairnkit/docs_story.py
+  - src/cairnkit/docs_story_page.py
+  - src/cairnkit/docs_subjects.py
+  - src/cairnkit/docs_view.py
   - src/cairnkit/enforcement.py
   - src/cairnkit/envsecrets.py
   - src/cairnkit/followups.py
@@ -127,6 +131,10 @@ flowchart TB
     Library --> docs_python[docs_python]
     Library --> docs_script[docs_script]
     Library --> docs_shape[docs_shape]
+    Library --> docs_story[docs_story]
+    Library --> docs_story_page[docs_story_page]
+    Library --> docs_subjects[docs_subjects]
+    Library --> docs_view[docs_view]
     Library --> enforcement[enforcement]
     Library --> envsecrets[envsecrets]
     Library --> forgery[forgery]
