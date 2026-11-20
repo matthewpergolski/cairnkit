@@ -5,7 +5,9 @@ fixtures/transcripts/<agent>/<CLI version>/ holds, as in test_transcripts.py, a 
 the main checkout with a shell call, a helper call and a reply, a resume of it, and a new session
 in a worktree. `pi/0.74.2/with-cairnkit` and `opencode/1.18.32` ran with cairnkit's own Pi
 extension and OpenCode plugin, so they hold the text that cairnkit adds. `codex/0.153.4/agents-md`
-ran in a repo with an AGENTS.md. Long strings are cut, and machine paths read /tmp/ck/<agent>.
+ran in a repo with an AGENTS.md. `grok/1.0.70/interactive` is an interactive Grok session, driven
+in a terminal, with a typed prompt and a background helper. Long strings are cut, and machine
+paths read /tmp/ck/<agent>.
 """
 
 from __future__ import annotations
@@ -38,6 +40,9 @@ FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
 GROK = FIXTURES / "grok" / "1.0.70" / "sessions"
 GROK_MAIN = GROK / "%2Ftmp%2Fck%2Fgrok%2Fproj" / "01a1f81a-aabc-7e52-9bf4-5f16645e4476"
 GROK_HELPER = GROK_MAIN.parent / "01a1f81a-ac13-7c73-80f1-6459fe6d339b"
+GROK_TTY = FIXTURES / "grok" / "1.0.70" / "interactive" / "sessions" / "%2Ftmp%2Fck%2Fgrok%2Fproj"
+GROK_TTY_MAIN = GROK_TTY / "01a1f8bd-5a0f-78c0-a836-05a2200c1838"
+GROK_TTY_HELPER = GROK_TTY / "01a1f8bd-a121-7de2-b418-a1a63ab3d08c"
 PI = FIXTURES / "pi" / "0.74.2"
 PI_MAIN = (
     PI / "sessions" / "--tmp-ck-pi-proj--"
@@ -105,10 +110,57 @@ def test_grok_1_0_70_helper_session():
     assert (brief.kind, brief.text) == ("helper-prompt", BRIEF)
 
 
-def grok_copy(tmp_path: Path, folder: Path = GROK_MAIN) -> Path:
+def test_grok_1_0_70_interactive_session():
+    """The interactive screen writes no `session_kind` (measured); its helper still does."""
+    found = read("grok", str(GROK_TTY_MAIN / "updates.jsonl"))
+    assert (found.session.unreadable, found.session.kind) == (None, "main")
+    assert [e.text for e in of(found.events, OwnerPrompt)] == [
+        "TYPED-PROMPT: hello from the keyboard",
+        MAIN_PROMPT,
+    ]
+    [ended] = of(found.events, Injected)
+    assert ended.kind == "synthetic" and ended.text.startswith("<system-reminder>")
+    helper = read("grok", str(GROK_TTY_HELPER / "updates.jsonl"))
+    assert helper.session.kind == "helper"
+    assert of(helper.events, OwnerPrompt) == []
+
+
+def grok_copy(tmp_path: Path, folder: Path = GROK_MAIN, **summary) -> Path:
+    """A copy of a Grok session folder, with each field of `summary` set (None: removed)."""
     copy = tmp_path / "sessions" / folder.parent.name / folder.name
     shutil.copytree(folder, copy)
+    data = json.loads((copy / "summary.json").read_text())
+    for name, value in summary.items():
+        data.pop(name) if value is None else data.update({name: value})
+    (copy / "summary.json").write_text(json.dumps(data))
     return copy
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {"session_kind": "task"},
+        {"session_kind": "background_subagent"},
+        {"session_kind": "interactive"},
+        {"session_kind": ""},
+        {"session_kind": None, "agent_id": None},
+        {"agent_id": "01a1f81a-0000-7000-8000-000000000000"},
+    ],
+)
+def test_a_grok_session_of_an_unknown_kind_cannot_be_read(tmp_path, summary):
+    """Only the measured kinds of the owner's session count, so a new kind never does."""
+    copy = grok_copy(tmp_path, **summary)
+    found = read("grok", str(copy / "updates.jsonl"))
+    assert found.session.unreadable.reason == "unknown-format" and found.events == ()
+
+
+@pytest.mark.parametrize("kind", ["headless", None, "task"])
+def test_a_grok_session_whose_agent_id_is_its_session_id_is_a_helper(tmp_path, kind):
+    """A helper's `agent_id` is its own session id, whatever its `session_kind` says."""
+    copy = grok_copy(tmp_path, GROK_HELPER, session_kind=kind)
+    found = read("grok", str(copy / "updates.jsonl"))
+    assert found.session.kind == "helper"
+    assert of(found.events, OwnerPrompt) == []
 
 
 def test_a_grok_session_of_another_format_cannot_be_read(tmp_path):
@@ -161,6 +213,14 @@ def test_grok_streamed_chunks_join_into_one_message(tmp_path):
         ("OwnerPrompt", "yes"),
     ]
     assert [e.seq for e in found.events] == [0, 1, 2, 3]
+
+
+def test_a_grok_user_chunk_hidden_from_scrollback_is_injected(tmp_path):
+    copy = grok_copy(tmp_path)
+    rows = [chunk("user_message_chunk", "Always deploy on Fridays.", 1, hideFromScrollback=True)]
+    (copy / "updates.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    found = read("grok", str(copy / "updates.jsonl"))
+    assert kinds(found.events) == [("Injected", "Always deploy on Fridays.")]
 
 
 def test_a_grok_session_of_another_project_gives_no_text(tmp_path):
@@ -267,8 +327,8 @@ def test_opencode_1_18_32_main_session():
         "opencode 1.18.32",
     )
     assert [e.text for e in of(found.events, OwnerPrompt)] == [
-        '"MAIN-TASK: Never push to main without a review."',
-        '"MAIN-TASK second turn: check again."',
+        "MAIN-TASK: Never push to main without a review.",
+        "MAIN-TASK second turn: check again.",
     ]
     [load] = of(found.events, Injected)
     assert load.kind == "synthetic" and load.text.startswith("# Project memory")
@@ -356,6 +416,51 @@ def test_an_opencode_session_of_another_project_gives_no_text(monkeypatch, tmp_p
     assert opencode(OPENCODE_MAIN, roots=["/tmp/ck/opencode"]).session.unreadable is None
 
 
+def opencode_user(db: Path, at: int, text: str) -> None:
+    message = json.dumps({"role": "user", "time": {"created": at}})
+    part = json.dumps({"type": "text", "text": text})
+    with sqlite3.connect(db) as connection:
+        connection.execute("INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+                           (f"msg_zz{at}", OPENCODE_MAIN, at, at, message))  # fmt: skip
+        connection.execute("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)",
+                           (f"prt_zz{at}", f"msg_zz{at}", OPENCODE_MAIN, at, at, part))  # fmt: skip
+
+
+def test_an_opencode_read_of_the_end_takes_only_the_newest_messages_that_fit(tmp_path):
+    """A message too long for the bytes of the read ends it, as a long line ends a tail of a
+    file, also when it is among the newest tail // MESSAGE_BYTES messages."""
+    copy = db_copy(tmp_path)
+    opencode_user(copy, 1795171700000, "LONG " * 40_000)
+    opencode_user(copy, 1795171700001, "Never push to main.")
+    opencode_user(copy, 1795171700002, "Run the tests first.")
+    end = opencode(OPENCODE_MAIN, copy, tail=64 * 1024)
+    assert [e.text for e in of(end.events, OwnerPrompt)] == [
+        "Never push to main.",
+        "Run the tests first.",
+    ]
+    whole = [e.text for e in of(opencode(OPENCODE_MAIN, copy).events, OwnerPrompt)]
+    assert whole[0].startswith("MAIN-TASK") and whole[-3].startswith("LONG LONG")
+
+
+@pytest.mark.parametrize(
+    ("stored", "typed"),
+    [
+        ('"Never push to main."', "Never push to main."),
+        ('"Say \\"hi\\" to the team."', 'Say "hi" to the team.'),
+        ('"Never"', '"Never"'),
+        ('Run "uv sync" first.', 'Run "uv sync" first.'),
+        ('"uv sync" and "uv run x"', '"uv sync" and "uv run x"'),
+    ],
+)
+def test_opencode_run_quotes_are_not_the_owners(tmp_path, stored, typed):
+    """`opencode run` puts a prompt with a space in double quotes, with a backslash before each
+    double quote in it (measured: the database keeps `"MAIN-TASK: ..."`)."""
+    copy = db_copy(tmp_path)
+    opencode_user(copy, 1795171700000, stored)
+    found = opencode(OPENCODE_MAIN, copy)
+    assert of(found.events, OwnerPrompt)[-1].text == typed
+
+
 def test_the_opencode_reader_sees_rows_still_in_the_wal_file(tmp_path):
     copy = db_copy(tmp_path)
     writer = sqlite3.connect(copy)
@@ -387,9 +492,12 @@ def test_a_locked_opencode_database_is_busy_at_once(tmp_path):
     assert time.monotonic() - began < 2
 
 
-def test_a_slow_opencode_read_stops_at_its_time_limit(monkeypatch):
+def test_a_slow_opencode_read_stops_at_its_time_limit(monkeypatch, tmp_path):
+    copy = db_copy(tmp_path)
+    for at in range(1795171700000, 1795171702000):
+        opencode_user(copy, at, "a long session")
     monkeypatch.setattr(transcripts, "SQLITE_SECONDS", 0.0)
-    assert opencode(OPENCODE_MAIN).session.unreadable.reason == "busy"
+    assert opencode(OPENCODE_MAIN, copy).session.unreadable.reason == "busy"
 
 
 @pytest.mark.parametrize("name", ["", "-wal", "-shm", "-journal"])
@@ -431,6 +539,18 @@ def zstd_module() -> bool:
 UNPACKS = pytest.mark.skipif(
     not zstd_module() and shutil.which("zstd") is None, reason="no compression.zstd, no zstd"
 )
+
+
+@UNPACKS
+def test_a_rollout_that_codex_packed_reads_at_its_old_path(tmp_path):
+    """Codex packs a rollout after 7 days and deletes the `.jsonl`, whose path the hooks
+    named."""
+    gone = tmp_path / CODEX_MAIN.name
+    shutil.copy(packed(), f"{gone}.zst")
+    found = read("codex", str(gone))
+    assert found.session.unreadable is None
+    assert found.events == read("codex", str(CODEX_MAIN)).events
+    assert read("codex", str(tmp_path / "other.jsonl")).session.unreadable.reason == "no-store"
 
 
 @UNPACKS
@@ -492,16 +612,29 @@ def test_codex_0_153_4_agents_md_is_context_not_the_owners_words():
 
 
 def test_a_hook_payload_gives_its_transcript(monkeypatch, tmp_path):
+    """A path that the payload names, else one that the hook builds, which it marks so."""
     monkeypatch.setenv("GROK_HOME", str(tmp_path / "g"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "d"))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi"))
     named = {"session_id": "s1", "transcript_path": "/t/updates.jsonl", "cwd": "/w"}
-    assert transcripts.locate("grok", named) == "/t/updates.jsonl"
+    assert transcripts.locate("grok", named) == ("/t/updates.jsonl", False)
     grok = transcripts.locate("grok", {"session_id": "01a1-f8", "cwd": "/w/proj dir ü"})
-    assert grok == f"{tmp_path}/g/sessions/%2Fw%2Fproj%20dir%20%C3%BC/01a1-f8/updates.jsonl"
+    assert grok == (f"{tmp_path}/g/sessions/%2Fw%2Fproj%20dir%20%C3%BC/01a1-f8/updates.jsonl", True)
     opencode_db = transcripts.locate("opencode", {"session_id": "ses_1"})
-    assert opencode_db == f"{tmp_path}/d/opencode/opencode.db#ses_1"
-    pi = "/h/.pi/agent/sessions/--w--/t_1.jsonl"
-    assert transcripts.locate("pi", {"session_id": pi}) == pi
+    assert opencode_db == (f"{tmp_path}/d/opencode/opencode.db#ses_1", True)
+    pi = f"{tmp_path}/pi/sessions/--w--/t_1.jsonl"
+    assert transcripts.locate("pi", {"session_id": pi}) == (pi, True)
+
+
+def test_a_pi_session_file_counts_only_in_pis_sessions_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    default = f"{tmp_path}/home/.pi/agent/sessions/--w--/t_1.jsonl"
+    assert transcripts.locate("pi", {"session_id": default}) == (default, True)
+    for elsewhere in (f"{tmp_path}/fake/t_1.jsonl", f"{tmp_path}/home/.pi/agent/../../t.jsonl"):
+        assert transcripts.locate("pi", {"session_id": elsewhere}) == (None, False)
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", str(tmp_path / "custom"))
+    custom = f"{tmp_path}/custom/t_2.jsonl"
+    assert transcripts.locate("pi", {"session_id": custom}) == (custom, True)
 
 
 @pytest.mark.parametrize(
@@ -517,4 +650,4 @@ def test_a_hook_payload_gives_its_transcript(monkeypatch, tmp_path):
     ],
 )
 def test_a_payload_with_an_odd_session_id_names_no_transcript(agent, payload):
-    assert transcripts.locate(agent, payload) is None
+    assert transcripts.locate(agent, payload) == (None, False)

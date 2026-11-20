@@ -132,20 +132,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transcript that cannot be read confirms nothing, and `memory add` says "the transcript of this
   session could not be read". Each tool has one reader in `transcripts.py`, made from real
   sessions of Grok 1.0.70, OpenCode 1.18.32 and Pi 0.74.2 with a fake model, and each reader
-  knows one format version; another version cannot be read. Grok: `updates.jsonl` (found in
-  the session folder when the first prompt's payload names none), with a `syntheticPrompt`
-  message as injected text and a `session_kind: subagent` session as a helper. OpenCode: the
-  shared SQLite database, opened read-only with `mode=ro`; the queries name each column of the
-  `session`, `message` and `part` tables and never read the account or credential tables; a
-  locked database gives up after 0.2 seconds; a `synthetic` text part is injected text, and a
-  child session is a helper. Pi: the session file, where a message from an extension is injected
-  text and only the path to the newest entry counts. A Grok, OpenCode or Pi session in no
-  checkout of this project proves nothing, and none of its text is read.
+  knows one format version; another version cannot be read. Grok: `updates.jsonl` (built from
+  the session folder when the first prompt's payload names none, and replaced by a later named
+  path of the same session), with a `syntheticPrompt` or `hideFromScrollback` message as
+  injected text. Only a `headless` session or one with no `session_kind` (the interactive
+  screen, measured) and an `ag1.` agent id is the owner's; a `subagent` session, or one whose
+  agent id is its own session id, is a helper; a session of another kind cannot be read.
+  OpenCode: the shared SQLite database, opened read-only with `mode=ro`; the queries name each
+  column of the `session`, `message` and `part` tables and never read the account or credential
+  tables; a locked database gives up after 0.2 seconds; a read takes only the newest whole
+  messages that fit its byte budget; a `synthetic` text part is injected text, a child session is
+  a helper, and the double quotes that `opencode run` puts around a prompt are not the owner's.
+  Pi: a session file in Pi's sessions folder, where a `custom_message` from an extension is
+  injected text and only the path to the newest entry counts. A Grok, OpenCode or Pi session in
+  no checkout of this project proves nothing, and none of its text is read.
 - The OpenCode plugin marks the text it adds with `synthetic: true` (measured: OpenCode 1.18.32
-  keeps the mark), so that text never reads as the owner's words.
-- A packed Codex rollout (`.jsonl.zst`, which Codex makes after 7 days) can be read: with
-  Python's `compression.zstd` on 3.14 or later, else with the `zstd` program under a time limit
-  and a size cap, else it says "compressed". No new dependency.
+  keeps the mark), so that text never reads as the owner's words. It keeps no prompt for a
+  `/command` template (after `command.execute.before`) or for a message whose hook input names
+  no model, as a plugin's `client.session.prompt()` can; OpenCode stores both as plain user
+  messages (measured).
+- The Pi extension reads the prompt in Pi's `input` event, as the owner typed it, before Pi
+  expands a `/template` or `/skill:`, and keeps nothing for a message that an extension sends
+  with `sendUserMessage()`. Pi stores both as plain user messages, so before this a template body
+  or an extension's message could confirm a rule (measured with a fake model in Pi 0.74.2).
+- A packed Codex rollout (`.jsonl.zst`, which Codex makes after 7 days, when it deletes the
+  `.jsonl`) can be read, also at the `.jsonl` path that the hooks named: with Python's
+  `compression.zstd` on 3.14 or later, else with the `zstd` program under a time limit and a
+  size cap, else it says "compressed". No new dependency.
 
 ### Fixed
 

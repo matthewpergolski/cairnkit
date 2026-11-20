@@ -7,6 +7,7 @@ state (see session.py), so the other hooks of a session do not read or write it.
      "agent": the agent tool of the session,
      "ids": [the session ids that the hooks saw, newest last],
      "transcripts": [the transcript paths of the session, at most TRANSCRIPTS_KEPT, newest last],
+     "built": the one of them that the hook built because no payload named it, or absent,
      "prompts": [{"at", "text"}],                # the newest PROMPTS_KEPT owner prompts
      "choices": [{"at", "kind", "text", "answer"}],  # answers to agent questions, this turn only
      "approval": {"at", "text", "prompt"} | null}  # what this turn's "yes" approved
@@ -41,11 +42,13 @@ Claude Code runs the prompt hook for it between tool calls, and records it as a 
 (`transcripts._typed_queued`). It reads the transcript when the claim is checked, not in the
 prompt hook, because the tool may write the prompt to the transcript after the hook runs. The
 transcript of a session is the one that the payload names (`transcript_path`), or, for a tool
-whose payload names none, the one that `transcripts.locate` finds: Grok's folder of the session,
+whose payload names none, the one that `transcripts.locate` builds: Grok's folder of the session,
 OpenCode's database and the session id, Pi's session file. The first prompt of a session fixes
-its transcript, and a prompt that names another one is not kept. Only a session start of the
-same session (a resume, a compaction, a clear or a fork) adds a new one, because the tool may
-write a resumed session to a new file. The proof reads the newest transcript and the one before
+its transcript, and a prompt that names another one is not kept. A path that the hook built is
+a guess, so a later prompt that names the same file, or for Grok the folder of the same session
+id, replaces it (`transcripts.same_session`). Only a session start of the same session (a
+resume, a compaction, a clear or a fork) adds a new one, because the tool may write a resumed
+session to a new file. The proof reads the newest transcript and the one before
 it. A transcript that cannot be read proves nothing, and neither does a Grok, OpenCode or Pi
 session in no checkout of this project. For a tool with no reader (Cursor) there is no
 transcript to read, so its evidence counts as kept: that is a known limit. A forger can still
@@ -224,16 +227,35 @@ def note_start(memory: Memory, key: str, agent: str, payload: dict) -> None:
     if not data:
         return
     known = _transcripts(data)
-    transcript = transcripts.locate(agent, payload)
+    transcript, built = transcripts.locate(agent, payload)
     if transcript:
         known = [item for item in known if item != transcript] + [transcript]
+    known = known[-TRANSCRIPTS_KEPT:]
     data.update(
         root=str(memory.project.root),
         agent=agent,
         ids=_ids(data, key, agent),
-        transcripts=known[-TRANSCRIPTS_KEPT:],
+        transcripts=known,
+        built=transcript if built else data.get("built"),
     )
+    if data["built"] not in known:
+        del data["built"]
     write_state(memory, path, data)
+
+
+def _of_session(agent: str, old: dict, transcript: str | None, built: bool) -> list[str] | None:
+    """The transcripts of the session with the one of this prompt, or None when this prompt is
+    of another transcript. A path that the hook built gives way to a named one of the same
+    session (`transcripts.same_session`)."""
+    known = _transcripts(old)
+    if not known or transcript in known:
+        return known or ([transcript] if transcript else [])
+    guess = old.get("built")
+    if transcript and built:
+        return known if any(transcripts.same_session(agent, transcript, k) for k in known) else None
+    if transcript and guess in known and transcripts.same_session(agent, guess, transcript):
+        return [transcript if item == guess else item for item in known]
+    return None
 
 
 def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
@@ -245,12 +267,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     `memory check` line, a paste) keeps nothing and leaves the turn open: Claude Code gives such
     prompts to the agent in the middle of the owner's turn, also while a dialog is open.
     """
-    prompt = str(payload.get("prompt") or "")
+    prompt = transcripts.as_typed(agent, str(payload.get("prompt") or ""))
     path = evidence_path(memory, key)
     old = _read(path)
-    transcript = transcripts.locate(agent, payload)
-    known = _transcripts(old)
-    if known and transcript not in known:
+    transcript, built = transcripts.locate(agent, payload)
+    known = _of_session(agent, old, transcript, built)
+    if known is None:
         return  # a prompt from another transcript is no prompt of this session
     moment = time.time()
     own = _own_words(memory, prompt)
@@ -266,7 +288,8 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     recs = bool(own) and approves_recs(typed) and approves_recs(unquoted)
     if recs or (own and is_approval(typed) and is_approval(unquoted)):
         roots = transcripts.project_roots(memory)
-        message = last_agent_message(agent, transcript, prompt, roots) or ""
+        source = transcript if transcript in known else known[-1] if known else None
+        message = last_agent_message(agent, source, prompt, roots) or ""
         proposal = recommended(message) if recs else [final_question(message) or ""]
         text = _kept(memory, "\n".join(proposal), PROPOSAL_CHARS + 1)
         if len(text) > PROPOSAL_CHARS:
@@ -278,11 +301,14 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
         "root": str(memory.project.root),
         "agent": agent,
         "ids": _ids(old, key, agent),
-        "transcripts": known or ([transcript] if transcript else []),
+        "transcripts": known,
         "prompts": prompts[-PROMPTS_KEPT:],
         "choices": [] if turn else _list(old, "choices"),
         "approval": approval if turn else old.get("approval"),
     }
+    guess = old.get("built") if _transcripts(old) else transcript if built else None
+    if guess in known:
+        data["built"] = guess
     write_state(memory, path, data)
 
 

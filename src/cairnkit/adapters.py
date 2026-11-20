@@ -282,6 +282,7 @@ function hook(event: string, payload: object): string {
 
 export default function (pi: any) {
   let pending = "";
+  let typed = "";
   let continued = false;
   let waiting: any;
   const key = (ctx: any) => String(ctx.sessionManager.getSessionFile() ?? "pi");
@@ -297,12 +298,20 @@ export default function (pi: any) {
   pi.on("session_compact", async (_event: any, ctx: any) => {
     pending = hook("session-start", { session_id: key(ctx), source: "compact" });
   });
-  pi.on("before_agent_start", async (event: any, ctx: any) => {
+  // Pi gives the input as the owner typed it, before a `/template` or `/skill:` expands it. An
+  // extension's sendUserMessage() comes here too, with source "extension": no owner typed it.
+  pi.on("input", async (event: any) => {
+    typed = event.source === "extension" ? "" : String(event.text ?? "");
+    return { action: "continue" };
+  });
+  pi.on("before_agent_start", async (_event: any, ctx: any) => {
     continued = false;
     clearTimeout(waiting);
+    const prompt = typed;
+    typed = "";
     // Print mode cannot start a turn after a run, so the stop of the last run arrives here.
     const late = ctx.hasUI ? "" : hook("stop", { session_id: key(ctx) });
-    const news = hook("prompt", { session_id: key(ctx), prompt: event.prompt });
+    const news = hook("prompt", { session_id: key(ctx), prompt });
     const text = [pending, late, news].filter(Boolean).join("\\n\\n");
     pending = "";
     if (!text) return undefined;
@@ -374,6 +383,7 @@ function hook(event, payload, cwd) {
 
 export const CairnkitMemory = async ({ client, directory }) => {
   const continued = new Set();
+  const commands = new Set();
   // A subagent runs in a child session, and session.idle fires for that session too.
   const isChild = async (id) => {
     try {
@@ -407,9 +417,20 @@ export const CairnkitMemory = async ({ client, directory }) => {
         }
       }
     },
+    // A /command sends its template, expanded, as a plain prompt, and OpenCode runs this hook
+    // just before chat.message for it (measured in 1.18.32).
+    "command.execute.before": async (input) => {
+      commands.add(input.sessionID);
+    },
     "chat.message": async (input, output) => {
+      const command = commands.delete(input.sessionID);
       if (await isChild(input.sessionID)) return;
-      const parts = output.parts.filter((part) => part.type === "text" && !part.synthetic);
+      // The TUI and `opencode run` name the model. A plugin's client.session.prompt() can omit
+      // it, and then no owner typed the text (measured in 1.18.32).
+      const owner = !command && input.model;
+      const parts = owner
+        ? output.parts.filter((part) => part.type === "text" && !part.synthetic)
+        : [];
       const prompt = parts.map((part) => part.text).join("\\n");
       hook("prompt", { session_id: input.sessionID, prompt }, directory);
     },

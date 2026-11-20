@@ -71,6 +71,7 @@ def clean_env(monkeypatch):
         "OPENCODE_CONFIG_DIR",
         "PI_CODING_AGENT",
         "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
         "GROK_SESSION_ID",
         "GROK_HOOK_EVENT",
         "GROK_WORKSPACE_ROOT",

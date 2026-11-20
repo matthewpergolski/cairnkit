@@ -526,9 +526,15 @@ def _codex(path: str, tail: int | None, roots: Roots = None) -> Transcript:
     """Codex: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. The first line
     is a `session_meta` record (`_codex_helper`). Codex marks no other origin: the context it
     adds is a user message in tags, and real input also gets an `event_msg` UserMessage item,
-    which a helper's brief gets too. A rollout older than 7 days is packed (`.jsonl.zst`). It
-    has no project check (`roots`), as before."""
-    lines = _jsonl(path, tail)
+    which a helper's brief gets too. A rollout older than 7 days is packed: Codex writes
+    `<rollout>.jsonl.zst` and deletes the `.jsonl`, whose path the hooks named, so that path
+    reads the packed file. It has no project check (`roots`), as before."""
+    try:
+        lines = _jsonl(path, tail)
+    except FileNotFoundError:
+        if not path.endswith(".jsonl"):
+            raise
+        lines = _jsonl(path + ".zst", tail)
     head = lines.head or {}
     meta = head.get("payload")
     # Only session_meta tells a helper's thread from the owner's, so no rollout without it is read.
@@ -588,6 +594,16 @@ def _dict(value: object) -> dict:
 GROK_FORMAT = 1  # `chat_format_version` in summary.json (1.0.70)
 GROK_METHODS = ("session/update", "_x.ai/session/update")
 GROK_CHUNKS = ("user_message_chunk", "agent_message_chunk")
+# The `session_kind` of the owner's own session (measured in 1.0.70): `headless` for `grok -p`,
+# and none at all (no key) for the interactive screen. A helper's is `subagent`. Any other kind
+# cannot be read, so a new kind of session never counts as the owner's.
+GROK_MAIN_KINDS = ("headless", None)
+GROK_HELPER_KIND = "subagent"
+# The `agent_id` of the owner's own session; a helper's is its session id (measured).
+GROK_MAIN_AGENT = re.compile(r"ag1\.[0-9a-f]+")
+# A user chunk with one of these marks is text that Grok adds (measured: the note that a
+# background helper ended has both).
+GROK_INJECTED = ("syntheticPrompt", "hideFromScrollback")
 
 
 def _number(value: object) -> float | None:
@@ -602,8 +618,8 @@ def _grok_time(record: dict) -> float | None:
 def _grok_records(records: list[dict]) -> list[dict]:
     """The updates, with each streamed message joined from its chunks. Grok streams a message
     as `user_message_chunk` or `agent_message_chunk` updates in a row, of one prompt
-    (`promptIndex`, `promptId`). Injected text is a user chunk with `_meta.syntheticPrompt`
-    (measured: the note that a background helper ended). A record of another method is skipped."""
+    (`promptIndex`, `promptId`). Injected text is a user chunk with a mark of GROK_INJECTED in
+    its `_meta`. A record of another method is skipped."""
     found: list[dict] = []
     for record in records:
         if record.get("method") not in GROK_METHODS:
@@ -622,7 +638,7 @@ def _grok_records(records: list[dict]) -> list[dict]:
         _known(isinstance(content, dict), f"a {kind} with no content")
         text = content.get("text") if content.get("type") == "text" else ""
         _known(isinstance(text, str), f"a {kind} whose text is no string")
-        synthetic = meta.get("syntheticPrompt") is True
+        synthetic = any(meta.get(mark) is True for mark in GROK_INJECTED)
         turn = (meta.get("promptIndex"), _dict(params.get("_meta")).get("promptId"))
         key = (kind, *turn, synthetic)
         if found and found[-1].get("key") == key:
@@ -666,9 +682,12 @@ def _grok_events(record: dict, stamp: dict) -> list[Event]:
 def _grok(path: str, tail: int | None, roots: Roots = None) -> Transcript:
     """Grok Build: `<GROK_HOME>/sessions/<URL-encoded cwd>/<session id>/updates.jsonl`, the
     `transcript_path` of its hooks. `summary.json` beside it gives the format, the cwd and the
-    kind: a helper runs in its own session folder with `session_kind: subagent`. That folder
-    does not name the parent (the parent's `subagents/<id>/meta.json` does), so `parent` stays
-    None. Grok marks no origin of a prompt but `syntheticPrompt`, and no paste."""
+    kind. A helper runs in its own session folder with `session_kind: subagent`, and its
+    `agent_id` is its session id: either mark makes it a helper. The owner's session has a kind
+    of GROK_MAIN_KINDS and an `agent_id` of GROK_MAIN_AGENT; any other session cannot be read.
+    The helper's folder does not name the parent (the parent's `subagents/<id>/meta.json`
+    does), so `parent` stays None. Grok marks no origin of a prompt but GROK_INJECTED, and no
+    paste."""
     summary_file = Path(path).parent / "summary.json"
     summary = _json_object(
         plainfile.read_text(summary_file, encoding="utf-8", limit=HEAD_BYTES), "summary.json"
@@ -677,7 +696,12 @@ def _grok(path: str, tail: int | None, roots: Roots = None) -> Transcript:
     if version != GROK_FORMAT:
         raise _Cannot(Unreadable("unknown-format", f"chat_format_version {version}"))
     info, kind = _dict(summary.get("info")), summary.get("session_kind")
-    _known(_strings(info.get("id"), info.get("cwd"), kind), "summary.json: no id, cwd or kind")
+    _known(_strings(info.get("id"), info.get("cwd")), "summary.json: no id or cwd")
+    agent_id = summary.get("agent_id")
+    helper = kind == GROK_HELPER_KIND or agent_id == info["id"]
+    main = kind in GROK_MAIN_KINDS and GROK_MAIN_AGENT.fullmatch(str(agent_id))
+    if not helper and not main:
+        raise _Cannot(Unreadable("unknown-format", f"session_kind {kind}, agent_id {agent_id}"))
     _mine(info["cwd"], roots)
     lines = _jsonl(path, tail)
     if not lines.blank and not any(r.get("method") in GROK_METHODS for r in lines.records):
@@ -689,7 +713,7 @@ def _grok(path: str, tail: int | None, roots: Roots = None) -> Transcript:
         cwd=info["cwd"],
         checkout=None,
         parent=None,
-        kind="helper" if kind == "subagent" else "main",
+        kind="helper" if helper else "main",
         started=_time(summary.get("created_at")) or 0.0,
         format=f"grok-chat-{GROK_FORMAT}",
     )
@@ -765,7 +789,9 @@ def _pi(path: str, tail: int | None, roots: Roots = None) -> Transcript:
     """Pi: `<PI_CODING_AGENT_DIR>/sessions/--<cwd>--/<time>_<id>.jsonl`. cairnkit's Pi extension
     gives this path as the session id. The header line has the format and the cwd. It is read
     alone first, so no text of another project's session is read. Pi has no helpers, and marks
-    no origin of a prompt and no paste."""
+    no origin of a prompt and no paste: an expanded `/template` and an extension's
+    sendUserMessage() are user messages too. cairnkit's extension keeps no prompt for them (it
+    reads Pi's `input` event), so the evidence that the proof looks for never holds them."""
     head = _jsonl(path, 0).head or {}
     if head.get("type") != "session" or head.get("version") != PI_FORMAT:
         raise _Cannot(Unreadable("unknown-format", f"session version {head.get('version')}"))
@@ -793,7 +819,8 @@ OPENCODE_MAJOR = 1  # the major version in `session.version` (1.18.32)
 # the command's budget (deadline.py).
 SQLITE_BUSY_SECONDS = 0.2
 SQLITE_SECONDS = 1.0
-# A read of the last `tail` bytes takes the newest tail // MESSAGE_BYTES messages.
+# A read of the last `tail` bytes takes the newest tail // MESSAGE_BYTES messages, and of
+# those only the newest whole messages whose rows fit in `tail` bytes (WHOLE_BYTES with no tail).
 MESSAGE_BYTES = 1024
 # Each query names its tables and columns. The database also holds account and credential
 # tables with access tokens: no query reads them, and none selects `*`.
@@ -805,8 +832,19 @@ OPENCODE_MESSAGES = (
     " FROM message LEFT JOIN part ON part.message_id = message.id"
     " WHERE message.session_id = ? AND message.id IN"
     " (SELECT id FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?)"
-    " ORDER BY message.time_created, message.id, part.id"
+    " ORDER BY message.time_created DESC, message.id DESC, part.id DESC"
 )
+# `opencode run` joins its words, and puts each word with a space in double quotes, with a
+# backslash before each double quote in it (read in the 1.18.32 binary; measured: the hook and
+# the database both get `"MAIN-TASK: ..."`).
+RUN_QUOTED = re.compile(r'"((?:[^"\\]|\\.)* (?:[^"\\]|\\.)*)"', re.DOTALL)
+
+
+def _opencode_typed(text: str) -> str:
+    """The prompt of `opencode run "<prompt>"` as the owner typed it: one pair of double quotes
+    that wraps the whole prompt goes, and so does the backslash before a double quote in it."""
+    found = RUN_QUOTED.fullmatch(text)
+    return found.group(1).replace('\\"', '"') if found else text
 
 
 def _sqlite(path: str) -> sqlite3.Connection:
@@ -852,13 +890,17 @@ def _opencode_tool(part: dict, stamp: dict) -> list[Event]:
 
 def _opencode_events(record: dict, stamp: dict) -> list[Event]:
     """A message with its parts. In a user message a text part with `synthetic: true` is text
-    that OpenCode or a plugin adds; cairnkit's plugin marks its own (measured in 1.18.32)."""
+    that OpenCode or a plugin adds; cairnkit's plugin marks its own (measured in 1.18.32). A
+    `/command` template and a plugin's client.session.prompt() have no mark, so cairnkit's
+    plugin keeps no prompt for them."""
     role, parts = record["role"], record["parts"]
     if role == "user":
         found: list[Event] = [
             Injected(**stamp, text=str(part.get("text") or ""), kind="synthetic")
             if part.get("synthetic") is True
-            else OwnerPrompt(**stamp, text=str(part.get("text") or ""), origin="unknown")
+            else OwnerPrompt(
+                **stamp, text=_opencode_typed(str(part.get("text") or "")), origin="unknown"
+            )
             for part in parts
             if part.get("type") == "text"
         ]
@@ -871,6 +913,23 @@ def _opencode_events(record: dict, stamp: dict) -> list[Event]:
         elif part.get("type") == "tool":
             found += _opencode_tool(part, stamp)
     return found
+
+
+def _newest_rows(rows: Iterable[tuple], budget: int) -> list[tuple]:
+    """The rows of the newest messages whose data fits in `budget` bytes, oldest first, from
+    rows newest first. A message that does not fit whole is left out, as a cut line is."""
+    found: list[tuple] = []
+    whole, used = 0, 0
+    for row in rows:
+        new = not found or found[-1][0] != row[0]
+        if new:
+            whole = len(found)
+        message, part = (len(str(data or "").encode()) for data in row[2:4])
+        used += part + (message if new else 0)
+        if used > budget:
+            return found[:whole][::-1]
+        found.append(row)
+    return found[::-1]
 
 
 def _opencode_records(rows: list[tuple]) -> list[dict]:
@@ -894,7 +953,7 @@ def _opencode(locator: str, tail: int | None, roots: Roots = None) -> Transcript
     A transcript is `<db path>#<session id>`, because cairnkit's plugin gives only the session
     id. The session row is read first, and a session in no checkout of this project gives no
     text. A helper is a child session (`parent_id`). OpenCode marks no origin of a prompt and no
-    paste, and `opencode run` keeps its prompt in double quotes (measured)."""
+    paste. `opencode run` keeps its prompt in double quotes (`_opencode_typed`)."""
     path, mark, session_id = locator.rpartition("#")
     if not mark or not path or not session_id:
         raise _Cannot(Unreadable("unknown-format", "no <database>#<session id>"))
@@ -910,7 +969,8 @@ def _opencode(locator: str, tail: int | None, roots: Roots = None) -> Transcript
                 raise _Cannot(Unreadable("unknown-format", f"session version {version}"))
             _known(_strings(cwd), "a session with no directory")
             _mine(cwd, roots)
-            rows = db.execute(OPENCODE_MESSAGES, (session_id, session_id, limit)).fetchall()
+            found = db.execute(OPENCODE_MESSAGES, (session_id, session_id, limit))
+            rows = _newest_rows(found, WHOLE_BYTES if tail is None else tail)
     except sqlite3.OperationalError as error:
         busy = any(word in str(error) for word in ("locked", "busy", "interrupted"))
         raise _Cannot(Unreadable("busy" if busy else "unknown-format", str(error))) from error
@@ -997,12 +1057,35 @@ def _opencode_transcript(payload: dict) -> str | None:
     return f"{folder / 'opencode' / 'opencode.db'}#{session}"
 
 
+def _pi_sessions() -> list[Path]:
+    """Where Pi 0.74.2 keeps session files: PI_CODING_AGENT_SESSION_DIR, and the `sessions`
+    folder of PI_CODING_AGENT_DIR (else ~/.pi/agent). A `--session-dir` or a `sessionDir`
+    setting can name another folder, which the hook cannot see."""
+    found = [os.environ.get("PI_CODING_AGENT_SESSION_DIR", "")]
+    found.append(str(Path(os.environ.get("PI_CODING_AGENT_DIR") or "~/.pi/agent") / "sessions"))
+    return [Path(os.path.expanduser(item)).resolve() for item in found if item]
+
+
 def _pi_transcript(payload: dict) -> str | None:
-    """cairnkit's Pi extension gives the session file as the session id."""
+    """cairnkit's Pi extension gives the session file as the session id. Only a file in Pi's
+    sessions folder (`_pi_sessions`) counts."""
     session = payload.get("session_id")
-    if isinstance(session, str) and session.startswith("/") and session.endswith(".jsonl"):
-        return session
-    return None
+    if not isinstance(session, str) or not session.endswith(".jsonl"):
+        return None
+    path = _absolute(session)
+    if path is None or not any(path.is_relative_to(folder) for folder in _pi_sessions()):
+        return None
+    return session
+
+
+# How a tool changes the owner's prompt before the hook and the transcript get it.
+TYPED_FORMS: dict[str, Callable[[str], str]] = {"opencode": _opencode_typed}
+
+
+def as_typed(agent: str, prompt: str) -> str:
+    """The prompt that a hook got, as the owner typed it, the same way the reader gives it."""
+    form = TYPED_FORMS.get(agent)
+    return form(prompt) if form else prompt
 
 
 # How to find the transcript of a hook's session when its payload names none.
@@ -1013,14 +1096,26 @@ LOCATORS: dict[str, Callable[[dict], str | None]] = {
 }
 
 
-def locate(agent: str, payload: dict) -> str | None:
-    """The transcript of the session of a hook payload, for `read`: the payload's
-    `transcript_path`, else the place that LOCATORS gives, else None."""
+def locate(agent: str, payload: dict) -> tuple[str | None, bool]:
+    """The transcript of the session of a hook payload, for `read`, and whether cairnkit built
+    it: the payload's `transcript_path` (not built), else the place that LOCATORS gives (built),
+    else None."""
     named = payload.get("transcript_path")
     if isinstance(named, str) and named:
-        return named
+        return named, False
     find = LOCATORS.get(agent)
-    return find(payload) if find else None
+    found = find(payload) if find else None
+    return found, found is not None
+
+
+def same_session(agent: str, built: str, named: str) -> bool:
+    """A transcript path that a hook built and one that a later payload named are of one
+    session: one file, or, for Grok, the folder of one session id. The built path can differ:
+    GROK_HOME of the hook is not always Grok's, and the file may not exist yet."""
+    with contextlib.suppress(OSError, ValueError):
+        if os.path.samefile(built, named):
+            return True
+    return agent == "grok" and Path(built).parent.name == Path(named).parent.name
 
 
 def merge(*streams: Iterable[Event]) -> Iterator[Event]:

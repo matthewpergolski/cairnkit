@@ -646,30 +646,55 @@ and for a Codex thread that is not the owner's (`thread_source` other than `user
 without it cannot be read. Codex marks no other origin: the context it adds is a user message in
 tags, which never counts, and so does the AGENTS.md that Codex gives as a user message
 (`# AGENTS.md instructions for ...`). A Codex rollout older than 7 days is packed
-(`.jsonl.zst`): Python 3.14 unpacks it, an older Python runs the `zstd` program (with a time
+(`.jsonl.zst`) and the `.jsonl` is deleted, so the check reads the packed file at the path that
+the hooks named: Python 3.14 unpacks it, an older Python runs the `zstd` program (with a time
 limit and a size cap), and with neither it cannot be read. A transcript with a record nested
 too deep, or a Claude Code file with no Claude Code record, cannot be read.
 
 The other three tools name their transcript in another way, and each format has its own marks.
 Grok Build names its `updates.jsonl` in most hook payloads, but not in each first prompt of a
-new session (measured in 1.0.70), so the hook then finds it in the folder of the session
-(`$GROK_HOME/sessions/<cwd, URL-encoded>/<session id>/`). A user message with
-`syntheticPrompt`, such as the note that a background helper ended, never counts, and a session
-with `session_kind: subagent` in its `summary.json` is a helper. OpenCode keeps every session of
-every project in one database (`$XDG_DATA_HOME/opencode/opencode.db`), and the plugin gives only
-the session id. The check opens it read-only (`mode=ro`, so it also sees rows not yet written
-back from the WAL file), reads only named columns of the `session`, `message` and `part` tables
-(never the account or credential tables, which hold access tokens), waits at most 0.2 seconds for
-a lock, and then gives up: a busy database confirms nothing. A text part with `synthetic: true`
-never counts; cairnkit's own plugin marks the text it adds that way. A child session is a helper.
-Pi's session id is its session file. A message that an extension adds (`custom_message`, as
-cairnkit's own) never counts, and only the path from the newest entry back to the start counts,
-because a branch leaves the older path in the file. Pi has no helpers. A Grok, OpenCode or Pi
-session must have run in a checkout of this project: one of another project, also one in
-OpenCode's shared database, proves nothing, and the check reads none of its text. Each reader
-knows one format version (Grok `chat_format_version` 1, OpenCode 1.x, Pi session version 3),
-and a session of another version, or a known record of an unknown shape, cannot be read. No
-format marks a paste, so the paste filter on the owner's words still applies. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
+new session (measured in 1.0.70), so the hook then builds the path from the folder of the session
+(`$GROK_HOME/sessions/<cwd, URL-encoded>/<session id>/`). The hook's `GROK_HOME` need not be
+Grok's, so a later prompt that names the same file, or the folder of the same session id,
+replaces the built path. A user message with `syntheticPrompt` or `hideFromScrollback`, such as
+the note that a background helper ended, never counts. The owner's own session has
+`session_kind: headless` (`grok -p`) or no `session_kind` at all (the interactive screen, measured)
+in its `summary.json`, and an `agent_id` of the form `ag1.<hex>`. A helper has
+`session_kind: subagent`, and its `agent_id` is its own session id; either mark makes a session a
+helper. A session of any other kind cannot be read, so a new kind never counts as the owner's.
+OpenCode keeps every session of every project in one database
+(`$XDG_DATA_HOME/opencode/opencode.db`), and the plugin gives only the session id. The check
+opens it read-only (`mode=ro`, so it also sees rows not yet written back from the WAL file),
+reads only named columns of the `session`, `message` and `part` tables (never the account or
+credential tables, which hold access tokens), waits at most 0.2 seconds for a lock, and then gives
+up: a busy database confirms nothing. A read takes only the newest whole messages that fit its
+byte budget. Like any SQLite reader, a `mode=ro` open can leave a `-shm` file and an empty `-wal`
+file in OpenCode's folder. A text part with `synthetic: true` never counts; cairnkit's own plugin
+marks the text it adds that way. A child session is a helper. `opencode run` puts a prompt with a
+space in double quotes, so the hook and the check both take off one pair of double quotes that
+wraps the whole prompt. OpenCode stores a `/command` template, expanded, and a prompt that a
+plugin sends with `client.session.prompt()` as plain user messages, with no mark. The plugin
+keeps no prompt after OpenCode's `command.execute.before` for that session, and none for a
+message whose hook input names no model, as a plugin's prompt can (the TUI and `opencode run` name
+the model, measured in 1.18.32). A known limit: a plugin that names a model, or any same-user
+program that calls the OpenCode server, can still send text that counts as the owner's.
+Pi's session id is its session file, and only a file in Pi's sessions folder counts
+(`$PI_CODING_AGENT_SESSION_DIR`, else `$PI_CODING_AGENT_DIR/sessions`, else
+`~/.pi/agent/sessions`; a `--session-dir` or a `sessionDir` setting elsewhere confirms nothing).
+Pi stores a `/template` or `/skill:` prompt expanded, and a message that an extension sends with
+`sendUserMessage()`, as plain user messages. So cairnkit's extension reads the prompt in Pi's
+`input` event, before the expansion: it keeps the text as the owner typed it, and nothing when
+the source is `extension` (read in Pi 0.74.2's source, and measured with a fake model: neither a
+template body nor an extension message confirms a rule). A message that an extension adds with
+`sendMessage()` (`custom_message`, as cairnkit's own) never counts, and only the path from the
+newest entry back to the start counts, because a branch leaves the older path in the file. An
+extension that rewrites the owner's text in its own `input` handler, before cairnkit's, can still
+pass its words as the owner's. Pi has no helpers. A Grok, OpenCode or Pi session must have run in
+a checkout of this project: one of another project, also one in OpenCode's shared database,
+proves nothing, and the check reads none of its text. Each reader knows one format version (Grok
+`chat_format_version` 1, OpenCode 1.x, Pi session version 3), and a session of another version,
+or a known record of an unknown shape, cannot be read. No format marks a paste, so the paste
+filter on the owner's words still applies. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
 refuses an agent's shell command that runs a cairnkit hook by hand (`memory hook ...`,
 `python -m cairnkit hook`), that changes or removes an agent marker and runs `memory`
 (`env -u CLAUDECODE memory add ...`, `CLAUDE_CODE_SESSION_ID=x memory add ...`, `env -i`,

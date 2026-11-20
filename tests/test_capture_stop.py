@@ -380,8 +380,10 @@ const plugin = await CairnkitMemory({
 });
 const created = (id) => ({ event: { type: "session.created", properties: { info: { id } } } });
 const idle = (id) => ({ event: { type: "session.idle", properties: { sessionID: id } } });
+// A typed prompt names the model (measured in OpenCode 1.18.32).
+const model = { providerID: "fake", modelID: "fake-small" };
 const message = (id) => [
-  { sessionID: id },
+  { sessionID: id, agent: "build", model },
   { parts: [{ type: "text", text: process.argv[2] }] },
 ];
 for (const id of ["main", "child"]) await plugin.event(created(id));
