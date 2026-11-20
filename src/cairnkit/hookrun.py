@@ -565,20 +565,8 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
             with contextlib.suppress(Exception):
                 hold_heard(memory, key, "\n".join([*reasons, CAPTURE_GUIDE]))
         parts += reasons
-        story_line = None
-        if not payload.get("agent_id"):
-            # A story ask is a moved shape, so with no other block it blocks once on its own.
-            with (
-                contextlib.suppress(Exception),
-                _time_budget(DOCS_BUDGET),
-                deadline.within(DOCS_BUDGET),
-            ):
-                story_line = docs_stop.at_stop(memory, key)
-        if story_line:
-            parts.append(story_line)
-            if agent in STOP_MAY_BE_DROPPED:
-                with contextlib.suppress(Exception):
-                    hold_heard(memory, key, story_line)
+        asks = _story_asks(memory, key) if not payload.get("agent_id") else None
+        refresh = asks.refresh if asks else None
         board_line, joins, told = None, False, []
         if not payload.get("agent_id"):
             with contextlib.suppress(Exception):
@@ -587,7 +575,7 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
         # The board line rides on a block that runs for another reason. Else the next prompt or
         # tool result says it, so it costs no turn. A tool with only a stop hears it at a later
         # stop that blocks, so it is told only once it was said.
-        joined = bool(board_line and joins and parts)
+        joined = bool(board_line and joins and (parts or refresh))
         if joined:
             parts.append(board_line)
         held = bool(board_line) and (not joined or agent in STOP_MAY_BE_DROPPED)
@@ -603,6 +591,22 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
             parts.append(CAPTURE_GUIDE)
         elif events:
             parts.append(ADD_LINE)
+        # After the guide, which ends with "finish". Only a moved story may block by itself.
+        story = [refresh] if refresh else []
+        if asks and asks.seed and asks.seed_key:
+            if parts or refresh:
+                story.append(asks.seed)
+            elif agent not in ONLY_STOP:
+                with contextlib.suppress(Exception):
+                    hold_heard(memory, key, asks.seed)
+            if story or agent not in ONLY_STOP:
+                with contextlib.suppress(Exception):
+                    docs_stop.mark_said(memory, key, asks.seed_key)
+        if story:
+            parts.append("\n".join(story))
+            if agent in STOP_MAY_BE_DROPPED:
+                with contextlib.suppress(Exception):
+                    hold_heard(memory, key, "\n".join(story))
         if quiet:
             with contextlib.suppress(Exception):
                 hold_heard(memory, key, _old_catch_line(quiet))
@@ -610,6 +614,16 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
             with contextlib.suppress(Exception):
                 parts += _quiet_lines(memory, key)
     return "\n\n".join(parts) or None
+
+
+def _story_asks(memory: Memory, key: str) -> docs_stop.Said | None:
+    """The story asks of this stop, within DOCS_BUDGET and what is left of the stop's budget."""
+    seconds = min(DOCS_BUDGET, deadline.left())
+    if seconds <= 0:
+        return None
+    with contextlib.suppress(Exception), _time_budget(seconds), deadline.within(seconds):
+        return docs_stop.at_stop(memory, key)
+    return None
 
 
 def stop(project: Project, flag: str | None, agent: str, payload: dict) -> int:

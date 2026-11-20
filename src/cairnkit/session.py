@@ -194,14 +194,22 @@ def _durable_tracked_paths(root: Path, memory_dir: Path | None) -> list[str]:
     return paths
 
 
-def _work(root: Path, memory_dir: Path | None) -> tuple[str, str, list[str]]:
-    """HEAD, the diff of durable tracked paths, and the durable untracked paths. No junk."""
+def _work_paths(root: Path, memory_dir: Path | None) -> tuple[list[str], list[str]]:
+    """The durable tracked paths that changed under HEAD, and the durable untracked paths."""
     durable = _durable_tracked_paths(root, memory_dir)
     untracked = sorted(
         path
         for path in _untracked_paths(root)
         if durable_untracked(path) and not is_memory_path(path, root, memory_dir)
     )
+    return durable, untracked
+
+
+def _work(
+    root: Path, memory_dir: Path | None, paths: tuple[list[str], list[str]] | None = None
+) -> tuple[str, str, list[str]]:
+    """HEAD, the diff of durable tracked paths, and the durable untracked paths. No junk."""
+    durable, untracked = paths or _work_paths(root, memory_dir)
     head = run_git(root, "rev-parse", "HEAD", timeout=2.0) or ""
     diff = (run_git(root, "diff", "HEAD", "--", *durable, timeout=2.0) or "") if durable else ""
     return head, diff, untracked
@@ -393,7 +401,15 @@ def _prune(memdir: Path, folder: Path) -> None:
 
 
 def start_session(memory: Memory, session_id: str) -> None:
-    head = run_git(memory.project.root, "rev-parse", "HEAD", timeout=2.0) or ""
+    root = memory.project.root
+    head = run_git(root, "rev-parse", "HEAD", timeout=2.0) or ""
+    paths = _work_paths(root, memory.dir)
+    code: dict[str, str] = {}
+    if memory.config.get("docs_stories") != "off":
+        from cairnkit.docs_stop import code_at_start
+
+        with contextlib.suppress(Exception):
+            code = code_at_start(root, [*paths[0], *paths[1]])
     save_state(
         memory,
         session_id,
@@ -401,10 +417,12 @@ def start_session(memory: Memory, session_id: str) -> None:
             # The real clock, to compare with a file time. `started_at` follows MEMORY_NOW.
             "clock": time.time(),
             "started_at": stamp(now()),
-            "start": fingerprint(memory.project.root, memory.dir),
+            "start": _digest(*_work(root, memory.dir, paths)),
             "start_head": head,
-            "others": files_outside_git(memory.project.root, memory.dir),
+            "others": files_outside_git(root, memory.dir),
             "writes": agent_writes(memory),
+            # Work that was here before the session is not its change (`docs_stop`).
+            "code_start": code,
         },
     )
 
