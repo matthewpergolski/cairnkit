@@ -88,6 +88,14 @@ def mode(memory: Memory) -> str:
 def code_at_start(root: Path, paths: list[str]) -> dict[str, str]:
     """The Python files among the dirty and untracked paths of a session start, each as the id
     of a git blob with its content then. An empty id is a file whose content is not known."""
+    if any('"' in p or "\\" in p for p in paths):
+        # Git quotes a name with other than ASCII letters in these lists; ask again with -z.
+        tracked = run_git(root, "diff", "--name-only", "-z", "HEAD", "--", CODE_GLOB, timeout=2.0)
+        others = run_git(
+            root, "ls-files", "-z", "--others", "--exclude-standard", "--", CODE_GLOB, timeout=2.0
+        )
+        listed = f"{tracked or ''}\0{others or ''}".split("\0")
+        paths = [p for p in listed if p and not is_junk_path(p)]
     found = sorted(p for p in paths if p.endswith(CODE_SUFFIX) and (root / p).is_file())
     if not found:
         return {}

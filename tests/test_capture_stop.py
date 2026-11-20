@@ -684,6 +684,29 @@ def test_work_left_uncommitted_before_the_session_is_not_its_change(repo, mem, c
     assert "`cleanup.forget_code`" in lines[0]
 
 
+def _forget_before_untracked(repo):
+    (repo / "backend" / "party" / "nettoyé.py").write_text(FORGET)
+
+
+def _forget_before_tracked(repo):
+    path = repo / "backend" / "party" / "nettoyé.py"
+    path.write_text("from .models import Party\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "stub")
+    path.write_text(FORGET)
+
+
+@pytest.mark.parametrize(
+    "before", [_forget_before_untracked, _forget_before_tracked], ids=["untracked", "tracked"]
+)
+def test_work_left_uncommitted_in_a_file_with_a_non_ascii_name_is_not_the_sessions(
+    repo, mem, capsys, monkeypatch, before
+):
+    session = storied(repo, mem, capsys, monkeypatch, before=before)
+    said = session.turn(1, "explain the reply flow to me", [], [])
+    assert story_lines(said) == [], "git quotes the name, and the file was here before"
+
+
 def _upstream_forget(repo):
     branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
     git(repo, "checkout", "-qb", "upstream")
