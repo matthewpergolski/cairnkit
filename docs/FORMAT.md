@@ -231,9 +231,23 @@ ended and is known to have left no work:
   card's `branch` in the project. When that branch is gone, or
   `git rev-list --count refs/heads/BRANCH ^BASE ^LANDING...` is 0, the card moves with the proof
   "helper ended with no work left".
-- A load that finds a helper record with `"ended": true` whose own checkout holds no commit since
-  `base` that a landing ref lacks and no uncommitted change (the evidence by which the load
-  removes such a record, section 7) moves the card with the same proof, by `tool:load`.
+- A load that finds a helper record with `"ended": true` whose own checkout holds no work (the
+  evidence by which the load removes such a record, section 7) moves the card with the same
+  proof, by `tool:load`. A record with no `branch`, from an older build, counted HEAD alone, so
+  its card waits for the next case.
+- A card whose helper ended, with a `base`, and whose `checkout` is still a listed checkout, but
+  whose record the load did not read (the load reads at most 3 old records, and the file keeps
+  the newest 50): a load checks at most 3 such cards and gone-checkout cards together, picked at
+  random, so cards whose work never lands cannot take each check. When the checkout holds no
+  work, the card moves with the same proof, by `tool:load`. A helper that started again (the
+  history line "helper started again") before the write keeps its card.
+
+The work of a helper's own checkout is each uncommitted change, and each commit since `base` that
+no landing ref holds on HEAD or on the card's or record's `branch`:
+`git rev-list --count HEAD refs/heads/BRANCH ^BASE ^LANDING...`. HEAD alone is no proof: the
+helper can move HEAD off its commits, and a new checkout can take the folder of a removed one. An
+edit of a tracked file counts whatever its name, also under `build/` or `env/`; an untracked file
+of that kind (`build/`, `dist/`, `node_modules/`, a `.log` file and such) does not. A `branch` that is no plain branch name is unknown work.
 
 When the branch holds such commits, when git fails or gives no answer in time, when the helper
 worked in a folder that is no listed checkout, or when the start of the helper was not heard, the
@@ -744,7 +758,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   up after 2.5 seconds. `helper-call` adds a record to `.sessions/helpers/open.json`: a JSON list
   of objects with `call` (the `tool_use_id`), `session`, `kind` (`subagent_type`), `about` (the
   `description`, at most 12 words), `task` (the prompt, at most 60 words), `started_at` (Unix
-  seconds), `parent` (the parent's `cwd`), `agent`, `checkout`, `base`, `told` (the sessions
+  seconds), `parent` (the parent's `cwd`), `agent`, `checkout`, `base`, `branch` (the branch of
+  `checkout` at the start, from the git files), `told` (the sessions
   whose load named it) and `transcript` (the helper's own transcript, set by `subagent-start`:
   `agent_transcript_path` when it is in the folder of `transcript_path`, else
   `<transcript_path without .jsonl>/subagents/agent-<agent_id>.jsonl`), and `ended` (true after
@@ -773,8 +788,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   the `helper` of the card from `agentId`.
 - The load adds one `- [helper]` line under `## Live work` for each of the 3 newest records (with
   the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout still
-  holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or `develop`
-  ref (local or `origin`) holds. The refs of the checkout's own branch do not count, and for a
+  holds uncommitted changes or commits since `base`, on HEAD or on the record's `branch`, that no
+  `main`, `master`, `dev` or `develop` ref (local or `origin`) holds. An edit of a tracked file
+  counts whatever its name. The refs of the checkout's own branch do not count, and for a
   `base` that git does not know, or for no `base`, it counts the commits that those refs do not
   hold. That count can be too high until the work lands. A count that git cannot give even so is
   unknown: the line says that the commits could not be counted, and the load keeps the record. A

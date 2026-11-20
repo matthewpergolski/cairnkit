@@ -52,7 +52,7 @@ from pathlib import Path
 
 from cairnkit import deadline, plainfile
 from cairnkit.memory import Memory
-from cairnkit.paths import Project, run_git
+from cairnkit.paths import Project, _branch_from_files, run_git
 from cairnkit.secretscan import mask
 from cairnkit.selection import clean
 from cairnkit.store import LockBusy, locked
@@ -88,6 +88,7 @@ class Helper:
     told: tuple[str, ...] = field(default_factory=tuple)  # sessions whose load named it
     transcript: str | None = None  # the helper's own transcript, on Claude Code
     ended: bool = False  # an end event came while its own checkout was there
+    branch: str | None = None  # the branch of that checkout when the helper started
 
     @property
     def quiet(self) -> bool:
@@ -130,7 +131,7 @@ def _file(memory: Memory) -> Path:
 
 # The type of each field that a file can hold. A path holds no NUL, which Path.resolve refuses.
 _TEXT = ("call", "session", "kind", "about", "task", "parent")
-_TEXT_OR_NONE = ("agent", "checkout", "base", "transcript")
+_TEXT_OR_NONE = ("agent", "checkout", "base", "branch", "transcript")
 _PATHS = ("parent", "checkout", "transcript")
 
 
@@ -306,11 +307,14 @@ def on_start(memory: Memory, session: str, payload: dict) -> None:
         if mine is None and not (own and isolated):
             return helpers
         base = run_git(Path(own), "rev-parse", "HEAD", timeout=GIT_TIMEOUT) if own else None
+        branch = _branch_from_files(Path(own)) if own else None
         transcript = _own_transcript(payload, agent)
         if mine is None:
             mine = Helper(agent, session, kind, "", "", started_at=time.time(), parent=parent)
             helpers = [*helpers, mine]
-        found = replace(mine, agent=agent, checkout=own, base=base or None, transcript=transcript)
+        found = replace(
+            mine, agent=agent, checkout=own, base=base or None, branch=branch, transcript=transcript
+        )
         return [found if h.call == mine.call else h for h in helpers]
 
     _update(memory, join)
