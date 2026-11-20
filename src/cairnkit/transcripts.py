@@ -21,6 +21,7 @@ import functools
 import heapq
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -283,9 +284,22 @@ def _typed_queued(attachment: object) -> bool:
     )
 
 
-def _version(value: object) -> tuple[int, ...]:
-    parts = str(value).split(".")
-    return tuple(int(part) for part in parts) if all(p.isdigit() for p in parts) else ()
+def _version(value: str) -> tuple[int, ...] | None:
+    """The leading numbers of a version, such as (2, 1, 330) for "2.1.330-beta". None when it
+    starts with no number, so an odd version string never counts as an old one."""
+    match = re.match(r"\d+(?:\.\d+)*", value)
+    return tuple(int(part) for part in match.group().split(".")) if match else None
+
+
+def _unmarked_person(version: object, marked: set) -> bool:
+    """A record with no `turnOrigin` is a person's only in a version older than the one that
+    writes the mark, and only when no record of its version in the window has the mark."""
+    if version in marked:
+        return False
+    if version is None:
+        return True
+    found = _version(str(version))
+    return found is not None and found < MARKED_FROM
 
 
 def _claude_events(record: dict, stamp: dict, *, helper: bool, marked: set) -> list[Event]:
@@ -335,7 +349,7 @@ def _claude_events(record: dict, stamp: dict, *, helper: bool, marked: set) -> l
         texts = block_texts(content, ("text",))
         turn = record.get("turnOrigin")
         version = record.get("version")
-        unmarked = turn is None and version not in marked and _version(version) < MARKED_FROM
+        unmarked = turn is None and _unmarked_person(version, marked)
         if turn not in PERSON_TURNS and not unmarked:
             kind = TURN_ORIGIN.get(str(turn), "helper-prompt" if helper else "unknown")
             return [Injected(**stamp, text="\n".join(texts), kind=kind)]

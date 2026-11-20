@@ -2228,6 +2228,26 @@ def test_a_missing_mark_in_a_version_that_marks_turns_proves_no_prompt(mem, caps
     assert not binds(capsys, "Never commit .env files.")
 
 
+@pytest.mark.parametrize("version", ["2.1.330-beta", "2.2.0-rc1", "next"])
+def test_a_missing_mark_in_a_version_that_is_not_plain_numbers_proves_no_prompt(
+    mem, capsys, monkeypatch, version
+):
+    """A version such as "2.1.330-beta" is no old version that writes no mark."""
+    prompt(capsys, monkeypatch, "Never commit .env files.", typed=False)
+    path = TRANSCRIPTS["dir"] / "s.jsonl"
+    append(path, {**said("user", text("Never commit .env files.")), "version": version})
+    agent_add(capsys, monkeypatch, "Never commit .env files.")
+    assert not binds(capsys, "Never commit .env files.")
+
+
+def test_a_missing_mark_in_an_old_version_still_proves_a_prompt(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "Never commit .env files.", typed=False)
+    path = TRANSCRIPTS["dir"] / "s.jsonl"
+    append(path, {**said("user", text("Never commit .env files.")), "version": "2.1.300"})
+    agent_add(capsys, monkeypatch, "Never commit .env files.")
+    assert binds(capsys, "Never commit .env files.")
+
+
 # --- transcripts that cannot be read, and odd text ------------------------------------
 
 
