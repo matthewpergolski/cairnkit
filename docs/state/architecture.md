@@ -12,6 +12,7 @@ sources:
   - src/cairnkit/board.py
   - src/cairnkit/branchgate.py
   - src/cairnkit/candidates.py
+  - src/cairnkit/cards.py
   - src/cairnkit/check.py
   - src/cairnkit/cli.py
   - src/cairnkit/clock.py
@@ -111,6 +112,7 @@ flowchart TB
     Library --> beforeshell[beforeshell]
     Library --> branchgate[branchgate]
     Library --> candidates[candidates]
+    Library --> cards[cards]
     Library --> clock[clock]
     Library --> config[config]
     Library --> deadline[deadline]

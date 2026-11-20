@@ -16,7 +16,7 @@ from cairnkit.cli import main
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
 
-HEADINGS = ["In progress", "Blocked", "Next", "Done with work left"]
+HEADINGS = ["In progress", "Blocked", "Next", "Done"]
 STATUS_LINES = [f"- step {n} of the release" for n in range(1, 11)]
 
 
@@ -99,9 +99,7 @@ def test_the_groups_print_in_order_with_holder_checkout_branch_and_badges(team, 
     assert "at work 1m ago" in doing
     assert "session " in doing and "in this checkout, branch main" in doing
 
-    assert section(text, "Blocked") == [
-        "Blocked: none recorded. No record says what work waits on yet."
-    ]
+    assert section(text, "Blocked") == ["Blocked: none. No card is blocked."]
 
     nxt = section(text, "Next")
     assert nxt[0] == "Next (8, from notes/status.md)"
@@ -110,8 +108,8 @@ def test_the_groups_print_in_order_with_holder_checkout_branch_and_badges(team, 
         "Backlog: 2 more line(s) of notes/status.md. Run `memory board --all` to list them."
     ]
 
-    done = "\n".join(section(text, "Done with work left"))
-    assert done.startswith("Done with work left (1)")
+    done = "\n".join(section(text, "Done"))
+    assert done.startswith("Done (1)")
     assert '"Build the loader"' in done and "it ended" in done
     assert "in .worktrees/loader, branch loader" in done and "1 commit(s) not landed" in done
     assert "docs" not in text.lower().replace("notes/status.md", "")
@@ -150,9 +148,9 @@ def test_json_has_the_groups_counts_and_typed_rows(team, repo, capsys):
     assert [g["key"] for g in data["groups"]] == ["doing", "blocked", "next", "backlog", "done"]
     assert data["counts"] == {"doing": 2, "blocked": 0, "next": 8, "backlog": 2, "done": 1}
     assert data["complete"] is True
-    assert data["filters"] == {"agent": None, "here": False, "all": False}
+    assert data["filters"] == {"agent": None, "session": None, "here": False, "all": False}
     keys = {"group", "holder", "agent", "kind", "title", "checkout", "branch", "badges", "card"}
-    keys |= {"commits", "files", "work_known"}
+    keys |= {"commits", "files", "work_known", "tool", "session", "state"}
     assert all(set(row) == keys for row in data["rows"])
     assert "backlog" not in {row["group"] for row in data["rows"]}
     [parser] = [row for row in data["rows"] if row["agent"].startswith("a1b2")]
@@ -198,7 +196,7 @@ def test_a_failed_count_is_unknown_and_keeps_the_ended_helper(team, capsys, monk
     monkeypatch.setattr(
         live, "run_git", lambda path, *a, **kw: None if "rev-list" in a else run_git(path, *a, **kw)
     )
-    done = "\n".join(section(board(capsys), "Done with work left"))
+    done = "\n".join(section(board(capsys), "Done"))
     assert '"Build the loader"' in done and "commits unknown" in done
     assert '"Build the docs"' in done, "an unknown count is no proof that no work is left"
 
@@ -216,15 +214,15 @@ def test_a_hung_git_gives_unknown_lines_and_no_wait(team, capsys, monkeypatch, t
     text = board(capsys)
     assert time.monotonic() - begun < 10
     assert "work unknown: its checkout was not read in time" in text
-    assert "Done with work left: none" not in text
+    assert "Done: none" not in text
     assert "so this board can miss work" in text
 
 
 def test_an_empty_project_says_why_each_group_is_empty(repo, mem, capsys):
     text = board(capsys)
-    assert "In progress: none." in text and "Blocked: none recorded." in text
-    assert "Next: none. notes/status.md is empty." in text
-    assert "Done with work left: none." in text and "Backlog" not in text
+    assert "In progress: none." in text and "Blocked: none. No card is blocked." in text
+    assert "Next: none. No card is next, and notes/status.md is empty." in text
+    assert "Done: none." in text and "Backlog" not in text
 
 
 def test_a_secret_in_a_helper_purpose_is_masked(team, mem, capsys):
@@ -244,10 +242,10 @@ def test_a_failed_worktree_list_keeps_the_helpers_as_unknown(team, capsys, monke
         paths, "run_git", lambda cwd, *a, **kw: None if "worktree" in a else run_git(cwd, *a, **kw)
     )
     text = board(capsys)
-    done = "\n".join(section(text, "Done with work left"))
+    done = "\n".join(section(text, "Done"))
     assert '"Build the loader"' in done and '"Build the docs"' in done
     assert "work unknown: its folder is not a listed checkout" in done
-    assert "Done with work left: none" not in text
+    assert "Done: none" not in text
     doing = "\n".join(section(text, "In progress"))
     assert '"Build the parser"' in doing and "no checkout of this project" not in doing
     assert "work unknown: its folder is not a listed checkout" in doing
@@ -279,7 +277,7 @@ def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(
     assert {row["title"] for row in done} == {"Build the loader", "Build the docs"}
     text = board(capsys)
     assert "Git did not answer in time while it found the checkouts" in text
-    assert "Done with work left: none" not in text
+    assert "Done: none" not in text
 
 
 def test_an_ended_helper_with_no_base_shows_its_commits(team, mem, capsys):
@@ -287,7 +285,7 @@ def test_an_ended_helper_with_no_base_shows_its_commits(team, mem, capsys):
     rows = json.loads(path.read_text())
     rows[1]["base"] = None
     path.write_text(json.dumps(rows))
-    done = "\n".join(section(board(capsys), "Done with work left"))
+    done = "\n".join(section(board(capsys), "Done"))
     assert '"Build the loader"' in done and "1 commit(s) not landed" in done
 
 
@@ -366,7 +364,7 @@ def test_more_helpers_than_it_reads_say_the_board_is_incomplete(team, mem, capsy
     text = board(capsys)
     assert "work unknown: more helpers than the board reads" in text
     assert "checkout(s) or helper(s) not read, so this board can miss work" in text
-    assert "Done with work left: none" not in text
+    assert "Done: none" not in text
     assert json.loads(board(capsys, "--json"))["complete"] is False
 
 

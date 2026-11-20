@@ -361,9 +361,56 @@ def build_parser() -> argparse.ArgumentParser:
         help="only the rows of one holder: lead (a session), a helper id or its start, "
         "or a helper type",
     )
+    p.add_argument("--session", metavar="ID", help="only the rows of one agent session")
     p.add_argument("--here", action="store_true", help="only the rows of this checkout")
-    p.add_argument("--all", action="store_true", help="also list the backlog")
+    p.add_argument(
+        "--all", action="store_true", help="also list the backlog and every done or dropped card"
+    )
     p.add_argument("--json", action="store_true", help="print JSON, for a script")
+
+    p = sub.add_parser(
+        "card",
+        help="add a card to the board, or move one",
+        description="A card is one piece of work on the board: backlog, next, doing, blocked, "
+        "done or dropped. A move adds a line to its history, and no card is deleted. ID is the "
+        "short id (c-a3f0), the full id, or a unique start of it. Each command prints one line.",
+    )
+    card_sub = p.add_subparsers(dest="card_command", metavar="ACTION", required=True)
+    h = card_sub.add_parser("add", parents=[common], help="write a new card (default: in next)")
+    h.add_argument("title", help="what the work is; at most 12 words are kept")
+    where = h.add_mutually_exclusive_group()
+    where.add_argument("--next", action="store_true", help="put it last in next (the default)")
+    where.add_argument("--backlog", action="store_true", help="put it in the backlog")
+    where.add_argument("--start", action="store_true", help="doing now, held by you and here")
+    h.add_argument("--fact", action="append", metavar="ID", help="link a fact (repeat for more)")
+    h.add_argument("--why", help="a note for the history line")
+    for action, text in (
+        ("start", "doing now, held by you and this checkout"),
+        ("next", "first in next, and free"),
+        ("backlog", "back to the backlog, and free"),
+        ("show", "print one card and its history"),
+    ):
+        h = card_sub.add_parser(action, parents=[common], help=text)
+        h.add_argument("id", metavar="ID")
+        if action != "show":
+            h.add_argument("--why", help="a note for the history line")
+    h = card_sub.add_parser("block", parents=[common], help="the card waits for something")
+    h.add_argument("id", metavar="ID")
+    h.add_argument(
+        "--on",
+        nargs="+",
+        required=True,
+        metavar="WHAT",
+        help="owner, other, card ID, helper ID, or check CMD",
+    )
+    h.add_argument("--why", required=True, help="what it waits for, such as the question")
+    h = card_sub.add_parser("done", parents=[common], help="the work is done")
+    h.add_argument("id", metavar="ID")
+    h.add_argument("--fact", action="append", metavar="ID", help="a fact that records the result")
+    h.add_argument("--why", help="a note for the history line")
+    h = card_sub.add_parser("drop", parents=[common], help="the work will not be done")
+    h.add_argument("id", metavar="ID")
+    h.add_argument("--why", required=True, help="why not")
 
     p = sub.add_parser("show", parents=[common], help="print one fact and its history")
     p.add_argument("id")
@@ -626,8 +673,16 @@ def run(args) -> int:
             from cairnkit.board import run_board
 
             if args.agent is not None and not args.agent.strip():
-                return fail("--agent needs a value: lead, a helper id or its start, or a type")
-            return run_board(memory, args.agent, args.here, args.all, args.json)
+                return fail(
+                    "--agent needs a value: lead, a tool name, a helper id or its start, or a type"
+                )
+            if args.session is not None and not args.session.strip():
+                return fail("--session needs a session id")
+            return run_board(memory, args.agent, args.here, args.all, args.json, args.session)
+        elif args.command == "card":
+            from cairnkit.cards import run_card
+
+            return run_card(memory, args)
         elif args.command == "tidy":
             if args.dry_run and not args.auto:
                 return fail("--dry-run goes with --auto")
