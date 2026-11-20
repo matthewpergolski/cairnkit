@@ -81,8 +81,9 @@ def test_a_forged_step_in_a_comment_is_not_run():
 
 
 def test_each_agent_marker_is_guarded():
-    names = {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_CI", "CURSOR_AGENT",
-             "OPENCODE", "PI_CODING_AGENT", "GROK_SESSION_ID"}  # fmt: skip
+    names = {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
+             "CODEX_CI", "CURSOR_AGENT", "OPENCODE", "PI_CODING_AGENT",
+             "GROK_SESSION_ID"}  # fmt: skip
     assert names <= AGENT_ENV
     for name in sorted(AGENT_ENV):
         assert refusal(f"env -u {name} memory add x --basis told", [MEMDIR]), name

@@ -140,6 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays unconfirmed. Inside, Claude Code and Codex transcripts are now read by one reader for
   each agent into one shared shape (`transcripts.py`), which `memory transcripts` and the
   dream pass will use later.
+- `memory add` in a Codex shell also finds its session by `CODEX_SESSION_ID`, which Codex
+  0.153.4 sets to the thread id, as it does `CODEX_THREAD_ID`. The before-shell hook guards it
+  as it guards the other session ids. The Codex and Grok session id names are now measured,
+  not inferred from their names.
 - A helper record with a field of the wrong type, such as `"kind": null` or
   `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
   `memory board` fail, and the load left out all of its live work.

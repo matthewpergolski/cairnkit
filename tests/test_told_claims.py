@@ -2080,3 +2080,16 @@ def test_a_codex_rollout_of_an_unknown_format_confirms_nothing(mem, capsys, monk
     out = agent_add(capsys, monkeypatch, "Never commit .env files.", env=("CODEX_THREAD_ID",))
     assert "the transcript of this session could not be read" in out
     assert not binds(capsys, "Never commit .env files.")
+
+
+def test_the_codex_session_id_in_the_shell_finds_the_session(mem, capsys, monkeypatch, tmp_path):
+    """Codex puts the thread id in CODEX_SESSION_ID too. Two sessions of the checkout are open,
+    so only the id finds the agent's own."""
+    path = codex_rollout(tmp_path / "rollout.jsonl", "user", "Never commit .env files.")
+    prompt(capsys, monkeypatch, "Never commit .env files.", session="t1", agent="codex",
+           typed=False, transcript_path=path)  # fmt: skip
+    prompt(capsys, monkeypatch, "Add a cache.", session="t2", agent="codex", typed=False,
+           transcript_path=str(tmp_path / "other.jsonl"))  # fmt: skip
+    shell = ("CODEX_CI", "CODEX_SESSION_ID")
+    agent_add(capsys, monkeypatch, "Never commit .env files.", env=shell, session="t1")
+    assert binds(capsys, "Never commit .env files.")

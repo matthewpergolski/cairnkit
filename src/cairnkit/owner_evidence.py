@@ -119,15 +119,16 @@ PROOF_AGENT_TEXTS = 20
 OPEN_SECONDS = 1800
 TRANSCRIPTS_KEPT = 2
 IDS_KEPT = 8
-# The variable that holds the session id in the agent's shell, for each tool. Claude Code sets it
-# for each shell command and each hook from the current session (read in its binary, 2.1.319).
-# Codex and Grok are inferred from their names.
+# The variables that hold the session id in the agent's shell, for each tool. Claude Code sets its
+# one for each shell command and each hook from the current session (read in its binary,
+# 2.1.319). Codex 0.153.4 sets both of its names to the thread id, and Grok 1.0.70 sets its one to
+# the session id (measured: each equals the id of the session's transcript).
 AGENT_ENV = {
-    "claude": "CLAUDE_CODE_SESSION_ID",
-    "codex": "CODEX_THREAD_ID",
-    "grok": "GROK_SESSION_ID",
+    "claude": ("CLAUDE_CODE_SESSION_ID",),
+    "codex": ("CODEX_THREAD_ID", "CODEX_SESSION_ID"),
+    "grok": ("GROK_SESSION_ID",),
 }
-SESSION_ENV = tuple(AGENT_ENV.values())
+SESSION_ENV = tuple(name for names in AGENT_ENV.values() for name in names)
 QUESTION_TOOL = "AskUserQuestion"
 ANSWER_PAIR = re.compile(r'"([^"]*)"="([^"]*)"')
 # How the tool result text that the model reads holds an answer: a pick, and the words that the
@@ -192,8 +193,7 @@ def _list(data: dict, name: str) -> list[dict]:
 def _ids(data: dict, key: str, agent: str) -> list[str]:
     """The session ids kept, with the payload's id and the id in this hook's environment."""
     found = _strings(data, "ids")
-    name = AGENT_ENV.get(agent)
-    found += [key, *([os.environ[name]] if name and os.environ.get(name) else [])]
+    found += [key, *(os.environ[name] for name in AGENT_ENV.get(agent, ()) if os.environ.get(name))]
     return list(dict.fromkeys(found))[-IDS_KEPT:]
 
 

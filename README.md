@@ -604,8 +604,9 @@ Else the fact is written with `confirmed: false`, it loads as `told (via agent, 
 confirmed)` data, and the add output says so and how the owner confirms it. It also says that
 words the owner relays from someone else (another agent, a colleague) go in a second fact with
 `--basis seen`, as the agent's own context does.
-`memory add` finds its session by the session id in the agent's shell (Claude Code,
-Codex, Grok). The hooks keep each id that they see for a session (the payload's and the
+`memory add` finds its session by the session id in the agent's shell (Claude Code
+`CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID` or `CODEX_SESSION_ID`, Grok
+`GROK_SESSION_ID`; each equals the id of the session's transcript). The hooks keep each id that they see for a session (the payload's and the
 one in their own environment), so a shell id that the hooks saw also finds it. Only when
 no evidence of that session exists at all does it take the one session in this checkout
 with an owner prompt in the last 30 minutes. A quiet session never borrows another
