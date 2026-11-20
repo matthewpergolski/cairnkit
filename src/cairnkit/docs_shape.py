@@ -1338,14 +1338,175 @@ def _each[T](modules: list[_Module], work: Callable[[_Module], T]) -> Iterator[t
         yield mod, result
 
 
-def extract(root: Path, inv: ProjectInventory) -> Shape:
-    """The shape of the project, from the files the inventory read. A file that cannot be read
-    or parsed adds nothing."""
-    modules = [
+def _modules(inv: ProjectInventory) -> list[_Module]:
+    return [
         _module(item.path, py.qualname(item.path, item.root), inv.texts[item.path], tree)
         for item in inv.files
         if item.language is Language.PYTHON and (tree := inv.trees.get(item.path)) is not None
     ]
+
+
+class Verb(StrEnum):
+    CALLS = "calls"
+    RAISES = "raises"
+    WRITES = "writes"
+    SAVES = "saves"
+    SENDS = "sends"
+
+
+@dataclass(frozen=True)
+class Step:
+    """One thing that a project function does: it calls another project function, raises, sets
+    state fields (a Write), saves or deletes rows, or sends a message."""
+
+    function: str
+    verb: Verb
+    target: str
+    source: Source
+
+    @property
+    def text(self) -> str:
+        """The canonical line, with no line number, so a move of the code keeps it."""
+        return f"{self.function} {self.verb} {self.target}"
+
+
+@dataclass(frozen=True)
+class Reach:
+    """What a function does, and each project function that it reaches, in one bounded walk."""
+
+    functions: tuple[tuple[str, Source], ...]
+    steps: tuple[Step, ...]
+    cut: bool  # the walk stopped at REACH_LIMIT functions
+
+
+REACH_LIMIT = 400
+_SAVE_VERBS = frozenset(
+    {"save", "delete", "create", "update", "bulk_create", "bulk_update", "get_or_create"}
+    | {"update_or_create", "select_for_update"}
+)
+_ROWS_ONLY = frozenset({"save", "delete", "select_for_update"})
+_SEND_NAMES = frozenset({"send", "send_mail", "send_mass_mail", "mail_admins", "mail_managers"})
+
+
+def _status_arg(call: ast.Call) -> str:
+    first = call.args[0] if call.args else None
+    if isinstance(first, ast.Constant) and type(first.value) is int and 100 <= first.value <= 599:
+        return f" {first.value}"
+    return ""
+
+
+class CodeIndex:
+    """The project's functions, to walk what one of them reaches. Built from the inventory's
+    parsed trees, so it reads no file again."""
+
+    def __init__(self, inv: ProjectInventory, shape: Shape):
+        self.modules = _modules(inv)
+        self.project = _Project(self.modules, inv)
+        self.writes: dict[str, list[Write]] = {}
+        for item in shape:
+            if isinstance(item, Write):
+                self.writes.setdefault(item.function, []).append(item)
+        self.names: set[str] = set()
+        for mod in self.modules:
+            self.names.update(name for name, _, _ in _functions(mod))
+            self.names.update(f"{mod.name}.{name}" for name in mod.classes)
+
+    def _own_writes(self, function: str) -> list[Write]:
+        """The Writes of a function and of the functions defined inside it."""
+        return [
+            write
+            for name, found in self.writes.items()
+            if name == function or name.startswith(function + ".")
+            for write in found
+        ]
+
+    def _steps(self, name: str, mod: _Module, fn: ast.AST) -> tuple[list[Step], list[str]]:
+        steps: list[Step] = []
+        callees: set[str] = set()
+        body = getattr(fn, "body", [])
+        for node in (node for stmt in body for node in ast.walk(stmt)):
+            at = Source(mod.path, getattr(node, "lineno", 1))
+            if isinstance(node, ast.Raise) and node.exc is not None:
+                made = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+                target = self.project.qualify(mod, made) or ast.unparse(made)
+                if isinstance(node.exc, ast.Call):
+                    target += _status_arg(node.exc)
+                steps.append(Step(name, Verb.RAISES, target, at))
+            if not isinstance(node, ast.Call):
+                continue
+            called = self.project.qualify(mod, node.func)
+            if self.project.function(called) and called != name:
+                callees.add(str(called))
+                steps.append(Step(name, Verb.CALLS, str(called), at))
+                continue
+            last = node.func.attr if isinstance(node.func, ast.Attribute) else None
+            if last in _SAVE_VERBS and isinstance(node.func, ast.Attribute):
+                rows = _query_root(node.func.value)
+                if isinstance(rows, ast.Attribute) and rows.attr == "objects":
+                    model = self.project.qualify(mod, rows.value) or ast.unparse(rows.value)
+                    steps.append(Step(name, Verb.SAVES, f"{last} {model}", at))
+                elif last in _ROWS_ONLY or _is_query(node.func.value):
+                    steps.append(Step(name, Verb.SAVES, last, at))
+            tail = (called or "").rsplit(".", 1)[-1]
+            if tail in _SEND_NAMES or tail.startswith("send_"):
+                # `message.send()` names a local; a rename of it must not move the shape.
+                bound = _root(node.func)
+                named = bound is not None and (mod.defines(bound) or bound in mod.binds)
+                steps.append(Step(name, Verb.SENDS, str(called) if named else "." + tail, at))
+        for write in self._own_writes(name):
+            fields_ = ", ".join(f"{field_}={value}" for field_, value in write.fields)
+            steps.append(Step(name, Verb.WRITES, f"{write.model}({fields_})", write.source))
+        return steps, sorted(callees)
+
+    def reach(self, start: str) -> Reach:
+        """Each project function that `start` reaches through plain calls, at most REACH_LIMIT,
+        with what each one does. A call through a variable or a method is not followed."""
+        seen: list[tuple[str, Source]] = []
+        steps: list[Step] = []
+        queue, queued = [start], {start}
+        while queue and len(seen) < REACH_LIMIT:
+            name = queue.pop(0)
+            found = self.project.definition(name)
+            if found is None:
+                continue
+            mod, fn = found
+            seen.append((name, Source(mod.path, fn.lineno)))
+            try:
+                more, callees = self._steps(name, mod, fn)
+            except PARSE_ERRORS:
+                continue
+            steps += more
+            for callee in callees:
+                if callee not in queued:
+                    queued.add(callee)
+                    queue.append(callee)
+        return Reach(tuple(seen), tuple(dict.fromkeys(steps)), bool(queue))
+
+
+def _query_root(expr: ast.expr) -> ast.expr:
+    """`Model.objects` in `Model.objects.filter(...).exclude(...)`."""
+    for _ in range(64):
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+            expr = expr.func.value
+        elif isinstance(expr, ast.Await):
+            expr = expr.value
+        else:
+            break
+    return expr
+
+
+def _is_query(expr: ast.expr) -> bool:
+    return (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr in _QUERY_CALLS
+    )
+
+
+def extract(root: Path, inv: ProjectInventory) -> Shape:
+    """The shape of the project, from the files the inventory read. A file that cannot be read
+    or parsed adds nothing."""
+    modules = _modules(inv)
     project = _Project(modules, inv)
     by_path = {mod.path: mod for mod in modules}
     items: list[Item] = []

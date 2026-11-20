@@ -1,0 +1,440 @@
+"""`memory docs story`, `memory docs save` and `memory docs --open`: behavior stories in the memory
+folder, held to the code's shape by a fingerprint."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from cairnkit.cli import main
+from cairnkit.docs_story import Current, Gap, Gone, Moved, NoStory, Workspace
+from cairnkit.docs_story_page import diagram
+from cairnkit.paths import find_project
+
+MODELS = """\
+from django.db import models
+
+
+class Party(models.Model):
+    reply_to = models.CharField(max_length=254, null=True)
+    reply_to_code = models.CharField(max_length=90, null=True)
+    title = models.CharField(max_length=100)
+
+
+class Guest(models.Model):
+    party = models.ForeignKey(Party, on_delete=models.CASCADE)
+    coming = models.BooleanField()
+"""
+
+HOST_EMAIL = """\
+from dataclasses import dataclass
+
+from .models import Party
+
+
+@dataclass(frozen=True)
+class NoAddress:
+    pass
+
+
+@dataclass(frozen=True)
+class Waiting:
+    pass
+
+
+def state(party: Party) -> NoAddress | Waiting:
+    return Waiting() if party.reply_to else NoAddress()
+
+
+def ask(party: Party, address: str) -> None:
+    Party.objects.filter(pk=party.pk).update(reply_to=address, reply_to_code="x")
+
+
+def clear(party: Party) -> None:
+    Party.objects.filter(pk=party.pk).update(reply_to=None, reply_to_code=None)
+
+
+def stop(party: Party) -> None:
+    Party.objects.filter(pk=party.pk).update(reply_to=None, reply_to_code=None)
+"""
+
+REPLIES = """\
+from .models import Guest
+
+
+class Refused(Exception):
+    pass
+
+
+def save(guest: Guest, coming: bool) -> None:
+    if guest.party is None:
+        raise Refused("no party")
+    guest.coming = coming
+    guest.save()
+"""
+
+API = """\
+from ninja import NinjaAPI
+
+from . import replies
+
+api = NinjaAPI(auth=None)
+
+
+@api.post("/reply", response={200: dict, 400: dict, 409: dict})
+def reply(request):
+    replies.save(request.auth, True)
+"""
+
+STATECHART = """\
+---
+id: address
+title: The host's reply address
+kind: statechart
+status: implemented
+summary: "The host can get reply emails at an address."
+parent: null
+sources:
+  - backend/party/host_email.py
+diagramLinks: {}
+diagramDetails:
+  - diagram: 0
+    node: Waiting
+    section: Waiting
+  - diagram: 0
+    edge:
+      from: Waiting
+      to: NoAddress
+      label: the host removes it
+    section: Removed
+---
+
+# The host's reply address
+
+The host types an address. It waits for a yes.
+
+```mermaid
+stateDiagram-v2
+    [*] --> NoAddress
+    NoAddress --> Waiting: the host saves an address
+    Waiting --> NoAddress: the host removes it
+    Waiting --> NoAddress: the owner says no
+```
+
+## Waiting
+
+Code: `host_email.ask`.
+
+## Removed
+
+Code: `host_email.clear`.
+
+## Not shown
+
+- `host_email.stop`: the owner's own page; the same as a removal.
+"""
+
+FLOW = """\
+---
+id: guest-reply
+title: A guest replies
+kind: flow
+status: implemented
+summary: "A guest sends a reply."
+parent: null
+sources: []
+diagramLinks: {}
+---
+
+# A guest replies
+
+```mermaid
+flowchart TD
+    Form[Guest taps Send] --> Check{Still good?}
+    Check -->|no| Refused[Refused]
+    Check -->|yes| Saved[Reply saved]
+```
+
+Code: `replies.save`, `200`, `400`, `409`.
+"""
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def plant(repo: Path) -> None:
+    backend = repo / "backend"
+    write(backend / "manage.py", "import os\n")
+    write(backend / "config" / "__init__.py", "")
+    write(
+        backend / "config" / "urls.py",
+        "from django.urls import path\n\nfrom party.api import api\n\n"
+        'urlpatterns = [path("api/", api.urls)]\n',
+    )
+    write(backend / "party" / "__init__.py", "")
+    write(backend / "party" / "models.py", MODELS)
+    write(backend / "party" / "host_email.py", HOST_EMAIL)
+    write(backend / "party" / "replies.py", REPLIES)
+    write(backend / "party" / "api.py", API)
+
+
+@pytest.fixture
+def party(mem: Path, repo: Path) -> Path:
+    plant(repo)
+    return mem
+
+
+def workspace(repo: Path, mem: Path) -> Workspace:
+    return Workspace.open(find_project(repo), str(mem))
+
+
+def story(mem: Path, name: str, text: str) -> Path:
+    path = mem / "docs" / "stories" / f"{name}.md"
+    write(path, text)
+    return path
+
+
+def save(name: str, subject: str | None = None) -> int:
+    return main(["docs", "save", name, *(["--subject", subject] if subject else [])])
+
+
+def test_story_lists_the_subjects_ranked(party: Path, repo: Path, capsys):
+    assert main(["docs", "story", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "party-reply-to  statechart  Party.reply_to*  (3 write sites)" in out
+    assert "post-api-reply  flow  POST /api/reply" in out
+    assert "host-email-state  statechart  host_email.state()" in out
+    assert out.index("party-reply-to") < out.index("guest-coming"), "3 writers rank first"
+
+
+def test_story_prints_the_shape_with_lines_and_a_brief(party: Path, repo: Path, capsys):
+    assert main(["docs", "story", "address", "--subject", "party-reply-to"]) == 0
+    out = capsys.readouterr().out
+    assert "Write: party.host_email.ask sets reply_to=set, reply_to_code='x'" in out
+    assert "(backend/party/host_email.py:21)" in out
+    assert "write site `host_email.stop`" in out
+    assert "kind: statechart" in out
+    assert "Not shown" in out and "Simplified Technical English" in out
+    assert str(party / "docs" / "stories" / "address.md") in out
+    assert "memory docs save address --subject party-reply-to" in out
+    assert not (party / "docs" / "index.json").exists(), "story only reads"
+
+
+def test_story_brief_names_the_glossary_when_the_project_has_one(party, repo, capsys):
+    write(repo / "GLOSSARY.md", "# Words\n")
+    main(["docs", "story", "party-reply-to"])
+    assert "Use the words of GLOSSARY.md" in capsys.readouterr().out
+
+
+def test_save_writes_index_json_and_leaves_the_story_as_it_is(party, repo, monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    path = story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == STATECHART, "the tool never writes a story"
+    data = json.loads((party / "docs" / "index.json").read_text())
+    record = data["stories"]["address"]
+    assert record["subject"] == "party-reply-to"
+    assert record["kind"] == "statechart"
+    assert record["written"]["by"] == "agent:claude"
+    assert re.fullmatch(r"[0-9a-f]{40}", record["written"]["commit"])
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", record["written"]["fingerprint"])
+    assert record["cited"] == ["host_email.ask", "host_email.clear", "host_email.stop"]
+    assert isinstance(workspace(repo, party).freshness("address"), Current)
+    assert save("address") == 0, "a saved name keeps its subject"
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (
+            (
+                "## Not shown\n\n- `host_email.stop`: the owner's own page; "
+                "the same as a removal.\n",
+                "",
+            ),
+            "not cited: write site `host_email.stop`",
+        ),
+        (
+            ("status: implemented\n", "status: implemented\nowner: me\n"),
+            "`owner` is not a Nessa field",
+        ),
+        (("It waits for a yes.", "It waits — for a yes."), "a long dash"),
+        (("    node: Waiting\n", "    node: Pending\n"), "the diagram has no node 'Pending'"),
+        (
+            ("      label: the host removes it\n", "      label: removed\n"),
+            "the diagram has no edge Waiting --> NoAddress with the label 'removed'",
+        ),
+        (("    section: Removed\n", "    section: Gone away\n"), "the heading 'Gone away'"),
+        (("the owner's own page; the same as a removal.", ""), "has no reason"),
+        (
+            ("Code: `host_email.clear`.", "Code: `host_email.clear`, `host_email.nowhere`."),
+            "`host_email.nowhere` names nothing",
+        ),
+        (("kind: statechart", "kind: flow"), "`kind` must be `statechart`"),
+        (
+            ('summary: "The host can get reply emails at an address."', "summary: The host: x"),
+            "put a value with a colon in quotes",
+        ),
+        (("```mermaid", "```mermaid\nstateDiagram-v2\n```\n\n```mermaid"), "2 Mermaid blocks"),
+    ],
+)
+def test_save_refuses_a_page_with_a_gap(party: Path, repo: Path, capsys, change, said):
+    story(party, "address", STATECHART.replace(*change))
+    assert save("address", "party-reply-to") == 1
+    assert said in capsys.readouterr().err
+    assert not (party / "docs" / "index.json").exists()
+
+
+def test_save_refuses_a_missing_story_file_and_an_unknown_subject(party, repo, capsys):
+    assert save("address", "party-reply-to") == 1
+    assert "no story file" in capsys.readouterr().err
+    story(party, "address", STATECHART)
+    assert save("address") == 1
+    assert "no subject or saved story named address" in capsys.readouterr().err
+
+
+def test_a_line_move_a_comment_or_a_format_change_keeps_the_fingerprint(party: Path, repo: Path):
+    before = {s.id: s.fingerprint for s in workspace(repo, party).subjects.values()}
+    moved = "# A comment.\n\n\n" + HOST_EMAIL.replace(
+        "def clear(party: Party) -> None:\n",
+        "def clear(party: Party) -> None:  # why\n    # It forgets the address.\n",
+    )
+    moved = moved.replace(
+        'update(reply_to=address, reply_to_code="x")',
+        "update(\n        reply_to=address,\n        reply_to_code='x',\n    )",
+    )
+    write(repo / "backend" / "party" / "host_email.py", moved)
+    reformatted = REPLIES.replace(
+        'raise Refused("no party")', "raise Refused(\n            'no party'\n        )"
+    )
+    write(repo / "backend" / "party" / "replies.py", "\n\n" + reformatted)
+    after = {s.id: s.fingerprint for s in workspace(repo, party).subjects.values()}
+    assert after == before
+
+
+def test_a_new_writer_moves_the_story_and_names_it(party: Path, repo: Path, capsys):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    write(
+        repo / "backend" / "party" / "cleanup.py",
+        "from .models import Party\n\n\ndef forget() -> None:\n"
+        "    Party.objects.update(reply_to=None)\n",
+    )
+    state = workspace(repo, party).freshness("address")
+    assert isinstance(state, Moved)
+    assert state.added == ("party.cleanup.forget writes party.models.Party(reply_to=None)",)
+    assert [need.name for need in state.gaps] == ["party.cleanup.forget"]
+    assert save("address") == 1
+    assert "not cited: write site `cleanup.forget`" in capsys.readouterr().err
+    main(["docs", "story", "address"])
+    out = capsys.readouterr().out
+    assert "State: Moved with a gap" in out
+    assert "+ party.cleanup.forget writes party.models.Party(reply_to=None)" in out
+
+
+def test_a_deep_change_moves_a_flow(party: Path, repo: Path):
+    story(party, "guest-reply", FLOW)
+    assert save("guest-reply", "post-api-reply") == 0
+    write(
+        repo / "backend" / "party" / "replies.py",
+        REPLIES.replace("    guest.save()\n", "    guest.save()\n    raise Refused(409)\n"),
+    )
+    state = workspace(repo, party).freshness("guest-reply")
+    assert isinstance(state, Moved)
+    assert "party.replies.save raises party.replies.Refused 409" in state.added
+
+
+def test_an_edit_that_drops_a_citation_is_a_gap(party: Path, repo: Path):
+    path = story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    path.write_text(STATECHART.replace("Code: `host_email.clear`.", ""), encoding="utf-8")
+    state = workspace(repo, party).freshness("address")
+    assert isinstance(state, Gap)
+    assert [need.name for need in state.gaps] == ["party.host_email.clear"]
+
+
+def test_a_subject_that_leaves_the_code_is_gone(party: Path, repo: Path):
+    story(party, "guest-reply", FLOW)
+    assert save("guest-reply", "post-api-reply") == 0
+    write(repo / "backend" / "party" / "api.py", API.replace('"/reply"', '"/answer"'))
+    assert isinstance(workspace(repo, party).freshness("guest-reply"), Gone)
+    (party / "docs" / "stories" / "guest-reply.md").unlink()
+    assert isinstance(workspace(repo, party).freshness("guest-reply"), NoStory)
+
+
+def test_view_escapes_story_and_repo_text(party: Path, repo: Path, capsys):
+    hostile = (
+        STATECHART.replace(
+            "title: The host's reply address",
+            'title: "<img src=x onerror=alert(1)>"',
+        )
+        .replace(
+            "It waits for a yes.",
+            "It waits <script>alert(2)</script> [x](javascript:alert(3)) for a yes.",
+        )
+        .replace(
+            "    Waiting --> NoAddress: the owner says no",
+            "    Waiting --> NoAddress: </pre><script>alert(4)</script>",
+        )
+    )
+    story(party, "address", hostile)
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+    assert main(["docs", "--open"]) == 0
+    page = (party / "docs" / "view.html").read_text(encoding="utf-8")
+    assert "<script>alert" not in page
+    assert "<img" not in page
+    assert 'href="javascript' not in page
+    assert page.count("<script") == 2, "only Mermaid and its start"
+    assert "&lt;script&gt;alert(2)&lt;/script&gt;" in page
+    assert 'integrity="sha384-' in page and "mermaid@12.2.0" in page
+    assert "Content-Security-Policy" in page
+    assert "An agent wrote this at <code>" in page
+    assert "It does not check the words." in page
+    assert "From the code, no model, at <code>" in page
+    assert "wrote " in capsys.readouterr().out
+
+
+def test_view_says_what_moved(party: Path, repo: Path):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    write(
+        repo / "backend" / "party" / "cleanup.py",
+        "from .models import Party\n\n\ndef forget() -> None:\n"
+        "    Party.objects.update(reply_to=None)\n",
+    )
+    assert main(["docs", "--open"]) == 0
+    page = (party / "docs" / "view.html").read_text(encoding="utf-8")
+    assert "Out of date." in page and "party.cleanup.forget writes" in page
+    assert "does not cite: <code>cleanup.forget</code>" in page
+
+
+def test_the_memory_folder_keeps_docs_in_its_layout():
+    from cairnkit.migrate_refs import is_new_layout
+
+    assert is_new_layout("docs")
+
+
+def test_docs_flags_do_not_mix_with_a_story_command(party: Path, repo: Path, capsys):
+    assert main(["docs", "--open", "--check"]) == 1
+    assert main(["docs", "--force", "story"]) == 1
+    assert "takes no atlas flag" in capsys.readouterr().err
+
+
+def test_diagram_reads_nodes_and_labeled_edges():
+    flow = diagram(
+        "flowchart TD\n    A[Start: one] --> B{Ok?}\n    B -->|no| C(Stop)\n"
+        "    B -- yes --> D & E\n    class C refused\n"
+    )
+    assert flow.nodes == {"A", "B", "C", "D", "E"}
+    assert ("B", "C", "no") in flow.edges and ("B", "D", "yes") in flow.edges
+    chart = diagram(
+        "stateDiagram-v2\n    [*] --> Idle\n    state Busy {\n        Run --> Wait: tick\n    }\n"
+        "    Busy --> Idle: done [ok]\n"
+    )
+    assert chart.nodes == {"Idle", "Busy", "Run", "Wait"}
+    assert ("Busy", "Idle", "done [ok]") in chart.edges

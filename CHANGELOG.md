@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
+  Nessa Docs page about one subject: a route (a flow), or a state field group or a state
+  function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects
+  and the freshness of each story, and ranks the subjects worth one. `memory docs story NAME`
+  prints the subject's shape with `file:line`, the old story, what changed in the shape since
+  it was saved, and a brief. `memory docs save NAME` checks the page (Nessa front matter, one
+  Mermaid block, `diagramDetails` targets, no long dash, and that each write site, outcome and
+  schedule is cited in a `Code:` line or listed under `Not shown` with a reason) and records a
+  fingerprint of the shape in `<memory>/docs/index.json`, which only the tool writes. The
+  fingerprint of a route follows each project function that its handler reaches, so a new
+  raise, call, write, save or send moves it, and a line move or a comment does not. Freshness
+  is computed each time: NoStory, Current, Moved, Gap or Gone. `memory docs --open` builds
+  one local HTML page with the stories first, a tool line on each, and the shape under each
+  story. Stories never load into a session and never show in `memory search`. No model and
+  no network.
 - `memory docs` writes a "How it behaves" page (`docs/state/how-it-behaves.md`) for a
   project that is not cairnkit. It reads the code with no model and shows three tables:
   what a person can do (Django Ninja and FastAPI routes by what runs before each one, with

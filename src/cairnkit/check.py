@@ -284,6 +284,7 @@ def note_catches(memory: Memory) -> list[NoteCatch]:
     sources = [
         *((path, folder) for path in note_files(folder / "notes")),
         *((path, folder) for path in note_files(folder / "branches")),
+        *((path, folder) for path in note_files(folder / "docs" / "stories")),
         *((path, parent) for path in _old_copy_files(memory.project)),
         *((path, folder) for path in sorted((folder / "proposals").glob("*.*"))),
     ]
