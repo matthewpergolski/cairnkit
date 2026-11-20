@@ -90,7 +90,8 @@ PLAIN_END = "helper ended; its work is in the lead's checkout"
 # A branch that a card names, before git reads it: no option, no range, no space.
 BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}")
 HEX = re.compile(r"[0-9a-f]{7,64}")
-# Each check costs two to four git calls. A load checks no more cards than it names helpers.
+# Each check costs two to four git calls, one fewer for a checkout whose status the load read.
+# A load checks no more cards than it names helpers.
 MAX_CHECKS = 3
 STALE_TEMP = 3600
 BUSY = (
@@ -700,48 +701,15 @@ def _gone_work(memory: Memory, card: dict) -> str | None:
     """NO_WORK_LEFT when git says that the branch of a helper whose checkout is gone is gone too,
     or holds no commit since its base that a landing branch does not hold. None when that branch
     holds such commits, or when git gives no answer: unknown work never moves a card."""
-    from cairnkit.live import GIT_TIMEOUT as LIVE_GIT_TIMEOUT
-    from cairnkit.live import _landed_refs
-    from cairnkit.paths import run_git
+    from cairnkit.live import unlanded_commits
 
     branch, base = card.get("branch") or "", card.get("base") or ""
     if not (memory.project.is_git and BRANCH.fullmatch(branch) and ".." not in branch):
         return None
-    root = memory.project.root
-    ref = f"refs/heads/{branch}"
-    found = run_git(root, "for-each-ref", "--format=%(refname)", ref, timeout=LIVE_GIT_TIMEOUT)
-    if found is None:
-        return None
     if not HEX.fullmatch(base):
         return None
-    landed = [f"^{name}" for name in _landed_refs(root, branch)]
-    if ref in found.split():
-        heads = [ref]
-    else:
-        # A rename looks the same as a delete, so a missing branch proves nothing alone: no other
-        # branch that holds the base and that no checkout holds may keep commits since it.
-        listed = run_git(
-            root,
-            "for-each-ref",
-            "--contains",
-            base,
-            "--format=%(refname) %(worktreepath)",
-            "refs/heads",
-            timeout=LIVE_GIT_TIMEOUT,
-        )
-        if listed is None:
-            return None
-        heads = []
-        for line in listed.splitlines():
-            name, _, place = line.partition(" ")
-            if name and not place.strip():
-                heads.append(name)
-        if not heads:
-            return NO_WORK_LEFT
-    count = run_git(
-        root, "rev-list", "--count", *heads, f"^{base}", *landed, timeout=LIVE_GIT_TIMEOUT
-    )
-    return NO_WORK_LEFT if count is not None and count.strip() == "0" else None
+    count = unlanded_commits(memory.project.root, base, branch, here=False)
+    return NO_WORK_LEFT if count == 0 else None
 
 
 def _isolated_and_gone(card: dict) -> bool:
@@ -750,21 +718,25 @@ def _isolated_and_gone(card: dict) -> bool:
     return bool(card.get("base") and checkout and not os.path.isdir(checkout))
 
 
-def _isolated_and_here(memory: Memory, card: dict) -> bool:
-    """A card of a helper that had its own checkout, which is still a checkout of this project."""
-    base = card.get("base")
-    checkout = card.get("checkout")
-    return bool(base and HEX.fullmatch(base)) and helpers.is_checkout(memory.project, checkout)
+def _isolated_and_here(card: dict, checkouts: set[Path]) -> Path | None:
+    """The resolved own checkout of a helper, when it is still one of `checkouts`, the resolved
+    checkouts of this project, the only folders where git runs."""
+    base, checkout = card.get("base") or "", card.get("checkout")
+    if not (HEX.fullmatch(base) and checkout):
+        return None
+    real = Path(checkout).resolve()
+    return real if real in checkouts else None
 
 
-def _here_work(memory: Memory, card: dict) -> str | None:
-    """NO_WORK when git says that the own checkout of a helper holds no uncommitted change
-    and no commit since its base that a landing branch does not hold (`live.helper_work`). None
-    when it holds such work, or when a git call gave no answer: unknown work never moves a card."""
+def _here_work(memory: Memory, card: dict, status: tuple | None) -> str | None:
+    """NO_WORK when git says that the own checkout of a helper holds no uncommitted change, and
+    that neither its HEAD nor the branch that it started on holds a commit since its base that a
+    landing branch does not hold (`live.helper_work`). None when there is such work, or when a
+    git call gave no answer: unknown work never moves a card."""
     from cairnkit.live import helper_work
 
     cuts = deadline.git_cuts()
-    work = helper_work(memory, card["checkout"], card["base"])
+    work = helper_work(memory, card["checkout"], card["base"], card.get("branch"), status)
     return NO_WORK if not work.held and deadline.git_cuts() == cuts else None
 
 
@@ -862,38 +834,54 @@ def settle(
     memory: Memory,
     records: list[helpers.Helper],
     read: Sequence[helpers.Helper] = (),
+    statuses: dict[Path, tuple] | None = None,
     budget: float = 1.5,
 ) -> list[str]:
     """The one move of the tool, at a load: a card that a helper call made goes to done when its
     helper ended and left no work. `records` are the ended records whose own checkout the load
-    read in full with no work; `read` are all the records whose checkout the load read, so their
-    cards wait for that read. Any other card whose helper ended can have no record to read: it
-    went at the cap of MAX_RECORDS, or the load reads only some old records. Git then says if the
-    card's own branch holds work (`_gone_work`) or its own checkout does (`_here_work`), for at
-    most MAX_CHECKS cards. Return the moved ids."""
+    read in full with no work, and `read` all the records whose checkout it read, so their cards
+    wait for that read. A record read before records held a branch counted HEAD alone, so its
+    card is checked as one with no record. A load reads only a few old records and the store
+    keeps MAX_RECORDS, so for any other ended helper the card itself says where git looks
+    (`_gone_work`, `_here_work`), for at most MAX_CHECKS cards. `statuses` are the checkout
+    statuses that this load already read, by resolved path. Return the moved ids."""
     ended = [h for h in records if h.ended]
+    statuses = statuses or {}
     moved_ids: list[str] = []
     with deadline.within(budget):
+        checkouts: set[Path] = set()
+        for path in memory.project.checkouts:
+            with contextlib.suppress(Exception):
+                checkouts.add(path.resolve())
         found: list[tuple[dict, str, bool]] = []
-        unread: list[dict] = []
+        candidates: list[tuple[dict, Path | None]] = []
         for card in read_all(memory):
             if not _helper_made(card) or card["state"] != "doing":
                 continue
-            if any(holds_helper(card, h.agent, h.call) for h in ended):
-                found.append((card, NO_WORK, False))
-            elif any(holds_helper(card, h.agent, h.call) for h in read):
+            done_record = next((h for h in ended if holds_helper(card, h.agent, h.call)), None)
+            record = done_record or next(
+                (h for h in read if holds_helper(card, h.agent, h.call)), None
+            )
+            if record is not None and record.branch == card.get("branch"):
+                if done_record is not None:
+                    found.append((card, NO_WORK, False))
                 continue
-            elif helper_ended(card) and (
-                _isolated_and_gone(card) or _isolated_and_here(memory, card)
-            ):
-                unread.append(card)
+            with contextlib.suppress(Exception):
+                if not helper_ended(card):
+                    continue
+                if _isolated_and_gone(card):
+                    candidates.append((card, None))
+                elif here := _isolated_and_here(card, checkouts):
+                    candidates.append((card, here))
         # A card whose work never lands stays, and is a candidate at each load. A fixed order would
         # let a few such cards take each check from the rest for good.
-        for card in random.sample(unread, min(len(unread), MAX_CHECKS)):
+        for card, here in random.sample(candidates, min(len(candidates), MAX_CHECKS)):
             why = None
             with contextlib.suppress(Exception):
-                gone = _isolated_and_gone(card)
-                why = _gone_work(memory, card) if gone else _here_work(memory, card)
+                if here is None:
+                    why = _gone_work(memory, card)
+                else:
+                    why = _here_work(memory, card, statuses.get(here))
             if why:
                 found.append((card, why, True))
         for card, why, by_card in found:

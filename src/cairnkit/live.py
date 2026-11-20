@@ -217,15 +217,20 @@ def stash_refusal(memory: Memory, session: str, agent: str, command: str) -> str
     )
 
 
-def _read_status(path: Path) -> tuple[str | None, list[str]] | None:
-    """The branch and the changed paths. No optional lock, because another session works here."""
+Status = tuple[str | None, list[tuple[str, str]]]
+
+
+def _read_status(path: Path) -> Status | None:
+    """The branch, and the status code and path of each change. No optional lock, because another
+    session works here."""
     args = ("status", "--porcelain", "-z", "--branch", "--no-renames", "--untracked-files=normal")
     out = run_git(path, "--no-optional-locks", *args, timeout=GIT_TIMEOUT, env=tree_env())
     if out is None:
         return None
     head, *rows = out.split("\0")
     branch = head.removeprefix("## ").removeprefix("No commits yet on ").split("...")[0]
-    return (None if branch.startswith("HEAD ") else branch), [row[3:] for row in rows if row]
+    changes = [(row[:2], row[3:]) for row in rows if row]
+    return (None if branch.startswith("HEAD ") else branch), changes
 
 
 def _holds_a_checkout(path: Path, entry: str, checkouts: list[Path]) -> bool:
@@ -235,37 +240,43 @@ def _holds_a_checkout(path: Path, entry: str, checkouts: list[Path]) -> bool:
 
 
 def _read_checkouts(memory: Memory, at_work: dict[str, float], here_counts: bool, skip: set[Path]):
-    """The checkouts with live work, and how many could not be read. A helper line holds `skip`."""
+    """The checkouts with live work, how many could not be read, and the status of each checkout
+    read, by its resolved path. A helper line holds `skip`."""
     project = memory.project
     root = project.root
     wanted = [
-        path
+        (path, real)
         for path in project.checkouts
-        if (path != root or here_counts) and path.resolve() not in skip
+        if (path != root or here_counts) and (real := path.resolve()) not in skip
     ]
-    wanted.sort(key=lambda path: (path != root, str(path) not in at_work))
+    wanted.sort(key=lambda pair: (pair[0] != root, str(pair[0]) not in at_work))
     found = []
+    statuses: dict[Path, Status] = {}
     unread = max(len(wanted) - MAX_CHECKOUTS, 0)
-    for path in wanted[:MAX_CHECKOUTS]:
+    for path, real in wanted[:MAX_CHECKOUTS]:
         cuts = deadline.git_cuts()
         status = _read_status(path)
         if status is None:
             unread += deadline.git_cuts() > cuts
             continue
+        statuses[real] = status
         branch, files = _work_in(memory, path, status)
         seen_at = at_work.get(str(path))
         if files or seen_at:
             found.append(Checkout(path, branch, files, seen_at))
-    return found, unread
+    return found, unread, statuses
 
 
-def _work_in(memory: Memory, path: Path, status: tuple[str | None, list[str]]):
-    """The branch and the changed files that count, from a status of the checkout at `path`."""
+def _work_in(memory: Memory, path: Path, status: Status, tracked_count: bool = False):
+    """The branch and the changed files that count, from a status of the checkout at `path`.
+    In a list of live work, junk is filler, tracked or not. In a helper's own checkout
+    (`tracked_count`), an edit of a tracked file is work whatever its name: a repo can track a
+    `build/` or `env/` folder, and no commit holds that edit."""
     branch, entries = status
     files = [
         entry
-        for entry in entries
-        if not is_junk_path(entry)
+        for code, entry in entries
+        if not (is_junk_path(entry) and (code == "??" or not tracked_count))
         and not is_memory_path(entry, path, memory.dir)
         and not _holds_a_checkout(path, entry, memory.project.checkouts)
     ]
@@ -287,13 +298,67 @@ def _place(memory: Memory, path: str) -> str:
     return name(os.path.relpath(Path(path).resolve(), root))
 
 
-def _landed_refs(path: Path, branch: str | None) -> list[str]:
-    """The refs of LANDING_BRANCHES that exist, but not those of the checkout's own branch: a
-    helper on `dev` has its work on `dev`."""
-    names = [name for name in LANDING_BRANCHES if name != branch]
+def unlanded_commits(
+    path: Path, base: str | None, own: str | None, here: bool, on: str | None = None
+) -> int | None:
+    """The commits since `base` that no landing branch holds, on `own`, the branch that the
+    helper started on, and, when `here`, on HEAD of the checkout at `path`, whose branch is `on`.
+    HEAD alone is no proof: the helper can move it off its commits, and a new checkout can take
+    the folder of a removed one. A landing branch that the helper works on is no landing branch
+    for it: a helper on `dev` has its work on `dev`.
+
+    With no checkout, a missing `own` proves nothing alone, because a rename looks the same as a
+    delete: each branch that holds `base` and that no checkout holds counts then. When the count
+    from the base fails, as for a base that gc removed, or when there is no base, as when the
+    start could not read HEAD, it counts from the landing branches alone. That count can be too
+    high, but it falls to 0 once the work landed. None when git gives no answer: unknown is work.
+    """
+    from cairnkit.cards import BRANCH, HEX
+
+    if own and not (BRANCH.fullmatch(own) and ".." not in own):
+        return None
+    own_ref = f"refs/heads/{own}" if own else None
+    base = base if base and HEX.fullmatch(base) else None
+    names = [name for name in LANDING_BRANCHES if name not in (on, own)]
     wanted = [f"refs/{side}/{name}" for side in ("heads", "remotes/origin") for name in names]
+    if own_ref:
+        wanted.append(own_ref)
     out = run_git(path, "for-each-ref", "--format=%(refname)", *wanted, timeout=GIT_TIMEOUT)
-    return (out or "").split()
+    if out is None:
+        return None
+    refs = out.split()
+    landed = [f"^{ref}" for ref in refs if ref != own_ref]
+    heads = ["HEAD"] if here else []
+    if own_ref in refs:
+        heads.append(own_ref)
+    elif own_ref and not here:
+        if not base:
+            return None
+        listed = run_git(
+            path,
+            "for-each-ref",
+            "--contains",
+            base,
+            "--format=%(refname) %(worktreepath)",
+            "refs/heads",
+            timeout=GIT_TIMEOUT,
+        )
+        if listed is None:
+            return None
+        for line in listed.splitlines():
+            ref, _, place = line.partition(" ")
+            if ref and not place.strip():
+                heads.append(ref)
+    if not heads:
+        return 0
+    count = None
+    if base:
+        count = run_git(
+            path, "rev-list", "--count", *heads, f"^{base}", *landed, timeout=GIT_TIMEOUT
+        )
+    if not (count and count.strip().isdigit()):
+        count = run_git(path, "rev-list", "--count", *heads, *landed, timeout=GIT_TIMEOUT)
+    return int(count) if count and count.strip().isdigit() else None
 
 
 @dataclass(frozen=True)
@@ -311,27 +376,21 @@ class HelperWork:
         return not self.read or self.commits is None or bool(self.commits or self.files)
 
 
-def helper_work(memory: Memory, checkout: str | None, base: str | None) -> HelperWork:
-    """A commit that a landing branch holds landed, so it is no live work. When the count from
-    the base fails, as for a base that gc removed, or when there is no base, as when the start
-    could not read HEAD, it counts from the landing branches alone. That count can be too high,
-    but it falls to 0 once the work landed. When it fails too, the count is unknown, and unknown
-    counts as work."""
+def helper_work(
+    memory: Memory,
+    checkout: str | None,
+    base: str | None,
+    branch: str | None,
+    status: Status | None = None,
+) -> HelperWork:
+    """The work in a helper's own checkout, which started at `base` on `branch`
+    (`unlanded_commits`). `status` is a status of that checkout that this load already read."""
     path = Path(checkout or "")
-    status = _read_status(path)
+    status = status or _read_status(path)
     if status is None:
         return HelperWork(None, [], None, read=False)
-    branch, files = _work_in(memory, path, status)
-    landed = [f"^{ref}" for ref in _landed_refs(path, branch)]
-    count = None
-    if base:
-        count = run_git(
-            path, "rev-list", "--count", "HEAD", f"^{base}", *landed, timeout=GIT_TIMEOUT
-        )
-    if not (count and count.strip().isdigit()):
-        count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
-    commits = int(count) if count and count.strip().isdigit() else None
-    return HelperWork(branch, files, commits)
+    on, files = _work_in(memory, path, status, tracked_count=True)
+    return HelperWork(on, files, unlanded_commits(path, base, branch, True, on))
 
 
 def files_text(files: list[str]) -> str:
@@ -343,7 +402,7 @@ def files_text(files: list[str]) -> str:
 def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool]:
     """The branch of the helper's checkout, what that checkout holds now, and False when it
     holds no commit since the start and no uncommitted change (`helper_work`)."""
-    work = helper_work(memory, helper.checkout, helper.base)
+    work = helper_work(memory, helper.checkout, helper.base, helper.branch)
     if not work.read:
         return "", "its checkout could not be read in time", True
     parts = []
@@ -511,6 +570,7 @@ def add_lines(
     body: list[str] = []
     found: list[Checkout] = []
     unread = 0
+    statuses: dict[Path, Status] = {}
     with deadline.within(BUDGET):
         named, work, more, done = _named_helpers(memory, records)
         cards_of = card_of or {}
@@ -530,13 +590,13 @@ def add_lines(
             at_work = _others_at_work(memory, session)
             here = session is not None and str(memory.project.root) in at_work
             skip = {Path(h.checkout or "").resolve() for h in named if h.has_checkout}
-            found, unread = _read_checkouts(memory, at_work, here, skip)
+            found, unread, statuses = _read_checkouts(memory, at_work, here, skip)
     # Before the records go: they hold the helper ids that the cards name.
     with contextlib.suppress(Exception):
         from cairnkit import cards
 
         read = [h for h in records if h.call in work]
-        cards.settle(memory, [h for h in read if h.call in done], read)
+        cards.settle(memory, [h for h in read if h.call in done], read, statuses)
     helpers.forget(memory, done)
     if session is not None:
         told = [helper.call for helper in named if helper.session != own_helpers_of]

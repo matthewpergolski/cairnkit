@@ -994,7 +994,7 @@ def test_a_done_card_that_a_kill_left_in_the_open_folder_is_still_reached(
 
 
 def test_a_git_that_gives_no_answer_keeps_the_card_doing(repo, mem, hooks, monkeypatch):
-    from cairnkit import paths
+    from cairnkit import live, paths
 
     path = worktree(repo)
     hooks.call(repo, "toolu_1", isolation="worktree")
@@ -1002,7 +1002,8 @@ def test_a_git_that_gives_no_answer_keeps_the_card_doing(repo, mem, hooks, monke
     memory = Memory.open(find_project(repo))
     records = helpers._read(memory)
     removed_by_claude_code(repo, path)
-    monkeypatch.setattr(paths, "run_git", lambda *args, **kwargs: None)
+    for module in (live, paths):
+        monkeypatch.setattr(module, "run_git", lambda *args, **kwargs: None)
     cards.on_end(memory, {"agent_id": "a1"}, records)
     assert cards.settle(memory, []) == []
     [data] = stored(mem)
@@ -1257,6 +1258,20 @@ def test_a_card_whose_record_the_load_read_waits_for_that_read(repo, mem, hooks,
     assert calls == [], "the card path does not read that checkout again"
     [data] = stored(mem)
     assert cards.settle(memory, []) == [data["id"]], "with no read, the card path settles it"
+
+
+def test_the_card_path_does_not_read_a_status_that_the_load_read_again(
+    repo, mem, hooks, monkeypatch
+):
+    from cairnkit import live
+
+    helper_in_own_checkout(repo, hooks)
+    memory = later_helper_calls_push_out_the_record(repo)
+    _, _, statuses = live._read_checkouts(memory, {}, False, set())
+    calls = count_git(monkeypatch)
+    [data] = stored(mem)
+    assert cards.settle(memory, [], (), statuses) == [data["id"]]
+    assert "--no-optional-locks" not in calls and len(calls) == 2, calls
 
 
 def test_a_git_count_cut_after_the_status_keeps_the_card_doing(repo, mem, hooks, monkeypatch):

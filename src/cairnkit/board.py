@@ -174,7 +174,7 @@ def _helper_rows(
             if reads < MAX_HELPER_READS:
                 reads += 1
                 cuts = deadline.git_cuts()
-                work = live.helper_work(memory, helper.checkout, helper.base)
+                work = live.helper_work(memory, helper.checkout, helper.base, helper.branch)
                 cut = deadline.git_cuts() > cuts
             else:
                 unread += 1
@@ -257,7 +257,7 @@ def _checkout_rows(
     A session row takes the title of the doing card that the session holds, and has no title
     when it holds none: a branch note can be old, and it does not say what the session does."""
     newest = {path: max(at for _, at in entries) for path, entries in at_work.items()}
-    found, unread = live._read_checkouts(memory, newest, True, skip)
+    found, unread, _ = live._read_checkouts(memory, newest, True, skip)
     rows, used = [], set()
     for checkout in found:
         entries = next(
