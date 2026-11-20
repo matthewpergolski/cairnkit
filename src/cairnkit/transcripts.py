@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from cairnkit import deadline, helpers, plainfile
 from cairnkit.memory import Memory
@@ -962,6 +963,64 @@ def read(
     except RecursionError:
         why = Unreadable("unknown-format", "a record nests too deep")
     return Transcript(Session(agent, "", transcript, "", None, None, "main", 0.0, "", why), ())
+
+
+# The session id that a Grok or OpenCode hook names, as a part of a path (measured: UUIDs and
+# `ses_` ids). Any other id names no transcript.
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _session_id(payload: dict) -> str | None:
+    found = payload.get("session_id")
+    return found if isinstance(found, str) and SESSION_ID.fullmatch(found) else None
+
+
+def _grok_transcript(payload: dict) -> str | None:
+    """Grok names its transcript in most hook payloads, but not in each first prompt of a new
+    session nor in a helper's prompt (measured in 1.0.70). The folder is the session's cwd,
+    URL-encoded as `quote` does (measured with a space and a non-ASCII letter)."""
+    cwd, session = payload.get("cwd"), _session_id(payload)
+    if not isinstance(cwd, str) or not cwd.startswith("/") or session is None:
+        return None
+    home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
+    return str(home / "sessions" / quote(cwd, safe="") / session / "updates.jsonl")
+
+
+def _opencode_transcript(payload: dict) -> str | None:
+    """The plugin gives only the session id. OpenCode keeps all sessions in one database in
+    XDG_DATA_HOME, which is ~/.local/share also on macOS."""
+    session = _session_id(payload)
+    if session is None:
+        return None
+    data = os.environ.get("XDG_DATA_HOME", "")
+    folder = Path(data) if data.startswith("/") else Path.home() / ".local" / "share"
+    return f"{folder / 'opencode' / 'opencode.db'}#{session}"
+
+
+def _pi_transcript(payload: dict) -> str | None:
+    """cairnkit's Pi extension gives the session file as the session id."""
+    session = payload.get("session_id")
+    if isinstance(session, str) and session.startswith("/") and session.endswith(".jsonl"):
+        return session
+    return None
+
+
+# How to find the transcript of a hook's session when its payload names none.
+LOCATORS: dict[str, Callable[[dict], str | None]] = {
+    "grok": _grok_transcript,
+    "opencode": _opencode_transcript,
+    "pi": _pi_transcript,
+}
+
+
+def locate(agent: str, payload: dict) -> str | None:
+    """The transcript of the session of a hook payload, for `read`: the payload's
+    `transcript_path`, else the place that LOCATORS gives, else None."""
+    named = payload.get("transcript_path")
+    if isinstance(named, str) and named:
+        return named
+    find = LOCATORS.get(agent)
+    return find(payload) if find else None
 
 
 def merge(*streams: Iterable[Event]) -> Iterator[Event]:

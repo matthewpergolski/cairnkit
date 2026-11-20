@@ -24,12 +24,13 @@ person stated (`names_ids`).
 
 The approval. When the owner's own words are a short yes (see `is_approval`; a question that
 asks for information can stand beside it), the prompt hook reads the agent's last message from
-the transcript that the payload names. Only the sentence that ends that message counts, and only
-when it is a question: that is what the "yes" answers. The rest of the message is often a report
-of what a tool or a page said, which the owner did not approve. A tool step after the message, or
-a message that ends in no question, gives no approval. A yes to the recommendation ("go with your
-recs", `approves_recs`) approves only the sentences that recommend (`recommended`), not the
-closing question. The proof must find the whole proposal in one agent message.
+the transcript of the session (`transcripts.locate`). Only the sentence that ends that message
+counts, and only when it is a question: that is what the "yes" answers. The rest of the message
+is often a report of what a tool or a page said, which the owner did not approve. A tool step
+after the message, or a message that ends in no question, gives no approval. A yes to the
+recommendation ("go with your recs", `approves_recs`) approves only the sentences that recommend
+(`recommended`), not the closing question. The proof must find the whole proposal in one agent
+message.
 
 The transcript proves the evidence. Any process of the same user can pipe a payload into
 `memory hook prompt`, so for a tool whose transcript cairnkit reads (transcripts.READERS),
@@ -39,13 +40,17 @@ question holds it. A message that the owner typed while the agent worked is an o
 Claude Code runs the prompt hook for it between tool calls, and records it as a queued attachment
 (`transcripts._typed_queued`). It reads the transcript when the claim is checked, not in the
 prompt hook, because the tool may write the prompt to the transcript after the hook runs. The
-first prompt of a session fixes its transcript path, and a prompt that names another path is not
-kept. Only a session start of the same session (a resume, a compaction, a clear or a fork) adds a
-new path, because the tool may write a resumed session to a new file. The proof reads the newest
-path and the one before it. A transcript that cannot be read proves nothing. For another tool
-there is no transcript to read, so its evidence counts as kept: that is a known limit. A forger
-can still write a fake transcript, or the evidence file itself; the before-shell hook
-(forgery.py) refuses those commands in the agent's shell.
+transcript of a session is the one that the payload names (`transcript_path`), or, for a tool
+whose payload names none, the one that `transcripts.locate` finds: Grok's folder of the session,
+OpenCode's database and the session id, Pi's session file. The first prompt of a session fixes
+its transcript, and a prompt that names another one is not kept. Only a session start of the
+same session (a resume, a compaction, a clear or a fork) adds a new one, because the tool may
+write a resumed session to a new file. The proof reads the newest transcript and the one before
+it. A transcript that cannot be read proves nothing, and neither does a Grok, OpenCode or Pi
+session in no checkout of this project. For a tool with no reader (Cursor) there is no
+transcript to read, so its evidence counts as kept: that is a known limit. A forger can still
+write a fake transcript, or the evidence file itself; the before-shell hook (forgery.py) refuses
+those commands in the agent's shell.
 
 How `memory add` finds its session (`_session_file`). Claude Code, Codex and Grok put a session id
 in the shell of the agent (SESSION_ENV). The hooks keep each id that they see for a session: the
@@ -219,7 +224,7 @@ def note_start(memory: Memory, key: str, agent: str, payload: dict) -> None:
     if not data:
         return
     known = _transcripts(data)
-    transcript = str(payload.get("transcript_path") or "")
+    transcript = transcripts.locate(agent, payload)
     if transcript:
         known = [item for item in known if item != transcript] + [transcript]
     data.update(
@@ -243,7 +248,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     prompt = str(payload.get("prompt") or "")
     path = evidence_path(memory, key)
     old = _read(path)
-    transcript = str(payload.get("transcript_path") or "") or None
+    transcript = transcripts.locate(agent, payload)
     known = _transcripts(old)
     if known and transcript not in known:
         return  # a prompt from another transcript is no prompt of this session
@@ -260,7 +265,8 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     typed, unquoted = owner_typed(prompt), without_quoted_sentences(prompt)
     recs = bool(own) and approves_recs(typed) and approves_recs(unquoted)
     if recs or (own and is_approval(typed) and is_approval(unquoted)):
-        message = last_agent_message(agent, transcript, prompt) or ""
+        roots = transcripts.project_roots(memory)
+        message = last_agent_message(agent, transcript, prompt, roots) or ""
         proposal = recommended(message) if recs else [final_question(message) or ""]
         text = _kept(memory, "\n".join(proposal), PROPOSAL_CHARS + 1)
         if len(text) > PROPOSAL_CHARS:
@@ -470,17 +476,20 @@ def _turns(events: Iterable[Event]) -> list[tuple[str, list[str]]]:
     return turns[::-1]
 
 
-def _read_turns(agent: str, path: object, width: int) -> list[tuple[str, list[str]]] | None:
-    """The turns of the last `width` bytes of a transcript, or None when it cannot be read."""
+def _read_turns(
+    agent: str, path: object, width: int, roots: list[str]
+) -> list[tuple[str, list[str]]] | None:
+    """The turns of the last `width` bytes of a transcript, or None when it cannot be read. A
+    session in no checkout of this project (`roots`) cannot be read."""
     if agent not in transcripts.READERS or not isinstance(path, str) or not path:
         return None
-    found = transcripts.read(agent, path, width)
+    found = transcripts.read(agent, path, width, roots)
     return None if found.session.unreadable else _turns(found.events)
 
 
-def last_agent_message(agent: str, path: object, prompt: str) -> str | None:
+def last_agent_message(agent: str, path: object, prompt: str, roots: list[str]) -> str | None:
     """The agent's message just before this prompt, from the end of the transcript, or None."""
-    turns = _read_turns(agent, path, TAIL_BYTES)
+    turns = _read_turns(agent, path, TAIL_BYTES, roots)
     return None if turns is None else _last_reply(turns, prompt)
 
 
@@ -522,8 +531,9 @@ class Seen:
 def transcript_seen(memory: Memory, data: dict) -> Seen | None:
     """What the session's transcripts hold, newest first, or None when none can be read."""
     turns, read = [], False
+    roots = transcripts.project_roots(memory)
     for path in reversed(_transcripts(data)):
-        found = _read_turns(str(data.get("agent")), path, PROOF_BYTES)
+        found = _read_turns(str(data.get("agent")), path, PROOF_BYTES, roots)
         if found is not None:
             turns += found
             read = True

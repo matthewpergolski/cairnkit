@@ -116,7 +116,7 @@ complete. Remove a row in the change that fixes it.
 | Each agent gets the same result | Cursor adds no text at a prompt. News waits for its next `Shell`, `Write` or `Delete` tool result. The load after a compaction waits for that result or its next stop. This comes from its public docs. No real Cursor run tested it. |
 | Each agent gets the same result | A subagent gets a load at its start on Claude Code and Codex. The hook is also written for Grok Build, but nobody tested it. These stay unwired, so a subagent misses the memory unless its brief says to run `memory load`: Cursor, because its docs let `subagentStart` only allow or deny; Pi, because it has no built-in subagents; OpenCode, because its docs name child sessions and no plugin event for them. |
 | Each agent gets the same result | The prompt that names new native memory notes reads only Claude Code's store. OpenCode has no per-prompt news. It hears news after a `bash` tool. |
-| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked, or the closing question the owner approved in that session; for Claude Code and Codex the session's transcript must hold that evidence. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
+| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked, or the closing question the owner approved in that session; for Claude Code, Codex, Grok Build, OpenCode and Pi the session's transcript must hold that evidence. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
 | Capture | A fact that the agent never writes is lost. A stop can make the agent answer, and it cannot make the agent write: "nothing is worth a fact" ends the check. This is an accepted risk in [the test record](docs/forgetting-tests.md#accepted-risks). Pi in print mode has no later turn, so its check waits for the next run of that session. A Grok Build stop may not reach the model: its hook docs call `Stop` passive and no real run has tested it. So the check also waits for its next tool result. A session that ends first never hears it. |
 | Capture | The check for what the owner stated reads English words in a prompt: Claude Code, Codex, Cursor, Pi and OpenCode. On a labelled set of 182 ordinary prompts and 60 statements, it gave 2 false fires and 1 miss. One author wrote the set. Grok Build and the generic adapter give no prompt, so they get only the check for changed work, once in a session. A statement after 600 characters of a prompt is not read. |
 | Hands-off | A stop that carries no event can still block once, to give the load to Grok Build when no tool ran, or to Cursor after a compaction when no tool ran. These tools have no other way to add it. The generic adapter has only stop, so its news also arrives there. A health warning blocks like a health error, once, because `--strict` fails on it. A secret warning about a file that the session did not write does not block. The file time says which file the session wrote, so a file copied with its old time counts as old. A secret in a stored fact blocks once, also an old one, because a new shape can catch it. |
@@ -611,11 +611,13 @@ helper's shell is the id of the parent's thread. The hooks keep each id that the
 one in their own environment), so a shell id that the hooks saw also finds it. Only when
 no evidence of that session exists at all does it take the one session in this checkout
 with an owner prompt in the last 30 minutes. A quiet session never borrows another
-session's words, and a choice between two sessions confirms nothing. The approval reads Claude Code and Codex transcripts. Another tool gets the
-owner's typed words and choices only.
+session's words, and a choice between two sessions confirms nothing. The approval reads the
+transcripts of Claude Code, Codex, Grok Build, OpenCode and Pi. Cursor gets the owner's typed
+words and choices only.
 
 **The transcript proves the evidence, and the agent's shell is guarded.** For Claude
-Code and Codex, `memory add` reads the session's transcript when it checks a claim: a
+Code, Codex, Grok Build, OpenCode and Pi, `memory add` reads the session's transcript when it
+checks a claim: a
 prompt counts only when the transcript holds it as an owner prompt (a `user` record, or, for
 a message typed while the agent worked, a `queued_command` attachment with the origin `human`,
 which Claude Code itself needs for a human turn: no other origin or none, such as a peer agent
@@ -642,8 +644,32 @@ and for a Codex thread that is not the owner's (`thread_source` other than `user
 `thread_source`, a `source` that names `subagent`). A Codex rollout must start with its
 `session_meta` line, because only that line tells a helper's thread from the owner's; a rollout
 without it cannot be read. Codex marks no other origin: the context it adds is a user message in
-tags, which never counts. A transcript with a record nested too deep, or a Claude Code file
-with no Claude Code record, cannot be read. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
+tags, which never counts, and so does the AGENTS.md that Codex gives as a user message
+(`# AGENTS.md instructions for ...`). A Codex rollout older than 7 days is packed
+(`.jsonl.zst`): Python 3.14 unpacks it, an older Python runs the `zstd` program (with a time
+limit and a size cap), and with neither it cannot be read. A transcript with a record nested
+too deep, or a Claude Code file with no Claude Code record, cannot be read.
+
+The other three tools name their transcript in another way, and each format has its own marks.
+Grok Build names its `updates.jsonl` in most hook payloads, but not in each first prompt of a
+new session (measured in 1.0.70), so the hook then finds it in the folder of the session
+(`$GROK_HOME/sessions/<cwd, URL-encoded>/<session id>/`). A user message with
+`syntheticPrompt`, such as the note that a background helper ended, never counts, and a session
+with `session_kind: subagent` in its `summary.json` is a helper. OpenCode keeps every session of
+every project in one database (`$XDG_DATA_HOME/opencode/opencode.db`), and the plugin gives only
+the session id. The check opens it read-only (`mode=ro`, so it also sees rows not yet written
+back from the WAL file), reads only named columns of the `session`, `message` and `part` tables
+(never the account or credential tables, which hold access tokens), waits at most 0.2 seconds for
+a lock, and then gives up: a busy database confirms nothing. A text part with `synthetic: true`
+never counts; cairnkit's own plugin marks the text it adds that way. A child session is a helper.
+Pi's session id is its session file. A message that an extension adds (`custom_message`, as
+cairnkit's own) never counts, and only the path from the newest entry back to the start counts,
+because a branch leaves the older path in the file. Pi has no helpers. A Grok, OpenCode or Pi
+session must have run in a checkout of this project: one of another project, also one in
+OpenCode's shared database, proves nothing, and the check reads none of its text. Each reader
+knows one format version (Grok `chat_format_version` 1, OpenCode 1.x, Pi session version 3),
+and a session of another version, or a known record of an unknown shape, cannot be read. No
+format marks a paste, so the paste filter on the owner's words still applies. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
 refuses an agent's shell command that runs a cairnkit hook by hand (`memory hook ...`,
 `python -m cairnkit hook`), that changes or removes an agent marker and runs `memory`
 (`env -u CLAUDECODE memory add ...`, `CLAUDE_CODE_SESSION_ID=x memory add ...`, `env -i`,
@@ -658,9 +684,8 @@ built to hide its shape (a script that a heredoc feeds, a file written by anothe
 program, an encoded string) can pass them. The Edit and Write tools of the agent are
 not guarded: the hooks that cairnkit installs see only shell commands (the Claude Code
 `PreToolUse` matcher is `Bash`), so an agent can still write the evidence file, a fact
-file or a fake transcript with them. A tool with no transcript that cairnkit reads
-(Cursor, Grok, OpenCode, Pi) gets no transcript proof, so its kept prompts count as
-they are. An owner who says yes to a closing question that quotes injected text, or who
+file or a fake transcript with them. Cursor, whose transcript cairnkit cannot read, gets no
+transcript proof, so its kept prompts count as they are. An owner who says yes to a closing question that quotes injected text, or who
 types a sentence that a page put in front of them, still gets a rule that binds.
 
 **A change to a rule that binds is never silent.** An agent can end, replace or purge

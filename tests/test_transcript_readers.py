@@ -419,6 +419,21 @@ def packed() -> str:
     return str(CODEX_MAIN) + ".zst"
 
 
+def zstd_module() -> bool:
+    try:
+        from compression import zstd  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+# Python 3.14 unpacks zstd itself; an older one needs the zstd program.
+UNPACKS = pytest.mark.skipif(
+    not zstd_module() and shutil.which("zstd") is None, reason="no compression.zstd, no zstd"
+)
+
+
+@UNPACKS
 def test_a_packed_codex_rollout_reads_as_the_plain_one():
     plain = read("codex", str(CODEX_MAIN))
     found = read("codex", packed())
@@ -441,6 +456,7 @@ def test_without_the_module_or_the_program_a_packed_rollout_cannot_be_read(monke
     assert read("codex", packed()).session.unreadable.reason == "compressed"
 
 
+@UNPACKS
 def test_a_packed_rollout_that_unpacks_too_large_is_refused(monkeypatch):
     monkeypatch.setattr(transcripts, "WHOLE_BYTES", 1000)
     assert read("codex", packed()).session.unreadable.reason == "too-large"
@@ -470,3 +486,35 @@ def test_codex_0_153_4_agents_md_is_context_not_the_owners_words():
     assert [e.text for e in of(found.events, OwnerPrompt)] == [
         "MAIN-TASK: Never push to main without a review."
     ]
+
+
+# --- where a hook's transcript is -----------------------------------------------------------
+
+
+def test_a_hook_payload_gives_its_transcript(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROK_HOME", str(tmp_path / "g"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "d"))
+    named = {"session_id": "s1", "transcript_path": "/t/updates.jsonl", "cwd": "/w"}
+    assert transcripts.locate("grok", named) == "/t/updates.jsonl"
+    grok = transcripts.locate("grok", {"session_id": "01a1-f8", "cwd": "/w/proj dir ü"})
+    assert grok == f"{tmp_path}/g/sessions/%2Fw%2Fproj%20dir%20%C3%BC/01a1-f8/updates.jsonl"
+    opencode_db = transcripts.locate("opencode", {"session_id": "ses_1"})
+    assert opencode_db == f"{tmp_path}/d/opencode/opencode.db#ses_1"
+    pi = "/h/.pi/agent/sessions/--w--/t_1.jsonl"
+    assert transcripts.locate("pi", {"session_id": pi}) == pi
+
+
+@pytest.mark.parametrize(
+    ("agent", "payload"),
+    [
+        ("grok", {"session_id": "../../etc", "cwd": "/w"}),
+        ("grok", {"session_id": "s1", "cwd": "relative"}),
+        ("grok", {"session_id": "s1"}),
+        ("opencode", {"session_id": "ses_1#x"}),
+        ("opencode", {}),
+        ("pi", {"session_id": "pi"}),
+        ("cursor", {"session_id": "c1"}),
+    ],
+)
+def test_a_payload_with_an_odd_session_id_names_no_transcript(agent, payload):
+    assert transcripts.locate(agent, payload) is None

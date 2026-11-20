@@ -126,6 +126,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory check` warns about each file in `board/` or `board/done/` that is no card, and the
   board and the load skip it. It warns when `board/` is a link, because the tool reads no card
   through a link. A hook reads only the open cards for its check.
+- Transcript proof for Grok Build, OpenCode and Pi. An agent's `told` claim in these tools now
+  binds only when the session's transcript holds the owner's words, as in Claude Code and
+  Codex. Before, their kept prompts counted as they were, so a forged prompt could bind. A
+  transcript that cannot be read confirms nothing, and `memory add` says "the transcript of this
+  session could not be read". Each tool has one reader in `transcripts.py`, made from real
+  sessions of Grok 1.0.70, OpenCode 1.18.32 and Pi 0.74.2 with a fake model, and each reader
+  knows one format version; another version cannot be read. Grok: `updates.jsonl` (found in
+  the session folder when the first prompt's payload names none), with a `syntheticPrompt`
+  message as injected text and a `session_kind: subagent` session as a helper. OpenCode: the
+  shared SQLite database, opened read-only with `mode=ro`; the queries name each column of the
+  `session`, `message` and `part` tables and never read the account or credential tables; a
+  locked database gives up after 0.2 seconds; a `synthetic` text part is injected text, and a
+  child session is a helper. Pi: the session file, where a message from an extension is injected
+  text and only the path to the newest entry counts. A Grok, OpenCode or Pi session in no
+  checkout of this project proves nothing, and none of its text is read.
+- The OpenCode plugin marks the text it adds with `synthetic: true` (measured: OpenCode 1.18.32
+  keeps the mark), so that text never reads as the owner's words.
+- A packed Codex rollout (`.jsonl.zst`, which Codex makes after 7 days) can be read: with
+  Python's `compression.zstd` on 3.14 or later, else with the `zstd` program under a time limit
+  and a size cap, else it says "compressed". No new dependency.
 
 ### Fixed
 
@@ -151,6 +171,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read by one reader for each agent into one shared shape (`transcripts.py`), which
   `memory transcripts` and the dream pass will use later. A line of a transcript ends only at a
   newline, so an owner prompt that holds U+2028 is read.
+- In Codex, the project's AGENTS.md, which Codex 0.153.4 gives to the model as a user message
+  that starts with `# AGENTS.md instructions for`, no longer reads as the owner's words
+  (measured with a fake model in a repo with an AGENTS.md).
 - The Codex and Grok session id names are now measured, not inferred from their names.
   cairnkit does not read `CODEX_SESSION_ID`: in a Codex helper's shell it holds the id of the
   parent's thread (measured in 0.153.4), so it names no session.

@@ -105,6 +105,8 @@ def no_real_machine(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HOME", str(machine / "home"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(machine / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(machine / "config"))
+    # The OpenCode transcript reader looks in XDG_DATA_HOME, so no test reads a real database.
+    monkeypatch.setenv("XDG_DATA_HOME", str(machine / "data"))
 
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")
