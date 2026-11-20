@@ -495,7 +495,11 @@ def test_a_save_keeps_a_copy_of_a_record_it_cannot_read(party: Path, repo: Path,
     assert "odd" in json.loads(aside.read_text())["stories"]
 
 
-@pytest.mark.parametrize("nested", ["[" * 100_000 + "]" * 100_000, '{"stories": {"\udcff": 1}}'])
+@pytest.mark.parametrize(
+    "nested",
+    ["[" * 100_000 + "]" * 100_000, '{"stories": {"\udcff": 1}}'],
+    ids=["deep", "not-utf8"],
+)
 def test_an_index_nested_too_deep_or_not_utf8_is_a_note(party, repo, capsys, nested):
     (party / "docs").mkdir()
     (party / "docs" / "index.json").write_text(nested, errors="surrogateescape")
@@ -764,6 +768,7 @@ DEEP = "sources:\n" + "".join(" " * n + "-\n" for n in range(2, 6000, 2))
         ("123", ("id: guest-reply", "id: 123"), 'quote it: id: "123"'),
         ("guest-reply", ("sources: []\n", DEEP), "nests too deep"),
     ],
+    ids=["number-id", "deep"],
 )
 def test_save_says_what_to_fix_in_odd_front_matter(party, repo, capsys, name, change, said):
     story(party, name, FLOW.replace(*change))
