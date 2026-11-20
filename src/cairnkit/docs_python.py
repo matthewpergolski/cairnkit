@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cairnkit.docs_inventory import (
     PARSE_ERRORS,
+    Mount,
     Route,
     first_sentence,
     parent,
@@ -232,20 +233,23 @@ def _url_pattern(item: ast.expr) -> UrlPattern | None:
 _UNREAD = PythonFacts(None, (), {}, False, (), (), None, None)
 
 
-def read_python(root: Path, path: str, module: str) -> PythonFacts:
-    """What the file says. A file that cannot be read or parsed says nothing, so one odd file,
-    such as a sum of 5000 terms that is too deep to walk, never stops the atlas."""
+def read_python(
+    root: Path, path: str, module: str
+) -> tuple[PythonFacts, str | None, ast.Module | None]:
+    """What the file says, with its text and its tree. A file that cannot be read or parsed says
+    nothing, so one odd file, such as a sum of 5000 terms that is too deep to walk, never stops
+    the atlas."""
     text = read_file(root, path)
     if text is None:
-        return _UNREAD
+        return _UNREAD, None, None
     try:
-        return _facts(text, path, module)
+        tree = ast.parse(text, filename=path)
+        return _facts(text, tree, path, module), text, tree
     except (SyntaxError, *PARSE_ERRORS):
-        return _UNREAD
+        return _UNREAD, text, None
 
 
-def _facts(text: str, path: str, module: str) -> PythonFacts:
-    tree = ast.parse(text, filename=path)
+def _facts(text: str, tree: ast.Module, path: str, module: str) -> PythonFacts:
     is_init = path.endswith("/__init__.py") or path == "__init__.py"
     settings = _SETTINGS_MODULE.search(text) if path.endswith("manage.py") else None
     urlconf = _ROOT_URLCONF.search(text)
@@ -303,10 +307,14 @@ def _mount(
     return None
 
 
-def routes(facts: dict[str, PythonFacts], index: ModuleIndex, roots: dict[str, str]) -> list[Route]:
+def routes(
+    facts: dict[str, PythonFacts], index: ModuleIndex, roots: dict[str, str]
+) -> tuple[list[Route], list[Mount]]:
     """Routes from each Django urls module, with the prefix of each include that reaches it,
-    and routes from `@app.get("/path")` style decorators, under their mount when one is found."""
+    and routes from `@app.get("/path")` style decorators, under their mount when one is found.
+    Each `owner.urls` mount is also given with its prefix, also when no route of it is found."""
     found: list[Route] = []
+    mounts: list[Mount] = []
     seen: set[str] = set()
     mounted: set[tuple[str, str]] = set()
 
@@ -319,12 +327,14 @@ def routes(facts: dict[str, PythonFacts], index: ModuleIndex, roots: dict[str, s
             if pattern.include is None:
                 owner = pattern.handler.removesuffix(".urls")
                 is_mount = pattern.handler.endswith(".urls") and owner.isidentifier()
+                base = "/" + full.strip("/") if full.strip("/") else ""
+                if is_mount:
+                    mounts.append(Mount(path, owner, base))
                 target = _mount(path, owner, facts, index, roots) if is_mount else None
                 if target is None:
                     found.append(Route("ANY", "/" + full, pattern.handler, path))
                     continue
                 mounted.add((target, owner))
-                base = "/" + full.strip("/") if full.strip("/") else ""
                 found.extend(
                     Route(item.route.method, base + item.route.path, item.route.handler, target)
                     for item in facts[target].routes
@@ -348,4 +358,4 @@ def routes(facts: dict[str, PythonFacts], index: ModuleIndex, roots: dict[str, s
             walk(path, "", 0)
     for path in sorted(facts):
         found.extend(item.route for item in facts[path].routes if (path, item.owner) not in mounted)
-    return found
+    return found, mounts

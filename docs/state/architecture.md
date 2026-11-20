@@ -22,10 +22,12 @@ sources:
   - src/cairnkit/discover.py
   - src/cairnkit/docs_cmd.py
   - src/cairnkit/docs_inventory.py
+  - src/cairnkit/docs_pages_behavior.py
   - src/cairnkit/docs_pages_cairnkit.py
   - src/cairnkit/docs_pages_generic.py
   - src/cairnkit/docs_python.py
   - src/cairnkit/docs_script.py
+  - src/cairnkit/docs_shape.py
   - src/cairnkit/enforcement.py
   - src/cairnkit/envsecrets.py
   - src/cairnkit/followups.py
@@ -119,10 +121,12 @@ flowchart TB
     Library --> detect[detect]
     Library --> discover[discover]
     Library --> docs_inventory[docs_inventory]
+    Library --> docs_pages_behavior[docs_pages_behavior]
     Library --> docs_pages_cairnkit[docs_pages_cairnkit]
     Library --> docs_pages_generic[docs_pages_generic]
     Library --> docs_python[docs_python]
     Library --> docs_script[docs_script]
+    Library --> docs_shape[docs_shape]
     Library --> enforcement[enforcement]
     Library --> envsecrets[envsecrets]
     Library --> forgery[forgery]

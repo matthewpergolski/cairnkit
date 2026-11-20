@@ -158,6 +158,7 @@ def test_a_nested_django_backend_gets_a_page_per_app(mem: Path, repo: Path):
         "components/backend-config.md",
         "components/backend-shop.md",
         "components/tools.md",
+        "how-it-behaves.md",
     }
     system = page(repo, "README.md")
     assert front(system)["kind"] == "system"
