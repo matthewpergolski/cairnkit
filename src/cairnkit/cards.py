@@ -74,6 +74,14 @@ HELPER_AGAIN = "helper started again"
 HELPER_ENDED = "helper ended"
 SECOND_HELPER = "a second helper was started for this card"
 NO_WORK = "helper ended with no work left in its checkout"
+# The proofs of the one move of the tool (`done_by` with kind `said`).
+NO_WORK_LEFT = "helper ended with no work left"
+PLAIN_END = "helper ended; its work is in the lead's checkout"
+# A branch that a card names, before git reads it: no option, no range, no space.
+BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}")
+HEX = re.compile(r"[0-9a-f]{7,64}")
+# Each check costs two git calls. A load checks no more cards than it names helpers.
+MAX_CHECKS = 3
 STALE_TEMP = 3600
 BUSY = (
     "card {card} is being changed by another agent, and the wait of {wait} s ended. Nothing was "
@@ -638,7 +646,9 @@ def on_start(memory: Memory, payload: dict) -> None:
         return
     record = next((h for h in helpers._read(memory) if h.agent == agent), None)
     call = record.call if record else None
-    place = (record.checkout or record.parent) if record else None
+    # A folder that is not a listed checkout is not the parent's either: no plain helper.
+    cwd = str(payload.get("cwd") or "")
+    place = (record.checkout or cwd or record.parent) if record else None
     branch = _branch_from_files(Path(place)) if place and os.path.isdir(place) else None
     kind = str(payload.get("agent_type") or "")
     for card in read_all(memory):
@@ -660,20 +670,100 @@ def on_start(memory: Memory, payload: dict) -> None:
         _hook_update(memory, card["id"], join)
 
 
-def _end(memory: Memory, agent: str | None, call: str | None, by: str) -> None:
+def _gone_work(memory: Memory, card: dict) -> str | None:
+    """NO_WORK_LEFT when git says that the branch of a helper whose checkout is gone is gone too,
+    or holds no commit since its base that a landing branch does not hold. None when that branch
+    holds such commits, or when git gives no answer: unknown work never moves a card."""
+    from cairnkit.live import GIT_TIMEOUT as LIVE_GIT_TIMEOUT
+    from cairnkit.live import _landed_refs
+    from cairnkit.paths import run_git
+
+    branch, base = card.get("branch") or "", card.get("base") or ""
+    if not (memory.project.is_git and BRANCH.fullmatch(branch) and ".." not in branch):
+        return None
+    root = memory.project.root
+    ref = f"refs/heads/{branch}"
+    found = run_git(root, "for-each-ref", "--format=%(refname)", ref, timeout=LIVE_GIT_TIMEOUT)
+    if found is None:
+        return None
+    if ref not in found.split():
+        return NO_WORK_LEFT
+    if not HEX.fullmatch(base):
+        return None
+    landed = [f"^{name}" for name in _landed_refs(root, branch)]
+    count = run_git(root, "rev-list", "--count", ref, f"^{base}", *landed, timeout=LIVE_GIT_TIMEOUT)
+    return NO_WORK_LEFT if count is not None and count.strip() == "0" else None
+
+
+def _isolated_and_gone(card: dict) -> bool:
+    """A card of a helper that had its own checkout, which is no folder now."""
+    checkout = card.get("checkout") or ""
+    return bool(card.get("base") and checkout and not os.path.isdir(checkout))
+
+
+def _end_proof(memory: Memory, card: dict, record: helpers.Helper | None) -> str | None:
+    """Why the hook card of a helper that ends now holds no work, or None when that is not known.
+
+    A plain helper works in the lead's checkout, so its work, if any, is the lead's to keep: the
+    lead's session row shows it. A helper whose own checkout Claude Code removed is known to
+    have no work when git says so (`_gone_work`). A checkout that is still there waits for the
+    load, which reads it."""
+    if card["source"] != "hook" or card["state"] != "doing" or record is None:
+        return None
+    if record.checkout is None:
+        plain = started(card) and helpers._same(card.get("checkout"), record.parent)
+        return PLAIN_END if plain else None
+    if record.has_checkout or not _isolated_and_gone(card):
+        return None
+    return _gone_work(memory, card)
+
+
+def _done(card: dict, by: str, proof: str, why: str = "") -> dict:
+    card = moved(card, "done", by, why or proof)
+    card["done_by"] = {"kind": "said", "ref": proof}
+    return card
+
+
+def _end(
+    memory: Memory,
+    agent: str | None,
+    call: str | None,
+    by: str,
+    records: list[helpers.Helper] | None = None,
+) -> None:
+    """The end of a helper on each open card that it holds. `records` are the helper records as
+    they were before this end, which removes the record of a helper with no own checkout."""
+    record = next(
+        (h for h in records or [] if (agent and h.agent == agent) or (call and h.call == call)),
+        None,
+    )
     for card in read_all(memory):
-        if card["state"] in OPEN and holds_helper(card, agent, call) and not helper_ended(card):
-            _hook_update(memory, card["id"], lambda card: noted(card, by, HELPER_ENDED))
+        if card["state"] not in OPEN or not holds_helper(card, agent, call):
+            continue
+        if helper_ended(card):
+            continue
+        proof = None
+        with contextlib.suppress(Exception):
+            proof = _end_proof(memory, card, record)
+
+        def end(card: dict, proof: str | None = proof) -> dict:
+            card = noted(card, by, HELPER_ENDED)
+            if proof and card["state"] == "doing" and card["source"] == "hook":
+                card = _done(card, "tool:helper-end", proof)
+            return card
+
+        _hook_update(memory, card["id"], end)
 
 
-def on_end(memory: Memory, payload: dict) -> None:
-    """`SubagentStop`: a history line. The card keeps its state; the lead moves it."""
+def on_end(memory: Memory, payload: dict, records: list[helpers.Helper] | None = None) -> None:
+    """`SubagentStop`: a history line. The card keeps its state, and the lead moves it, unless
+    the tool knows that the helper left no work (`_end_proof`)."""
     agent = str(payload.get("agent_id") or "")
     if agent:
-        _end(memory, agent, None, "hook:subagent-stop")
+        _end(memory, agent, None, "hook:subagent-stop", records)
 
 
-def on_result(memory: Memory, payload: dict) -> None:
+def on_result(memory: Memory, payload: dict, records: list[helpers.Helper] | None = None) -> None:
     """The result of the Agent tool. A background launch gives the helper id; any other result
     is the end of a foreground helper, or a call that failed."""
     if payload.get("tool_name") not in helpers.AGENT_TOOLS or not payload.get("tool_use_id"):
@@ -684,7 +774,7 @@ def on_result(memory: Memory, payload: dict) -> None:
     failed = "Failure" in str(payload.get("hook_event_name") or "")
     launched = response.get("status") == "async_launched" and response.get("agentId")
     if not launched or failed:
-        _end(memory, None, call, "hook:helper-result")
+        _end(memory, None, call, "hook:helper-result", records)
         return
     agent = str(response["agentId"])
     for card in read_all(memory):
@@ -696,26 +786,34 @@ def on_result(memory: Memory, payload: dict) -> None:
             )
 
 
-def settle(memory: Memory, records: list[helpers.Helper]) -> list[str]:
-    """The one move of the tool: a card that a helper call made goes to done when its helper
-    ended and the load found no work left in the helper's own checkout. Return the moved ids."""
+def settle(memory: Memory, records: list[helpers.Helper], budget: float = 1.5) -> list[str]:
+    """The one move of the tool, at a load: a card that a helper call made goes to done when its
+    helper ended and left no work. `records` are the ended records whose own checkout the load
+    read in full with no work. A helper whose own checkout is gone has no record to read, so git
+    says if its branch holds work (`_gone_work`), for at most MAX_CHECKS cards. Return the moved
+    ids."""
     ended = [h for h in records if h.ended]
     moved_ids: list[str] = []
-    for card in read_all(memory) if ended else []:
-        if card["source"] != "hook" or card["state"] != "doing":
-            continue
-        if not any(holds_helper(card, h.agent, h.call) for h in ended):
-            continue
+    checks = 0
+    with deadline.within(budget):
+        for card in read_all(memory):
+            if card["source"] != "hook" or card["state"] != "doing":
+                continue
+            proof, why = None, ""
+            if any(holds_helper(card, h.agent, h.call) for h in ended):
+                proof, why = NO_WORK_LEFT, NO_WORK
+            elif helper_ended(card) and _isolated_and_gone(card) and checks < MAX_CHECKS:
+                checks += 1
+                with contextlib.suppress(Exception):
+                    proof = why = _gone_work(memory, card)
+            if not proof:
+                continue
 
-        def finish(card: dict) -> dict | None:
-            if card["state"] != "doing":
-                return None
-            card = moved(card, "done", "tool:load", NO_WORK)
-            card["done_by"] = {"kind": "said", "ref": HELPER_ENDED}
-            return card
+            def finish(card: dict, proof: str = proof, why: str = why or "") -> dict | None:
+                return _done(card, "tool:load", proof, why) if card["state"] == "doing" else None
 
-        if _hook_update(memory, card["id"], finish):
-            moved_ids.append(card["id"])
+            if _hook_update(memory, card["id"], finish):
+                moved_ids.append(card["id"])
     return moved_ids
 
 

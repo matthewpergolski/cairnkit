@@ -722,10 +722,14 @@ def after_shell(project: Project, flag: str | None, agent: str, payload: dict) -
         key = session_key(payload)
         with contextlib.suppress(Exception):
             live.note_working(memory, key)
+        records: list[helpers.Helper] = []
+        if payload.get("tool_name") in helpers.AGENT_TOOLS:
+            with contextlib.suppress(Exception):  # the end removes a record that the card needs
+                records = helpers._read(memory)
         with contextlib.suppress(Exception):
             helpers.on_result(memory, payload)
         with contextlib.suppress(Exception):
-            cards.on_result(memory, payload)
+            cards.on_result(memory, payload, records)
         with contextlib.suppress(Exception):
             owner_evidence.note_answer(memory, key, payload)
         held = take_load(memory, key)
@@ -885,10 +889,13 @@ def helper_event(
                 with contextlib.suppress(Exception):
                     cards.on_call(memory, key, agent, payload)
             else:
+                records: list[helpers.Helper] = []
+                with contextlib.suppress(Exception):  # the end removes a record that the card needs
+                    records = helpers._read(memory)
                 with contextlib.suppress(Exception):
                     helpers.on_end(memory, payload)
                 with contextlib.suppress(Exception):
-                    cards.on_end(memory, payload)
+                    cards.on_end(memory, payload, records)
     return 0
 
 

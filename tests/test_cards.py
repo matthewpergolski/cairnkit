@@ -16,6 +16,7 @@ import sys
 import time
 
 import pytest
+from conftest import git
 from test_helper_purpose import PURPOSE, Hooks, stored_notes, worktree
 
 from cairnkit import board, cards, helpers, hookrun
@@ -256,7 +257,8 @@ def test_a_hook_card_whose_helper_left_no_work_goes_to_done_at_the_next_load(rep
     assert stored(mem)[0]["state"] == "doing"
     text = hooks.load(repo, "s2")
     [data] = stored(mem)
-    assert data["state"] == "done" and data["done_by"] == {"kind": "said", "ref": "helper ended"}
+    assert data["state"] == "done"
+    assert data["done_by"] == {"kind": "said", "ref": cards.NO_WORK_LEFT}
     assert data["history"][-1]["by"] == "tool:load" and "## Board" not in text
 
 
@@ -870,3 +872,118 @@ def test_a_second_helper_on_a_card_that_a_live_helper_holds_gets_its_own_card(
     hooks.subagent_stop(repo, "a1", repo)
     hooks.call(repo, "toolu_3", description=f"[{short}] Fix the API")
     assert one(mem, short)["agent"]["call"] == "toolu_3", "a helper that ended gives the card up"
+
+
+# The one move of the tool: a hook card whose helper is known to have left no work.
+
+
+def test_a_plain_helper_that_ends_moves_its_hook_card_to_done(repo, mem, hooks):
+    hooks.call(repo, "toolu_1")
+    hooks.start(repo, "a1", repo)
+    (repo / "README.md").write_text("the helper changed the lead's checkout\n")
+    hooks.subagent_stop(repo, "a1", repo)
+    [data] = stored(mem)
+    assert data["state"] == "done" and data["done_by"] == {"kind": "said", "ref": cards.PLAIN_END}
+    assert data["history"][-2]["why"] == cards.HELPER_ENDED
+    assert data["history"][-1]["by"] == "tool:helper-end"
+
+
+def test_a_plain_foreground_helper_that_returns_moves_its_hook_card_to_done(repo, mem, hooks):
+    hooks.call(repo, "toolu_1")
+    hooks.start(repo, "a1", repo)
+    hooks.returned(repo, "toolu_1", {"status": "completed", "content": []})
+    [data] = stored(mem)
+    assert data["state"] == "done" and data["done_by"]["ref"] == cards.PLAIN_END
+
+
+def removed_by_claude_code(repo, path, keep_branch=False):
+    """Claude Code removes the worktree of a helper that changed nothing, and its branch."""
+    git(repo, "worktree", "remove", "--force", str(path))
+    if not keep_branch:
+        git(repo, "branch", "-D", path.name)
+
+
+@pytest.mark.parametrize("keep_branch", [False, True])
+def test_an_isolated_helper_whose_checkout_was_removed_moves_its_card_to_done(
+    repo, mem, hooks, keep_branch
+):
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    removed_by_claude_code(repo, path, keep_branch)
+    hooks.subagent_stop(repo, "a1", path)
+    [data] = stored(mem)
+    assert data["state"] == "done"
+    assert data["done_by"] == {"kind": "said", "ref": cards.NO_WORK_LEFT}
+
+
+def test_a_checkout_removed_after_the_end_moves_the_card_at_the_next_load(repo, mem, hooks):
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    hooks.subagent_stop(repo, "a1", path)
+    removed_by_claude_code(repo, path)
+    assert stored(mem)[0]["state"] == "doing"
+    hooks.load(repo, "s2")
+    [data] = stored(mem)
+    assert data["state"] == "done" and data["done_by"]["ref"] == cards.NO_WORK_LEFT
+    assert data["history"][-1]["by"] == "tool:load"
+
+
+def test_a_removed_checkout_whose_branch_holds_commits_keeps_the_card_doing(repo, mem, hooks):
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    (path / "api.py").write_text("work\n")
+    git(path, "add", "api.py")
+    git(path, "commit", "-q", "-m", "api")
+    removed_by_claude_code(repo, path, keep_branch=True)
+    hooks.subagent_stop(repo, "a1", path)
+    hooks.load(repo, "s2")
+    [data] = stored(mem)
+    assert data["state"] == "doing" and data["history"][-1]["why"] == cards.HELPER_ENDED
+
+
+def test_a_git_that_gives_no_answer_keeps_the_card_doing(repo, mem, hooks, monkeypatch):
+    from cairnkit import paths
+
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    memory = Memory.open(find_project(repo))
+    records = helpers._read(memory)
+    removed_by_claude_code(repo, path)
+    monkeypatch.setattr(paths, "run_git", lambda *args, **kwargs: None)
+    cards.on_end(memory, {"agent_id": "a1"}, records)
+    assert cards.settle(memory, []) == []
+    [data] = stored(mem)
+    assert data["state"] == "doing" and data["history"][-1]["why"] == cards.HELPER_ENDED
+
+
+def test_a_git_cut_in_the_load_keeps_the_card_doing(repo, mem, hooks):
+    from cairnkit import deadline
+
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    hooks.subagent_stop(repo, "a1", path)
+    removed_by_claude_code(repo, path)
+    memory = Memory.open(find_project(repo))
+    with cards.shared():
+        assert len(cards.scan(memory).cards) == 1, "the cards are read before the cut"
+        with deadline.within(-1):
+            assert cards.settle(memory, []) == []
+    assert stored(mem)[0]["state"] == "doing"
+
+
+def test_a_helper_in_a_folder_that_is_no_listed_checkout_keeps_its_card_doing(
+    repo, mem, hooks, tmp_path
+):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", elsewhere)
+    hooks.subagent_stop(repo, "a1", elsewhere)
+    hooks.load(repo, "s2")
+    [data] = stored(mem)
+    assert data["state"] == "doing" and data["checkout"] == str(elsewhere)
