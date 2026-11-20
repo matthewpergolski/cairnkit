@@ -504,6 +504,8 @@ def test_memory_check_names_a_damaged_card_and_the_views_go_on(repo, mem, capsys
     out = capsys.readouterr().out
     assert "board/c-20261119-dead.json: no card that the tool can read (it is no JSON)" in out
     assert "board/c-20261119-beef.json: no card that the tool can read (it needs a title" in out
+    assert "remove" not in out and "edit" not in out, "no memory file is changed by hand"
+    assert "`memory card add`" in out
     assert main(["check", "--strict"]) == 1
     text = board_text(capsys)
     assert good in text and "2 file(s) in the board folder are no card" in text
@@ -595,6 +597,19 @@ def test_a_board_folder_reached_through_a_link_is_not_written(repo, mem, tmp_pat
     (mem / "board").symlink_to(outside)
     assert "error:" in card(capsys, "add", "Through a link", code=1)
     assert not list(outside.iterdir())
+    capsys.readouterr()
+    assert main(["check"]) == 0
+    assert "board is a link, or under a link, in the memory folder" in capsys.readouterr().out
+
+
+def test_memory_check_warns_when_the_done_folder_is_a_link(repo, mem, tmp_path, capsys):
+    added(capsys, "Build the API")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (mem / "board" / "done").symlink_to(outside)
+    capsys.readouterr()
+    assert main(["check"]) == 0
+    assert "board/done is a link" in capsys.readouterr().out
 
 
 # Done cards live in `board/done/`, so the cost of a hook does not grow with them.

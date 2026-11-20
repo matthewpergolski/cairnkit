@@ -531,11 +531,27 @@ def board_problems(memory: Memory, all_cards: bool = False) -> list[str]:
     """Each file in the board folder that is no card. The board and the load leave it out. A hook
     reads only the open cards, so its cost does not grow with the done ones; `all_cards` reads
     `board/done/` too."""
+    linked = next(
+        (
+            place
+            for place in (cards.folder(memory), cards.done_folder(memory))
+            if os.path.lexists(place) and plainfile.through_link(memory.dir, place)
+        ),
+        None,
+    )
+    if linked is not None:
+        where = clean_path(linked.relative_to(memory.dir))
+        return [
+            f"{where} is a link, or under a link, in the memory folder. The tool reads and writes "
+            "no card through a link, so the board and the load show no card and `memory card` "
+            "refuses each write. To keep the memory on another disk, move the whole memory "
+            "folder and point `memory init --path` or MEMORY_DIR at it."
+        ]
     found = cards.scan_all(memory) if all_cards else cards.scan(memory)
     return [
         f"{cards.FOLDER}/{clean_path(file)}: no card that the tool can read ({why}). The board "
-        "and the load leave it out. If it held a card, write the card again with `memory card "
-        "add`, then remove this file."
+        "and the load skip it, and nothing needs it. If it held work that is still open, add "
+        "that work again with `memory card add`."
         for file, why in found.bad
     ]
 
