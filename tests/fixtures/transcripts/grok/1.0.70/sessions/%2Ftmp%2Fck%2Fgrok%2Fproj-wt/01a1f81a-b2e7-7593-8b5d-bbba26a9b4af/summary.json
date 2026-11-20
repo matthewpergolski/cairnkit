@@ -1,0 +1,28 @@
+{
+  "info": {
+    "id": "01a1f81a-b2e7-7593-8b5d-bbba26a9b4af",
+    "cwd": "/tmp/ck/grok/proj-wt"
+  },
+  "agent_id": "ag1.f24eda16a47b4304bfa9ffac15322645",
+  "attempt_id": "at1.530028bff96541b6a78fc2e154d8b367",
+  "session_summary": "MAIN-TASK in the worktree: check the status.",
+  "created_at": "2026-11-20T08:37:41.749413Z",
+  "updated_at": "2026-11-20T08:37:42.942369Z",
+  "num_messages": 22,
+  "num_chat_messages": 11,
+  "current_model_id": "fake-small",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "session_kind": "headless",
+  "git_root_dir": "/tmp/ck/grok/proj-wt/",
+  "head_commit": "812781a3ed7588e14b386ed44dbf6a6e7c67b870",
+  "head_branch": "wt",
+  "request_id": "f2672ddb-a055-4ce7-9e01-62e9c4c739ac",
+  "grok_home": "/tmp/ck/grok/home/.grok",
+  "last_active_at": "2026-11-20T08:37:42.942369Z",
+  "generated_title": "MAIN-TASK in the worktree: check the status.",
+  "agent_name": "grok-build-plan",
+  "sandbox_profile": "off",
+  "last_turn_summary": "FAKE-PROVIDER-READY",
+  "last_turn_summary_prompt_id": "subagent-completed-01a1f81a-b43b-77a1-938c-f7080cea4e74"
+}

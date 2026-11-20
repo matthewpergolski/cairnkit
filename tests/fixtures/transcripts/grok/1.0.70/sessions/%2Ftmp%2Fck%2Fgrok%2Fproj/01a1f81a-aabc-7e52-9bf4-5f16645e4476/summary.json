@@ -1,0 +1,28 @@
+{
+  "info": {
+    "id": "01a1f81a-aabc-7e52-9bf4-5f16645e4476",
+    "cwd": "/tmp/ck/grok/proj"
+  },
+  "agent_id": "ag1.663307d94d5496b83ad1e1a6a5ae911",
+  "attempt_id": "at1.903f892b95454d2fa5e2dfad6bf5c132",
+  "session_summary": "MAIN-DONE: status is clean and the helper reported the last commit.",
+  "created_at": "2026-11-20T08:37:39.661445Z",
+  "updated_at": "2026-11-20T08:37:41.435512Z",
+  "num_messages": 30,
+  "num_chat_messages": 13,
+  "current_model_id": "fake-small",
+  "next_trace_turn": 2,
+  "chat_format_version": 1,
+  "session_kind": "headless",
+  "git_root_dir": "/tmp/ck/grok/proj/",
+  "head_commit": "812781a3ed7588e14b386ed44dbf6a6e7c67b870",
+  "head_branch": "main",
+  "request_id": "9f8b5a29-5693-4081-bfa6-5c2703c744ba",
+  "grok_home": "/tmp/ck/grok/home/.grok",
+  "last_active_at": "2026-11-20T08:37:41.435512Z",
+  "generated_title": "MAIN-DONE: status is clean and the helper reported the last commit.",
+  "agent_name": "grok-build-plan",
+  "sandbox_profile": "off",
+  "last_turn_summary": "MAIN-DONE: status is clean and the helper reported the last commit.",
+  "last_turn_summary_prompt_id": "9f8b5a29-5693-4081-bfa6-5c2703c744ba"
+}

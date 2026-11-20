@@ -1,0 +1,25 @@
+{
+  "info": {
+    "id": "01a1f81a-b43b-77a1-938c-f7080cea4e74",
+    "cwd": "/tmp/ck/grok/proj-wt"
+  },
+  "agent_id": "01a1f81a-b43b-77a1-938c-f7080cea4e74",
+  "attempt_id": "at1.f9f19d421a034e9fb313015a08ef4bbb",
+  "session_summary": "HELPER-TASK: run git log and report the last commit.",
+  "created_at": "2026-11-20T08:37:42.094859Z",
+  "updated_at": "2026-11-20T08:37:42.714132Z",
+  "num_messages": 9,
+  "num_chat_messages": 5,
+  "current_model_id": "fake-small",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "session_kind": "subagent",
+  "git_root_dir": "/tmp/ck/grok/proj-wt/",
+  "head_commit": "812781a3ed7588e14b386ed44dbf6a6e7c67b870",
+  "head_branch": "wt",
+  "grok_home": "/tmp/ck/grok/home/.grok",
+  "last_active_at": "2026-11-20T08:37:42.714132Z",
+  "generated_title": "HELPER-TASK: run git log and report the last commit.",
+  "agent_name": "general-purpose",
+  "sandbox_profile": "off"
+}

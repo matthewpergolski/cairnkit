@@ -22,13 +22,18 @@ import heapq
 import json
 import os
 import re
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from cairnkit import helpers, plainfile
+from cairnkit import deadline, helpers, plainfile
 from cairnkit.memory import Memory
 
 # A Codex session_meta line holds the system prompt (about 22 KB in 0.153.4).
@@ -36,6 +41,8 @@ HEAD_BYTES = 1024 * 1024
 # The most that a read of a whole transcript (no `tail`) takes in.
 WHOLE_BYTES = 256 * 1024 * 1024
 SUMMARY_CHARS = 300
+# The longest wait for the `zstd` program, inside the command's own budget (deadline.py).
+ZSTD_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +137,9 @@ class Transcript:
     events: tuple[Event, ...]
 
 
+Roots = tuple[str, ...] | None
+
+
 class _Cannot(Exception):
     """The reader cannot read the transcript. args[0] is the Unreadable."""
 
@@ -154,21 +164,75 @@ def _records(lines: Iterable[bytes]) -> Iterator[dict]:
 def _jsonl(path: str, tail: int | None) -> _Lines:
     """The records in the last `tail` bytes of a JSON lines file (all with None), and its first.
     A line ends only at a newline byte: str.splitlines also ends one at U+2028 and others, which
-    JSON keeps in a string as they are."""
-    if path.endswith(".zst"):
-        raise _Cannot(Unreadable("compressed", path))
+    JSON keeps in a string as they are. A `.zst` file is unpacked first (`_unzstd`)."""
     with os.fdopen(plainfile.open_fd(path), "rb") as fh:
-        size = os.fstat(fh.fileno()).st_size
-        if tail is None and size > WHOLE_BYTES:
-            raise _Cannot(Unreadable("too-large", f"{size} bytes"))
-        start = 0 if tail is None else max(0, size - tail)
-        fh.seek(start)
-        window = fh.read(tail)
-        fh.seek(0)
-        first = fh.readline(HEAD_BYTES)
+        if path.endswith(".zst"):
+            data = _unzstd(fh)
+            start = 0 if tail is None else max(0, len(data) - tail)
+            window, first = data[start:], data[:HEAD_BYTES].split(b"\n", 1)[0]
+        else:
+            size = os.fstat(fh.fileno()).st_size
+            if tail is None and size > WHOLE_BYTES:
+                raise _Cannot(Unreadable("too-large", f"{size} bytes"))
+            start = 0 if tail is None else max(0, size - tail)
+            fh.seek(start)
+            window = fh.read(tail)
+            fh.seek(0)
+            first = fh.readline(HEAD_BYTES)
     lines = window.split(b"\n")
     records = list(_records(lines[1:] if start else lines))
     return _Lines(next(_records([first]), None), records, blank=not window.strip())
+
+
+def _unzstd(fh) -> bytes:
+    """The unpacked bytes of a zstd file, at most WHOLE_BYTES. Codex packs a rollout that is 7
+    days old. Python 3.14 has `compression.zstd`; an older one runs the `zstd` program."""
+    try:
+        from compression import zstd
+    except ImportError:
+        return _unzstd_program(fh)
+    packed, out = fh.read(WHOLE_BYTES + 1), bytearray()
+    try:
+        while packed and len(packed) <= WHOLE_BYTES:
+            frame = zstd.ZstdDecompressor()
+            out += frame.decompress(packed, max_length=WHOLE_BYTES + 1 - len(out))
+            if len(out) > WHOLE_BYTES:
+                break
+            if not frame.eof:
+                raise _Cannot(Unreadable("compressed", "the file ends inside a frame"))
+            packed = frame.unused_data
+    except zstd.ZstdError as error:
+        raise _Cannot(Unreadable("compressed", str(error))) from error
+    if len(packed) > WHOLE_BYTES or len(out) > WHOLE_BYTES:
+        raise _Cannot(Unreadable("too-large", f"over {WHOLE_BYTES} bytes"))
+    return bytes(out)
+
+
+def _unzstd_program(fh) -> bytes:
+    """`zstd -dc` with the file on its stdin. It is stopped past ZSTD_SECONDS or the budget, and
+    past WHOLE_BYTES of output, so a packed bomb can neither hang a command nor fill memory."""
+    program = shutil.which("zstd")
+    if program is None:
+        raise _Cannot(Unreadable("compressed", "no compression.zstd and no zstd program"))
+    seconds = max(0.0, min(ZSTD_SECONDS, deadline.left()))
+    argv = [program, "-dcq"]
+    with subprocess.Popen(argv, stdin=fh, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as run:
+        timer = threading.Timer(seconds, run.kill)
+        timer.start()
+        try:
+            data = run.stdout.read(WHOLE_BYTES + 1) if run.stdout else b""
+            if len(data) > WHOLE_BYTES:
+                run.kill()
+            code = run.wait()
+        finally:
+            timer.cancel()
+            if run.poll() is None:
+                run.kill()
+    if len(data) > WHOLE_BYTES:
+        raise _Cannot(Unreadable("too-large", f"over {WHOLE_BYTES} bytes"))
+    if code != 0:
+        raise _Cannot(Unreadable("compressed", f"zstd stopped with {code}"))
+    return data
 
 
 def _time(value: object) -> float | None:
@@ -205,13 +269,22 @@ def block_texts(content: object, kinds: tuple[str, ...]) -> list[str]:
     ]
 
 
-def _stamped(lines: _Lines, session: Session, events_of: Callable[[dict, dict], list[Event]]):
+def _iso_time(record: dict) -> float | None:
+    return _time(record.get("timestamp"))
+
+
+def _stamped(
+    records: list[dict],
+    session: Session,
+    events_of: Callable[[dict, dict], list[Event]],
+    when: Callable[[dict], float | None] = _iso_time,
+):
     """The events of each record, with the session, the time and the place of the record. A
     record with no time takes the time of the record before it."""
     found: list[Event] = []
     at = session.started
-    for seq, record in enumerate(lines.records):
-        at = _time(record.get("timestamp")) or at
+    for seq, record in enumerate(records):
+        at = when(record) or at
         found += events_of(
             record, {"session": session.id, "agent": session.agent, "at": at, "seq": seq}
         )
@@ -367,11 +440,12 @@ def _claude_events(record: dict, stamp: dict, *, helper: bool, marked: set) -> l
     return []
 
 
-def _claude(path: str, tail: int | None) -> Transcript:
+def _claude(path: str, tail: int | None, roots: Roots = None) -> Transcript:
     """Claude Code: `<config>/projects/<slug>/<session id>.jsonl`, and a helper's own transcript
     at `<session id>/subagents/agent-<agent id>.jsonl`, whose records are `isSidechain`. The
     place of the file tells a helper's transcript, because a window of a main one can start with
-    the records of a helper that an older version kept there."""
+    the records of a helper that an older version kept there. No project check (`roots`): a
+    record's `cwd` follows each `cd` of the agent, so it names no checkout."""
     lines = _jsonl(path, tail)
     if not lines.blank and not any(r.get("type") in CLAUDE_TYPES for r in lines.records):
         raise _Cannot(Unreadable("unknown-format", "no record of a Claude Code type"))
@@ -396,15 +470,21 @@ def _claude(path: str, tail: int | None) -> Transcript:
     )
     marked = {r.get("version") for r in turns if "turnOrigin" in r} - {None}
     events_of = functools.partial(_claude_events, helper=helper, marked=marked)
-    return Transcript(session, _stamped(lines, session, events_of))
+    return Transcript(session, _stamped(lines.records, session, events_of))
 
 
 # --- Codex ----------------------------------------------------------------------------------
 
 
+# Codex 0.153.4 gives the AGENTS.md of a project to the model as a user message
+# `# AGENTS.md instructions for <folder>\n\n<INSTRUCTIONS>...`, with no UserMessage item (measured).
+AGENTS_MD = "# AGENTS.md instructions for "
+
+
 def _codex_events(record: dict, stamp: dict) -> list[Event]:
     """`response_item` records: a message with a role, a reasoning item (no step), or a tool call
-    or its output. A user message that starts with `<` is context that the tool adds."""
+    or its output. A user message that starts with `<`, or that holds a project's AGENTS.md
+    (`AGENTS_MD`), is context that the tool adds."""
     payload = record.get("payload")
     if record.get("type") != "response_item" or not isinstance(payload, dict):
         return []
@@ -417,7 +497,8 @@ def _codex_events(record: dict, stamp: dict) -> list[Event]:
         return [AgentText(**stamp, text=text) for text in texts or [""]]
     if kind == "message":
         texts = block_texts(payload.get("content"), ("input_text",))
-        if payload.get("role") == "user" and not any(t.lstrip().startswith("<") for t in texts):
+        added = any(t.lstrip().startswith(("<", AGENTS_MD)) for t in texts)
+        if payload.get("role") == "user" and not added:
             return [OwnerPrompt(**stamp, text=text, origin="unknown") for text in texts or [""]]
         return [Injected(**stamp, text="\n".join(texts), kind="context")]
     call_id = str(payload.get("call_id") or "")
@@ -440,11 +521,12 @@ def _codex_helper(meta: dict) -> bool:
     return isinstance(source, dict) and "subagent" in source
 
 
-def _codex(path: str, tail: int | None) -> Transcript:
+def _codex(path: str, tail: int | None, roots: Roots = None) -> Transcript:
     """Codex: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. The first line
     is a `session_meta` record (`_codex_helper`). Codex marks no other origin: the context it
     adds is a user message in tags, and real input also gets an `event_msg` UserMessage item,
-    which a helper's brief gets too."""
+    which a helper's brief gets too. A rollout older than 7 days is packed (`.jsonl.zst`). It
+    has no project check (`roots`), as before."""
     lines = _jsonl(path, tail)
     head = lines.head or {}
     meta = head.get("payload")
@@ -466,21 +548,411 @@ def _codex(path: str, tail: int | None) -> Transcript:
         started=_started(lines),
         format=f"codex {version}" if isinstance(version, str) else "codex",
     )
-    return Transcript(session, _stamped(lines, session, _codex_events))
+    return Transcript(session, _stamped(lines.records, session, _codex_events))
 
 
-Reader = Callable[[str, int | None], Transcript]
+def _mine(cwd: str, roots: Roots) -> None:
+    """A session of another project proves nothing here, so no text of it is read. With no
+    roots, every session counts."""
+    if roots is not None and checkout_of(cwd, roots) is None:
+        raise _Cannot(Unreadable("denied", f"{cwd!r} is in no checkout of this project"))
+
+
+def _known(found: object, detail: str) -> None:
+    """A record of a known type must have its known shape. Any other shape makes the whole
+    transcript unreadable, so a reader never guesses which text is the owner's."""
+    if not found:
+        raise _Cannot(Unreadable("unknown-format", detail))
+
+
+def _json_object(text: object, detail: str) -> dict:
+    try:
+        data = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        data = None
+    _known(isinstance(data, dict), detail)
+    return data
+
+
+def _strings(*values: object) -> bool:
+    return all(isinstance(value, str) and value for value in values)
+
+
+def _dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+# --- Grok Build -----------------------------------------------------------------------------
+
+GROK_FORMAT = 1  # `chat_format_version` in summary.json (1.0.70)
+GROK_METHODS = ("session/update", "_x.ai/session/update")
+GROK_CHUNKS = ("user_message_chunk", "agent_message_chunk")
+
+
+def _number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _grok_time(record: dict) -> float | None:
+    ms = _number(_dict(record["params"].get("_meta")).get("agentTimestampMs"))
+    return ms / 1000 if ms is not None else _number(record.get("timestamp"))
+
+
+def _grok_records(records: list[dict]) -> list[dict]:
+    """The updates, with each streamed message joined from its chunks. Grok streams a message
+    as `user_message_chunk` or `agent_message_chunk` updates in a row, of one prompt
+    (`promptIndex`, `promptId`). Injected text is a user chunk with `_meta.syntheticPrompt`
+    (measured: the note that a background helper ended). A record of another method is skipped."""
+    found: list[dict] = []
+    for record in records:
+        if record.get("method") not in GROK_METHODS:
+            continue
+        params = _dict(record.get("params"))
+        update = params.get("update")
+        _known(
+            isinstance(update, dict) and isinstance(update.get("sessionUpdate"), str),
+            "an update with no sessionUpdate",
+        )
+        kind = update["sessionUpdate"]
+        if kind not in GROK_CHUNKS:
+            found.append({"kind": kind, "update": update, "at": _grok_time(record)})
+            continue
+        content, meta = update.get("content"), _dict(update.get("_meta"))
+        _known(isinstance(content, dict), f"a {kind} with no content")
+        text = content.get("text") if content.get("type") == "text" else ""
+        _known(isinstance(text, str), f"a {kind} whose text is no string")
+        synthetic = meta.get("syntheticPrompt") is True
+        turn = (meta.get("promptIndex"), _dict(params.get("_meta")).get("promptId"))
+        key = (kind, *turn, synthetic)
+        if found and found[-1].get("key") == key:
+            found[-1]["text"] += text
+            continue
+        at = _grok_time(record)
+        found.append({"kind": kind, "key": key, "text": text, "synthetic": synthetic, "at": at})
+    return found
+
+
+def _grok_events(record: dict, stamp: dict) -> list[Event]:
+    kind = record["kind"]
+    if kind == "user_message_chunk" and record["synthetic"]:
+        return [Injected(**stamp, text=record["text"], kind="synthetic")]
+    if kind == "user_message_chunk":
+        return [OwnerPrompt(**stamp, text=record["text"], origin="unknown")]
+    if kind == "agent_message_chunk":
+        return [AgentText(**stamp, text=record["text"])]
+    update = record["update"]
+    call_id = str(update.get("toolCallId") or "")
+    if kind == "tool_call":
+        tool = _dict(_dict(update.get("_meta")).get("x.ai/tool"))
+        name = str(tool.get("name") or update.get("title") or "")
+        summary = _summary(update.get("rawInput"))
+        return [ToolCall(**stamp, call_id=call_id, name=name, input_summary=summary)]
+    if kind == "tool_call_update" and update.get("status") in ("completed", "failed"):
+        blocks = update.get("content") if isinstance(update.get("content"), list) else []
+        text = "\n".join(block_texts([_dict(block).get("content") for block in blocks], ("text",)))
+        failed = update["status"] == "failed"
+        return [ToolResult(**stamp, call_id=call_id, text=text, is_error=failed)]
+    child = str(update.get("child_session_id") or "")
+    if kind == "subagent_spawned":
+        about = str(update.get("description") or "")
+        return [HelperStart(**stamp, call_id="", helper_session=child, description=about)]
+    if kind == "subagent_finished":
+        status, text = str(update.get("status") or ""), str(update.get("output") or "")
+        return [HelperEnd(**stamp, helper_session=child, status=status, text=text)]
+    return []
+
+
+def _grok(path: str, tail: int | None, roots: Roots = None) -> Transcript:
+    """Grok Build: `<GROK_HOME>/sessions/<URL-encoded cwd>/<session id>/updates.jsonl`, the
+    `transcript_path` of its hooks. `summary.json` beside it gives the format, the cwd and the
+    kind: a helper runs in its own session folder with `session_kind: subagent`. That folder
+    does not name the parent (the parent's `subagents/<id>/meta.json` does), so `parent` stays
+    None. Grok marks no origin of a prompt but `syntheticPrompt`, and no paste."""
+    summary_file = Path(path).parent / "summary.json"
+    summary = _json_object(
+        plainfile.read_text(summary_file, encoding="utf-8", limit=HEAD_BYTES), "summary.json"
+    )
+    version = summary.get("chat_format_version")
+    if version != GROK_FORMAT:
+        raise _Cannot(Unreadable("unknown-format", f"chat_format_version {version}"))
+    info, kind = _dict(summary.get("info")), summary.get("session_kind")
+    _known(_strings(info.get("id"), info.get("cwd"), kind), "summary.json: no id, cwd or kind")
+    _mine(info["cwd"], roots)
+    lines = _jsonl(path, tail)
+    if not lines.blank and not any(r.get("method") in GROK_METHODS for r in lines.records):
+        raise _Cannot(Unreadable("unknown-format", "no session/update record"))
+    session = Session(
+        agent="grok",
+        id=info["id"],
+        transcript=path,
+        cwd=info["cwd"],
+        checkout=None,
+        parent=None,
+        kind="helper" if kind == "subagent" else "main",
+        started=_time(summary.get("created_at")) or 0.0,
+        format=f"grok-chat-{GROK_FORMAT}",
+    )
+    records = _grok_records(lines.records)
+    return Transcript(session, _stamped(records, session, _grok_events, lambda r: r["at"]))
+
+
+# --- Pi -------------------------------------------------------------------------------------
+
+PI_FORMAT = 3  # the `version` of the `type: session` header (0.74.2)
+
+
+def _on_leaf_path(records: list[dict]) -> list[dict]:
+    """The entries on the path from the newest entry back to the root. Pi keeps a session as a
+    tree (`id`, `parentId`): after a branch the file still holds the older path, which is no
+    longer the session's. A path that leaves the window ends there."""
+    entries = [r for r in records if r.get("type") != "session" and isinstance(r.get("id"), str)]
+    by_id = {r["id"]: r for r in entries}
+    path: set[str] = set()
+    at = entries[-1]["id"] if entries else None
+    while at in by_id and at not in path:
+        path.add(at)
+        at = by_id[at].get("parentId")
+    return [r for r in entries if r["id"] in path]
+
+
+def _pi_events(record: dict, stamp: dict) -> list[Event]:
+    """A `message` entry holds a user, assistant or toolResult message. A `custom_message` is
+    text that an extension adds (cairnkit's has `customType: cairnkit`, measured). Any other
+    message role, and a summary of a compaction or a branch, is no person's words."""
+    kind = record.get("type")
+    if kind == "custom_message":
+        texts = block_texts(record.get("content"), ("text",))
+        origin = "cairnkit" if record.get("customType") == "cairnkit" else "hook"
+        return [Injected(**stamp, text="\n".join(texts), kind=origin)]
+    if kind in ("compaction", "branch_summary"):
+        return [Injected(**stamp, text=str(record.get("summary") or ""), kind="context")]
+    if kind != "message":
+        return []
+    message = record.get("message")
+    _known(isinstance(message, dict), "a message entry with no message")
+    role, content = message.get("role"), message.get("content")
+    if role == "user":
+        texts = block_texts(content, ("text",))
+        return [OwnerPrompt(**stamp, text=text, origin="unknown") for text in texts or [""]]
+    if role == "assistant":
+        _known(isinstance(content, list), "an assistant message with no content blocks")
+        return [
+            AgentText(**stamp, text=str(block.get("text") or ""))
+            if block.get("type") == "text"
+            else ToolCall(
+                **stamp,
+                call_id=str(block.get("id") or ""),
+                name=str(block.get("name") or ""),
+                input_summary=_summary(block.get("arguments")),
+            )
+            for block in content
+            if isinstance(block, dict) and block.get("type") in ("text", "toolCall")
+        ]
+    if role == "toolResult":
+        return [
+            ToolResult(
+                **stamp,
+                call_id=str(message.get("toolCallId") or ""),
+                text="\n".join(block_texts(content, ("text",))),
+                is_error=message.get("isError") is True,
+            )
+        ]
+    return [Injected(**stamp, text="\n".join(block_texts(content, ("text",))), kind="unknown")]
+
+
+def _pi(path: str, tail: int | None, roots: Roots = None) -> Transcript:
+    """Pi: `<PI_CODING_AGENT_DIR>/sessions/--<cwd>--/<time>_<id>.jsonl`. cairnkit's Pi extension
+    gives this path as the session id. The header line has the format and the cwd. It is read
+    alone first, so no text of another project's session is read. Pi has no helpers, and marks
+    no origin of a prompt and no paste."""
+    head = _jsonl(path, 0).head or {}
+    if head.get("type") != "session" or head.get("version") != PI_FORMAT:
+        raise _Cannot(Unreadable("unknown-format", f"session version {head.get('version')}"))
+    _known(_strings(head.get("id"), head.get("cwd")), "the session header has no id or cwd")
+    _mine(head["cwd"], roots)
+    lines = _jsonl(path, tail)
+    session = Session(
+        agent="pi",
+        id=path,
+        transcript=path,
+        cwd=head["cwd"],
+        checkout=None,
+        parent=None,
+        kind="main",
+        started=_time(head.get("timestamp")) or 0.0,
+        format=f"pi-session-{PI_FORMAT}",
+    )
+    return Transcript(session, _stamped(_on_leaf_path(lines.records), session, _pi_events))
+
+
+# --- OpenCode -------------------------------------------------------------------------------
+
+OPENCODE_MAJOR = 1  # the major version in `session.version` (1.18.32)
+# The wait for a lock of the database, and the most that the whole read takes. Both stay inside
+# the command's budget (deadline.py).
+SQLITE_BUSY_SECONDS = 0.2
+SQLITE_SECONDS = 1.0
+# A read of the last `tail` bytes takes the newest tail // MESSAGE_BYTES messages.
+MESSAGE_BYTES = 1024
+# Each query names its tables and columns. The database also holds account and credential
+# tables with access tokens: no query reads them, and none selects `*`.
+OPENCODE_SESSION = (
+    "SELECT id, parent_id, directory, version, time_created FROM session WHERE id = ?"
+)
+OPENCODE_MESSAGES = (
+    "SELECT message.id, message.time_created, message.data, part.data"
+    " FROM message LEFT JOIN part ON part.message_id = message.id"
+    " WHERE message.session_id = ? AND message.id IN"
+    " (SELECT id FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?)"
+    " ORDER BY message.time_created, message.id, part.id"
+)
+
+
+def _sqlite(path: str) -> sqlite3.Connection:
+    """A read-only connection. `mode=ro`, not `immutable=1`, which misses the rows that are
+    still in the WAL file (measured). Each file that SQLite can open must be a regular file, so
+    a pipe or a device there cannot hang the hook. A lock is waited on for SQLITE_BUSY_SECONDS,
+    and a query still running at the end of SQLITE_SECONDS, or of the budget, is stopped."""
+    for name in ("", "-wal", "-shm", "-journal"):
+        try:
+            os.close(plainfile.open_fd(path + name))
+        except FileNotFoundError:
+            if not name:
+                raise
+    seconds = max(0.0, min(SQLITE_SECONDS, deadline.left()))
+    end = time.monotonic() + seconds
+    uri = Path(path).absolute().as_uri() + "?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=min(SQLITE_BUSY_SECONDS, seconds))
+    connection.set_progress_handler(lambda: int(time.monotonic() > end), 1000)
+    return connection
+
+
+def _opencode_tool(part: dict, stamp: dict) -> list[Event]:
+    """A tool part holds the call and, once done, its result. A `task` part starts a helper in a
+    child session (`state.metadata.sessionId`)."""
+    state = part.get("state")
+    _known(isinstance(state, dict), "a tool part with no state")
+    call_id, status = str(part.get("callID") or ""), state.get("status")
+    done = status in ("completed", "error")
+    text = str(state.get("output") or state.get("error") or "")
+    child = _dict(state.get("metadata")).get("sessionId")
+    if part.get("tool") == "task" and isinstance(child, str):
+        about = str(_dict(state.get("input")).get("description") or "")
+        start = HelperStart(**stamp, call_id=call_id, helper_session=child, description=about)
+        end = HelperEnd(**stamp, helper_session=child, status=str(status), text=text)
+        return [start, end] if done else [start]
+    summary = _summary(state.get("input"))
+    call = ToolCall(
+        **stamp, call_id=call_id, name=str(part.get("tool") or ""), input_summary=summary
+    )
+    result = ToolResult(**stamp, call_id=call_id, text=text, is_error=status == "error")
+    return [call, result] if done else [call]
+
+
+def _opencode_events(record: dict, stamp: dict) -> list[Event]:
+    """A message with its parts. In a user message a text part with `synthetic: true` is text
+    that OpenCode or a plugin adds; cairnkit's plugin marks its own (measured in 1.18.32)."""
+    role, parts = record["role"], record["parts"]
+    if role == "user":
+        found: list[Event] = [
+            Injected(**stamp, text=str(part.get("text") or ""), kind="synthetic")
+            if part.get("synthetic") is True
+            else OwnerPrompt(**stamp, text=str(part.get("text") or ""), origin="unknown")
+            for part in parts
+            if part.get("type") == "text"
+        ]
+        # A prompt of only a file is a prompt too: it ends the agent's message before it.
+        return found or [OwnerPrompt(**stamp, text="", origin="unknown")]
+    found = []
+    for part in parts:
+        if part.get("type") == "text":
+            found.append(AgentText(**stamp, text=str(part.get("text") or "")))
+        elif part.get("type") == "tool":
+            found += _opencode_tool(part, stamp)
+    return found
+
+
+def _opencode_records(rows: list[tuple]) -> list[dict]:
+    """One record for each message, with its parts in order."""
+    records: list[dict] = []
+    for message_id, created, message, part in rows:
+        if not records or records[-1]["id"] != message_id:
+            role = _json_object(message, "a message that is no JSON object").get("role")
+            _known(role in ("user", "assistant"), f"a message of role {role!r}")
+            at = _number(created)
+            records.append({"id": message_id, "at": at and at / 1000, "role": role, "parts": []})
+        if part is not None:
+            data = _json_object(part, "a part that is no JSON object")
+            _known(isinstance(data.get("type"), str), "a part with no type")
+            records[-1]["parts"].append(data)
+    return records
+
+
+def _opencode(locator: str, tail: int | None, roots: Roots = None) -> Transcript:
+    """OpenCode: one SQLite database for all projects, `<XDG_DATA_HOME>/opencode/opencode.db`.
+    A transcript is `<db path>#<session id>`, because cairnkit's plugin gives only the session
+    id. The session row is read first, and a session in no checkout of this project gives no
+    text. A helper is a child session (`parent_id`). OpenCode marks no origin of a prompt and no
+    paste, and `opencode run` keeps its prompt in double quotes (measured)."""
+    path, mark, session_id = locator.rpartition("#")
+    if not mark or not path or not session_id:
+        raise _Cannot(Unreadable("unknown-format", "no <database>#<session id>"))
+    limit = -1 if tail is None else max(1, tail // MESSAGE_BYTES)
+    try:
+        with contextlib.closing(_sqlite(path)) as db:
+            row = db.execute(OPENCODE_SESSION, (session_id,)).fetchone()
+            if row is None:
+                raise _Cannot(Unreadable("no-store", f"no session {session_id}"))
+            _, parent, cwd, version, started = row
+            major = _version(str(version))
+            if not major or major[0] != OPENCODE_MAJOR:
+                raise _Cannot(Unreadable("unknown-format", f"session version {version}"))
+            _known(_strings(cwd), "a session with no directory")
+            _mine(cwd, roots)
+            rows = db.execute(OPENCODE_MESSAGES, (session_id, session_id, limit)).fetchall()
+    except sqlite3.OperationalError as error:
+        busy = any(word in str(error) for word in ("locked", "busy", "interrupted"))
+        raise _Cannot(Unreadable("busy" if busy else "unknown-format", str(error))) from error
+    except sqlite3.DatabaseError as error:
+        raise _Cannot(Unreadable("unknown-format", str(error))) from error
+    begun = _number(started)
+    session = Session(
+        agent="opencode",
+        id=session_id,
+        transcript=locator,
+        cwd=cwd,
+        checkout=None,
+        parent=parent if _strings(parent) else None,
+        kind="helper" if _strings(parent) else "main",
+        started=begun / 1000 if begun else 0.0,
+        format=f"opencode {version}",
+    )
+    records = _opencode_records(rows)
+    return Transcript(session, _stamped(records, session, _opencode_events, lambda r: r["at"]))
+
+
+Reader = Callable[[str, int | None, Roots], Transcript]
 # A tool whose transcript format is not here has no transcript to read.
-READERS: dict[str, Reader] = {"claude": _claude, "codex": _codex}
+READERS: dict[str, Reader] = {
+    "claude": _claude,
+    "codex": _codex,
+    "grok": _grok,
+    "opencode": _opencode,
+    "pi": _pi,
+}
 
 
-def read(agent: str, transcript: str, tail: int | None = None) -> Transcript:
+def read(
+    agent: str, transcript: str, tail: int | None = None, roots: Iterable[str] | None = None
+) -> Transcript:
     """The session and the events of a transcript of `agent`: of its last `tail` bytes, or of all
-    of it up to WHOLE_BYTES. An agent with no reader in READERS has no transcript to read."""
+    of it up to WHOLE_BYTES. An agent with no reader in READERS has no transcript to read. With
+    `roots` (`project_roots`), a Grok, OpenCode or Pi session whose folder is in none of them
+    cannot be read, and none of its text is read."""
     try:
         if agent not in READERS:
             raise _Cannot(Unreadable("unknown-format", f"no reader for {agent}"))
-        return READERS[agent](transcript, tail)
+        return READERS[agent](transcript, tail, None if roots is None else tuple(roots))
     except _Cannot as cannot:
         why = cannot.args[0]
     except FileNotFoundError as error:
