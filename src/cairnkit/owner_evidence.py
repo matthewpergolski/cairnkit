@@ -32,20 +32,20 @@ recs", `approves_recs`) approves only the sentences that recommend (`recommended
 closing question. The proof must find the whole proposal in one agent message.
 
 The transcript proves the evidence. Any process of the same user can pipe a payload into
-`memory hook prompt`, so for a tool whose transcript cairnkit reads (READERS), `check_claim`
-counts a prompt only when the transcript holds it as an owner prompt, an approval only when it
-holds the "yes" and the question, and an answer only when the result of an agent question
-holds it. A message that the owner typed while the agent worked is an owner prompt too: Claude
-Code runs the prompt hook for it between tool calls, and records it as a queued attachment
-(`_typed_queued`). It reads the transcript when the claim is checked, not in the prompt hook,
-because the tool may write the prompt to the transcript after the hook runs. The first prompt of
-a session fixes its transcript path, and a prompt that names another path is not kept. Only a
-session start of the same session (a resume, a compaction, a clear or a fork) adds a new path,
-because the tool may write a resumed session to a new file. The proof reads the newest path and
-the one before it. A transcript that cannot be read proves nothing. For another tool there is no
-transcript to read, so its evidence counts as kept: that is a known limit. A forger can still
-write a fake transcript, or the evidence file itself; the before-shell hook (forgery.py) refuses
-those commands in the agent's shell.
+`memory hook prompt`, so for a tool whose transcript cairnkit reads (transcripts.READERS),
+`check_claim` counts a prompt only when the transcript holds it as an owner prompt, an approval
+only when it holds the "yes" and the question, and an answer only when the result of an agent
+question holds it. A message that the owner typed while the agent worked is an owner prompt too:
+Claude Code runs the prompt hook for it between tool calls, and records it as a queued attachment
+(`transcripts._typed_queued`). It reads the transcript when the claim is checked, not in the
+prompt hook, because the tool may write the prompt to the transcript after the hook runs. The
+first prompt of a session fixes its transcript path, and a prompt that names another path is not
+kept. Only a session start of the same session (a resume, a compaction, a clear or a fork) adds a
+new path, because the tool may write a resumed session to a new file. The proof reads the newest
+path and the one before it. A transcript that cannot be read proves nothing. For another tool
+there is no transcript to read, so its evidence counts as kept: that is a known limit. A forger
+can still write a fake transcript, or the evidence file itself; the before-shell hook
+(forgery.py) refuses those commands in the agent's shell.
 
 How `memory add` finds its session (`_session_file`). Claude Code, Codex and Grok put a session id
 in the shell of the agent (SESSION_ENV). The hooks keep each id that they see for a session: the
@@ -59,7 +59,7 @@ The open file of this checkout is the fallback for an agent with no id in its sh
 OpenCode). A session that kept evidence never borrows another session's words, also when it has
 been quiet for a while; after a resume the hooks record the shell's id as an alias, so the own
 file is still found. What a claim binds is only what the owner typed in that session, and for a
-tool in READERS that session's transcript must prove it.
+tool in transcripts.READERS that session's transcript must prove it.
 """
 
 from __future__ import annotations
@@ -69,10 +69,12 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
-from cairnkit import plainfile
+from cairnkit import plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
@@ -94,6 +96,15 @@ from cairnkit.told_match import (
     stem,
     tokens,
 )
+from cairnkit.transcripts import (
+    AgentText,
+    Event,
+    HelperStart,
+    OwnerPrompt,
+    ToolCall,
+    ToolResult,
+    block_texts,
+)
 
 PROMPTS_KEPT = 12
 PROMPT_CHARS = 1500
@@ -110,7 +121,9 @@ TRANSCRIPTS_KEPT = 2
 IDS_KEPT = 8
 # The variable that holds the session id in the agent's shell, for each tool. Claude Code sets it
 # for each shell command and each hook from the current session (read in its binary, 2.1.319).
-# Codex and Grok are inferred from their names.
+# Codex 0.153.4 sets it to the thread id, and Grok 1.0.70 to the session id (measured: each
+# equals the id of the session's transcript). Codex also sets CODEX_SESSION_ID, but in a
+# helper's shell that is the id of the parent's thread (measured), so it names no session.
 AGENT_ENV = {
     "claude": "CLAUDE_CODE_SESSION_ID",
     "codex": "CODEX_THREAD_ID",
@@ -305,7 +318,7 @@ def _answers(*sources: object) -> dict[str, str]:
         if holder is not None:
             found.update({str(q): _reply(a) for q, a in holder["answers"].items()})
         else:
-            for text in _texts(source, ("text",)):
+            for text in block_texts(source, ("text",)):
                 found.update(ANSWER_PAIR.findall(text))
     return {question: reply for question, reply in found.items() if reply.strip()}
 
@@ -319,7 +332,7 @@ def _response(*sources: object) -> str:
         holder = _holder(source) or source
         if isinstance(holder, dict) and isinstance(holder.get("response"), str):
             found = holder["response"]
-        for text in _texts(source, ("text",)):
+        for text in block_texts(source, ("text",)):
             if text.startswith(RESPONDED):
                 found = text[len(RESPONDED) :]
     return found.strip()
@@ -357,7 +370,7 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
     tool_input = payload.get("tool_input")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
     result = _holder(payload.get("tool_response")) or {}
-    texts = _texts(payload.get("tool_response"), ("text",))
+    texts = block_texts(payload.get("tool_response"), ("text",))
     if result.get("afkTimeoutMs") or any(mark in text for text in texts for mark in AWAY):
         return
     notes = _annotations(payload.get("tool_response"))
@@ -410,50 +423,21 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
     write_state(memory, path, data)
 
 
-def _tail_lines(path: str, width: int = TAIL_BYTES) -> list[str]:
-    """The whole lines in the last `width` bytes of a regular file, newest first."""
-    fd = plainfile.open_fd(path)
-    with os.fdopen(fd, "rb") as fh:
-        size = os.fstat(fh.fileno()).st_size
-        start = max(0, size - width)
-        fh.seek(start)
-        lines = fh.read(width).decode("utf-8", "replace").splitlines()
-    return list(reversed(lines[1:] if start else lines))
-
-
-def _records(lines: list[str]):
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            yield record
-
-
-def _texts(content: object, kinds: tuple[str, ...]) -> list[str]:
-    if isinstance(content, str):
-        return [content]
-    if not isinstance(content, list):
-        return []
-    return [
-        str(block.get("text") or "")
-        for block in content
-        if isinstance(block, dict) and block.get("type") in kinds
-    ]
-
-
 def _last_reply(turns, prompt: str) -> str | None:
     """The agent's last message before the owner's prompt, from (role, texts) newest first.
 
-    The role is "agent", "owner" or "tool". The prompt itself may be in the transcript already. A
-    tool step after the message gives None, because the message did not end the turn. Another
-    owner prompt after it gives None too.
+    The role is "agent", "owner", "tool" or "mark". The prompt itself may be in the transcript
+    already. A tool step after the message gives None, because the message did not end the turn.
+    Another owner prompt after it gives None too. A mark (text that no person typed, or a message
+    with no text) between the message and the prompt hides nothing, but it ends the message: the
+    agent text before a mark is another message.
     """
     found: list[str] = []
     for role, texts in turns:
-        if role == "agent" and texts:
+        if role == "agent":
             found = texts + found
+        elif role == "mark" and not found:
+            continue
         elif found:
             break
         elif role == "tool" or " ".join(texts).strip() != prompt.strip():
@@ -461,118 +445,43 @@ def _last_reply(turns, prompt: str) -> str | None:
     return "\n".join(found).strip() or None
 
 
-def _results(content: object, ids: set[str]) -> list[str]:
-    """The text of each tool result block of a tool use in `ids`."""
-    found = []
-    for block in content if isinstance(content, list) else []:
-        if (
-            isinstance(block, dict)
-            and block.get("type") == "tool_result"
-            and block.get("tool_use_id") in ids
-        ):
-            inner = block.get("content")
-            found += [inner] if isinstance(inner, str) else _texts(inner, ("text",))
-    return found
+def _turns(events: Iterable[Event]) -> list[tuple[str, list[str]]]:
+    """(role, texts) for each source record, newest first. The role is "owner", "agent", "tool"
+    or "mark". A tool step gives the text of a result only for an agent question
+    (QUESTION_TOOL), matched by the id of its call. Injected text, and an agent message with no
+    text, is a mark."""
+    events = list(events)
+    asked = {e.call_id for e in events if isinstance(e, ToolCall) and e.name == QUESTION_TOOL}
+    turns: list[tuple[str, list[str]]] = []
+    for _, group in groupby(events, key=lambda event: event.seq):
+        record = list(group)
+        kinds = {type(event) for event in record}
+        if kinds & {ToolCall, HelperStart}:
+            turns.append(("tool", []))
+        elif ToolResult in kinds:
+            texts = [e.text for e in record if isinstance(e, ToolResult) and e.call_id in asked]
+            turns.append(("tool", texts))
+        elif OwnerPrompt in kinds:
+            texts = [e.text for e in record if isinstance(e, OwnerPrompt) and e.text]
+            turns.append(("owner", texts))
+        else:
+            texts = [e.text for e in record if isinstance(e, AgentText) and e.text]
+            turns.append(("agent" if texts else "mark", texts))
+    return turns[::-1]
 
 
-# Marks of a queued message that no person typed in this session (Claude Code 2.1.325).
-NOT_TYPED_QUEUED = (
-    "isMeta",
-    "textNotTyped",
-    "promptRewritten",
-    "verifiedSlackHumanTurn",
-    "fromConnector",
-    "forwardedIntent",
-)
-
-
-def _typed_queued(attachment: object) -> bool:
-    """A message that the owner typed while the agent worked. Claude Code gives it to the agent
-    between tool calls and records it as `{"type": "queued_command", "prompt": text or blocks,
-    "commandMode": "prompt", "origin": {"kind": "human"}}`. Claude Code itself counts a queued
-    message as a human turn only with that origin. Another origin, or none, is another sender: a
-    peer agent, a task or a channel."""
-    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
-        return False
-    origin = attachment.get("origin")
-    human = isinstance(origin, dict) and origin.get("kind") == "human"
-    return (
-        human
-        and attachment.get("commandMode") == "prompt"
-        and not any(attachment.get(name) for name in NOT_TYPED_QUEUED)
-    )
-
-
-def _content(record: dict) -> object:
-    message = record.get("message")
-    return message.get("content") if isinstance(message, dict) else None
-
-
-def _claude_turns(lines: list[str]):
-    """Claude Code: `type: assistant` records hold text, tool_use or thinking blocks. A
-    `type: user` record is a prompt, or a tool result. An `isMeta` record is text that the tool
-    added. A thinking block is no step. A message that the owner typed during a turn is a
-    `type: attachment` record (`_typed_queued`). A tool step gives the text of a result only
-    for an agent question (QUESTION_TOOL), matched by the id of its tool use."""
-    records = [(record, _content(record)) for record in _records(lines)]
-    asked = {
-        str(block.get("id"))
-        for record, content in records
-        if record.get("type") == "assistant" and isinstance(content, list)
-        for block in content
-        if isinstance(block, dict) and block.get("name") == QUESTION_TOOL
-    }
-    for record, content in records:
-        kind = record.get("type")
-        if kind == "assistant" and _texts(content, ("tool_use", "server_tool_use")) != []:
-            yield "tool", []
-        elif kind == "assistant" and _texts(content, ("text",)):
-            yield "agent", _texts(content, ("text",))
-        elif kind == "user" and not record.get("isMeta"):
-            blocks = content if isinstance(content, list) else []
-            results = any(isinstance(b, dict) and b.get("type") == "tool_result" for b in blocks)
-            if results or not _texts(content, ("text",)):
-                yield "tool", _results(content, asked)
-            else:
-                yield "owner", _texts(content, ("text",))
-        elif kind == "attachment" and not record.get("isMeta"):
-            attachment = record.get("attachment")
-            if _typed_queued(attachment):
-                yield "owner", _texts(attachment.get("prompt"), ("text",))
-
-
-def _codex_turns(lines: list[str]):
-    """Codex rollout: `response_item` records with a message `payload` and a role. A reasoning
-    item is no step."""
-    for record in _records(lines):
-        payload = record.get("payload")
-        if record.get("type") != "response_item" or not isinstance(payload, dict):
-            continue
-        if payload.get("type") == "reasoning":
-            continue
-        if payload.get("type") != "message":
-            yield "tool", []
-        elif payload.get("role") == "assistant":
-            yield "agent", _texts(payload.get("content"), ("output_text",))
-        elif payload.get("role") == "user":
-            texts = _texts(payload.get("content"), ("input_text",))
-            if not any(text.lstrip().startswith("<") for text in texts):  # context the tool adds
-                yield "owner", texts
-
-
-# A tool whose transcript format is not here gives no proposal, so an approval confirms nothing.
-READERS = {"claude": _claude_turns, "codex": _codex_turns}
+def _read_turns(agent: str, path: object, width: int) -> list[tuple[str, list[str]]] | None:
+    """The turns of the last `width` bytes of a transcript, or None when it cannot be read."""
+    if agent not in transcripts.READERS or not isinstance(path, str) or not path:
+        return None
+    found = transcripts.read(agent, path, width)
+    return None if found.session.unreadable else _turns(found.events)
 
 
 def last_agent_message(agent: str, path: object, prompt: str) -> str | None:
     """The agent's message just before this prompt, from the end of the transcript, or None."""
-    reader = READERS.get(agent)
-    if reader is None or not isinstance(path, str) or not path or path.endswith(".zst"):
-        return None
-    try:
-        return _last_reply(reader(_tail_lines(path)), prompt)
-    except (OSError, ValueError):
-        return None
+    turns = _read_turns(agent, path, TAIL_BYTES)
+    return None if turns is None else _last_reply(turns, prompt)
 
 
 def _last_prompt(data: dict) -> float:
@@ -612,13 +521,11 @@ class Seen:
 
 def transcript_seen(memory: Memory, data: dict) -> Seen | None:
     """What the session's transcripts hold, newest first, or None when none can be read."""
-    reader = READERS.get(str(data.get("agent")))
     turns, read = [], False
     for path in reversed(_transcripts(data)):
-        if reader is None or path.endswith(".zst"):
-            continue
-        with contextlib.suppress(OSError, ValueError):
-            turns += list(reader(_tail_lines(path, PROOF_BYTES)))
+        found = _read_turns(str(data.get("agent")), path, PROOF_BYTES)
+        if found is not None:
+            turns += found
             read = True
     if not read:
         return None
@@ -690,7 +597,7 @@ def _session_evidence(memory: Memory) -> list[Evidence] | Verdict:
     if not data or not data.get("agent"):
         return Verdict(False, "no owner prompt of this session was found")
     seen = None
-    if data["agent"] in READERS:
+    if data["agent"] in transcripts.READERS:
         seen = transcript_seen(memory, data)
         if seen is None:
             return Verdict(False, "the transcript of this session could not be read")

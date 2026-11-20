@@ -168,6 +168,11 @@ def _read(memory: Memory) -> list[Helper]:
     return found
 
 
+def checkouts(memory: Memory) -> list[str]:
+    """The parent and own checkout of each helper record, also of one whose checkout went."""
+    return [path for h in _read(memory) for path in (h.parent, h.checkout) if path]
+
+
 def _write(memory: Memory, helpers: list[Helper]) -> None:
     """Write the records. One that ended and whose checkout went holds nothing a load names."""
     helpers = [h for h in helpers if not (h.ended and not h.has_checkout)]

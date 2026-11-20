@@ -82,6 +82,7 @@ sources:
   - src/cairnkit/store.py
   - src/cairnkit/tidy.py
   - src/cairnkit/told_match.py
+  - src/cairnkit/transcripts.py
   - src/cairnkit/transfer.py
   - src/cairnkit/update.py
   - src/cairnkit/usage.py
@@ -174,6 +175,7 @@ flowchart TB
     Library --> state[state]
     Library --> store[store]
     Library --> told_match[told_match]
+    Library --> transcripts[transcripts]
     Library --> transfer[transfer]
     Library --> usage[usage]
     memory --> store

@@ -604,8 +604,10 @@ Else the fact is written with `confirmed: false`, it loads as `told (via agent, 
 confirmed)` data, and the add output says so and how the owner confirms it. It also says that
 words the owner relays from someone else (another agent, a colleague) go in a second fact with
 `--basis seen`, as the agent's own context does.
-`memory add` finds its session by the session id in the agent's shell (Claude Code,
-Codex, Grok). The hooks keep each id that they see for a session (the payload's and the
+`memory add` finds its session by the session id in the agent's shell (Claude Code
+`CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, Grok `GROK_SESSION_ID`; each equals
+the id of the session's transcript). It does not read Codex `CODEX_SESSION_ID`, which in a
+helper's shell is the id of the parent's thread. The hooks keep each id that they see for a session (the payload's and the
 one in their own environment), so a shell id that the hooks saw also finds it. Only when
 no evidence of that session exists at all does it take the one session in this checkout
 with an owner prompt in the last 30 minutes. A quiet session never borrows another
@@ -623,7 +625,25 @@ question holds it (matched by the id of its tool use). The first prompt of a ses
 another path is not kept. A session start of the same session (a
 resume, a compaction, a clear or a fork) can name a new path, and the check reads the
 newest path and the one before it. A transcript that cannot be read proves nothing, so the
-claim stays unconfirmed. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
+claim stays unconfirmed. Text that no person typed is never an owner prompt, also when the
+tool records it as one. A Claude Code `user` record counts only when a person started its turn
+(`turnOrigin` `human`, for a typed or pasted prompt, or `sdk`): a task notification (the end
+of a helper), a scheduled, peer or automatic turn, and a mark that cairnkit does not know prove
+nothing. A record with no mark counts only in an older version that writes none; from 2.1.329,
+or when another record of the same version in the transcript has a mark, a record with none is
+one that Claude Code added itself, such as a slash command. A compact summary and a helper's
+record in a main transcript (`isSidechain`) never count. A notification between the agent's
+question and the owner's yes does not hide the question, but it ends the agent's message: a yes
+after a message, a notification and another message approves only the last one. A prompt of
+only an image ends the message before it too. No prompt in a helper's own session proves
+anything: the first is the parent agent's brief, and a later one is a message that the parent
+agent sent on. That holds for a Claude Code helper transcript (`subagents/agent-<id>.jsonl`)
+and for a Codex thread that is not the owner's (`thread_source` other than `user`, or, with no
+`thread_source`, a `source` that names `subagent`). A Codex rollout must start with its
+`session_meta` line, because only that line tells a helper's thread from the owner's; a rollout
+without it cannot be read. Codex marks no other origin: the context it adds is a user message in
+tags, which never counts. A transcript with a record nested too deep, or a Claude Code file
+with no Claude Code record, cannot be read. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
 refuses an agent's shell command that runs a cairnkit hook by hand (`memory hook ...`,
 `python -m cairnkit hook`), that changes or removes an agent marker and runs `memory`
 (`env -u CLAUDECODE memory add ...`, `CLAUDE_CODE_SESSION_ID=x memory add ...`, `env -i`,

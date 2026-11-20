@@ -129,6 +129,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An agent's `told` claim no longer counts text that no person typed as the owner's words,
+  also when the agent tool records that text as a prompt. In Claude Code, a `user` record whose
+  turn a person did not start (`turnOrigin` other than `human` or `sdk`: a task notification
+  from a helper, a scheduled, peer or automatic turn, or a mark that cairnkit does not know)
+  proves no prompt. In a version that marks each turn that a person starts (2.1.329, measured
+  in an interactive session: a typed or pasted prompt is `human`), a `user` record with no mark
+  proves no prompt either: Claude Code adds such records itself, such as a slash command and
+  its output. A compact summary (`isCompactSummary`, `isVisibleInTranscriptOnly`) and a
+  helper's record in a main transcript (`isSidechain`) prove nothing. A task notification
+  between the agent's question and the owner's yes no longer hides the question, so the yes
+  still approves it. But it ends the agent's message: a yes after the agent's message, a
+  notification and another message approves only the last message, not the two as one
+  proposal. A prompt of only an image ends the agent's message too, in Claude Code and Codex.
+  No prompt in a helper's own session is the owner's: the first is the parent agent's brief,
+  and a later one is a message that the parent agent sent on. A Codex thread is the owner's
+  only with `thread_source: user`, or, with no `thread_source`, a `source` that names no
+  `subagent`. A Codex rollout whose first line is not its `session_meta`, a Claude Code file
+  with no Claude Code record, and a transcript with a record nested too deep cannot be read, so
+  a claim in that session stays unconfirmed. Inside, Claude Code and Codex transcripts are now
+  read by one reader for each agent into one shared shape (`transcripts.py`), which
+  `memory transcripts` and the dream pass will use later. A line of a transcript ends only at a
+  newline, so an owner prompt that holds U+2028 is read.
+- The Codex and Grok session id names are now measured, not inferred from their names.
+  cairnkit does not read `CODEX_SESSION_ID`: in a Codex helper's shell it holds the id of the
+  parent's thread (measured in 0.153.4), so it names no session.
 - A helper record with a field of the wrong type, such as `"kind": null` or
   `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
   `memory board` fail, and the load left out all of its live work.
