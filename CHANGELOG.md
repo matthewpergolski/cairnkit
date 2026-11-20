@@ -11,13 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `memory docs` writes a "How it behaves" page (`docs/state/how-it-behaves.md`) for a
   project that is not cairnkit. It reads the code with no model and shows three tables:
-  what a person can do (Django Ninja and FastAPI routes by gate, with the summary, the
-  status codes, the functions that each route calls and the frontend files that name it),
-  what runs by itself (`vercel.json` crons and Django management commands), and what can
-  change a thing (model fields that may hold a state, the functions that set them, and
-  functions that return a union of states). Component summaries give these counts in place
-  of a file count. `--check` covers the page. The items have one canonical JSON form
-  (`docs_shape.shape_json`), for a later fingerprint.
+  what a person can do (Django Ninja and FastAPI routes by what runs before each one, with
+  the summary, the status codes, the functions that each route calls and the frontend files
+  that name it), what runs by itself (`vercel.json` crons and Django management commands),
+  and what can change a thing (model fields that may hold a state, the functions that set
+  them, and functions that return a union of states). What runs before a route follows
+  routers, `add_router`, `include_router` and FastAPI `Depends(...)` parameters, and it says
+  "Unknown" when it cannot see all of it, never that nothing runs. A write counts only on a
+  row whose model the code shows. Names are full import paths, so two apps with the same
+  names stay apart. Celery tasks, Django signals and django-fsm are not read yet. Component
+  summaries give these counts in place of a file count. `--check` covers the page, and an
+  edit that only moves code does not change it. The items have one canonical JSON form
+  (`docs_shape.shape_json`) with no line numbers, for a later fingerprint.
 - `memory board` shows what the agent and its helpers work on, like a kanban board that the
   owner only looks at. It prints groups in this order: In progress (helpers with no end, sessions
   at work, and checkouts with changes where no agent is at work), Blocked, Next (the first 8

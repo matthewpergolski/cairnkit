@@ -18,46 +18,46 @@ diagramLinks: {}
 
 # How it behaves
 
-What the code shows, read by `memory docs` with no model. It says what can happen and what can change a thing. It does not say in what order, or under which conditions: read the code at each `Code` line for that.
+What the code shows, read by `memory docs` with no model. It says what can happen and what can change a thing. It does not say in what order, or under which conditions: read the code of each handler for that. It does not read Celery tasks, Django signals or django-fsm transitions yet.
 
 5 API routes (require_user 2, a_host 1, no gate 1, 1 more gate 1), 1 schedule, 1 command, 2 models.
 
 ## What a person can do
 
-5 API routes, grouped by the gate that runs before each one. Outcomes are the HTTP status codes that the route declares. Calls are the project functions that the route itself calls, in no order. Called from names the TypeScript or JavaScript files that write the path as a literal.
+5 API routes, grouped by what the framework runs before each one: `auth=` of the route, its router or its API for Django Ninja, and `dependencies=` and `Depends(...)` parameters for FastAPI. A dependency can do more than check who calls, such as open a database. Middleware is not listed. Nothing runs before means that the code says so, such as `auth=None`. Unknown means that the code which mounts the route or sets its gate is not where the tool can read it. Outcomes are the HTTP status codes that the route declares. Calls are the project functions that the route itself calls, in no order. Called from names the TypeScript or JavaScript files that write the path as a literal. A path that starts with `...` is under a mount that the tool did not find.
 
-### `require_user` (2 routes)
+### Runs before: `require_user` (2 routes)
 
-| Method | Path | What it does | Outcomes | Calls | Called from | Code |
+| Method | Path | What it does | Outcomes | Calls | Called from | Handler |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/items` | - | 201 | `main.load` | - | `service/main.py:21` |
-| GET | `/me` | The user who calls. | 200, 404 | `main.load` | - | `service/main.py:15` |
+| POST | `/items` | - | 201 | `main.load` | - | `main.make_item` in `service/main.py` |
+| GET | `/me` | The user who calls. | 200, 404 | `main.load` | - | `main.me` in `service/main.py` |
 
-### `a_host` (1 route)
+### Nothing runs before (1 route)
 
-| Method | Path | What it does | Outcomes | Calls | Called from | Code |
+| Method | Path | What it does | Outcomes | Calls | Called from | Handler |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/api/close` | Close the party | 200, 403 | `invites.close` | - | `backend/party/api.py:17` |
+| GET | `/api/wake` | - | 200 | `invites.sweep` | `web/src/api.ts` | `api.wake` in `backend/party/api.py` |
 
-### No gate (1 route)
+### Runs before: `a_host` (1 route)
 
-| Method | Path | What it does | Outcomes | Calls | Called from | Code |
+| Method | Path | What it does | Outcomes | Calls | Called from | Handler |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/wake` | - | 200 | `invites.sweep` | `web/src/api.ts` | `backend/party/api.py:28` |
+| POST | `/api/close` | Close the party | 200, 403 | `invites.close` | - | `api.close` in `backend/party/api.py` |
 
-### `nobody` (1 route)
+### Runs before: `nobody` (1 route)
 
-| Method | Path | What it does | Outcomes | Calls | Called from | Code |
+| Method | Path | What it does | Outcomes | Calls | Called from | Handler |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/api/rsvp` | Save a guest's answer. | 200, 400, 409 | `invites.answer` | `web/src/api.ts` | `backend/party/api.py:22` |
+| POST | `/api/rsvp` | Save a guest's answer. | 200, 400, 409 | `invites.answer` | `web/src/api.ts` | `api.rsvp` in `backend/party/api.py` |
 
 ## What runs by itself
 
 ### On a schedule
 
-| When | Runs | Handler | Calls | Code |
+| When | Runs | Handler | Calls | Config |
 | --- | --- | --- | --- | --- |
-| `0 12 * * *` | `/api/wake` | `api.wake` | `invites.sweep` | `backend/vercel.json:4` |
+| `0 12 * * *` | `/api/wake` | `api.wake` | `invites.sweep` | `backend/vercel.json` |
 
 ### Commands
 
@@ -65,26 +65,26 @@ Each command runs with `manage.py NAME`, by a person or by a scheduler.
 
 | Command | What it does | Calls | Code |
 | --- | --- | --- | --- |
-| `sweep` | Forget old addresses. | `invites.sweep` | `backend/party/management/commands/sweep.py:6` |
+| `sweep` | Forget old addresses. | `invites.sweep` | `backend/party/management/commands/sweep.py` |
 
 ## What can change a thing
 
-Each row is a group of model fields that may hold a state: a field with choices, a true-or-false field, or a date or text field that can be empty. A field joins a shorter field of the same model when its name starts with that name and one statement sets both. Changed by lists each function that sets one of them with a literal field name. A write through a variable, such as `setattr` or `update(**fields)`, is not seen.
+Each row is a group of model fields that may hold a state: a field with choices, a true-or-false field, or a date or text field that can be empty. A field joins a shorter field of the same model when its name starts with that name and one statement sets both. Changed by lists each function that sets one of them with a literal field name, on a row whose model the code shows: `self` in a model's method, a name bound to a model, or `Model.objects`. A write through a variable, such as `setattr` or `update(**fields)`, is not seen.
 
-### Guest (`backend/party/models.py:17`)
-
-| Group | Fields | Changed by |
-| --- | --- | --- |
-| `coming` | `coming` (true or false) | `invites.answer` sets coming (`backend/party/invites.py:44`) |
-
-### Party (`backend/party/models.py:4`)
+### `Guest` in `backend/party/models.py`
 
 | Group | Fields | Changed by |
 | --- | --- | --- |
-| `public` | `public` (true or false) | `invites.reopen` sets public = True (`backend/party/invites.py:52`) |
-| `reply_to*` | `reply_to` (can be empty), `reply_to_code` (can be empty) | `invites.ask` sets reply_to, reply_to_code = 'x' (`backend/party/invites.py:31`); `invites.sweep` sets reply_to = None, reply_to_code = None (`backend/party/invites.py:48`) |
-| `reply_to_asked` | `reply_to_asked` (can be empty) | `invites.count` sets reply_to_asked = '1' (`backend/party/invites.py:35`) |
-| `stage` | `stage` (open, closed) | `invites.close` sets stage = 'closed' (`backend/party/invites.py:39`); `invites.reopen` sets stage = 'open' (`backend/party/invites.py:52`) |
+| `coming` | `coming` (true or false) | `invites.answer` sets `coming` (`backend/party/invites.py`) |
+
+### `Party` in `backend/party/models.py`
+
+| Group | Fields | Changed by |
+| --- | --- | --- |
+| `public` | `public` (true or false) | `invites.reopen` sets `public = True` (`backend/party/invites.py`) |
+| `reply_to*` | `reply_to` (can be empty), `reply_to_code` (can be empty) | `invites.ask` sets `reply_to`, `reply_to_code = 'x'` (`backend/party/invites.py`); `invites.sweep` sets `reply_to = None`, `reply_to_code = None` (`backend/party/invites.py`) |
+| `reply_to_asked` | `reply_to_asked` (can be empty) | `invites.count` sets `reply_to_asked = '1'` (`backend/party/invites.py`) |
+| `stage` | `stage` (`open`, `closed`) | `invites.close` sets `stage = 'closed'` (`backend/party/invites.py`); `invites.reopen` sets `stage = 'open'` (`backend/party/invites.py`) |
 
 ### Functions that name a state
 
@@ -92,5 +92,5 @@ Each returns one of a closed set of classes or literals, so its return type name
 
 | Function | Returns one of | Code |
 | --- | --- | --- |
-| `invites.state` | `Open`, `Closed` | `backend/party/invites.py:22` |
-| `invites.look` | `'open'`, `'closed'` | `backend/party/invites.py:26` |
+| `invites.look` | `'open'`, `'closed'` | `backend/party/invites.py` |
+| `invites.state` | `Open`, `Closed` | `backend/party/invites.py` |

@@ -173,6 +173,9 @@ def me():
 @app.post("/items", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_user)])
 def make_item():
     return load()
+
+
+app.include_router(router)
 '''
 
 SCRIPT = """\
@@ -226,10 +229,6 @@ def shape(repo: Path):
     return extract(repo, inventory(repo))
 
 
-def at(path: str, text: str, needle: str) -> Source:
-    return Source(path, line_of(text, needle))
-
-
 def test_ninja_routes_carry_gate_outcomes_calls_and_summary(repo: Path):
     plant(repo)
     routes = {item.path: item for item in shape(repo) if isinstance(item, Route)}
@@ -237,115 +236,106 @@ def test_ninja_routes_carry_gate_outcomes_calls_and_summary(repo: Path):
     assert routes["/api/close"] == Route(
         method="POST",
         path="/api/close",
-        handler="api.close",
-        gate=("a_host",),
+        mounted=True,
+        handler="party.api.close",
+        before=("party.api.a_host",),
+        before_unknown=False,
         outcomes=(200, 403),
-        calls=("invites.close",),
+        calls=("party.invites.close",),
         summary="Close the party",
-        source=at(api, API, '@api.post("/close"'),
+        source=Source(api),
     )
-    assert routes["/api/rsvp"].gate == ("nobody",), "a route with no auth= gets the API's"
-    assert routes["/api/rsvp"].outcomes == (200, 400, 409)
-    assert routes["/api/rsvp"].summary == "Save a guest's answer."
-    assert routes["/api/wake"].gate == (), "auth=None runs no gate"
-    assert routes["/api/wake"].outcomes == (200,)
-    assert routes["/api/wake"].calls == ("invites.sweep",)
+    assert routes["/api/close"].source.line == line_of(API, '@api.post("/close"')
+    rsvp = routes["/api/rsvp"]
+    assert rsvp.before == ("party.api.nobody",), "a route with no auth= gets the API's"
+    assert rsvp.outcomes == (200, 400, 409)
+    assert rsvp.summary == "Save a guest's answer."
+    wake = routes["/api/wake"]
+    assert (wake.before, wake.before_unknown) == ((), False), "auth=None: nothing runs before"
+    assert wake.outcomes == (200,)
+    assert wake.calls == ("party.invites.sweep",)
 
 
 def test_fastapi_routes_carry_dependencies_and_status_codes(repo: Path):
     plant(repo)
     routes = {item.path: item for item in shape(repo) if isinstance(item, Route)}
-    assert routes["/me"].gate == ("require_user",)
+    assert routes["/me"].before == ("main.require_user",)
     assert routes["/me"].outcomes == (200, 404)
     assert routes["/me"].calls == ("main.load",)
     assert routes["/me"].summary == "The user who calls."
-    assert routes["/items"].gate == ("require_user",)
+    assert routes["/items"].before == ("main.require_user",)
     assert routes["/items"].outcomes == (201,)
 
 
 def test_django_models_give_state_fields_and_their_writes(repo: Path):
     plant(repo)
     items = shape(repo)
-    models = "backend/party/models.py"
-    invites = "backend/party/invites.py"
+    models = Source("backend/party/models.py")
+    invites = Source("backend/party/invites.py")
+    party, guest = "party.models.Party", "party.models.Guest"
     assert {i for i in items if isinstance(i, Model)} == {
-        Model("Party", at(models, MODELS, "class Party")),
-        Model("Guest", at(models, MODELS, "class Guest")),
+        Model(party, models),
+        Model(guest, models),
     }
     fields = {(i.model, i.field): i for i in items if isinstance(i, StateField)}
     assert set(fields) == {
-        ("Party", "stage"),
-        ("Party", "public"),
-        ("Party", "reply_to"),
-        ("Party", "reply_to_code"),
-        ("Party", "reply_to_asked"),
-        ("Guest", "coming"),
+        (party, "stage"),
+        (party, "public"),
+        (party, "reply_to"),
+        (party, "reply_to_code"),
+        (party, "reply_to_asked"),
+        (guest, "coming"),
     }, "a plain text field and a relation hold no state"
-    assert fields[("Party", "stage")].kind is FieldKind.CHOICES
-    assert fields[("Party", "stage")].values == ("open", "closed")
-    assert fields[("Party", "public")].kind is FieldKind.BOOL
-    assert fields[("Party", "reply_to")].kind is FieldKind.NULLABLE
+    assert fields[(party, "stage")].kind is FieldKind.CHOICES
+    assert fields[(party, "stage")].values == ("open", "closed")
+    assert fields[(party, "public")].kind is FieldKind.BOOL
+    assert fields[(party, "reply_to")].kind is FieldKind.NULLABLE
     writes = {i for i in items if isinstance(i, Write)}
-    assert (
-        Write(
-            "Party",
-            (("reply_to", "None"), ("reply_to_code", "None")),
-            "invites.sweep",
-            at(invites, INVITES, "Party.objects.filter(public=False)"),
-        )
-        in writes
-    )
-    assert (
-        Write(
-            "Party",
-            (("stage", "'closed'"),),
-            "invites.close",
-            at(invites, INVITES, "party.stage = "),
-        )
-        in writes
-    )
-    assert (
-        Write(
-            "Guest", (("coming", "set"),), "invites.answer", at(invites, INVITES, "return Guest(")
-        )
-        in writes
-    )
-    reopen = at(invites, INVITES, "party.stage, party.public")
-    assert Write("Party", (("stage", "'open'"),), "invites.reopen", reopen) in writes
-    assert Write("Party", (("public", "True"),), "invites.reopen", reopen) in writes
+    sweep = (("reply_to", "None"), ("reply_to_code", "None"))
+    assert Write(party, sweep, "party.invites.sweep", invites) in writes
+    assert Write(party, (("stage", "'closed'"),), "party.invites.close", invites) in writes
+    assert Write(guest, (("coming", "set"),), "party.invites.answer", invites) in writes
+    assert Write(party, (("stage", "'open'"),), "party.invites.reopen", invites) in writes
+    assert Write(party, (("public", "True"),), "party.invites.reopen", invites) in writes
 
 
 def test_a_field_joins_a_group_when_it_shares_the_name_and_changes_with_it(repo: Path):
     plant(repo)
     groups = {(g.model, g.name): g for g in state_groups(shape(repo))}
-    reply = groups[("Party", "reply_to*")]
+    reply = groups[("party.models.Party", "reply_to*")]
     assert [f.field for f in reply.fields] == ["reply_to", "reply_to_code"]
-    assert sorted({w.function for w in reply.writes}) == ["invites.ask", "invites.sweep"]
-    alone = groups[("Party", "reply_to_asked")]
-    assert [w.function for w in alone.writes] == ["invites.count"]
+    assert sorted({w.function for w in reply.writes}) == [
+        "party.invites.ask",
+        "party.invites.sweep",
+    ]
+    alone = groups[("party.models.Party", "reply_to_asked")]
+    assert [w.function for w in alone.writes] == ["party.invites.count"]
 
 
 def test_jobs_commands_call_sites_and_state_functions(repo: Path):
     plant(repo)
     items = shape(repo)
-    assert {i for i in items if isinstance(i, Schedule)} == {
-        Schedule("0 12 * * *", "/api/wake", Source("backend/vercel.json", 4))
-    }
+    schedules = [i for i in items if isinstance(i, Schedule)]
+    assert schedules == [Schedule("0 12 * * *", "/api/wake", Source("backend/vercel.json"))]
+    assert schedules[0].source.line == 4
     assert {i for i in items if isinstance(i, Command)} == {
         Command(
             "sweep",
             "Forget old addresses.",
-            ("invites.sweep",),
-            Source("backend/party/management/commands/sweep.py", line_of(COMMAND, "class")),
+            ("party.invites.sweep",),
+            Source("backend/party/management/commands/sweep.py"),
         )
     }
-    sites = {i for i in items if isinstance(i, CallSite)}
+    sites = {(i.route_path, i.source.path, i.source.line) for i in items if isinstance(i, CallSite)}
     assert sites == {
-        CallSite("/api/rsvp", Source("web/src/api.ts", 2)),
-        CallSite("/api/wake", Source("web/src/api.ts", 5)),
+        ("/api/rsvp", "web/src/api.ts", 2),
+        ("/api/wake", "web/src/api.ts", 5),
     }, "a literal that names no route is not a call site"
     funcs = {i.function: i.returns for i in items if isinstance(i, StateFunc)}
-    assert funcs == {"invites.state": ("Open", "Closed"), "invites.look": ("'open'", "'closed'")}
+    assert funcs == {
+        "party.invites.state": ("party.invites.Open", "party.invites.Closed"),
+        "party.invites.look": ("'open'", "'closed'"),
+    }
 
 
 def test_the_canonical_json_is_the_same_in_any_order(repo: Path):
@@ -361,8 +351,8 @@ def test_the_canonical_json_is_the_same_in_any_order(repo: Path):
         json.dumps(d, sort_keys=True) for d in data
     )
     close = next(d for d in data if d["kind"] == "Route" and d["path"] == "/api/close")
-    assert close["source"] == str(at("backend/party/api.py", API, '@api.post("/close"'))
-    assert close["gate"] == ["a_host"]
+    assert close["source"] == "backend/party/api.py", "the line is not part of the identity"
+    assert close["before"] == ["party.api.a_host"]
 
 
 def test_the_behavior_page_matches_the_golden_page(mem: Path, repo: Path):
