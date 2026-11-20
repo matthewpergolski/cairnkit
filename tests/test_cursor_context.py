@@ -63,5 +63,8 @@ def test_a_pass_after_failures_is_seen(repo, mem, capsys, monkeypatch):
     assert "`make` failed 2 times, then passed" in out["followup_message"]
 
 
-def test_pi_sends_the_prompt_of_the_owner():
-    assert 'hook("prompt", { session_id: key(ctx), prompt: event.prompt })' in adapters.PI_EXTENSION
+def test_pi_sends_the_prompt_as_the_owner_typed_it():
+    ext = adapters.PI_EXTENSION
+    assert 'typed = event.source === "extension" ? "" : String(event.text ?? "");' in ext
+    assert 'hook("prompt", { session_id: key(ctx), prompt });' in ext
+    assert "event.prompt" not in ext
