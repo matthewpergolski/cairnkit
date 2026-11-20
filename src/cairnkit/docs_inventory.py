@@ -7,14 +7,15 @@ import other files. Entry points and routes name the file that declares them.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import posixpath
 import re
 import stat
 import tomllib
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
@@ -133,6 +134,15 @@ class Route:
 
 
 @dataclass(frozen=True)
+class Mount:
+    """`path("prefix/", owner.urls)` in a Django urls module: `owner` as that module names it."""
+
+    source: str
+    owner: str
+    prefix: str  # "/api", or "" at the root
+
+
+@dataclass(frozen=True)
 class ProjectInventory:
     kind: ProjectKind
     project_name: str
@@ -146,6 +156,10 @@ class ProjectInventory:
     routes: tuple[Route, ...]
     unread: int  # code files past MAX_CODE_FILES, left out so the run stays bounded
     listed: tuple[str, ...]  # every file the listing kept, code or not
+    mounts: tuple[Mount, ...]
+    # What the read kept, so a later reader does not read and parse each file again.
+    texts: Mapping[str, str] = field(default_factory=dict, compare=False, repr=False)
+    trees: Mapping[str, ast.Module] = field(default_factory=dict, compare=False, repr=False)
 
 
 def join(folder: str, name: str) -> str:
@@ -370,6 +384,9 @@ class _Read:
     entry_points: tuple[EntryPoint, ...]
     routes: tuple[Route, ...]
     unread: int
+    mounts: tuple[Mount, ...]
+    texts: dict[str, str]
+    trees: dict[str, ast.Module]
 
 
 @dataclass
@@ -389,6 +406,9 @@ class _LanguageRead:
     routes: list[Route]
     labels: dict[str, str]  # component folder -> what it is, when a file says so
     summaries: dict[str, str]  # component folder -> summary from a manifest or package
+    texts: dict[str, str]
+    trees: dict[str, ast.Module] = field(default_factory=dict)
+    mounts: list[Mount] = field(default_factory=list)
 
 
 def _name(path: str) -> str:
@@ -434,7 +454,15 @@ def _python(root: Path, paths: set[str], files: list[str], drafts: dict[str, _Dr
     for path in files:
         modules.setdefault(roots[path], {})[py.qualname(path, roots[path])] = path
     index = py.ModuleIndex(modules)
-    facts = {path: py.read_python(root, path, py.qualname(path, roots[path])) for path in files}
+    texts: dict[str, str] = {}
+    trees: dict[str, ast.Module] = {}
+    facts: dict[str, py.PythonFacts] = {}
+    for path in files:
+        facts[path], text, tree = py.read_python(root, path, py.qualname(path, roots[path]))
+        if text is not None:
+            texts[path] = text
+        if tree is not None:
+            trees[path] = tree
     for path in files:
         imports = {index.resolve(roots[path], names) for names in facts[path].imports}
         drafts[path] = _Draft(
@@ -462,7 +490,7 @@ def _python(root: Path, paths: set[str], files: list[str], drafts: dict[str, _Dr
             entries.append(
                 EntryPoint(EntryKind.PYTHON_SCRIPT, _name(path), "__main__ block", path, path)
             )
-    routes = py.routes(facts, index, roots)
+    routes, mounts = py.routes(facts, index, roots)
     marks = ("pyproject.toml", "setup.py", "setup.cfg", "manage.py", "requirements.txt")
     found_roots = []
     for folder in sorted(set(roots.values())):
@@ -485,6 +513,9 @@ def _python(root: Path, paths: set[str], files: list[str], drafts: dict[str, _Dr
             for path in files
             if _name(path) == "__init__.py" and (summary := facts[path].summary)
         },
+        texts=texts,
+        trees=trees,
+        mounts=mounts,
     )
 
 
@@ -554,9 +585,10 @@ def _scripts(root: Path, paths: set[str], files: list[str], drafts: dict[str, _D
     aliases = {folder: js.read_aliases(root, folder, paths) for folder in used}
     resolver = js.ScriptResolver(set(owners), aliases, workspaces)
     has_src = {owners[path] for path in owners if under(path, join(owners[path], "src"))}
+    texts: dict[str, str] = {}
     for path, home in owners.items():
         base = join(home, "src") if home in has_src and under(path, join(home, "src")) else home
-        text = read_file(root, path) or ""
+        text = texts[path] = read_file(root, path) or ""
         imports = {resolver.resolve(path, home, spec) for spec in js.specifiers(text)}
         drafts[path] = _Draft(
             path=path,
@@ -592,6 +624,7 @@ def _scripts(root: Path, paths: set[str], files: list[str], drafts: dict[str, _D
             for folder, data in packages.items()
             if isinstance(data.get("description"), str) and data["description"].strip()
         },
+        texts=texts,
     )
 
 
@@ -671,6 +704,9 @@ def read_project(root: Path, listed: list[str]) -> _Read:
             )
         ),
         unread=unread,
+        mounts=tuple(python.mounts),
+        texts={**script.texts, **python.texts},
+        trees=python.trees,
     )
 
 
@@ -691,6 +727,9 @@ def inventory(root: Path) -> ProjectInventory:
         routes=found.routes,
         unread=found.unread,
         listed=tuple(listed),
+        mounts=found.mounts,
+        texts=found.texts,
+        trees=found.trees,
     )
 
 
