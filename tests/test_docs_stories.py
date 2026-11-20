@@ -369,6 +369,29 @@ def test_a_deep_change_moves_a_flow(party: Path, repo: Path):
     assert "party.replies.save raises party.replies.Refused 409" in state.added
 
 
+def test_a_new_name_for_a_local_exception_keeps_the_fingerprint(party: Path, repo: Path):
+    def fingerprint(source: str) -> str:
+        write(repo / "backend" / "party" / "replies.py", source)
+        return workspace(repo, party).subjects["post-api-reply"].fingerprint
+
+    direct = fingerprint(REPLIES)
+    local = REPLIES.replace(
+        'raise Refused("no party")', 'err = Refused("no party")\n        raise err'
+    )
+    assert fingerprint(local) == direct
+    assert fingerprint(local.replace("err", "problem")) == direct
+    caught = REPLIES.replace(
+        '        raise Refused("no party")\n',
+        "        try:\n            pass\n        except Refused as err:\n            raise err\n",
+    )
+    assert fingerprint(caught) == fingerprint(caught.replace("err", "problem"))
+    assert fingerprint(caught) != fingerprint(caught.replace("except Refused", "except KeyError"))
+    builtin = REPLIES.replace('raise Refused("no party")', "raise ValueError")
+    write(repo / "backend" / "party" / "replies.py", builtin)
+    items = workspace(repo, party).subjects["post-api-reply"].items
+    assert "party.replies.save raises ValueError" in items, "a builtin is no local"
+
+
 def test_an_edit_that_drops_a_citation_is_a_gap(party: Path, repo: Path):
     path = story(party, "address", STATECHART)
     assert save("address", "party-reply-to") == 0

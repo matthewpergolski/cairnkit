@@ -15,6 +15,7 @@ import ast
 import json
 import posixpath
 import re
+from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
@@ -1402,23 +1403,32 @@ class CodeIndex:
     def __init__(self, inv: ProjectInventory, shape: Shape):
         self.modules = _modules(inv)
         self.project = _Project(self.modules, inv)
-        self.writes: dict[str, list[Write]] = {}
+        # The Writes of each function and of the functions defined inside it, by each dotted
+        # start of the writer's name.
+        self.own_writes: dict[str, list[Write]] = {}
         for item in shape:
             if isinstance(item, Write):
-                self.writes.setdefault(item.function, []).append(item)
+                parts = item.function.split(".")
+                for end in range(1, len(parts) + 1):
+                    self.own_writes.setdefault(".".join(parts[:end]), []).append(item)
         self.names: set[str] = set()
         for mod in self.modules:
             self.names.update(name for name, _, _ in _functions(mod))
             self.names.update(f"{mod.name}.{name}" for name in mod.classes)
+        # Many subjects reach the same functions; each one is read once.
+        self._done: dict[str, tuple[list[Step], list[str]] | None] = {}
 
-    def _own_writes(self, function: str) -> list[Write]:
-        """The Writes of a function and of the functions defined inside it."""
-        return [
-            write
-            for name, found in self.writes.items()
-            if name == function or name.startswith(function + ".")
-            for write in found
-        ]
+    def _raised(self, mod: _Module, exc: ast.expr, fn: ast.AST) -> str:
+        """What a raise names, the same when a local that holds the exception gets a new name."""
+        made_by = _made_by(fn) if isinstance(exc, ast.Name) else {}
+        if isinstance(exc, ast.Name) and exc.id in made_by:
+            local = made_by[exc.id]
+            if local is None:
+                return "a local exception"
+            exc = local
+        made = exc.func if isinstance(exc, ast.Call) else exc
+        target = self.project.qualify(mod, made) or ast.unparse(made)
+        return target + (_status_arg(exc) if isinstance(exc, ast.Call) else "")
 
     def _steps(self, name: str, mod: _Module, fn: ast.AST) -> tuple[list[Step], list[str]]:
         steps: list[Step] = []
@@ -1427,11 +1437,7 @@ class CodeIndex:
         for node in (node for stmt in body for node in ast.walk(stmt)):
             at = Source(mod.path, getattr(node, "lineno", 1))
             if isinstance(node, ast.Raise) and node.exc is not None:
-                made = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-                target = self.project.qualify(mod, made) or ast.unparse(made)
-                if isinstance(node.exc, ast.Call):
-                    target += _status_arg(node.exc)
-                steps.append(Step(name, Verb.RAISES, target, at))
+                steps.append(Step(name, Verb.RAISES, self._raised(mod, node.exc, fn), at))
             if not isinstance(node, ast.Call):
                 continue
             called = self.project.qualify(mod, node.func)
@@ -1453,34 +1459,73 @@ class CodeIndex:
                 bound = _root(node.func)
                 named = bound is not None and (mod.defines(bound) or bound in mod.binds)
                 steps.append(Step(name, Verb.SENDS, str(called) if named else "." + tail, at))
-        for write in self._own_writes(name):
+        for write in self.own_writes.get(name, ()):
             fields_ = ", ".join(f"{field_}={value}" for field_, value in write.fields)
             steps.append(Step(name, Verb.WRITES, f"{write.model}({fields_})", write.source))
         return steps, sorted(callees)
+
+    def _read(self, name: str) -> tuple[Source, list[Step], list[str]] | None:
+        found = self.project.definition(name)
+        if found is None:
+            return None
+        mod, fn = found
+        if name not in self._done:
+            try:
+                self._done[name] = self._steps(name, mod, fn)
+            except PARSE_ERRORS:
+                self._done[name] = None
+        done = self._done[name]
+        return (Source(mod.path, fn.lineno), *(done or ([], [])))
 
     def reach(self, start: str) -> Reach:
         """Each project function that `start` reaches through plain calls, at most REACH_LIMIT,
         with what each one does. A call through a variable or a method is not followed."""
         seen: list[tuple[str, Source]] = []
         steps: list[Step] = []
-        queue, queued = [start], {start}
+        queue, queued = deque([start]), {start}
         while queue and len(seen) < REACH_LIMIT:
-            name = queue.pop(0)
-            found = self.project.definition(name)
+            name = queue.popleft()
+            found = self._read(name)
             if found is None:
                 continue
-            mod, fn = found
-            seen.append((name, Source(mod.path, fn.lineno)))
-            try:
-                more, callees = self._steps(name, mod, fn)
-            except PARSE_ERRORS:
-                continue
+            at, more, callees = found
+            seen.append((name, at))
             steps += more
             for callee in callees:
                 if callee not in queued:
                     queued.add(callee)
                     queue.append(callee)
         return Reach(tuple(seen), tuple(dict.fromkeys(steps)), bool(queue))
+
+
+def _made_by(fn: ast.AST) -> dict[str, ast.expr | None]:
+    """Each name that the function binds, with what makes it when a raise can name it: the
+    call in `err = Refused(...)`, or the class in `except Refused as err`. None for a parameter,
+    another binding, or two bindings that differ."""
+    bound: dict[str, list[ast.expr | None]] = {}
+    targets: set[int] = set()
+    for node in ast.walk(fn):  # breadth first: an Assign comes before its target
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+        ):
+            targets.add(id(node.targets[0]))
+            bound.setdefault(node.targets[0].id, []).append(node.value)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.setdefault(node.name, []).append(node.type)
+        elif isinstance(node, ast.arg):
+            bound.setdefault(node.arg, []).append(None)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            if id(node) not in targets:
+                bound.setdefault(node.id, []).append(None)
+    return {
+        name: made[0]
+        if all(m is not None for m in made) and len({ast.dump(m) for m in made}) == 1  # type: ignore[arg-type]
+        else None
+        for name, made in bound.items()
+    }
 
 
 def _query_root(expr: ast.expr) -> ast.expr:
