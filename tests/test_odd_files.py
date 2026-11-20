@@ -139,8 +139,8 @@ def test_a_link_is_refused_only_when_asked(tmp_path: Path):
 # Reads of files that ship with the tool or that it installed itself, never a project file.
 OWN_FILES = {"install_source.py", "update.py", "plainfile.py"}
 OWN_SITES = {("presets.py", "tomllib.loads(path.read_text(")}
-# Not a raw read: the reader itself, an open of no file, and the memory's own `open`.
-OPENERS = {"plainfile", "os", "tarfile", "Memory", "io"}
+# Not a raw read: the reader itself, an open of no file or of a URL, and the memory's own `open`.
+OPENERS = {"plainfile", "os", "tarfile", "Memory", "Workspace", "io", "webbrowser"}
 
 
 def _raw_reads(path: Path) -> list[str]:
