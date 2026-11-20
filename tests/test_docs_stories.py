@@ -607,3 +607,85 @@ def test_diagram_reads_nodes_and_labeled_edges():
     )
     assert chart.nodes == {"Idle", "Busy", "Run", "Wait"}
     assert ("Busy", "Idle", "done [ok]") in chart.edges
+
+
+def test_diagram_reads_compact_classed_and_quoted_mermaid():
+    flow = diagram(
+        "---\ntitle: A guest replies\n---\nflowchart TD\n"
+        "    A-->B\n    C-.->D\n    E==>F\n    G~~~H\n"
+        "    I:::red --> J\n    K[Start]:::red -->|go| L\n"
+        "    endpoint[API] --> directions\n"
+        '    M["a ] b"] --> N\n'
+        "    O-- text -->P\n"
+        "    subgraph Box [The box]\n        Q --> R\n    end\n"
+    )
+    assert flow.kind == "flowchart"
+    assert set(flow.edges) == {
+        ("A", "B", ""),
+        ("C", "D", ""),
+        ("E", "F", ""),
+        ("G", "H", ""),
+        ("I", "J", ""),
+        ("K", "L", "go"),
+        ("endpoint", "directions", ""),
+        ("M", "N", ""),
+        ("O", "P", "text"),
+        ("Q", "R", ""),
+    }
+    assert "Box" in flow.nodes and "red" not in flow.nodes
+    chart = diagram(
+        "stateDiagram-v2\n    directionSet --> Idle\n    endless-->Busy: go\n"
+        "    Idle:::cold --> Busy\n    note right of Busy\n        Ghost --> Busy\n    end note\n"
+        "    note left of Idle : a note\n"
+    )
+    assert chart.nodes == {"directionSet", "Idle", "endless", "Busy"}
+    assert chart.edges == {
+        ("directionSet", "Idle", ""),
+        ("endless", "Busy", "go"),
+        ("Idle", "Busy", ""),
+    }
+
+
+EDGE_DETAIL = """\
+diagramDetails:
+  - diagram: 0
+    node: Saved
+    section: A guest replies
+  - diagram: 0
+    edge:
+      from: Form
+      to: Check
+      label:
+    section: A guest replies
+"""
+
+
+def test_save_takes_a_page_with_compact_mermaid_and_an_empty_label(party, repo, capsys):
+    page = FLOW.replace("diagramLinks: {}\n", "diagramLinks: {}\n" + EDGE_DETAIL).replace(
+        "    Check -->|yes| Saved[Reply saved]\n", "    Check-->Saved:::ok\n"
+    )
+    story(party, "guest-reply", page)
+    assert save("guest-reply", "post-api-reply") == 0, capsys.readouterr().err
+
+
+DEEP = "sources:\n" + "".join(" " * n + "-\n" for n in range(2, 6000, 2))
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "said"),
+    [
+        ("123", ("id: guest-reply", "id: 123"), 'quote it: id: "123"'),
+        ("guest-reply", ("sources: []\n", DEEP), "nests too deep"),
+    ],
+)
+def test_save_says_what_to_fix_in_odd_front_matter(party, repo, capsys, name, change, said):
+    story(party, name, FLOW.replace(*change))
+    assert save(name, "post-api-reply") == 1
+    assert said in capsys.readouterr().err
+
+
+def test_front_matter_keeps_a_comma_inside_quotes():
+    from cairnkit.docs_story_page import front_matter
+
+    front, _ = front_matter("---\nx: [\"a, b\", c, 'it''s, so', it's]\ny: {k: \"1, 2\"}\n---\n")
+    assert front == {"x": ["a, b", "c", "it's, so", "it's"], "y": {"k": "1, 2"}}

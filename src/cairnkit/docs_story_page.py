@@ -38,6 +38,26 @@ class PageError(Exception):
 # no anchor, tag or multi-line text reaches the tool.
 
 
+def _flow_parts(inner: str) -> list[str]:
+    """The items of a flow `[...]` or `{...}`, split at each comma outside quotes."""
+    parts, start, quote, escaped = [], 0, "", False
+    for at, char in enumerate(inner):
+        before = inner[start:at].strip()
+        if escaped:
+            escaped = False
+        elif quote:
+            if (char == "\\" and quote == '"') or char == "'" == quote == inner[at + 1 : at + 2]:
+                escaped = True  # `\"` inside "...", `''` inside '...'
+            elif char == quote:
+                quote = ""
+        elif char in "\"'" and (not before or before.endswith(":")):
+            quote = char  # a quote opens a value only at its start, not in `it's`
+        elif char == ",":
+            parts.append(inner[start:at])
+            start = at + 1
+    return [*parts, inner[start:]]
+
+
 def _scalar(text: str, line: int) -> object:
     text = text.strip()
     if text in ("null", "~", ""):
@@ -59,13 +79,13 @@ def _scalar(text: str, line: int) -> object:
         inner = text.removeprefix("[").removesuffix("]").strip()
         if not text.endswith("]"):
             raise PageError(f"front matter line {line}: a list in [] must end on its line")
-        return [_scalar(part, line) for part in inner.split(",")] if inner else []
+        return [_scalar(part, line) for part in _flow_parts(inner)] if inner else []
     if text[0] == "{":
         inner = text.removeprefix("{").removesuffix("}").strip()
         if not text.endswith("}"):
             raise PageError(f"front matter line {line}: a map in {{}} must end on its line")
         found: dict[str, object] = {}
-        for part in inner.split(",") if inner else []:
+        for part in _flow_parts(inner) if inner else []:
             key, sep, value = part.partition(":")
             if not sep:
                 raise PageError(f"front matter line {line}: {part.strip()!r} has no colon")
@@ -149,7 +169,10 @@ def front_matter(text: str) -> tuple[dict[str, object], str]:
     lines = _lines(match.group(1))
     if not lines:
         return {}, text[match.end() :]
-    data, end = _block(lines, 0, lines[0][1])
+    try:
+        data, end = _block(lines, 0, lines[0][1])
+    except RecursionError:
+        raise PageError("the front matter nests too deep") from None
     if not isinstance(data, dict) or end != len(lines):
         raise PageError("the front matter must be one map of fields")
     return data, text[match.end() :]
@@ -162,31 +185,44 @@ class Diagram:
     edges: frozenset[tuple[str, str, str]]
 
 
-_SHAPES = (("[[", "]]"), ("[(", ")]"), ("((", "))"), ("{{", "}}"), ("[", "]"), ("(", ")"))
-_SHAPES += (("{", "}"), (">", "]"))
-_ARROW = re.compile(r"\s*(<?(?:-{2,}|={2,}|-\.+-)(?:>|x|o)?)\s*(?:\|([^|]*)\|)?\s*")
-_TEXT_ARROW = re.compile(r"\s*--\s+(.+?)\s+-->\s*")
-_STATE_EDGE = re.compile(r"^(\[\*\]|[\w.-]+)\s*-->\s*(\[\*\]|[\w.-]+)\s*(?::\s*(.*))?$")
+_SHAPES = (("(((", ")))"), ("[[", "]]"), ("[(", ")]"), ("((", "))"), ("{{", "}}"), ("@{", "}"))
+_SHAPES += (("[", "]"), ("(", ")"), ("{", "}"), (">", "]"))
+# A `-` or `.` belongs to a node id only before a word character, so `A-->B` and `C-.->D` end
+# the id before the arrow.
+_NODE_ID_RE = r"[A-Za-z0-9_](?:\w|[.-](?=\w))*"
+_CLASS = r"(?::::[\w-]+)?"
+_NODE = re.compile(rf"\s*({_NODE_ID_RE}){_CLASS}")
+_ARROW = re.compile(r"\s*(<?(?:-{2,}|={2,}|-\.+-|~{3,})(?:>|x|o)?)\s*(?:\|([^|]*)\|)?\s*")
+_TEXT_ARROW = re.compile(r"\s*(?:--|==|-\.)\s+(.+?)\s+(?:-->|==>|\.->|---|===|\.-)\s*")
+_FLOW_SKIP = re.compile(r"(?:end|subgraph|direction|class|classDef|style|linkStyle|click)\b")
+_STATE_SKIP = re.compile(r"(?:direction|class|classDef)\b")
+_STATE_ID = rf"(\[\*\]|[\w.-]+?){_CLASS}"
+_STATE_EDGE = re.compile(rf"^{_STATE_ID}\s*-->\s*{_STATE_ID}\s*(?::\s*(.*))?$")
 
 
 def _flow_node(line: str, at: int) -> tuple[str | None, int]:
-    match = re.compile(r"\s*([A-Za-z0-9_][\w.-]*)").match(line, at)
+    match = _NODE.match(line, at)
     if not match:
         return None, at
     at = match.end()
     for opener, closer in _SHAPES:
         if line.startswith(opener, at):
-            end = line.find(closer, at + len(opener))
-            return match.group(1), (len(line) if end < 0 else end + len(closer))
+            start = at + len(opener)
+            text = re.compile(r'\s*"[^"]*"').match(line, start)  # a quoted label can hold `]`
+            end = line.find(closer, text.end() if text else start)
+            at = len(line) if end < 0 else end + len(closer)
+            at = re.compile(_CLASS).match(line, at).end()  # type: ignore[union-attr]
+            break
     return match.group(1), at
 
 
 def _flowchart(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
     nodes: set[str] = set()
     edges: set[tuple[str, str, str]] = set()
-    skip = ("class ", "classDef ", "style ", "linkStyle ", "click ", "subgraph", "end", "direction")
     for line in lines:
-        if line.startswith(skip) or line.startswith("%%"):
+        if group := re.match(rf"subgraph\s+({_NODE_ID_RE})", line):
+            nodes.add(group.group(1))
+        if _FLOW_SKIP.match(line) or line.startswith("%%"):
             continue
         at, before = 0, None
         while at < len(line):
@@ -219,8 +255,15 @@ def _flowchart(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
 def _state(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
     nodes: set[str] = set()
     edges: set[tuple[str, str, str]] = set()
+    in_note = False
     for line in lines:
-        if line.startswith(("class ", "classDef ", "note ", "direction", "%%")) or line == "}":
+        if in_note:
+            in_note = line != "end note"
+            continue
+        if re.match(r"note\b", line):
+            in_note = ":" not in line  # a note with no colon goes on to `end note`
+            continue
+        if _STATE_SKIP.match(line) or line.startswith("%%") or line == "}":
             continue
         match = re.match(r"^state\s+(?:\"[^\"]*\"\s+as\s+)?([\w.-]+)", line)
         if match:
@@ -241,6 +284,8 @@ def _state(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
 def diagram(text: str) -> Diagram:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     lines = [line for line in lines if not line.startswith("%%")]
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        lines = lines[lines.index("---", 1) + 1 :]  # a config block: title, theme
     kind = lines[0].split()[0] if lines else ""
     if kind.startswith("stateDiagram"):
         nodes, edges = _state(lines[1:])
@@ -344,7 +389,10 @@ def front_problems(front: dict[str, object], name: str, kind: str, root: Path) -
         if key not in REQUIRED + OPTIONAL
     ]
     if "id" in front and front["id"] != name:
-        found.append(f"front matter: `id` must be `{name}`, the story's name")
+        if str(front["id"]) == name:
+            found.append(f'front matter: `id` must be text; quote it: id: "{name}"')
+        else:
+            found.append(f"front matter: `id` must be `{name}`, the story's name")
     for key in ("title", "summary"):
         value = front.get(key)
         if key in front and not (isinstance(value, str) and value.strip()):
@@ -410,7 +458,8 @@ def _detail_problems(details: object, charts: list[Diagram], headings: list[str]
             if not isinstance(edge, dict) or set(edge) != {"from", "to", "label"}:
                 found.append(f"{where}: an edge needs from, to and label")
             else:
-                key = (str(edge["from"]), str(edge["to"]), str(edge["label"]).strip())
+                label = "" if edge["label"] is None else str(edge["label"]).strip()
+                key = (str(edge["from"]), str(edge["to"]), label)
                 if key not in chart.edges:
                     found.append(
                         f"{where}: the diagram has no edge {key[0]} --> {key[1]} "
