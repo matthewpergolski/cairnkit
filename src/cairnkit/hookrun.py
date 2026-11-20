@@ -562,19 +562,25 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
             with contextlib.suppress(Exception):
                 hold_heard(memory, key, "\n".join([*reasons, CAPTURE_GUIDE]))
         parts += reasons
-        board_line, joins = None, False
+        board_line, joins, told = None, False, []
         if not payload.get("agent_id"):
             with contextlib.suppress(Exception):
                 changed = any(reason in (WORK_CHANGED, BOTH_CHANGED) for reason in reasons)
-                board_line, joins = cards.stop_line(memory, key, changed)
+                board_line, joins, told = cards.stop_line(memory, key, changed)
         # The board line rides on a block that runs for another reason. Else the next prompt or
-        # tool result says it, so it costs no turn.
+        # tool result says it, so it costs no turn. A tool with only a stop hears it at a later
+        # stop that blocks, so it is told only once it was said.
         joined = bool(board_line and joins and parts)
         if joined:
             parts.append(board_line)
-        if board_line and (not joined or agent in STOP_MAY_BE_DROPPED) and agent not in ONLY_STOP:
+        held = bool(board_line) and (not joined or agent in STOP_MAY_BE_DROPPED)
+        held = held and agent not in ONLY_STOP
+        if held:
             with contextlib.suppress(Exception):
                 hold_heard(memory, key, board_line)
+        if told and (joined or held):
+            with contextlib.suppress(Exception):
+                cards.mark_told(memory, key, told)
         # An event asks its own question, so the guide comes only with a capture check.
         if reasons:
             parts.append(CAPTURE_GUIDE)

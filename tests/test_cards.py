@@ -1067,3 +1067,18 @@ def test_a_title_of_3000_characters_is_cut_when_written_and_when_shown(repo, mem
         len(row.title) <= board.MAX_CHARS
         for row in board.read_board(Memory.open(find_project(repo))).rows
     )
+
+
+def test_a_tool_with_only_a_stop_hook_is_told_of_an_ended_helper_once_it_hears_it(repo, mem):
+    project = find_project(repo)
+    memory = Memory.open(project)
+    start_session(memory, "s9")
+    holder = {**helper_holder(), "session": "s9"}
+    made = cards.create(memory, "Build the API", "doing", by="test", agent=holder)
+    cards.update(memory, made["id"], lambda c: cards.noted(c, "hook:subagent-stop", "helper ended"))
+    assert hookrun.stop_message(project, None, "generic", {"session_id": "s9"}) is None
+    (repo / "README.md").write_text("the lead changed it\n")
+    said = hookrun.stop_message(project, None, "generic", {"session_id": "s9"})
+    assert said and "Helper ended; card " in said, "the line waited for a stop that blocks"
+    again = hookrun.stop_message(project, None, "generic", {"session_id": "s9"}) or ""
+    assert "Helper ended" not in again

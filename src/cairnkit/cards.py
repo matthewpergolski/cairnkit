@@ -835,18 +835,21 @@ def _held_here(memory: Memory, card: dict, session: str) -> bool:
     return bool(checkout) and Path(checkout).resolve() == memory.project.root.resolve()
 
 
-def stop_line(memory: Memory, session: str, work_changed: bool) -> tuple[str | None, bool]:
+def stop_line(
+    memory: Memory, session: str, work_changed: bool
+) -> tuple[str | None, bool, list[str]]:
     """At most one board line for a stop, and True when it may join a block that runs for
     another reason. The line names the helpers of this session whose cards wait for a move
     since they ended, else, when the work changed, says that no card names the work. Each ended
-    helper is named once (the `told` list of the session state). The "no card" line never joins
+    helper is named once: the caller gives the third value to `mark_told` once the line was said
+    or held, and a line that reached no one is said at a later stop. The "no card" line never joins
     a block: it would come with each capture check, whose words are bounded, so the next prompt
     or tool result says it."""
-    from cairnkit.session import load_state, save_state
+    from cairnkit.session import load_state
 
     state = load_state(memory, session)
     if state is None:
-        return None, False
+        return None, False, []
     mine = [card for card in read_all(memory) if _held_here(memory, card, session)]
     told = state.get("told", [])
     ended = [
@@ -858,19 +861,32 @@ def stop_line(memory: Memory, session: str, work_changed: bool) -> tuple[str | N
     ]
     if ended:
         named = ended[:MAX_NAMED]
-        state.setdefault("told", []).extend(
-            f"{ENDED_TOLD}{card['id']}:{ended_at(card)}" for card in named
-        )
-        save_state(memory, session, state)
+        keys = [f"{ENDED_TOLD}{card['id']}:{ended_at(card)}" for card in named]
         ids = ", ".join(short(card["id"]) for card in named)
         first = short(named[0]["id"])
         return (
-            f"Helper ended; card {ids} still shows doing. Move it: `memory card done {first}`, "
-            f"`block {first} --on owner --why ...`, or `next {first}`."
-        ), True
+            (
+                f"Helper ended; card {ids} still shows doing. Move it: `memory card done {first}`, "
+                f"`block {first} --on owner --why ...`, or `next {first}`."
+            ),
+            True,
+            keys,
+        )
     if work_changed and not any(card["state"] == "doing" for card in mine):
-        return NO_CARD, False
-    return None, False
+        return NO_CARD, False, []
+    return None, False, []
+
+
+def mark_told(memory: Memory, session: str, keys: list[str]) -> None:
+    """The ended helpers of a stop line that was said or held."""
+    from cairnkit.session import load_state, save_state
+
+    state = load_state(memory, session)
+    if state is None or not keys:
+        return
+    told = state.setdefault("told", [])
+    told.extend(key for key in keys if key not in told)
+    save_state(memory, session, state)
 
 
 NO_CARD = (
