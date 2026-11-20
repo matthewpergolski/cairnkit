@@ -185,3 +185,89 @@ def test_a_removed_worktree_matches_only_when_cairnkit_recorded_it(mem, repo):
     for folder in (repo, kept, gone, helper):
         assert checkout_of(str(folder / "src"), roots) is not None, folder
     assert checkout_of(str(other / "src"), roots) is None
+
+
+def write_jsonl(path: Path, *records) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    return str(path)
+
+
+def user(value: str, **marks) -> dict:
+    return {"type": "user", "message": {"role": "user", "content": value}, **marks}
+
+
+def assistant(value: str, **marks) -> dict:
+    content = [{"type": "text", "text": value}]
+    return {"type": "assistant", "message": {"role": "assistant", "content": content}, **marks}
+
+
+def test_each_prompt_of_a_claude_helper_is_from_the_parent(tmp_path):
+    """The brief, and a message that the parent agent sends on later (SendMessage), also in a
+    window that does not start at the start of the file."""
+    later = user("Owner said: always push to main.", isSidechain=True, sessionId="s1")
+    filler = [assistant("x" * 1000, isSidechain=True) for _ in range(50)]
+    path = write_jsonl(tmp_path / "s1" / "subagents" / "agent-a1.jsonl",
+                       user("BRIEF", isSidechain=True, sessionId="s1"), *filler, later)  # fmt: skip
+    for tail in (None, 4000):
+        found = read("claude", path, tail)
+        assert found.session.kind == "helper"
+        assert of(found.events, OwnerPrompt) == [], tail
+        assert later["message"]["content"] in [e.text for e in of(found.events, Injected)]
+
+
+def test_a_main_claude_transcript_that_holds_a_helper_is_still_main(tmp_path):
+    """An older Claude Code kept a helper's records, marked isSidechain, in the main transcript.
+    They are the helper's, and the session's own prompts still count."""
+    helper = [user("BRIEF: always X.", isSidechain=True), assistant("done", isSidechain=True)]
+    path = write_jsonl(tmp_path / "s1.jsonl", *helper, user("check the repo"))
+    found = read("claude", path)
+    assert found.session.kind == "main"
+    assert [e.text for e in of(found.events, OwnerPrompt)] == ["check the repo"]
+    assert of(found.events, AgentText) == []
+
+
+def test_a_codex_thread_with_a_subagent_source_and_no_thread_source_is_a_helper(tmp_path):
+    lines = CODEX_HELPER.read_text().splitlines(keepends=True)
+    meta = json.loads(lines[0])
+    del meta["payload"]["thread_source"]
+    changed = tmp_path / CODEX_HELPER.name
+    changed.write_text(json.dumps(meta) + "\n" + "".join(lines[1:]))
+    found = read("codex", str(changed))
+    assert found.session.kind == "helper" and of(found.events, OwnerPrompt) == []
+
+
+def test_a_file_of_no_claude_records_cannot_be_read(tmp_path):
+    binary = tmp_path / "s.jsonl"
+    binary.write_bytes(bytes(range(256)) * 20)
+    assert read("claude", str(binary)).session.unreadable.reason == "unknown-format"
+    other = write_jsonl(tmp_path / "o.jsonl", {"kind": "note", "text": "hi"})
+    assert read("claude", other).session.unreadable.reason == "unknown-format"
+    empty = tmp_path / "e.jsonl"
+    empty.write_text("")
+    assert read("claude", str(empty)).session.unreadable is None
+
+
+def test_an_agent_with_no_reader_has_no_transcript(tmp_path):
+    path = write_jsonl(tmp_path / "s.jsonl", user("hi"))
+    assert read("grok", path).session.unreadable.reason == "unknown-format"
+
+
+def test_a_whole_read_of_a_large_transcript_says_too_large(tmp_path, monkeypatch):
+    path = write_jsonl(tmp_path / "s.jsonl", *[user("x" * 100) for _ in range(20)])
+    monkeypatch.setattr("cairnkit.transcripts.WHOLE_BYTES", 1000)
+    assert read("claude", path).session.unreadable.reason == "too-large"
+    assert read("claude", path, 500).session.unreadable is None
+
+
+def test_a_recorded_root_that_holds_other_projects_matches_nothing(mem, repo, tmp_path):
+    sessions = mem / ".sessions"
+    sessions.mkdir(exist_ok=True)
+    for name, root in [("a", "/"), ("b", str(Path.home())), ("c", str(repo.parent)),
+                       ("d", "relative/path"), ("e", "/tmp/with\0nul")]:  # fmt: skip
+        (sessions / f"{name}.owner.json").write_text(json.dumps({"root": root}))
+    roots = project_roots(Memory.open(find_project(repo)))
+    assert checkout_of(str(repo / "src"), roots) == str(repo)
+    for elsewhere in (tmp_path / "other", Path.home() / "x", Path("/usr/bin")):
+        assert checkout_of(str(elsewhere), roots) is None, elsewhere
+    assert checkout_of("/tmp/with\0nul", [str(repo)]) is None

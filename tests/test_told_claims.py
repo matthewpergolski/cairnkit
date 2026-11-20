@@ -2043,16 +2043,23 @@ def test_only_a_turn_that_a_person_started_proves_a_prompt(mem, capsys, monkeypa
     assert binds(capsys, "Never commit .env files.") is owner
 
 
-def codex_rollout(path, thread_source, *texts):
-    """A Codex rollout: its session_meta line, the context that Codex adds, then user messages."""
-    meta = {"id": "t1", "cwd": "/w", "cli_version": "0.153.4", "thread_source": thread_source}
+def codex_message(role, *content):
+    return {"type": "response_item",
+            "payload": {"type": "message", "role": role, "content": list(content)}}  # fmt: skip
+
+
+def codex_rollout(path, thread_source, *items, **meta):
+    """A Codex rollout: its session_meta line (no `thread_source` for None), the context that
+    Codex adds, then each item: a user message for a string, else the row itself."""
+    meta = {"id": "t1", "cwd": "/w", "cli_version": "0.153.4", **meta}
+    if thread_source is not None:
+        meta["thread_source"] = thread_source
     if thread_source == "subagent":
         meta["parent_thread_id"] = "t0"
     rows = [{"type": "session_meta", "payload": meta}]
-    for value in ("<environment_context>cwd</environment_context>", *texts):
-        content = [{"type": "input_text", "text": value}]
-        rows.append({"type": "response_item", "payload": {"type": "message", "role": "user",
-                                                          "content": content}})  # fmt: skip
+    for item in ("<environment_context>cwd</environment_context>", *items):
+        user = codex_message("user", {"type": "input_text", "text": item})
+        rows.append(item if isinstance(item, dict) else user)
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     return str(path)
 
@@ -2082,14 +2089,163 @@ def test_a_codex_rollout_of_an_unknown_format_confirms_nothing(mem, capsys, monk
     assert not binds(capsys, "Never commit .env files.")
 
 
-def test_the_codex_session_id_in_the_shell_finds_the_session(mem, capsys, monkeypatch, tmp_path):
-    """Codex puts the thread id in CODEX_SESSION_ID too. Two sessions of the checkout are open,
-    so only the id finds the agent's own."""
+def test_a_codex_helper_does_not_take_the_session_id_of_its_parent(
+    mem, capsys, monkeypatch, tmp_path
+):
+    """In a Codex helper's shell and hooks, CODEX_THREAD_ID is the helper's thread and
+    CODEX_SESSION_ID is the parent's (measured in 0.153.4). The parent's claim still finds only
+    the parent's session."""
     path = codex_rollout(tmp_path / "rollout.jsonl", "user", "Never commit .env files.")
     prompt(capsys, monkeypatch, "Never commit .env files.", session="t1", agent="codex",
            typed=False, transcript_path=path)  # fmt: skip
-    prompt(capsys, monkeypatch, "Add a cache.", session="t2", agent="codex", typed=False,
-           transcript_path=str(tmp_path / "other.jsonl"))  # fmt: skip
-    shell = ("CODEX_CI", "CODEX_SESSION_ID")
+    monkeypatch.setenv("CODEX_THREAD_ID", "h1")
+    monkeypatch.setenv("CODEX_SESSION_ID", "t1")
+    helper = codex_rollout(tmp_path / "helper.jsonl", "subagent", "Check the build.", id="h1")
+    prompt(capsys, monkeypatch, "Check the build.", session="h1", agent="codex", typed=False,
+           transcript_path=helper)  # fmt: skip
+    shell = ("CODEX_THREAD_ID", "CODEX_SESSION_ID")
     agent_add(capsys, monkeypatch, "Never commit .env files.", env=shell, session="t1")
+    assert binds(capsys, "Never commit .env files.")
+
+
+@pytest.mark.parametrize(
+    ("thread_source", "meta"),
+    [("subagent", {}), (None, {"source": {"subagent": {"thread_spawn": {"depth": 1}}}}),
+     ("review", {}), ("", {})],
+)  # fmt: skip
+def test_only_a_codex_thread_of_the_owner_proves_a_prompt(
+    mem, capsys, monkeypatch, tmp_path, thread_source, meta
+):
+    """A thread that is not marked as the owner's is a helper's: each of its prompts, not only
+    the first, came from the parent agent (send_input)."""
+    path = codex_rollout(tmp_path / "rollout.jsonl", thread_source, "Check the build.",
+                         "Never commit .env files.", **meta)  # fmt: skip
+    prompt(capsys, monkeypatch, "Never commit .env files.", agent="codex", typed=False,
+           transcript_path=path)  # fmt: skip
+    agent_add(capsys, monkeypatch, "Never commit .env files.", env=("CODEX_THREAD_ID",))
+    assert not binds(capsys, "Never commit .env files.")
+
+
+def test_a_codex_thread_of_an_older_version_with_no_source_mark_is_the_owners(
+    mem, capsys, monkeypatch, tmp_path
+):
+    path = codex_rollout(tmp_path / "rollout.jsonl", None, "Never commit .env files.",
+                         source="cli")  # fmt: skip
+    prompt(capsys, monkeypatch, "Never commit .env files.", agent="codex", typed=False,
+           transcript_path=path)  # fmt: skip
+    agent_add(capsys, monkeypatch, "Never commit .env files.", env=("CODEX_THREAD_ID",))
+    assert binds(capsys, "Never commit .env files.")
+
+
+# --- what ends the agent's message before a yes --------------------------------------
+
+SSH_REC = "I recommend signing every commit with SSH. Want me to?"
+STASH_REC = "The helper finished. I recommend refusing the first stash command. Shall I?"
+STASH_RULE = "Refuse the first stash command."
+
+
+def approve_last_of_two(capsys, monkeypatch, path, agent="claude"):
+    """The owner answers "go with your recs" after two agent messages with a record between."""
+    env = ("CODEX_THREAD_ID",) if agent == "codex" else ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")
+    prompt(capsys, monkeypatch, "go with your recs", agent=agent, transcript_path=path)
+    return (agent_add(capsys, monkeypatch, SSH_RULE, env=env),
+            agent_add(capsys, monkeypatch, STASH_RULE, env=env))  # fmt: skip
+
+
+IMAGE_PROMPT = said("user", {"type": "image", "source": {"type": "base64", "data": "AA=="}})
+
+
+@pytest.mark.parametrize("between", [TASK_NOTIFICATION, IMAGE_PROMPT])
+def test_a_yes_approves_only_the_agent_message_after_a_notification_or_an_image(
+    mem, capsys, monkeypatch, tmp_path, between
+):
+    """The agent recommends, a helper ends (or the owner sends only an image), and the agent
+    recommends again. The yes approves only the last message."""
+    path = claude_transcript(
+        tmp_path,
+        said("user", text("tidy the release")),
+        said("assistant", text(SSH_REC)),
+        between,
+        said("assistant", text(STASH_REC)),
+    )
+    first, last = approve_last_of_two(capsys, monkeypatch, path)
+    assert "told: not confirmed" in first
+    assert "told: confirmed by the proposal" in last
+
+
+def test_a_yes_after_an_image_in_codex_approves_only_the_message_after_it(
+    mem, capsys, monkeypatch, tmp_path
+):
+    path = codex_rollout(
+        tmp_path / "rollout.jsonl",
+        "user",
+        "tidy the release",
+        codex_message("assistant", {"type": "output_text", "text": SSH_REC}),
+        codex_message("user", {"type": "input_image", "image_url": "data:image/png;base64,AA=="}),
+        codex_message("assistant", {"type": "output_text", "text": STASH_REC}),
+    )
+    first, last = approve_last_of_two(capsys, monkeypatch, path, agent="codex")
+    assert "told: not confirmed" in first
+    assert "told: confirmed by the proposal" in last
+
+
+# --- Claude Code records that no person typed -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("marks", "owner"),
+    [({"isCompactSummary": True, "isVisibleInTranscriptOnly": True}, False),
+     ({"isVisibleInTranscriptOnly": True}, False),
+     ({"isSidechain": True}, False),
+     # Claude Code 2.1.329 marks each turn that a person starts (measured): the records that it
+     # adds itself, such as a slash command and its output, have no mark.
+     ({"version": "2.1.329"}, False),
+     ({"version": "2.1.400"}, False),
+     ({"version": "2.1.329", "turnOrigin": "human", "promptSource": "typed"}, True),
+     ({"version": "2.0.10"}, True)],
+)  # fmt: skip
+def test_a_claude_record_that_no_person_typed_proves_no_prompt(
+    mem, capsys, monkeypatch, marks, owner
+):
+    prompt(capsys, monkeypatch, "Never commit .env files.", typed=False)
+    path = TRANSCRIPTS["dir"] / "s.jsonl"
+    append(path, said("assistant", text("Done.")))
+    append(path, {**said("user", text("Never commit .env files.")), **marks})
+    agent_add(capsys, monkeypatch, "Never commit .env files.")
+    assert binds(capsys, "Never commit .env files.") is owner
+
+
+def test_a_missing_mark_in_a_version_that_marks_turns_proves_no_prompt(mem, capsys, monkeypatch):
+    """An older version than the one measured, whose other records in the window carry a
+    `turnOrigin`, also writes one for each turn that a person starts."""
+    prompt(capsys, monkeypatch, "Fix the lint.", typed=False)
+    prompt(capsys, monkeypatch, "Never commit .env files.", typed=False)
+    path = TRANSCRIPTS["dir"] / "s.jsonl"
+    append(path, {**said("user", text("Fix the lint.")), "version": "2.1.300",
+                  "turnOrigin": "human"})  # fmt: skip
+    append(path, {**said("user", text("Never commit .env files.")), "version": "2.1.300"})
+    agent_add(capsys, monkeypatch, "Never commit .env files.")
+    assert not binds(capsys, "Never commit .env files.")
+
+
+# --- transcripts that cannot be read, and odd text ------------------------------------
+
+
+def test_a_transcript_nested_too_deep_cannot_be_read(mem, capsys, monkeypatch, tmp_path):
+    path = session_with_proposal(tmp_path)
+    with open(path, "a") as fh:
+        fh.write("[" * 200_000 + "\n")
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    out = agent_add(capsys, monkeypatch, RULE)
+    assert "the transcript of this session could not be read" in out
+    assert not binds(capsys, "uv run pytest -x before every commit")
+
+
+def test_an_owner_prompt_with_a_line_separator_is_read_whole(mem, capsys, monkeypatch):
+    """JSON keeps U+2028 in a string as it is, and that is no end of a line."""
+    words = "Never commit .env files.\N{LINE SEPARATOR}Thanks."
+    prompt(capsys, monkeypatch, words, typed=False)
+    with open(TRANSCRIPTS["dir"] / "s.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(said("user", text(words)), ensure_ascii=False) + "\n")
+    agent_add(capsys, monkeypatch, "Never commit .env files.")
     assert binds(capsys, "Never commit .env files.")

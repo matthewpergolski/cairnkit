@@ -17,6 +17,7 @@ longer lists a removed worktree. The match uses paths only and reads no transcri
 from __future__ import annotations
 
 import contextlib
+import functools
 import heapq
 import json
 import os
@@ -31,6 +32,8 @@ from cairnkit.memory import Memory
 
 # A Codex session_meta line holds the system prompt (about 22 KB in 0.153.4).
 HEAD_BYTES = 1024 * 1024
+# The most that a read of a whole transcript (no `tail`) takes in.
+WHOLE_BYTES = 256 * 1024 * 1024
 SUMMARY_CHARS = 300
 
 
@@ -134,13 +137,13 @@ class _Cannot(Exception):
 class _Lines:
     head: dict | None  # the first record of the file
     records: list[dict]  # the whole records in the window, oldest first
-    whole: bool  # the window starts at the start of the file
+    blank: bool  # the window holds no text
 
 
-def _records(lines: Iterable[str]) -> Iterator[dict]:
+def _records(lines: Iterable[bytes]) -> Iterator[dict]:
     for line in lines:
         try:
-            record = json.loads(line)
+            record = json.loads(line.decode("utf-8", "replace"))
         except ValueError:
             continue
         if isinstance(record, dict):
@@ -148,18 +151,23 @@ def _records(lines: Iterable[str]) -> Iterator[dict]:
 
 
 def _jsonl(path: str, tail: int | None) -> _Lines:
-    """The records in the last `tail` bytes of a JSON lines file (all with None), and its first."""
+    """The records in the last `tail` bytes of a JSON lines file (all with None), and its first.
+    A line ends only at a newline byte: str.splitlines also ends one at U+2028 and others, which
+    JSON keeps in a string as they are."""
     if path.endswith(".zst"):
         raise _Cannot(Unreadable("compressed", path))
     with os.fdopen(plainfile.open_fd(path), "rb") as fh:
         size = os.fstat(fh.fileno()).st_size
+        if tail is None and size > WHOLE_BYTES:
+            raise _Cannot(Unreadable("too-large", f"{size} bytes"))
         start = 0 if tail is None else max(0, size - tail)
         fh.seek(start)
-        lines = fh.read(tail).decode("utf-8", "replace").splitlines()
+        window = fh.read(tail)
         fh.seek(0)
-        first = fh.readline(HEAD_BYTES).decode("utf-8", "replace")
+        first = fh.readline(HEAD_BYTES)
+    lines = window.split(b"\n")
     records = list(_records(lines[1:] if start else lines))
-    return _Lines(next(_records([first]), None), records, whole=not start)
+    return _Lines(next(_records([first]), None), records, blank=not window.strip())
 
 
 def _time(value: object) -> float | None:
@@ -206,20 +214,19 @@ def _stamped(lines: _Lines, session: Session, events_of: Callable[[dict, dict], 
         found += events_of(
             record, {"session": session.id, "agent": session.agent, "at": at, "seq": seq}
         )
-    if session.kind == "helper" and lines.whole:
-        found = _brief(found)
-    return tuple(found)
+    return tuple(_from_parent(found) if session.kind == "helper" else found)
 
 
-def _brief(events: list[Event]) -> list[Event]:
-    """The first prompt of a helper session is the parent agent's brief. Every tool records it
-    as a prompt of a person, so only the session's kind tells it apart."""
-    first = next((e.seq for e in events if isinstance(e, OwnerPrompt)), None)
+def _from_parent(events: list[Event]) -> list[Event]:
+    """No person types into a helper session. Its first prompt is the parent agent's brief, and
+    a later one is a message that the parent agent sent on (Claude Code SendMessage, Codex
+    send_input). Every tool records them as prompts of a person, so only the session's kind
+    tells them apart."""
     return [
         Injected(
             session=e.session, agent=e.agent, at=e.at, seq=e.seq, text=e.text, kind="helper-prompt"
         )
-        if isinstance(e, OwnerPrompt) and e.seq == first
+        if isinstance(e, OwnerPrompt)
         else e
         for e in events
     ]
@@ -228,10 +235,18 @@ def _brief(events: list[Event]) -> list[Event]:
 # --- Claude Code ----------------------------------------------------------------------------
 
 PROMPT_SOURCE = {"typed": "typed", "queued": "queued", "sdk": "sdk"}
-# Who started a turn (`turnOrigin`, Claude Code 2.1.329). Only a person, or a script that runs the
-# CLI for one (`sdk`), gives owner text. An older version writes no mark. An unknown mark is no
-# person's, so a new kind of injected turn never counts as the owner's words.
-PERSON_TURNS = (None, "human", "sdk")
+# Who started a turn (`turnOrigin`). Only a person (`human`: typed or pasted at the prompt,
+# measured in an interactive 2.1.329 session), or a script that runs the CLI for one (`sdk`),
+# gives owner text. An unknown mark is no person's, so a new kind of injected turn never counts
+# as the owner's words. An older version writes no mark. A version that writes it leaves it out
+# of the records that it adds itself (a compact summary, a slash command and its output,
+# measured), so there a missing mark is no person's either.
+PERSON_TURNS = ("human", "sdk")
+MARKED_FROM = (2, 1, 329)
+# Text that Claude Code writes as a user record but that no person typed in this turn.
+NOT_TYPED_RECORD = ("isMeta", "isCompactSummary", "isVisibleInTranscriptOnly")
+# The record types that each Claude Code session writes. A window with none is no transcript.
+CLAUDE_TYPES = ("user", "assistant", "attachment", "system")
 TURN_ORIGIN = {
     "task_notification": "task-notification",
     "scheduled": "synthetic",
@@ -268,17 +283,28 @@ def _typed_queued(attachment: object) -> bool:
     )
 
 
-def _claude_events(record: dict, stamp: dict) -> list[Event]:
+def _version(value: object) -> tuple[int, ...]:
+    parts = str(value).split(".")
+    return tuple(int(part) for part in parts) if all(p.isdigit() for p in parts) else ()
+
+
+def _claude_events(record: dict, stamp: dict, *, helper: bool, marked: set) -> list[Event]:
     """`type: assistant` records hold text, tool_use or thinking blocks. A `type: user` record is
-    a prompt, or tool results. An `isMeta` record is text that the tool added. A message that the
-    owner typed during a turn is a `type: attachment` record (`_typed_queued`). Other record types
-    are the tool's bookkeeping."""
+    a prompt, or tool results. A message that the owner typed during a turn is a
+    `type: attachment` record (`_typed_queued`). Other record types are the tool's bookkeeping.
+    An `isSidechain` record is a helper's: in a main transcript (an older version kept a helper
+    there) it is no text of this session. `marked` holds the versions that write `turnOrigin`."""
     kind = record.get("type")
     message = record.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     blocks = (
         [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
     )
+    if kind in ("user", "assistant") and record.get("isSidechain") is True and not helper:
+        texts = block_texts(content, ("text",))
+        return [Injected(**stamp, text="\n".join(texts), kind="helper-prompt")]
+    if kind == "assistant" and isinstance(content, str):
+        return [AgentText(**stamp, text=content)]
     if kind == "assistant":
         return [
             AgentText(**stamp, text=str(block.get("text") or ""))
@@ -292,7 +318,7 @@ def _claude_events(record: dict, stamp: dict) -> list[Event]:
             for block in blocks
             if block.get("type") in ("text", "tool_use", "server_tool_use")
         ]
-    if kind == "user" and record.get("isMeta"):
+    if kind == "user" and any(record.get(name) for name in NOT_TYPED_RECORD):
         return [Injected(**stamp, text="\n".join(block_texts(content, ("text",))), kind="context")]
     if kind == "user":
         results = [block for block in blocks if block.get("type") == "tool_result"]
@@ -308,11 +334,14 @@ def _claude_events(record: dict, stamp: dict) -> list[Event]:
             ]
         texts = block_texts(content, ("text",))
         turn = record.get("turnOrigin")
-        if turn not in PERSON_TURNS:
-            kind = TURN_ORIGIN.get(str(turn), "unknown")
+        version = record.get("version")
+        unmarked = turn is None and version not in marked and _version(version) < MARKED_FROM
+        if turn not in PERSON_TURNS and not unmarked:
+            kind = TURN_ORIGIN.get(str(turn), "helper-prompt" if helper else "unknown")
             return [Injected(**stamp, text="\n".join(texts), kind=kind)]
         origin = PROMPT_SOURCE.get(str(record.get("promptSource")), "unknown")
-        return [OwnerPrompt(**stamp, text=text, origin=origin) for text in texts]
+        # A prompt of only an image is a prompt too: it ends the agent's message before it.
+        return [OwnerPrompt(**stamp, text=text, origin=origin) for text in texts or [""]]
     attachment = record.get("attachment")
     if kind != "attachment" or record.get("isMeta") or not isinstance(attachment, dict):
         return []
@@ -326,10 +355,16 @@ def _claude_events(record: dict, stamp: dict) -> list[Event]:
 
 def _claude(path: str, tail: int | None) -> Transcript:
     """Claude Code: `<config>/projects/<slug>/<session id>.jsonl`, and a helper's own transcript
-    at `<session id>/subagents/agent-<agent id>.jsonl`, whose records are `isSidechain`."""
+    at `<session id>/subagents/agent-<agent id>.jsonl`, whose records are `isSidechain`. The
+    place of the file tells a helper's transcript, because a window of a main one can start with
+    the records of a helper that an older version kept there."""
     lines = _jsonl(path, tail)
-    turn = next((r for r in lines.records if r.get("type") in ("user", "assistant")), {})
-    helper = Path(path).parent.name == "subagents" or turn.get("isSidechain") is True
+    if not lines.blank and not any(r.get("type") in CLAUDE_TYPES for r in lines.records):
+        raise _Cannot(Unreadable("unknown-format", "no record of a Claude Code type"))
+    turns = [r for r in lines.records if r.get("type") in ("user", "assistant")]
+    turn = turns[0] if turns else {}
+    file = Path(path)
+    helper = file.parent.name == "subagents" or file.stem.startswith("agent-")
     parent = str(turn.get("sessionId") or "")
     version = turn.get("version")
     session = Session(
@@ -345,7 +380,9 @@ def _claude(path: str, tail: int | None) -> Transcript:
         started=_started(lines),
         format=f"claude-code {version}" if isinstance(version, str) else "claude-code",
     )
-    return Transcript(session, _stamped(lines, session, _claude_events))
+    marked = {r.get("version") for r in turns if "turnOrigin" in r} - {None}
+    events_of = functools.partial(_claude_events, helper=helper, marked=marked)
+    return Transcript(session, _stamped(lines, session, events_of))
 
 
 # --- Codex ----------------------------------------------------------------------------------
@@ -360,15 +397,14 @@ def _codex_events(record: dict, stamp: dict) -> list[Event]:
     kind = str(payload.get("type"))
     if kind == "reasoning":
         return []
+    # A message of only an image still ends the message before it.
     if kind == "message" and payload.get("role") == "assistant":
-        return [
-            AgentText(**stamp, text=text)
-            for text in block_texts(payload.get("content"), ("output_text",))
-        ]
+        texts = block_texts(payload.get("content"), ("output_text",))
+        return [AgentText(**stamp, text=text) for text in texts or [""]]
     if kind == "message":
         texts = block_texts(payload.get("content"), ("input_text",))
         if payload.get("role") == "user" and not any(t.lstrip().startswith("<") for t in texts):
-            return [OwnerPrompt(**stamp, text=text, origin="unknown") for text in texts]
+            return [OwnerPrompt(**stamp, text=text, origin="unknown") for text in texts or [""]]
         return [Injected(**stamp, text="\n".join(texts), kind="context")]
     call_id = str(payload.get("call_id") or "")
     if kind.endswith("_output"):
@@ -380,11 +416,21 @@ def _codex_events(record: dict, stamp: dict) -> list[Event]:
     return [ToolCall(**stamp, call_id=call_id, name=name, input_summary=summary)]
 
 
+def _codex_helper(meta: dict) -> bool:
+    """The owner's own thread has `thread_source: user` (0.153.4), or, in a version that writes
+    no `thread_source`, a `source` that names no `subagent`. Any other thread is a helper's, so a
+    new kind of thread never counts as the owner's."""
+    if "thread_source" in meta:
+        return meta["thread_source"] != "user"
+    source = meta.get("source")
+    return isinstance(source, dict) and "subagent" in source
+
+
 def _codex(path: str, tail: int | None) -> Transcript:
     """Codex: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. The first line
-    is a `session_meta` record; a helper's has `thread_source: subagent`. Codex marks no other
-    origin: the context it adds is a user message in tags, and real input also gets an
-    `event_msg` UserMessage item, which a helper's brief gets too."""
+    is a `session_meta` record (`_codex_helper`). Codex marks no other origin: the context it
+    adds is a user message in tags, and real input also gets an `event_msg` UserMessage item,
+    which a helper's brief gets too."""
     lines = _jsonl(path, tail)
     head = lines.head or {}
     meta = head.get("payload")
@@ -393,7 +439,7 @@ def _codex(path: str, tail: int | None) -> Transcript:
         raise _Cannot(Unreadable("unknown-format", "the first line is no session_meta"))
     if meta.get("history_mode") not in (None, "paginated"):
         raise _Cannot(Unreadable("unknown-format", f"history_mode {meta.get('history_mode')}"))
-    helper = meta.get("thread_source") == "subagent"
+    helper = _codex_helper(meta)
     version = meta.get("cli_version")
     session = Session(
         agent="codex",
@@ -415,9 +461,11 @@ READERS: dict[str, Reader] = {"claude": _claude, "codex": _codex}
 
 
 def read(agent: str, transcript: str, tail: int | None = None) -> Transcript:
-    """The session and the events of a transcript of `agent` (one in READERS): of its last `tail`
-    bytes, or of all of it."""
+    """The session and the events of a transcript of `agent`: of its last `tail` bytes, or of all
+    of it up to WHOLE_BYTES. An agent with no reader in READERS has no transcript to read."""
     try:
+        if agent not in READERS:
+            raise _Cannot(Unreadable("unknown-format", f"no reader for {agent}"))
         return READERS[agent](transcript, tail)
     except _Cannot as cannot:
         why = cannot.args[0]
@@ -425,6 +473,8 @@ def read(agent: str, transcript: str, tail: int | None = None) -> Transcript:
         why = Unreadable("no-store", str(error))
     except (OSError, ValueError) as error:
         why = Unreadable("denied", str(error))
+    except RecursionError:
+        why = Unreadable("unknown-format", "a record nests too deep")
     return Transcript(Session(agent, "", transcript, "", None, None, "main", 0.0, "", why), ())
 
 
@@ -433,13 +483,31 @@ def merge(*streams: Iterable[Event]) -> Iterator[Event]:
     return heapq.merge(*streams, key=lambda event: (event.at, event.agent, event.seq))
 
 
+def _absolute(value: str) -> Path | None:
+    """The path resolved, when it is absolute and holds no NUL (Path.resolve refuses a NUL)."""
+    return Path(value).resolve() if value.startswith("/") and "\0" not in value else None
+
+
 def checkout_of(cwd: str, roots: Iterable[str]) -> str | None:
     """The deepest root that is `cwd` or holds it, or None."""
-    if not cwd:
+    here = _absolute(cwd)
+    if here is None:
         return None
-    here = Path(cwd).resolve()
-    found = [root for root in roots if here.is_relative_to(Path(root).resolve())]
-    return max(found, key=lambda root: len(Path(root).resolve().parts), default=None)
+    found = [
+        (len(path.parts), root)
+        for root in roots
+        if (path := _absolute(root)) is not None and here.is_relative_to(path)
+    ]
+    return max(found, default=(0, None))[1]
+
+
+def _recorded_root(value: str, main: Path) -> bool:
+    """A recorded checkout that can be this project's: not `/`, the home folder, or another
+    folder that holds the main checkout, because each of those holds other projects too."""
+    path = _absolute(value)
+    if path is None or path == Path.home().resolve():
+        return False
+    return path == main or not main.is_relative_to(path)
 
 
 def project_roots(memory: Memory) -> list[str]:
@@ -451,5 +519,7 @@ def project_roots(memory: Memory) -> list[str]:
             data = json.loads(plainfile.read_text(path, encoding="utf-8", limit=1_000_000))
             if isinstance(data, dict) and isinstance(data.get("root"), str) and data["root"]:
                 recorded.append(data["root"])
+    main = Path(memory.project.main_root).resolve()
+    recorded = [r for r in [*recorded, *helpers.checkouts(memory)] if _recorded_root(r, main)]
     listed = [str(path) for path in memory.project.checkouts]
-    return list(dict.fromkeys([*listed, *recorded, *helpers.checkouts(memory)]))
+    return list(dict.fromkeys([*listed, *recorded]))

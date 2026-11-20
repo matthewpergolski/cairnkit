@@ -119,16 +119,17 @@ PROOF_AGENT_TEXTS = 20
 OPEN_SECONDS = 1800
 TRANSCRIPTS_KEPT = 2
 IDS_KEPT = 8
-# The variables that hold the session id in the agent's shell, for each tool. Claude Code sets its
-# one for each shell command and each hook from the current session (read in its binary,
-# 2.1.319). Codex 0.153.4 sets both of its names to the thread id, and Grok 1.0.70 sets its one to
-# the session id (measured: each equals the id of the session's transcript).
+# The variable that holds the session id in the agent's shell, for each tool. Claude Code sets it
+# for each shell command and each hook from the current session (read in its binary, 2.1.319).
+# Codex 0.153.4 sets it to the thread id, and Grok 1.0.70 to the session id (measured: each
+# equals the id of the session's transcript). Codex also sets CODEX_SESSION_ID, but in a
+# helper's shell that is the id of the parent's thread (measured), so it names no session.
 AGENT_ENV = {
-    "claude": ("CLAUDE_CODE_SESSION_ID",),
-    "codex": ("CODEX_THREAD_ID", "CODEX_SESSION_ID"),
-    "grok": ("GROK_SESSION_ID",),
+    "claude": "CLAUDE_CODE_SESSION_ID",
+    "codex": "CODEX_THREAD_ID",
+    "grok": "GROK_SESSION_ID",
 }
-SESSION_ENV = tuple(name for names in AGENT_ENV.values() for name in names)
+SESSION_ENV = tuple(AGENT_ENV.values())
 QUESTION_TOOL = "AskUserQuestion"
 ANSWER_PAIR = re.compile(r'"([^"]*)"="([^"]*)"')
 # How the tool result text that the model reads holds an answer: a pick, and the words that the
@@ -193,7 +194,8 @@ def _list(data: dict, name: str) -> list[dict]:
 def _ids(data: dict, key: str, agent: str) -> list[str]:
     """The session ids kept, with the payload's id and the id in this hook's environment."""
     found = _strings(data, "ids")
-    found += [key, *(os.environ[name] for name in AGENT_ENV.get(agent, ()) if os.environ.get(name))]
+    name = AGENT_ENV.get(agent)
+    found += [key, *([os.environ[name]] if name and os.environ.get(name) else [])]
     return list(dict.fromkeys(found))[-IDS_KEPT:]
 
 
@@ -424,14 +426,18 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
 def _last_reply(turns, prompt: str) -> str | None:
     """The agent's last message before the owner's prompt, from (role, texts) newest first.
 
-    The role is "agent", "owner" or "tool". The prompt itself may be in the transcript already. A
-    tool step after the message gives None, because the message did not end the turn. Another
-    owner prompt after it gives None too.
+    The role is "agent", "owner", "tool" or "mark". The prompt itself may be in the transcript
+    already. A tool step after the message gives None, because the message did not end the turn.
+    Another owner prompt after it gives None too. A mark (text that no person typed, or a message
+    with no text) between the message and the prompt hides nothing, but it ends the message: the
+    agent text before a mark is another message.
     """
     found: list[str] = []
     for role, texts in turns:
-        if role == "agent" and texts:
+        if role == "agent":
             found = texts + found
+        elif role == "mark" and not found:
+            continue
         elif found:
             break
         elif role == "tool" or " ".join(texts).strip() != prompt.strip():
@@ -440,9 +446,10 @@ def _last_reply(turns, prompt: str) -> str | None:
 
 
 def _turns(events: Iterable[Event]) -> list[tuple[str, list[str]]]:
-    """(role, texts) for each source record, newest first. The role is "owner", "agent" or
-    "tool". A tool step gives the text of a result only for an agent question (QUESTION_TOOL),
-    matched by the id of its call. Injected text is no turn."""
+    """(role, texts) for each source record, newest first. The role is "owner", "agent", "tool"
+    or "mark". A tool step gives the text of a result only for an agent question
+    (QUESTION_TOOL), matched by the id of its call. Injected text, and an agent message with no
+    text, is a mark."""
     events = list(events)
     asked = {e.call_id for e in events if isinstance(e, ToolCall) and e.name == QUESTION_TOOL}
     turns: list[tuple[str, list[str]]] = []
@@ -454,9 +461,12 @@ def _turns(events: Iterable[Event]) -> list[tuple[str, list[str]]]:
         elif ToolResult in kinds:
             texts = [e.text for e in record if isinstance(e, ToolResult) and e.call_id in asked]
             turns.append(("tool", texts))
-        elif kinds & {AgentText, OwnerPrompt}:
-            texts = [e.text for e in record if isinstance(e, (AgentText, OwnerPrompt))]
-            turns.append(("agent" if AgentText in kinds else "owner", texts))
+        elif OwnerPrompt in kinds:
+            texts = [e.text for e in record if isinstance(e, OwnerPrompt) and e.text]
+            turns.append(("owner", texts))
+        else:
+            texts = [e.text for e in record if isinstance(e, AgentText) and e.text]
+            turns.append(("agent" if texts else "mark", texts))
     return turns[::-1]
 
 
