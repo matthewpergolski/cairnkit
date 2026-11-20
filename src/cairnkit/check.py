@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cairnkit import (
+    cards,
     enforcement,
     githook,
     instruction_files,
@@ -526,6 +527,16 @@ def _rule_ids(rules: list[dict], longest: bool = False) -> str:
     return listed([name(state["id"]) for state in sorted(rules, key=lambda s: (size(s), s["id"]))])
 
 
+def board_problems(memory: Memory) -> list[str]:
+    """Each file in the board folder that is no card. The board and the load leave it out."""
+    return [
+        f"{cards.FOLDER}/{clean_path(file)}: no card that the tool can read ({why}). The board "
+        "and the load leave it out. If it held a card, write the card again with `memory card "
+        "add`, then remove this file."
+        for file, why in cards.scan(memory)[1]
+    ]
+
+
 def _read_health(project: Project, flag: str | None, compare: bool) -> Health:
     memdir, source = resolve_memory_dir(project, flag)
     health = Health(memdir, source, linked=ensure_all_linked(project, flag))
@@ -557,6 +568,7 @@ def _read_health(project: Project, flag: str | None, compare: bool) -> Health:
     health.errors += record_errors
     hooks = githook.hook_state(project)
     health.warnings += warnings + duplicate_rules(memory) + false_enforcement(memory, hooks)
+    health.warnings += board_problems(memory)
     catches = note_catches(memory)
     health.note_catches = [catch for catch in catches if not catch.plain]
     health.warnings += [catch.problem for catch in health.note_catches]

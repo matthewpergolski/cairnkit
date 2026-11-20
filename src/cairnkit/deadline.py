@@ -29,6 +29,7 @@ COMMAND_BUDGET = {
     # No hook runs these, but a tool that runs one should get an answer as fast as its shortest
     # hook. With the wait for the write lock (`store.WRITE_LOCK_FLOOR`), they stay under 5.
     "add": 3.0,
+    "card": 3.0,
     "change": 3.0,
     "keep": 3.0,
     "purge": 3.0,
