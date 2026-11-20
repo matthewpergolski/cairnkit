@@ -1097,3 +1097,29 @@ def test_the_lead_takes_a_card_from_a_plain_helper_only_after_it_ended(
     assert "held by session s1" in card(capsys, "start", short)
     data = one(mem, short)
     assert data["agent"]["helper"] is None and data["agent"]["session"] == "s1"
+
+
+def test_a_session_row_takes_the_title_of_its_card_and_not_a_branch_note(
+    repo, mem, capsys, monkeypatch
+):
+    from cairnkit import live
+
+    assert main(["add", "An old note about this branch", "--short"]) == 0
+    memory = Memory.open(find_project(repo))
+    other = worktree(repo, "other")
+    (other / "notes.txt").write_text("work\n")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "lead-7")
+    short = added(capsys, "Wire the host link", "--start")
+    live.note_working(memory, "lead-7")
+    text = board_text(capsys)
+    progress = group(text, "In progress")
+    assert "An old note" not in text
+    assert progress.count(short) == 1, "the card and its session make one row"
+    lines = progress.splitlines()
+    at = next(n for n, line in enumerate(lines) if short in line)
+    assert lines[at] == f'  {short}  "Wire the host link"'
+    assert lines[at + 1].startswith("      claude session lead-7 in this checkout, branch main")
+    assert "at work" in lines[at + 1]
+    [row] = [line for line in lines if ".worktrees/other" in line]
+    assert row.startswith("  no agent in .worktrees/other"), "no card, so no title line"

@@ -225,11 +225,40 @@ def _helper_rows(
     return rows, held, unread
 
 
-def _checkout_rows(memory: Memory, at_work, skip: set[Path]) -> tuple[list[Row], int]:
-    """A row for each other checkout where a session is at work or that holds changes."""
+def _session_cards(found: list[dict]) -> dict[str, list[dict]]:
+    """The doing cards that each session holds (no helper's), by the key of its markers, newest
+    move first."""
+    held: dict[str, list[dict]] = {}
+    for card in sorted(found, key=lambda c: c["updated_at"], reverse=True):
+        holder = cards.agent_of(card)
+        if card["state"] != "doing" or holder.get("helper") or holder.get("call"):
+            continue
+        if holder.get("session"):
+            held.setdefault(live._key(holder["session"]), []).append(card)
+    return held
+
+
+def _held_card(entries, held: dict[str, list[dict]], checkout: Path) -> dict | None:
+    """The card of the newest session at work here that holds one: one of this checkout first."""
+    for key, _ in entries:
+        mine = held.get(key) or []
+        here = [card for card in mine if _resolved(card.get("checkout")) == checkout.resolve()]
+        if here or mine:
+            return (here or mine)[0]
+    return None
+
+
+def _checkout_rows(
+    memory: Memory, at_work, skip: set[Path], held: dict[str, list[dict]] | None = None
+) -> tuple[list[Row], int, set[str]]:
+    """A row for each other checkout where a session is at work or that holds changes, how many
+    checkouts were not read, and the short ids of the cards that took a session row.
+
+    A session row takes the title of the doing card that the session holds, and has no title
+    when it holds none: a branch note can be old, and it does not say what the session does."""
     newest = {path: max(at for _, at in entries) for path, entries in at_work.items()}
     found, unread = live._read_checkouts(memory, newest, True, skip)
-    rows = []
+    rows, used = [], set()
     for checkout in found:
         entries = next(
             (e for path, e in at_work.items() if _resolved(path) == checkout.path.resolve()), []
@@ -244,21 +273,32 @@ def _checkout_rows(memory: Memory, at_work, skip: set[Path]) -> tuple[list[Row],
             badges.append("no agent at work")
         if checkout.files:
             badges.append(live.files_text(checkout.files))
-        note = live._branch_note(memory, checkout.branch)
-        rows.append(
-            Row(
-                group="doing",
-                holder="session" if entries else "none",
-                agent=_safe(memory, entries[0][0]) if entries else "",
-                title=_safe(memory, note, live.NOTE_WORDS) if note else "",
-                checkout=_real(checkout.path),
-                branch=_safe(memory, checkout.branch or ""),
-                badges=tuple(_safe(memory, badge) for badge in badges),
-                files=_files(memory, checkout.files),
-                work_known=True,
-            )
+        row = Row(
+            group="doing",
+            holder="session" if entries else "none",
+            agent=_safe(memory, entries[0][0]) if entries else "",
+            checkout=_real(checkout.path),
+            branch=_safe(memory, checkout.branch or ""),
+            badges=tuple(_safe(memory, badge) for badge in badges),
+            files=_files(memory, checkout.files),
+            work_known=True,
         )
-    return rows, unread
+        card = _held_card(entries, held or {}, checkout.path)
+        if card is not None and cards.short(card["id"]) not in used:
+            used.add(cards.short(card["id"]))
+            holder = cards.agent_of(card)
+            session = _safe(memory, holder.get("session") or "")
+            row = replace(
+                row,
+                title=_safe(memory, card["title"]),
+                card=cards.short(card["id"]),
+                tool=_safe(memory, holder.get("tool") or ""),
+                agent=session,
+                session=session,
+                state=card["state"],
+            )
+        rows.append(row)
+    return rows, unread, used
 
 
 def _queue_rows(memory: Memory) -> list[Row]:
@@ -420,11 +460,12 @@ def read_board(memory: Memory, show_all: bool = False) -> Board:
     card_rows, helper_rows, older = _card_rows(
         memory, [*stored.cards, *closed.cards], at_work, pairs, show_all, start
     )
-    rows += card_rows + helper_rows
+    taken: set[str] = set()
+    found: list[Row] = []
     if memory.project.is_git:
-        found, more = _checkout_rows(memory, at_work, held)
-        rows += found
+        found, more, taken = _checkout_rows(memory, at_work, held, _session_cards(stored.cards))
         unread += more
+    rows += [row for row in card_rows if row.card not in taken] + helper_rows + found
     rows += _queue_rows(memory)
     order = [key for key, _ in GROUPS]
     rows.sort(key=lambda row: order.index(row.group))
