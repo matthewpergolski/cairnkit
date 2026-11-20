@@ -623,7 +623,17 @@ question holds it (matched by the id of its tool use). The first prompt of a ses
 another path is not kept. A session start of the same session (a
 resume, a compaction, a clear or a fork) can name a new path, and the check reads the
 newest path and the one before it. A transcript that cannot be read proves nothing, so the
-claim stays unconfirmed. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
+claim stays unconfirmed. Text that no person typed is never an owner prompt, also when the
+tool records it as one. A Claude Code `user` record counts only when a person started its turn
+(`turnOrigin` `human` or `sdk`, or no mark in an older version): a task notification (the end
+of a helper), a scheduled, peer or automatic turn, and a mark that cairnkit does not know prove
+nothing, and a notification between the agent's question and the owner's yes does not hide the
+question. The first prompt of a helper's own session is the parent agent's brief: a Claude Code
+helper transcript (`subagents/agent-<id>.jsonl`, records marked `isSidechain`) and a Codex
+helper thread (`thread_source: subagent`) never prove it. A Codex rollout must start with its
+`session_meta` line, because only that line tells a helper's thread from the owner's; a rollout
+without it cannot be read. Codex marks no other origin: the context it adds is a user message in
+tags, which never counts. The before-shell hook (Claude Code, Codex, OpenCode, Pi)
 refuses an agent's shell command that runs a cairnkit hook by hand (`memory hook ...`,
 `python -m cairnkit hook`), that changes or removes an agent marker and runs `memory`
 (`env -u CLAUDECODE memory add ...`, `CLAUDE_CODE_SESSION_ID=x memory add ...`, `env -i`,

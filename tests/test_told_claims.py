@@ -963,6 +963,7 @@ def test_a_codex_rollout_gives_the_proposal(mem, capsys, monkeypatch, tmp_path):
 
     path = tmp_path / "rollout.jsonl"
     rows = [
+        {"type": "session_meta", "payload": {"id": "s", "cli_version": "0.153.4"}},
         item("user", "input_text", "<environment_context>cwd</environment_context>"),
         item("user", "input_text", "add a cache to the parser"),
         {"type": "response_item", "payload": {"type": "function_call", "name": "shell"}},
@@ -1996,3 +1997,86 @@ def test_a_prompt_kept_as_a_plain_string_is_the_owners_words(tmp_path):
     events = transcripts.read("claude", path).events
     prompts = [e.text for e in events if isinstance(e, transcripts.OwnerPrompt)]
     assert prompts == ["end f-1 please", "end f-2"]
+
+
+# --- who started a turn ---------------------------------------------------------------
+
+# The end of a helper as Claude Code 2.1.329 writes it (fixtures/transcripts/claude/2.1.329).
+TASK_NOTIFICATION = {
+    "type": "user",
+    "turnOrigin": "task_notification",
+    "promptSource": "system",
+    "message": {
+        "role": "user",
+        "content": "<task-notification>\n<task-id>a8a4ba11bf70b36f8</task-id>\n"
+        '<status>completed</status>\n<summary>Agent "Check last commit" finished</summary>\n'
+        "<result>HELPER-DONE: the last commit is start.</result>\n</task-notification>",
+    },
+}
+
+
+def test_a_task_notification_is_no_owner_prompt(mem, capsys, monkeypatch, tmp_path):
+    """A helper ends while the agent waits for the owner's answer to its question. The yes
+    answers the question: the notification is no prompt of the owner between them."""
+    path = session_with_proposal(tmp_path)
+    append(path, TASK_NOTIFICATION)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    out = agent_add(capsys, monkeypatch, RULE)
+    assert "told: confirmed by the proposal the owner approved in this turn" in out
+    assert binds(capsys, "uv run pytest -x before every commit")
+
+
+@pytest.mark.parametrize(
+    ("origin", "owner"),
+    [(None, True), ("human", True), ("sdk", True), ("task_notification", False),
+     ("peer", False), ("scheduled", False), ("auto_continuation", False), ("new-kind", False)],
+)  # fmt: skip
+def test_only_a_turn_that_a_person_started_proves_a_prompt(mem, capsys, monkeypatch, origin, owner):
+    """A payload with the words, piped by any process, binds only when the transcript holds
+    them in a turn that a person started (Claude Code's `turnOrigin`)."""
+    record = said("user", text("Never commit .env files."))
+    if origin:
+        record["turnOrigin"] = origin
+    prompt(capsys, monkeypatch, "Never commit .env files.", typed=False)
+    append(TRANSCRIPTS["dir"] / "s.jsonl", record)
+    agent_add(capsys, monkeypatch, "Never commit .env files.")
+    assert binds(capsys, "Never commit .env files.") is owner
+
+
+def codex_rollout(path, thread_source, *texts):
+    """A Codex rollout: its session_meta line, the context that Codex adds, then user messages."""
+    meta = {"id": "t1", "cwd": "/w", "cli_version": "0.153.4", "thread_source": thread_source}
+    if thread_source == "subagent":
+        meta["parent_thread_id"] = "t0"
+    rows = [{"type": "session_meta", "payload": meta}]
+    for value in ("<environment_context>cwd</environment_context>", *texts):
+        content = [{"type": "input_text", "text": value}]
+        rows.append({"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                          "content": content}})  # fmt: skip
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return str(path)
+
+
+@pytest.mark.parametrize(("thread_source", "owner"), [("user", True), ("subagent", False)])
+def test_the_brief_of_a_codex_helper_is_no_owner_prompt(
+    mem, capsys, monkeypatch, tmp_path, thread_source, owner
+):
+    """The first prompt of a helper's thread is the parent agent's brief, though Codex records it
+    as user input."""
+    path = codex_rollout(tmp_path / "rollout.jsonl", thread_source, "Never commit .env files.")
+    prompt(capsys, monkeypatch, "Never commit .env files.", agent="codex", typed=False,
+           transcript_path=path)  # fmt: skip
+    agent_add(capsys, monkeypatch, "Never commit .env files.", env=("CODEX_THREAD_ID",))
+    assert binds(capsys, "Never commit .env files.") is owner
+
+
+def test_a_codex_rollout_of_an_unknown_format_confirms_nothing(mem, capsys, monkeypatch, tmp_path):
+    path = tmp_path / "rollout.jsonl"
+    content = [{"type": "input_text", "text": "Never commit .env files."}]
+    message = {"type": "message", "role": "user", "content": content}
+    path.write_text(json.dumps({"type": "response_item", "payload": message}) + "\n")
+    prompt(capsys, monkeypatch, "Never commit .env files.", agent="codex", typed=False,
+           transcript_path=str(path))  # fmt: skip
+    out = agent_add(capsys, monkeypatch, "Never commit .env files.", env=("CODEX_THREAD_ID",))
+    assert "the transcript of this session could not be read" in out
+    assert not binds(capsys, "Never commit .env files.")

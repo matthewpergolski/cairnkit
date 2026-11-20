@@ -60,6 +60,9 @@ def test_claude_code_2_1_329_main_session():
         "sdk",
     )
     assert ("MAIN-TASK second turn: check again.", "sdk") in prompts
+    assert not any("<task-notification>" in text for text, _ in prompts)
+    [ended] = [e for e in of(found.events, Injected) if e.kind == "task-notification"]
+    assert ended.text.startswith("<task-notification>")
     assert [e.name for e in of(found.events, ToolCall)] == ["Bash", "Agent"]
     calls = {e.call_id for e in of(found.events, ToolCall)}
     assert {e.call_id for e in of(found.events, ToolResult)} == calls
@@ -69,12 +72,16 @@ def test_claude_code_2_1_329_main_session():
 
 
 def test_claude_code_2_1_329_helper_session():
-    session = read("claude", str(CLAUDE_HELPER)).session
+    found = read("claude", str(CLAUDE_HELPER))
+    session = found.session
     assert (session.kind, session.id, session.parent) == (
         "helper",
         "a8a4ba11bf70b36f8",
         "1ea0c47f-c4c1-4304-ad40-f130463acdd0",
     )
+    assert of(found.events, OwnerPrompt) == []
+    [brief] = [e for e in of(found.events, Injected) if e.kind == "helper-prompt"]
+    assert brief.text == "HELPER-TASK: run git log and report the last commit."
 
 
 def test_codex_0_153_4_main_session():
@@ -99,8 +106,26 @@ def test_codex_0_153_4_main_session():
 
 
 def test_codex_0_153_4_helper_session():
-    session = read("codex", str(CODEX_HELPER)).session
-    assert (session.kind, session.parent) == ("helper", "01a1f81b-ada1-76f0-9638-d681b786c46b")
+    found = read("codex", str(CODEX_HELPER))
+    assert (found.session.kind, found.session.parent) == (
+        "helper",
+        "01a1f81b-ada1-76f0-9638-d681b786c46b",
+    )
+    assert of(found.events, OwnerPrompt) == []
+    [brief] = [e for e in of(found.events, Injected) if e.kind == "helper-prompt"]
+    assert brief.text == "HELPER-TASK: run git log and report the last commit."
+
+
+def test_a_codex_rollout_with_another_first_line_cannot_be_read(tmp_path):
+    lines = CODEX_MAIN.read_text().splitlines(keepends=True)
+    changed = tmp_path / CODEX_MAIN.name
+    changed.write_text("".join(lines[1:]))
+    found = read("codex", str(changed))
+    assert found.session.unreadable.reason == "unknown-format" and found.events == ()
+    meta = json.loads(lines[0])
+    meta["payload"]["history_mode"] = "sharded"
+    changed.write_text(json.dumps(meta) + "\n" + "".join(lines[1:]))
+    assert read("codex", str(changed)).session.unreadable.reason == "unknown-format"
 
 
 def test_a_tail_read_gives_the_newest_events():

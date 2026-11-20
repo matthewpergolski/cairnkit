@@ -129,6 +129,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An agent's `told` claim no longer counts text that no person typed as the owner's words,
+  also when the agent tool records that text as a prompt. In Claude Code, a `user` record whose
+  turn a person did not start (`turnOrigin` other than `human` or `sdk`: a task notification
+  from a helper, a scheduled, peer or automatic turn, or a mark that cairnkit does not know)
+  proves no prompt. A task notification between the agent's question and the owner's yes no
+  longer hides the question, so the yes still approves it. The first prompt of a helper's own
+  session is the parent agent's brief, so it proves nothing in Claude Code or Codex. A Codex
+  rollout whose first line is not its `session_meta` cannot be read, so a claim in that session
+  stays unconfirmed. Inside, Claude Code and Codex transcripts are now read by one reader for
+  each agent into one shared shape (`transcripts.py`), which `memory transcripts` and the
+  dream pass will use later.
 - A helper record with a field of the wrong type, such as `"kind": null` or
   `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
   `memory board` fail, and the load left out all of its live work.

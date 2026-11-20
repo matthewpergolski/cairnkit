@@ -206,12 +206,40 @@ def _stamped(lines: _Lines, session: Session, events_of: Callable[[dict, dict], 
         found += events_of(
             record, {"session": session.id, "agent": session.agent, "at": at, "seq": seq}
         )
+    if session.kind == "helper" and lines.whole:
+        found = _brief(found)
     return tuple(found)
+
+
+def _brief(events: list[Event]) -> list[Event]:
+    """The first prompt of a helper session is the parent agent's brief. Every tool records it
+    as a prompt of a person, so only the session's kind tells it apart."""
+    first = next((e.seq for e in events if isinstance(e, OwnerPrompt)), None)
+    return [
+        Injected(
+            session=e.session, agent=e.agent, at=e.at, seq=e.seq, text=e.text, kind="helper-prompt"
+        )
+        if isinstance(e, OwnerPrompt) and e.seq == first
+        else e
+        for e in events
+    ]
 
 
 # --- Claude Code ----------------------------------------------------------------------------
 
 PROMPT_SOURCE = {"typed": "typed", "queued": "queued", "sdk": "sdk"}
+# Who started a turn (`turnOrigin`, Claude Code 2.1.329). Only a person, or a script that runs the
+# CLI for one (`sdk`), gives owner text. An older version writes no mark. An unknown mark is no
+# person's, so a new kind of injected turn never counts as the owner's words.
+PERSON_TURNS = (None, "human", "sdk")
+TURN_ORIGIN = {
+    "task_notification": "task-notification",
+    "scheduled": "synthetic",
+    "auto_continuation": "synthetic",
+    "peer": "synthetic",
+    "host_synthetic": "synthetic",
+    "system": "synthetic",
+}
 # Marks of a queued message that no person typed in this session (Claude Code 2.1.325).
 NOT_TYPED_QUEUED = (
     "isMeta",
@@ -278,11 +306,13 @@ def _claude_events(record: dict, stamp: dict) -> list[Event]:
                 )
                 for block in results
             ]
+        texts = block_texts(content, ("text",))
+        turn = record.get("turnOrigin")
+        if turn not in PERSON_TURNS:
+            kind = TURN_ORIGIN.get(str(turn), "unknown")
+            return [Injected(**stamp, text="\n".join(texts), kind=kind)]
         origin = PROMPT_SOURCE.get(str(record.get("promptSource")), "unknown")
-        return [
-            OwnerPrompt(**stamp, text=text, origin=origin)
-            for text in block_texts(content, ("text",))
-        ]
+        return [OwnerPrompt(**stamp, text=text, origin=origin) for text in texts]
     attachment = record.get("attachment")
     if kind != "attachment" or record.get("isMeta") or not isinstance(attachment, dict):
         return []
@@ -352,11 +382,17 @@ def _codex_events(record: dict, stamp: dict) -> list[Event]:
 
 def _codex(path: str, tail: int | None) -> Transcript:
     """Codex: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. The first line
-    is a `session_meta` record; a helper's has `thread_source: subagent`."""
+    is a `session_meta` record; a helper's has `thread_source: subagent`. Codex marks no other
+    origin: the context it adds is a user message in tags, and real input also gets an
+    `event_msg` UserMessage item, which a helper's brief gets too."""
     lines = _jsonl(path, tail)
     head = lines.head or {}
-    meta = head.get("payload") if head.get("type") == "session_meta" else None
-    meta = meta if isinstance(meta, dict) else {}
+    meta = head.get("payload")
+    # Only session_meta tells a helper's thread from the owner's, so no rollout without it is read.
+    if head.get("type") != "session_meta" or not isinstance(meta, dict):
+        raise _Cannot(Unreadable("unknown-format", "the first line is no session_meta"))
+    if meta.get("history_mode") not in (None, "paginated"):
+        raise _Cannot(Unreadable("unknown-format", f"history_mode {meta.get('history_mode')}"))
     helper = meta.get("thread_source") == "subagent"
     version = meta.get("cli_version")
     session = Session(
