@@ -39,7 +39,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from cairnkit import cards, deadline
+from cairnkit import cards, deadline, plainfile
 from cairnkit.memory import Memory
 from cairnkit.paths import run_git
 from cairnkit.session import is_junk_path, is_memory_path, load_state, save_state
@@ -368,7 +368,7 @@ class CodeChanges:
 
     def _read(self, path: str) -> frozenset[str] | None:
         try:
-            data = (self.root / path).read_bytes()
+            data = plainfile.read_bytes(self.root / path)
         except OSError:
             data = None
         old = self.olds[path]
