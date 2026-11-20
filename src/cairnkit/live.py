@@ -410,13 +410,18 @@ def _helper_line(
     helper: helpers.Helper,
     work: tuple[str, str, bool] | None,
     running: bool = False,
+    card: str | None = None,
 ) -> str:
-    """One line. `work` is what `_helper_work` read, for a helper in a checkout of the project."""
+    """One line. `work` is what `_helper_work` read, for a helper in a checkout of the project.
+    A helper that holds a card names it first. When the card's title is the purpose quoted here,
+    `## Board` names the card with no title."""
     about = (
         '"' + helper.about.replace('"', "'") + '"'
         if helper.about
         else "a helper with no recorded purpose"
     )
+    if card:
+        about = f"card {card} {about}" if helper.about else f"card {card}"
     kind = f" ({name(helper.kind)})" if helper.kind else ""
     ago = _ago(helper.started_at)
     ended = ENDED if helper.ended else QUIET_END if helper.quiet else None
@@ -483,6 +488,7 @@ def add_lines(
     session: str | None,
     hide_helpers_of: str | None = None,
     own_helpers_of: str | None = None,
+    card_of: dict[str, str] | None = None,
 ) -> list[str]:
     """The load with its live work added, or as it was when there is none.
 
@@ -493,6 +499,8 @@ def add_lines(
     The helpers of `hide_helpers_of` are the siblings of a helper's own load, so they are not named.
     The helpers of `own_helpers_of` can still run in this process (a compaction), so they come
     first, say so, and are not marked as told: a told record ends at the next stop.
+    `card_of` maps a helper's call and id to the short id of the open card that it holds. A card
+    whose helper ended with no work left goes to done here (`cards.settle`).
     """
     if FRAME_HEADER not in lines:
         return lines
@@ -505,8 +513,16 @@ def add_lines(
     unread = 0
     with deadline.within(BUDGET):
         named, work, more, done = _named_helpers(memory, records)
+        cards_of = card_of or {}
         body = [
-            _helper_line(memory, h, work.get(h.call), h.session == own_helpers_of) for h in named
+            _helper_line(
+                memory,
+                h,
+                work.get(h.call),
+                h.session == own_helpers_of,
+                cards_of.get(h.call) or cards_of.get(h.agent or ""),
+            )
+            for h in named
         ]
         if more:
             body.append(f"- [helper] {more} more helper(s) with no end.")
@@ -515,6 +531,11 @@ def add_lines(
             here = session is not None and str(memory.project.root) in at_work
             skip = {Path(h.checkout or "").resolve() for h in named if h.has_checkout}
             found, unread = _read_checkouts(memory, at_work, here, skip)
+    # Before the records go: they hold the helper ids that the cards name.
+    with contextlib.suppress(Exception):
+        from cairnkit import cards
+
+        cards.settle(memory, [h for h in records if h.call in done])
     helpers.forget(memory, done)
     if session is not None:
         told = [helper.call for helper in named if helper.session != own_helpers_of]

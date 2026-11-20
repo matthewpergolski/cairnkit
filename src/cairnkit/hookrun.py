@@ -21,6 +21,7 @@ from cairnkit import (
     autotidy,
     beforeshell,
     branchgate,
+    cards,
     deadline,
     followups,
     forgery,
@@ -57,6 +58,8 @@ from cairnkit.paths import (
 )
 from cairnkit.selection import AGENT_RULES, APPROVAL_RULES, FRAME_FOOTER, FRAME_HEADER, clean
 from cairnkit.session import (
+    BOTH_CHANGED,
+    WORK_CHANGED,
     capture_reasons,
     hold_heard,
     hold_load,
@@ -326,6 +329,7 @@ CUT_ORDER = (
     "## Branch notes",
     "## Status",
     "## Short-term",
+    "## Board",
     "## Pinned",
     AGENT_RULES,
     "## Live work",
@@ -384,18 +388,19 @@ def fitted_load(project: Project, flag: str | None, budget: int, room: int, **op
     """
     if options.pop("update_notice", True):
         options["notices"] = take_notices(project, flag)
-    for passes in range(1, MAX_LOAD_PASSES + 1):
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            run_load(project, flag, None, budget, update_notice=False, **options)
-        text = buffer.getvalue().rstrip()
-        if len(text) <= room:
-            return text
-        last = passes == MAX_LOAD_PASSES or deadline.left() < LOAD_TIME_LEFT
-        if budget <= LEAST_BUDGET or last:
-            return _cut(text, room)
-        # Words scale with characters. 95 percent of that, and at least a tenth less each time.
-        budget = max(LEAST_BUDGET, min(budget * 9 // 10, int(budget * room / len(text) * 0.95)))
+    with cards.shared():  # each pass reads the same open cards
+        for passes in range(1, MAX_LOAD_PASSES + 1):
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                run_load(project, flag, None, budget, update_notice=False, **options)
+            text = buffer.getvalue().rstrip()
+            if len(text) <= room:
+                return text
+            last = passes == MAX_LOAD_PASSES or deadline.left() < LOAD_TIME_LEFT
+            if budget <= LEAST_BUDGET or last:
+                return _cut(text, room)
+            # Words scale with characters. 95 percent of that, at least a tenth less each time.
+            budget = max(LEAST_BUDGET, min(budget * 9 // 10, int(budget * room / len(text) * 0.95)))
 
 
 def _session_text(
@@ -510,6 +515,11 @@ def stop_message(project: Project, flag: str | None, agent: str, payload: dict) 
     gets the capture check. Its changes are in the parent's checkout, or in a worktree that a
     marker of the session names (`session.note_helpers`).
     """
+    with cards.shared():  # the check and the board line read the open cards once
+        return _stop_message(project, flag, agent, payload)
+
+
+def _stop_message(project: Project, flag: str | None, agent: str, payload: dict) -> str | None:
     parts = []
     key = session_key(payload)
     quiet: list[str] = []
@@ -552,6 +562,25 @@ def stop_message(project: Project, flag: str | None, agent: str, payload: dict) 
             with contextlib.suppress(Exception):
                 hold_heard(memory, key, "\n".join([*reasons, CAPTURE_GUIDE]))
         parts += reasons
+        board_line, joins, told = None, False, []
+        if not payload.get("agent_id"):
+            with contextlib.suppress(Exception):
+                changed = any(reason in (WORK_CHANGED, BOTH_CHANGED) for reason in reasons)
+                board_line, joins, told = cards.stop_line(memory, key, changed)
+        # The board line rides on a block that runs for another reason. Else the next prompt or
+        # tool result says it, so it costs no turn. A tool with only a stop hears it at a later
+        # stop that blocks, so it is told only once it was said.
+        joined = bool(board_line and joins and parts)
+        if joined:
+            parts.append(board_line)
+        held = bool(board_line) and (not joined or agent in STOP_MAY_BE_DROPPED)
+        held = held and agent not in ONLY_STOP
+        if held:
+            with contextlib.suppress(Exception):
+                hold_heard(memory, key, board_line)
+        if told and (joined or held):
+            with contextlib.suppress(Exception):
+                cards.mark_told(memory, key, told)
         # An event asks its own question, so the guide comes only with a capture check.
         if reasons:
             parts.append(CAPTURE_GUIDE)
@@ -699,8 +728,14 @@ def after_shell(project: Project, flag: str | None, agent: str, payload: dict) -
         key = session_key(payload)
         with contextlib.suppress(Exception):
             live.note_working(memory, key)
+        records: list[helpers.Helper] = []
+        if payload.get("tool_name") in helpers.AGENT_TOOLS:
+            with contextlib.suppress(Exception):  # the end removes a record that the card needs
+                records = helpers._read(memory)
         with contextlib.suppress(Exception):
             helpers.on_result(memory, payload)
+        with contextlib.suppress(Exception):
+            cards.on_result(memory, payload, records)
         with contextlib.suppress(Exception):
             owner_evidence.note_answer(memory, key, payload)
         held = take_load(memory, key)
@@ -819,10 +854,19 @@ def subagent_start(project: Project, flag: str | None, payload: dict) -> int:
     key = session_key(payload)
     with contextlib.suppress(Exception):
         helpers.on_start(Memory.open(project, flag), key, payload)
+    with contextlib.suppress(Exception):  # after the record, which names the call of the card
+        cards.on_start(Memory.open(project, flag), payload)
     # The JSON around the text and its escapes count too, so the room has a margin.
     room = HOOK_TEXT_LIMIT - 1_000
+    helper = str(payload.get("agent_id") or "") or None
     text = fitted_load(
-        project, flag, SUBAGENT_BUDGET, room, update_notice=False, hide_helpers_of=key
+        project,
+        flag,
+        SUBAGENT_BUDGET,
+        room,
+        update_notice=False,
+        hide_helpers_of=key,
+        board_helper=helper,
     )
     event = {"hookEventName": "SubagentStart", "additionalContext": text}
     print(json.dumps({"hookSpecificOutput": event}))
@@ -833,18 +877,31 @@ def subagent_start(project: Project, flag: str | None, payload: dict) -> int:
 HELPER_BUDGET = 2.5
 
 
-def helper_event(project: Project, flag: str | None, event: str, payload: dict) -> int:
+def helper_event(
+    project: Project, flag: str | None, event: str, payload: dict, agent: str = "claude"
+) -> int:
     """A helper call (`PreToolUse` on the Agent tool) or a helper's end (`SubagentStop`).
 
-    It records and prints nothing, so it never allows, denies or stops anything. Exits 0.
+    It records and prints nothing, so it never allows, denies or stops anything. Exits 0. The
+    card step comes after the helper record and has its own guard, so a card error keeps it.
     """
     with contextlib.suppress(Exception), _time_budget(HELPER_BUDGET):
         if has_memory(project, flag):
             memory = Memory.open(project, flag)
+            key = session_key(payload)
             if event == "helper-call":
-                helpers.on_call(memory, session_key(payload), payload)
+                with contextlib.suppress(Exception):
+                    helpers.on_call(memory, key, payload)
+                with contextlib.suppress(Exception):
+                    cards.on_call(memory, key, agent, payload)
             else:
-                helpers.on_end(memory, payload)
+                records: list[helpers.Helper] = []
+                with contextlib.suppress(Exception):  # the end removes a record that the card needs
+                    records = helpers._read(memory)
+                with contextlib.suppress(Exception):
+                    helpers.on_end(memory, payload)
+                with contextlib.suppress(Exception):
+                    cards.on_end(memory, payload, records)
     return 0
 
 
@@ -882,7 +939,7 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
     if event == "subagent-start":
         return subagent_start(project, flag, payload)
     if event in ("helper-call", "subagent-stop"):
-        return helper_event(project, flag, event, payload)
+        return helper_event(project, flag, event, payload, agent)
     if event == "pre-compact":
         return pre_compact(project, flag, payload)
     return stop(project, flag, agent, payload)

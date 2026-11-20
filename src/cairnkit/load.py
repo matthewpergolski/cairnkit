@@ -309,7 +309,15 @@ def take_notices(project: Project, flag: str | None) -> list[str]:
     return lines
 
 
-def run_load(
+def run_load(project: Project, flag: str | None, area: str | None, *args, **options) -> int:
+    """Print the load (`_run_load`). Its steps read the open cards once between them."""
+    from cairnkit import cards
+
+    with cards.shared():
+        return _run_load(project, flag, area, *args, **options)
+
+
+def _run_load(
     project: Project,
     flag: str | None,
     area: str | None,
@@ -320,9 +328,12 @@ def run_load(
     hide_helpers_of: str | None = None,
     own_helpers_of: str | None = None,
     notices: list[str] | None = None,
+    board_helper: str | None = None,
 ) -> int:
-    """Print the load. `notices` stands in for the one-time notices, which a caller took once."""
-    from cairnkit import live  # it reads session state, and session.py imports this module
+    """Print the load. `notices` stands in for the one-time notices, which a caller took once.
+    `board_helper` is the id of the helper whose own load this is: `## Board` shows its card."""
+    # They read session state, and session.py imports this module.
+    from cairnkit import board, live
 
     try:
         health = read_health(project, flag, compare=True)
@@ -331,8 +342,18 @@ def run_load(
             return 0
         memory = health.memory or Memory.open(project, flag)
         lines = build_output(memory, area, budget, explain)
+        cards_of: dict[str, str] = {}
+        with contextlib.suppress(Exception):
+            cards_of = board.card_of(memory)
         with contextlib.suppress(Exception):  # after the build, so that a slow git cuts only this
-            lines = live.add_lines(memory, lines, session, hide_helpers_of, own_helpers_of)
+            lines = live.add_lines(
+                memory, lines, session, hide_helpers_of, own_helpers_of, card_of=cards_of
+            )
+        # After the live work, which moves the cards of helpers that left no work to done, and
+        # which names the title of each card that a helper line names.
+        with contextlib.suppress(Exception):
+            named = board.named_in(lines)
+            lines = board.insert(lines, board.section(memory, session, board_helper, named)[0])
         # Right under the header, so the agent sees them first. No detail from a stored record
         # goes here: this text is outside the frame that marks stored text as data.
         notice = install_source.notice_once() if update_notice and notices is None else None

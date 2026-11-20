@@ -26,7 +26,7 @@ from cairnkit.selection import clean
 
 # Names in the new layout. A path that starts with one of these is not an old path.
 OLD_SUFFIX = ".memory-old"
-NEW_DIRS = ("notes", "facts", "branches", "proposals")
+NEW_DIRS = ("notes", "facts", "branches", "proposals", "board")
 # The tool's own files: autotidy.LOG_NAME, refresh.STAMP, and the copies of a bad config.toml
 # (config.py). Tool state starts with a dot. A test reads the names in the code and from a run.
 NEW_FILES = ("config.toml", "README.md", "auto-tidy.log", "tool-version.json")
