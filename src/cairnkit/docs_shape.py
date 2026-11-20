@@ -429,6 +429,16 @@ class _Project:
         return mod.classes.get(name) if mod else None
 
 
+def _bound_names(fn: ast.AST, nodes: list[ast.AST]) -> set[str]:
+    """The parameters of `fn` and each name that its own body stores."""
+    found = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    args = getattr(fn, "args", None)
+    if isinstance(args, ast.arguments):
+        every = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+        found |= {arg.arg for arg in every if arg is not None}
+    return found
+
+
 def _own_nodes(fn: ast.AST) -> Iterator[ast.AST]:
     """Each node in a function's body, but not in a function or class defined inside it."""
     stack = list(getattr(fn, "body", []))
@@ -488,6 +498,17 @@ def _calls(fn: ast.AST, mod: _Module, project: _Project, own: str) -> tuple[str,
 
 def _keywords(call: ast.Call) -> dict[str, ast.expr]:
     return {k.arg: k.value for k in call.keywords if k.arg}
+
+
+def _splat(call: ast.Call, kw: dict[str, ast.expr], name: str) -> bool:
+    """True when `name` is not given by name but a `**mapping` may give it."""
+    return name not in kw and any(k.arg is None for k in call.keywords)
+
+
+def _root(expr: ast.expr) -> str | None:
+    while isinstance(expr, ast.Attribute):
+        expr = expr.value
+    return expr.id if isinstance(expr, ast.Name) else None
 
 
 def _arg(call: ast.Call, at: int, name: str) -> ast.expr | None:
@@ -653,11 +674,14 @@ def _owners(mod: _Module, project: _Project) -> dict[str, _Owner]:
             continue
         kw = _keywords(value)
         if framework == "ninja":
-            before = gates.auth(kw.get("auth"))
+            before = _UNKNOWN if _splat(value, kw, "auth") else gates.auth(kw.get("auth"))
             prefix: str | None = ""
         else:
-            before = gates.dependencies(kw.get("dependencies"))
+            deps = kw.get("dependencies")
+            before = _UNKNOWN if _splat(value, kw, "dependencies") else gates.dependencies(deps)
             prefix = _text(kw["prefix"]) if "prefix" in kw else ""
+            if _splat(value, kw, "prefix"):
+                prefix = None
         for target in targets:
             if isinstance(target, ast.Name):
                 found[f"{mod.name}.{target.id}"] = _Owner(framework, kind in _APPS, before, prefix)
@@ -683,11 +707,14 @@ def _edges(mod: _Module, project: _Project, owners: dict[str, _Owner]) -> dict[s
         if verb == "add_router":
             child_expr = _arg(node, 1, "router")
             prefix = _text(_arg(node, 0, "prefix"))
-            before = gates.auth(kw.get("auth"))
+            before = _UNKNOWN if _splat(node, kw, "auth") else gates.auth(kw.get("auth"))
         else:
             child_expr = _arg(node, 0, "router")
             prefix = _text(kw["prefix"]) if "prefix" in kw else ""
-            before = gates.dependencies(kw.get("dependencies"))
+            if _splat(node, kw, "prefix"):
+                prefix = None
+            deps = kw.get("dependencies")
+            before = _UNKNOWN if _splat(node, kw, "dependencies") else gates.dependencies(deps)
         named = _text(child_expr)
         child = project.canonical(named) if named else None
         if child is None and child_expr is not None:
@@ -806,8 +833,13 @@ def _routes(
             for context in contexts[str(owner_name)]:
                 if owner.framework == "ninja":
                     before = gates.auth(kw["auth"]) if "auth" in kw else context.before
+                    if _splat(deco, kw, "auth"):
+                        before = _UNKNOWN
                 else:
-                    before = context.before.then(gates.dependencies(kw.get("dependencies")))
+                    own = gates.dependencies(kw.get("dependencies"))
+                    if _splat(deco, kw, "dependencies"):
+                        own = _UNKNOWN
+                    before = context.before.then(own)
                     before = before.then(gates.parameters(fn))
                 full = _join(context.prefix, path)
                 found.append(
@@ -1022,6 +1054,9 @@ class _Writes:
         self.models = models
         self.state = state
         self.names: set[str] = set().union(*state.values())
+        # The names the function being read binds; a call through one is not a project
+        # function or a model class, whatever the module defines with that name.
+        self.local: set[str] = set()
 
     def model(self, expr: ast.expr | None) -> str | None:
         """The model that a class name names, such as `Ticket` or `models.Ticket`."""
@@ -1061,16 +1096,18 @@ class _Writes:
         if not isinstance(expr, ast.Call):
             return self.rows(expr, env) if isinstance(expr, ast.Name) else None, False
         func = expr.func
-        if self.model(func):
-            return self.model(func), False
-        name = self.project.qualify(self.mod, func) or ""
-        if name.rsplit(".", 1)[-1] == "get_object_or_404" and expr.args:
-            first = expr.args[0]
-            return self.model(first) or self.rows(first, env), False
-        callee = self.project.definition(name)
-        if callee is not None:
-            mod, fn = callee
-            return _Writes(mod, self.project, self.models, self.state).annotation(fn.returns), False
+        if _root(func) not in self.local:
+            if self.model(func):
+                return self.model(func), False
+            name = self.project.qualify(self.mod, func) or ""
+            if name.rsplit(".", 1)[-1] == "get_object_or_404" and expr.args:
+                first = expr.args[0]
+                return self.model(first) or self.rows(first, env), False
+            callee = self.project.definition(name)
+            if callee is not None:
+                mod, fn = callee
+                writes = _Writes(mod, self.project, self.models, self.state)
+                return writes.annotation(fn.returns), False
         if isinstance(func, ast.Attribute):
             verb = func.attr.removeprefix("a")
             if verb in _ROW_CALLS or func.attr in _ROW_CALLS or func.attr in _QUERY_CALLS:
@@ -1164,6 +1201,7 @@ class _Writes:
             nodes = list(_own_nodes(fn))
             if not any(self._may_write(node) for node in nodes):
                 continue
+            self.local = _bound_names(fn, nodes)
             env = self.bindings(fn, nodes, cls, {})
             if env:
                 env = self.bindings(fn, nodes, cls, env)

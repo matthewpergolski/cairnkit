@@ -39,7 +39,7 @@ def _code(text: object) -> str:
     """Repo text as a code span in a table cell. A code span shows HTML as text; a pipe still
     needs its escape so the table keeps its columns."""
     plain = " ".join(str(text).split()).replace("`", "'")
-    return "`" + re.sub(r"\\*\|", r"\\|", plain) + "`"
+    return "`" + plain.replace("|", "\\|") + "`"
 
 
 def _codes(names: Iterable[str]) -> str:
@@ -107,7 +107,7 @@ class Names:
     def before(self, route: Route) -> str:
         """What runs before a route, as a short label for a summary line."""
         if not route.before:
-            return "gate unknown" if route.before_unknown else "no gate"
+            return "unknown" if route.before_unknown else "nothing runs before"
         label = " + ".join(self(name) for name in route.before)
         return f"{label} + unknown" if route.before_unknown else label
 

@@ -367,7 +367,7 @@ def test_the_system_and_component_pages_say_what_the_shape_says(mem: Path, repo:
     assert main(["docs"]) == 0
     state = repo / "docs" / "state"
     system = (state / "README.md").read_text(encoding="utf-8")
-    line = "3 API routes (a_host 1, no gate 1, nobody 1), 1 command, 2 models"
+    line = "3 API routes (a_host 1, nobody 1, nothing runs before 1), 1 command, 2 models"
     row = next(r for r in system.splitlines() if r.startswith("| [backend/party]"))
     assert row.endswith(f"| {line}. |")
     assert "[How it behaves](how-it-behaves.md)" in system

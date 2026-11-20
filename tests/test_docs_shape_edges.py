@@ -540,3 +540,123 @@ def test_models_read_bases_choice_classes_and_text_fields(repo: Path):
     assert fields[("shop.models.Ticket", "note")].kind is FieldKind.NULLABLE
     assert fields[("shop.models.Ticket", "email")].kind is FieldKind.NULLABLE
     assert fields[("shop.models.Ticket", "closed")].kind is FieldKind.BOOL
+
+
+SPLAT_FASTAPI = """\
+from fastapi import APIRouter, Depends, FastAPI
+
+CFG = {}
+
+
+def user():
+    return {}
+
+
+app = FastAPI(**CFG)
+plain = FastAPI()
+inner = APIRouter()
+plain.include_router(inner, **CFG)
+
+
+@app.get("/a/one")
+def one():
+    return {}
+
+
+@plain.get("/b/two", **CFG)
+def two():
+    return {}
+
+
+@plain.get("/b/three", dependencies=[Depends(user)], **CFG)
+def three():
+    return {}
+
+
+@inner.get("/c/four")
+def four():
+    return {}
+"""
+
+SPLAT_NINJA = """\
+from ninja import NinjaAPI
+
+CFG = {}
+
+api = NinjaAPI(**CFG)
+other = NinjaAPI(auth=None)
+
+
+@api.get("/d/five")
+def five(request):
+    return {}
+
+
+@other.get("/e/six", **CFG)
+def six(request):
+    return {}
+"""
+
+
+def test_a_mapping_spread_into_a_gate_call_makes_the_gate_unknown(repo: Path):
+    write(repo / "pyproject.toml", '[project]\nname = "splat"\n')
+    write(repo / "fast.py", SPLAT_FASTAPI)
+    write(repo / "ninj.py", SPLAT_NINJA)
+    routes = {
+        route.handler.rsplit(".", 1)[-1]: route for route in shape(repo) if isinstance(route, Route)
+    }
+    assert before(routes["one"]) == ((), True), "FastAPI(**cfg) may set dependencies"
+    assert before(routes["two"]) == ((), True), "a route decorator with **cfg"
+    assert before(routes["three"]) == (("fast.user",), False), "dependencies= named wins"
+    assert before(routes["four"]) == ((), True), "include_router(r, **cfg)"
+    assert before(routes["five"]) == ((), True), "NinjaAPI(**cfg) may set auth"
+    assert before(routes["six"]) == ((), True), "a Ninja route decorator with **cfg"
+
+
+SHADOW_MODELS = """\
+from django.db import models
+
+
+class T(models.Model):
+    s = models.BooleanField(default=False)
+"""
+
+SHADOW_VIEWS = """\
+from app.models import T
+
+
+def get_t() -> T:
+    return T.objects.get()
+
+
+def by_name(get_t):
+    t = get_t()
+    t.s = True
+
+
+def by_function():
+    t = get_t()
+    t.s = False
+"""
+
+
+def test_a_parameter_named_like_a_project_function_does_not_bind_a_model(repo: Path):
+    write(repo / "pyproject.toml", '[project]\nname = "shadow"\n')
+    write(repo / "app" / "__init__.py", "")
+    write(repo / "app" / "models.py", SHADOW_MODELS)
+    write(repo / "app" / "views.py", SHADOW_VIEWS)
+    writers = {w.function for w in shape(repo) if isinstance(w, Write)}
+    assert writers == {"app.views.by_function"}
+
+
+def test_a_backslash_before_a_pipe_in_a_choice_stays_on_the_page(mem: Path, repo: Path):
+    write(repo / "pyproject.toml", '[project]\nname = "pipes"\n')
+    write(repo / "app" / "__init__.py", "")
+    write(
+        repo / "app" / "models.py",
+        "from django.db import models\n\n\nclass P(models.Model):\n"
+        "    kind = models.CharField(choices=[('d\\\\|e', 'x')])\n",
+    )
+    assert main(["docs"]) == 0
+    page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
+    assert "`d\\\\|e`" in page
