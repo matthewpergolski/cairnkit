@@ -369,7 +369,12 @@ const plugin = await CairnkitMemory({
   client: {
     session: {
       get: async ({ path }) => ({ data: { parentID: path.id === "child" ? "main" : undefined } }),
-      prompt: async ({ path, body }) => said.push({ id: path.id, noReply: body.noReply }),
+      prompt: async ({ path, body }) =>
+        said.push({
+          id: path.id,
+          noReply: body.noReply,
+          synthetic: body.parts.every((part) => part.synthetic === true),
+        }),
     },
   },
 });
@@ -408,7 +413,10 @@ def test_the_opencode_plugin_reads_the_prompt_and_spares_a_child_session(repo, m
     )
     assert done.returncode == 0, done.stderr
     report = json.loads(done.stdout)
-    assert report == {"child": 0, "main": [{"id": "main", "noReply": False}]}
+    # The plugin marks the text it adds as synthetic, so the transcript reader never reads it as
+    # the owner's words.
+    said = {"id": "main", "noReply": False, "synthetic": True}
+    assert report == {"child": 0, "main": [said]}
 
 
 # Behavior stories at the stop (docs phase 2). The party project of test_docs_stories has a

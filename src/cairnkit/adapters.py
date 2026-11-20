@@ -25,7 +25,9 @@ breaker events rechecked 2026-10-30):
   `agent_end` starts no turn, so stop waits until Pi is idle. Print mode has no later turn, so
   its stop arrives at the next `before_agent_start`. `tool_call` returns `{ block, reason }`, and
   the reason is the tool result.
-- OpenCode: `.opencode/plugins/*.js`. `client.session.prompt` with `noReply` adds context.
+- OpenCode: `.opencode/plugins/*.js`. `client.session.prompt` with `noReply` adds context. Its
+  text parts carry `synthetic: true`, which 1.18.32 keeps in its database (measured with a fake
+  model), so the transcript reader never reads that text as the owner's.
   An error thrown in `tool.execute.before` stops the call, and the model reads its message.
   `chat.message` gets the prompt (the plugin types of 1.18.32). A subagent runs in a session with a
   `parentID`, and `session.idle` fires for it too.
@@ -383,7 +385,7 @@ export const CairnkitMemory = async ({ client, directory }) => {
   const say = (id, text, noReply) =>
     client.session.prompt({
       path: { id },
-      body: { noReply, parts: [{ type: "text", text }] },
+      body: { noReply, parts: [{ type: "text", text, synthetic: true }] },
     });
   const load = async (id, source) => {
     const text = hook("session-start", { session_id: id, source }, directory);
