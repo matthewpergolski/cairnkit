@@ -373,7 +373,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="add a card to the board, or move one",
         description="A card is one piece of work on the board: backlog, next, doing, blocked, "
         "done or dropped. A move adds a line to its history, and no card is deleted. ID is the "
-        "short id (c-a3f0), the full id, or a unique start of it. Each command prints one line.",
+        "short id (c-a3f0b1), the full id, or a unique start of either. Each command prints one "
+        "line.",
     )
     card_sub = p.add_subparsers(dest="card_command", metavar="ACTION", required=True)
     h = card_sub.add_parser("add", parents=[common], help="write a new card (default: in next)")

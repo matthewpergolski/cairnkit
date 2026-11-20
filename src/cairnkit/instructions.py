@@ -66,9 +66,9 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
 - **Board.** `memory board` shows the owner what you and your helpers work on, what waits and
   what is done. Keep it true with `memory card`: `add "TITLE" [--start | --backlog]`,
   `start ID`, `block ID --on owner|card ID|helper ID|check CMD|other --why "..."`,
-  `done ID [--fact ID]`, `drop ID --why "..."`, `next ID`. Put a card id in a helper's
-  description, as `[c-a3f0] Build the API`, and the helper joins that card; a helper call with no
-  id makes a card. The board holds the queue; `notes/status.md` stays a free note.
+  `done ID [--fact ID]`, `drop ID --why "..."`, `next ID`. Put the id of an open card in a
+  helper's description, as `[c-a3f0b1] Build the API`, and the helper joins that card; a helper
+  call with no id makes a card. The board holds the queue; `notes/status.md` stays a free note.
 - **Never store a secret** (password, key, token, private link) in a fact.
 - **Never edit memory files by hand**, except `notes/`. Use the `memory`
   command. Never commit the memory or a link to it.

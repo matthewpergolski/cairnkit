@@ -1,8 +1,8 @@
 """The cards of the board: one JSON file for each card.
 
 An agent writes cards with `memory card`, a shell command, so each agent tool can. The helper hooks
-fill the rest: a helper call joins the card that its description names, as `[c-a3f0] Build the
-API`, or makes a card with `source: hook`. A card is no fact: it moves several times a day, and
+fill the rest: a helper call joins the open card that its description names, as `[c-a3f0b1] Build
+the API`, or makes a card with `source: hook`. A card is no fact: it moves several times a day, and
 it shows by its state, not by a rank against a word budget.
 
 An open card is `<memory>/board/<id>.json`, and a done or dropped card is
@@ -16,8 +16,9 @@ the lock of its card for at most LOCK_WAIT, and a write is atomic (a temp file a
 No card is removed, and each move adds a line to `history`.
 
 Each text is agent-written: it is masked and made one line before it is stored, and a reader
-cleans it again. The tool moves a card by itself in one case only (`settle`): a card that a helper
-call made, whose helper ended and left no work in its own checkout, goes to done at the next load.
+cleans it again. The tool moves a card by itself in one case only: a card that a helper call made
+goes to done when its helper ended and is known to have left no work (`_end_proof` at the end of
+a helper, `settle` at a load). Unknown work never moves a card.
 """
 
 from __future__ import annotations
