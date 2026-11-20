@@ -311,22 +311,22 @@ class HelperWork:
         return not self.read or self.commits is None or bool(self.commits or self.files)
 
 
-def helper_work(memory: Memory, helper: helpers.Helper) -> HelperWork:
+def helper_work(memory: Memory, checkout: str | None, base: str | None) -> HelperWork:
     """A commit that a landing branch holds landed, so it is no live work. When the count from
     the base fails, as for a base that gc removed, or when there is no base, as when the start
     could not read HEAD, it counts from the landing branches alone. That count can be too high,
     but it falls to 0 once the work landed. When it fails too, the count is unknown, and unknown
     counts as work."""
-    path = Path(helper.checkout or "")
+    path = Path(checkout or "")
     status = _read_status(path)
     if status is None:
         return HelperWork(None, [], None, read=False)
     branch, files = _work_in(memory, path, status)
     landed = [f"^{ref}" for ref in _landed_refs(path, branch)]
     count = None
-    if helper.base:
+    if base:
         count = run_git(
-            path, "rev-list", "--count", "HEAD", f"^{helper.base}", *landed, timeout=GIT_TIMEOUT
+            path, "rev-list", "--count", "HEAD", f"^{base}", *landed, timeout=GIT_TIMEOUT
         )
     if not (count and count.strip().isdigit()):
         count = run_git(path, "rev-list", "--count", "HEAD", *landed, timeout=GIT_TIMEOUT)
@@ -343,7 +343,7 @@ def files_text(files: list[str]) -> str:
 def _helper_work(memory: Memory, helper: helpers.Helper) -> tuple[str, str, bool]:
     """The branch of the helper's checkout, what that checkout holds now, and False when it
     holds no commit since the start and no uncommitted change (`helper_work`)."""
-    work = helper_work(memory, helper)
+    work = helper_work(memory, helper.checkout, helper.base)
     if not work.read:
         return "", "its checkout could not be read in time", True
     parts = []
@@ -535,7 +535,8 @@ def add_lines(
     with contextlib.suppress(Exception):
         from cairnkit import cards
 
-        cards.settle(memory, [h for h in records if h.call in done])
+        read = [h for h in records if h.call in work]
+        cards.settle(memory, [h for h in read if h.call in done], read)
     helpers.forget(memory, done)
     if session is not None:
         told = [helper.call for helper in named if helper.session != own_helpers_of]

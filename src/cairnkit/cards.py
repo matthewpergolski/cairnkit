@@ -29,11 +29,12 @@ import contextlib
 import copy
 import json
 import os
+import random
 import re
 import secrets
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -89,7 +90,7 @@ PLAIN_END = "helper ended; its work is in the lead's checkout"
 # A branch that a card names, before git reads it: no option, no range, no space.
 BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}")
 HEX = re.compile(r"[0-9a-f]{7,64}")
-# Each check costs two git calls. A load checks no more cards than it names helpers.
+# Each check costs two to four git calls. A load checks no more cards than it names helpers.
 MAX_CHECKS = 3
 STALE_TEMP = 3600
 BUSY = (
@@ -749,6 +750,24 @@ def _isolated_and_gone(card: dict) -> bool:
     return bool(card.get("base") and checkout and not os.path.isdir(checkout))
 
 
+def _isolated_and_here(memory: Memory, card: dict) -> bool:
+    """A card of a helper that had its own checkout, which is still a checkout of this project."""
+    base = card.get("base")
+    checkout = card.get("checkout")
+    return bool(base and HEX.fullmatch(base)) and helpers.is_checkout(memory.project, checkout)
+
+
+def _here_work(memory: Memory, card: dict) -> str | None:
+    """NO_WORK when git says that the own checkout of a helper holds no uncommitted change
+    and no commit since its base that a landing branch does not hold (`live.helper_work`). None
+    when it holds such work, or when a git call gave no answer: unknown work never moves a card."""
+    from cairnkit.live import helper_work
+
+    cuts = deadline.git_cuts()
+    work = helper_work(memory, card["checkout"], card["base"])
+    return NO_WORK if not work.held and deadline.git_cuts() == cuts else None
+
+
 def _helper_made(card: dict) -> bool:
     """A card that a helper call made. A docs card has `source: hook` too, and no helper."""
     return card["source"] == "hook" and "docs" not in card
@@ -839,31 +858,50 @@ def on_result(memory: Memory, payload: dict, records: list[helpers.Helper] | Non
             )
 
 
-def settle(memory: Memory, records: list[helpers.Helper], budget: float = 1.5) -> list[str]:
+def settle(
+    memory: Memory,
+    records: list[helpers.Helper],
+    read: Sequence[helpers.Helper] = (),
+    budget: float = 1.5,
+) -> list[str]:
     """The one move of the tool, at a load: a card that a helper call made goes to done when its
     helper ended and left no work. `records` are the ended records whose own checkout the load
-    read in full with no work. A helper whose own checkout is gone has no record to read, so git
-    says if its branch holds work (`_gone_work`), for at most MAX_CHECKS cards. Return the moved
-    ids."""
+    read in full with no work; `read` are all the records whose checkout the load read, so their
+    cards wait for that read. Any other card whose helper ended can have no record to read: it
+    went at the cap of MAX_RECORDS, or the load reads only some old records. Git then says if the
+    card's own branch holds work (`_gone_work`) or its own checkout does (`_here_work`), for at
+    most MAX_CHECKS cards. Return the moved ids."""
     ended = [h for h in records if h.ended]
     moved_ids: list[str] = []
-    checks = 0
     with deadline.within(budget):
+        found: list[tuple[dict, str, bool]] = []
+        unread: list[dict] = []
         for card in read_all(memory):
             if not _helper_made(card) or card["state"] != "doing":
                 continue
-            proof, why = None, ""
             if any(holds_helper(card, h.agent, h.call) for h in ended):
-                proof, why = NO_WORK_LEFT, NO_WORK
-            elif helper_ended(card) and _isolated_and_gone(card) and checks < MAX_CHECKS:
-                checks += 1
-                with contextlib.suppress(Exception):
-                    proof = why = _gone_work(memory, card)
-            if not proof:
+                found.append((card, NO_WORK, False))
+            elif any(holds_helper(card, h.agent, h.call) for h in read):
                 continue
-
-            def finish(card: dict, proof: str = proof, why: str = why or "") -> dict | None:
-                return _done(card, "tool:load", proof, why) if card["state"] == "doing" else None
+            elif helper_ended(card) and (
+                _isolated_and_gone(card) or _isolated_and_here(memory, card)
+            ):
+                unread.append(card)
+        # A card whose work never lands stays, and is a candidate at each load. A fixed order would
+        # let a few such cards take each check from the rest for good.
+        for card in random.sample(unread, min(len(unread), MAX_CHECKS)):
+            why = None
+            with contextlib.suppress(Exception):
+                gone = _isolated_and_gone(card)
+                why = _gone_work(memory, card) if gone else _here_work(memory, card)
+            if why:
+                found.append((card, why, True))
+        for card, why, by_card in found:
+            # A helper resumed since the read can work in that checkout again.
+            def finish(card: dict, why: str = why, by_card: bool = by_card) -> dict | None:
+                if card["state"] != "doing" or (by_card and not helper_ended(card)):
+                    return None
+                return _done(card, "tool:load", NO_WORK_LEFT, why)
 
             if _hook_update(memory, card["id"], finish):
                 moved_ids.append(card["id"])

@@ -174,7 +174,7 @@ def _helper_rows(
             if reads < MAX_HELPER_READS:
                 reads += 1
                 cuts = deadline.git_cuts()
-                work = live.helper_work(memory, helper)
+                work = live.helper_work(memory, helper.checkout, helper.base)
                 cut = deadline.git_cuts() > cuts
             else:
                 unread += 1
