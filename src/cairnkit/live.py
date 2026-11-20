@@ -316,7 +316,11 @@ def unlanded_commits(
     from cairnkit.cards import BRANCH, HEX
 
     if own and not (BRANCH.fullmatch(own) and ".." not in own):
-        return None
+        # A name git takes but this check does not, such as `feat+x`: HEAD is all that is safe to
+        # name, as before the start branch counted. With no checkout there is no HEAD to read.
+        if not here:
+            return None
+        own = None
     own_ref = f"refs/heads/{own}" if own else None
     base = base if base and HEX.fullmatch(base) else None
     names = [name for name in LANDING_BRANCHES if name not in (on, own)]

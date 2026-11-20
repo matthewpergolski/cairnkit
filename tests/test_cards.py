@@ -1078,6 +1078,22 @@ def test_an_ended_helper_whose_record_went_and_whose_work_landed_moves_its_card_
     assert data["history"][-1] == {**data["history"][-1], "by": "tool:load", "why": cards.NO_WORK}
 
 
+@pytest.mark.parametrize("name", ["feat+x", "user@host", "ünï"])
+@pytest.mark.parametrize("record", ["read", "went"])
+def test_a_helper_on_a_branch_with_an_odd_name_closes_its_card_once_its_work_landed(
+    repo, mem, hooks, name, record
+):
+    path = helper_in_own_checkout(repo, hooks, name)
+    commit(path)
+    hooks.load(repo, "s2")
+    assert [card["state"] for card in stored(mem)] == ["doing"], "the commit is not on main"
+    git(repo, "merge", "-q", "--ff-only", name)
+    if record == "went":
+        later_helper_calls_push_out_the_record(repo)
+    hooks.load(repo, "s3")
+    assert [card["state"] for card in stored(mem)] == ["done"], "git takes the name, and it landed"
+
+
 def test_an_ended_helper_whose_record_the_load_never_reads_moves_its_card_to_done(repo, mem, hooks):
     first = helper_in_own_checkout(repo, hooks, "first")
     for n, name in enumerate(["busy-1", "busy-2", "busy-3"], start=2):
