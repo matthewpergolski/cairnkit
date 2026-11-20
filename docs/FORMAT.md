@@ -108,9 +108,11 @@ stops before the home folder and the file system root.
   board/<id>.json               one open card of the board (section 2, Cards); never removed
   board/done/<id>.json          one done or dropped card; a reopen moves it back to board/
   docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched
-  docs/index.json               written only by `memory docs save`: each story's subject, fingerprint, commit, agent, time, citations and shape lines
+  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines
+  docs/index.json.bad-<time>    an index.json that could not be read; a save moved it aside and kept the records it could read
   docs/view.html                built by `memory docs --open` (safe to delete)
-  docs/.index.lock              the lock for a save
+  docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
+  docs/<other>                  not the tool's: an old note there is a stray file for `memory migrate`
   board/.locks/<id>.lock, board/.new.lock   the lock of one card, and of a new card
   board/.card-*.tmp, board/done/.card-*.tmp   a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)

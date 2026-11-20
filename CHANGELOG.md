@@ -17,13 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was saved, and a brief. `memory docs save NAME` checks the page (Nessa front matter, one
   Mermaid block, `diagramDetails` targets, no long dash, and that each write site, outcome and
   schedule is cited in a `Code:` line or listed under `Not shown` with a reason) and records a
-  fingerprint of the shape in `<memory>/docs/index.json`, which only the tool writes. The
-  fingerprint of a route follows each project function that its handler reaches, so a new
-  raise, call, write, save or send moves it, and a line move or a comment does not. Freshness
-  is computed each time: NoStory, Current, Moved, Gap or Gone. `memory docs --open` builds
-  one local HTML page with the stories first, a tool line on each, and the shape under each
-  story. Stories never load into a session and never show in `memory search`. No model and
-  no network.
+  fingerprint of the shape in `<memory>/docs/index.json`, which only the tool writes. A saved
+  story keeps its subject's key (a route's method, path and handler; a field group's model and
+  field; a state function's full name), so other code with the same short name does not move
+  it. The fingerprint of a route follows each project function that its handler reaches, so a
+  new raise, call, write, save or send moves it, and a line move or a comment does not.
+  Freshness is computed each time: NoStory, Current, Moved, Gap, Gone, Missing (no story file)
+  or Unreadable. An index.json that cannot be read moves aside to `index.json.bad-<time>` on
+  the next save, which keeps each record it can read. `memory docs forget NAME` drops one
+  record. `memory docs --open` builds one local HTML page with the stories first, a tool line
+  on each, the changes that matter most in plain words, and the shape under each story. The
+  diagram follows the page's light or dark colors. Stories never load into a session and
+  never show in `memory search`. No model and no network.
 - `memory docs` writes a "How it behaves" page (`docs/state/how-it-behaves.md`) for a
   project that is not cairnkit. It reads the code with no model and shows three tables:
   what a person can do (Django Ninja and FastAPI routes by what runs before each one, with
