@@ -413,7 +413,8 @@ def _helper_line(
     card: str | None = None,
 ) -> str:
     """One line. `work` is what `_helper_work` read, for a helper in a checkout of the project.
-    A helper that holds a card names it first; `## Board` then names the card with no title."""
+    A helper that holds a card names it first. When the card's title is the purpose quoted here,
+    `## Board` names the card with no title."""
     about = (
         '"' + helper.about.replace('"', "'") + '"'
         if helper.about

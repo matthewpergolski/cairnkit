@@ -987,3 +987,17 @@ def test_a_helper_in_a_folder_that_is_no_listed_checkout_keeps_its_card_doing(
     hooks.load(repo, "s2")
     [data] = stored(mem)
     assert data["state"] == "doing" and data["checkout"] == str(elsewhere)
+
+
+def test_the_lead_load_keeps_the_title_of_a_card_that_a_helper_joined_by_its_id(
+    repo, mem, hooks, capsys
+):
+    short = added(capsys, "Host link per invitation")
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", description=f"[{short}] Build the API", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    text = stored_notes(hooks.load(repo, "s2"))
+    [line] = [line for line in section(text, "## Board") if line.startswith("- [doing]")]
+    assert '"Host link per invitation"' in line and board.IN_LIVE not in line
+    [helper] = [line for line in text.splitlines() if line.startswith("- [helper]")]
+    assert helper.startswith(f"- [helper] card {short} ") and "Build the API" in helper

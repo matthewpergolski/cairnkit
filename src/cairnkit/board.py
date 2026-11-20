@@ -600,6 +600,7 @@ def run_board(
 # `## Board` in the load.
 
 LOAD_HEADING = "## Board (open cards; `memory board` shows all)"
+IN_LIVE = "(title under Live work)"
 HELPER_HEADING = "## Board (your card)"
 LOAD_LINES = 6  # with the heading
 LOAD_WORDS = 120
@@ -617,7 +618,7 @@ def _load_line(
     """One line for a blocked or doing card: its state, short id, title and what holds it."""
     state = card["state"]
     # A helper line under `## Live work` holds the title, and a cut drops that list last.
-    title = "(title under Live work)" if in_live else _quoted(clean(card["title"]))
+    title = IN_LIVE if in_live else _quoted(clean(card["title"]))
     label = state
     detail = []
     blocked = card.get("blocked_on")
@@ -646,6 +647,11 @@ def _load_line(
     return mask(clean(f"- [{label}] {cards.short(card['id'])} {title}{tail}."), memory.env)
 
 
+def _said(card: dict, in_live: dict[str, str]) -> bool:
+    """True when a helper line quotes the card's title already."""
+    return in_live.get(cards.short(card["id"])) == clean(card["title"]).replace('"', "'")
+
+
 def _next_line(memory: Memory, shown: list[dict]) -> str:
     items = "; ".join(f"{cards.short(c['id'])} {_quoted(clean(c['title']))}" for c in shown)
     return mask(clean(f"- [next] {items}."), memory.env)
@@ -655,16 +661,17 @@ def section(
     memory: Memory,
     session: str | None = None,
     helper: str | None = None,
-    in_live: set[str] | None = None,
+    in_live: dict[str, str] | None = None,
 ) -> tuple[list[str], set[str]]:
     """The `## Board` lines of a load, and the ids of the cards they name. Only open cards load.
 
     At most LOAD_LINES lines with the heading, and about LOAD_WORDS words: the blocked cards,
     then the doing cards (this session's first), then the first NEXT_SHOWN cards of next, then
     one line with what is not shown. A helper's own load shows only its card and the card that
-    it waits on. A card whose short id is in `in_live` has its title on a helper line already.
+    it waits on. `in_live` maps the short id of a card that a helper line names to the purpose
+    that the line quotes. When that purpose is the card's title, the title is not said twice.
     """
-    in_live = in_live or set()
+    in_live = in_live or {}
     found = cards.scan(memory)
     open_cards = [card for card in found.cards if card["state"] in cards.OPEN]
     at_work = _sessions_at_work(memory)
@@ -688,7 +695,7 @@ def section(
     doing.sort(key=lambda c: c["updated_at"], reverse=True)
     doing.sort(key=lambda c: cards.agent_of(c).get("session") != session)
     candidates = [
-        ([c], _load_line(memory, c, at_work, session, cards.short(c["id"]) in in_live))
+        ([c], _load_line(memory, c, at_work, session, _said(c, in_live)))
         for c in [*blocked, *doing]
     ]
     if waiting:
@@ -750,9 +757,12 @@ def card_of(memory: Memory) -> dict[str, str]:
     return found
 
 
-HELPER_CARD = re.compile(r"- \[helper\] card (c-[0-9a-f]{4,6})\b")
+HELPER_CARD = re.compile(r'- \[helper\] card (c-[0-9a-f]{4,6})(?: "([^"]*)")?')
 
 
-def named_in(lines: list[str]) -> set[str]:
-    """The short ids of the cards that the helper lines of a load name."""
-    return {match.group(1) for line in lines if (match := HELPER_CARD.match(line))}
+def named_in(lines: list[str]) -> dict[str, str]:
+    """The short id of each card that a helper line of a load names, with the purpose that the
+    line quotes, or "" when it quotes none."""
+    return {
+        match.group(1): match.group(2) or "" for line in lines if (match := HELPER_CARD.match(line))
+    }
