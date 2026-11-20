@@ -71,6 +71,7 @@ def clean_env(monkeypatch):
         "OPENCODE_CONFIG_DIR",
         "PI_CODING_AGENT",
         "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
         "GROK_SESSION_ID",
         "GROK_HOOK_EVENT",
         "GROK_WORKSPACE_ROOT",
@@ -105,6 +106,8 @@ def no_real_machine(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HOME", str(machine / "home"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(machine / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(machine / "config"))
+    # The OpenCode transcript reader looks in XDG_DATA_HOME, so no test reads a real database.
+    monkeypatch.setenv("XDG_DATA_HOME", str(machine / "data"))
 
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")

@@ -250,7 +250,7 @@ def test_a_file_of_no_claude_records_cannot_be_read(tmp_path):
 
 def test_an_agent_with_no_reader_has_no_transcript(tmp_path):
     path = write_jsonl(tmp_path / "s.jsonl", user("hi"))
-    assert read("grok", path).session.unreadable.reason == "unknown-format"
+    assert read("cursor", path).session.unreadable.reason == "unknown-format"
 
 
 def test_a_whole_read_of_a_large_transcript_says_too_large(tmp_path, monkeypatch):

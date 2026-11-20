@@ -126,6 +126,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory check` warns about each file in `board/` or `board/done/` that is no card, and the
   board and the load skip it. It warns when `board/` is a link, because the tool reads no card
   through a link. A hook reads only the open cards for its check.
+- Transcript proof for Grok Build, OpenCode and Pi. An agent's `told` claim in these tools now
+  binds only when the session's transcript holds the owner's words, as in Claude Code and
+  Codex. Before, their kept prompts counted as they were, so a forged prompt could bind. A
+  transcript that cannot be read confirms nothing, and `memory add` says "the transcript of this
+  session could not be read". Each tool has one reader in `transcripts.py`, made from real
+  sessions of Grok 1.0.70, OpenCode 1.18.32 and Pi 0.74.2 with a fake model, and each reader
+  knows one format version; another version cannot be read. Grok: `updates.jsonl` (built from
+  the session folder when the first prompt's payload names none, and replaced by a later named
+  path of the same session), with a `syntheticPrompt` or `hideFromScrollback` message as
+  injected text. Only a `headless` session or one with no `session_kind` (the interactive
+  screen, measured) and an `ag1.` agent id is the owner's; a `subagent` session, or one whose
+  agent id is its own session id, is a helper; a session of another kind cannot be read.
+  OpenCode: the shared SQLite database, opened read-only with `mode=ro`; the queries name each
+  column of the `session`, `message` and `part` tables and never read the account or credential
+  tables; a locked database gives up after 0.2 seconds; a read takes the newest whole messages
+  that fit its byte budget, and a message too large for it is a tool step with no text, so one
+  large tool output does not hide the owner's prompts before it; a `synthetic` text part is
+  injected text, a child session is a helper, and the plugin takes off the double quotes that
+  `opencode run` puts around a prompt, in that process only and before OpenCode stores it, so a
+  prompt in double quotes in the TUI stays quoted and confirms nothing.
+  Pi: a session file in Pi's sessions folder, where a `custom_message` from an extension is
+  injected text and only the path to the newest entry counts. A Grok, OpenCode or Pi session in
+  no checkout of this project proves nothing, and none of its text is read.
+- The OpenCode plugin marks the text it adds with `synthetic: true` (measured: OpenCode 1.18.32
+  keeps the mark), so that text never reads as the owner's words. It keeps no prompt for a
+  `/command` template (after `command.execute.before`) or for a message whose hook input names
+  no model, as a plugin's `client.session.prompt()` can; OpenCode stores both as plain user
+  messages (measured).
+- The Pi extension reads the prompt in Pi's `input` event, as the owner typed it, before Pi
+  expands a `/template` or `/skill:`, and keeps nothing for a message that an extension sends
+  with `sendUserMessage()`. Pi stores both as plain user messages, so before this a template body
+  or an extension's message could confirm a rule (measured with a fake model in Pi 0.74.2).
+- A packed Codex rollout (`.jsonl.zst`, which Codex makes after 7 days, when it deletes the
+  `.jsonl`) can be read, also at the `.jsonl` path that the hooks named: with Python's
+  `compression.zstd` on 3.14 or later, else with the `zstd` program under a time limit and a
+  size cap, else it says "compressed". No new dependency.
 
 ### Fixed
 
@@ -151,6 +187,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read by one reader for each agent into one shared shape (`transcripts.py`), which
   `memory transcripts` and the dream pass will use later. A line of a transcript ends only at a
   newline, so an owner prompt that holds U+2028 is read.
+- In Codex, the project's AGENTS.md, which Codex 0.153.4 gives to the model as a user message
+  that starts with `# AGENTS.md instructions for`, no longer reads as the owner's words
+  (measured with a fake model in a repo with an AGENTS.md).
 - The Codex and Grok session id names are now measured, not inferred from their names.
   cairnkit does not read `CODEX_SESSION_ID`: in a Codex helper's shell it holds the id of the
   parent's thread (measured in 0.153.4), so it names no session.
