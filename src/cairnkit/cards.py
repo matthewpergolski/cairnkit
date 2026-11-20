@@ -39,7 +39,7 @@ from cairnkit.clock import now, parse_time, stamp
 from cairnkit.memory import Memory
 from cairnkit.paths import _branch_from_files
 from cairnkit.secretscan import mask
-from cairnkit.selection import clean
+from cairnkit.selection import clean, clean_path
 from cairnkit.store import locked
 
 FOLDER = "board"
@@ -167,9 +167,12 @@ def problem(data: object, stem: str) -> str | None:
     if (
         not isinstance(history, list)
         or not history
-        or not all(_texts(line, ("at", "state", "by", "why"), False) for line in history)
+        or not all(
+            _texts(line, ("at", "state", "by", "why"), False) and line["state"] in STATES
+            for line in history
+        )
     ):
-        return "history must be a list of one or more moves with at, state, by and why"
+        return "history must be a list of one or more moves with at, a state, by and why"
     return None
 
 
@@ -1073,7 +1076,8 @@ def run_done(memory: Memory, args) -> int:
     def finish(card: dict) -> dict:
         card = moved(card, "done", by, why)
         card["done_by"] = proof
-        card["facts"] = [*card["facts"], *[fact for fact in facts if fact not in card["facts"]]]
+        known = card.get("facts") or []
+        card["facts"] = [*known, *[fact for fact in facts if fact not in known]]
         return card
 
     update(memory, card["id"], finish)
@@ -1116,23 +1120,30 @@ def holder_text(memory: Memory, card: dict, ids: int = 6, own: bool = False) -> 
 
 
 def show_text(memory: Memory, card: dict) -> str:
+    """One card and its history. Each stored field is cleaned, and each line again, so no field
+    can add a line or a terminal code."""
     title = clean(card["title"])
-    out = [f'{short(card["id"])}  "{title}"  ({card["id"]}, source {card["source"]})']
-    out.append(f"state: {card['state']}; held by {holder_text(memory, card, ids=40)}")
+    out = [
+        f'{short(clean(card["id"]))}  "{title}"  ({clean(card["id"])}, '
+        f"source {clean(card['source'])})"
+    ]
+    out.append(f"state: {clean(card['state'])}; held by {holder_text(memory, card, ids=40)}")
     blocked = card.get("blocked_on")
     if blocked:
         ref = f" {clean(blocked.get('ref'))}" if blocked.get("ref") else ""
-        out.append(f"blocked on: {blocked['kind']}{ref}: {clean(blocked.get('why') or '')}")
+        why = clean(blocked.get("why") or "")
+        out.append(f"blocked on: {clean(blocked['kind'])}{ref}: {why}")
     if card.get("base"):
         out.append(f"base: {clean(card['base'])}")
-    if card["facts"]:
+    if card.get("facts"):
         out.append(f"facts: {', '.join(clean(fact) for fact in card['facts'])}")
     done = card.get("done_by")
     if done:
-        out.append(f"done by: {done['kind']}{': ' + clean(done['ref']) if done['ref'] else ''}")
+        ref = f": {clean(done['ref'])}" if done["ref"] else ""
+        out.append(f"done by: {clean(done['kind'])}{ref}")
     out.append("history:")
     for line in card["history"]:
         why = f": {clean(line['why'])}" if line["why"] else ""
-        out.append(f"  {clean(line['at'])} {line['state']} by {clean(line['by'])}{why}")
+        out.append(f"  {clean(line['at'])} {clean(line['state'])} by {clean(line['by'])}{why}")
     out.append(DATA_LINE)
-    return "\n".join(mask(line, memory.env) for line in out) + "\n"
+    return "\n".join(clean_path(mask(line, memory.env)) for line in out) + "\n"

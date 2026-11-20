@@ -1001,3 +1001,35 @@ def test_the_lead_load_keeps_the_title_of_a_card_that_a_helper_joined_by_its_id(
     assert '"Host link per invitation"' in line and board.IN_LIVE not in line
     [helper] = [line for line in text.splitlines() if line.startswith("- [helper]")]
     assert helper.startswith(f"- [helper] card {short} ") and "Build the API" in helper
+
+
+def test_a_history_line_with_no_known_state_makes_no_card(repo, mem, capsys):
+    short = added(capsys, "Build the API")
+    path = mem / "board" / f"{one(mem, short)['id']}.json"
+    data = json.loads(path.read_text())
+    data["history"].append({"at": "x", "state": "doing\x1b[2J\nnext", "by": "agent", "why": ""})
+    path.write_text(json.dumps(data))
+    assert "no card c-" in card(capsys, "show", short, code=1)
+    assert "1 file(s) in the board folder are no card" in board_text(capsys)
+
+
+def test_memory_card_show_cleans_each_stored_field(repo, mem, capsys):
+    short = added(capsys, "Build the API")
+    path = mem / "board" / f"{one(mem, short)['id']}.json"
+    bad = "x\x1b[2J\ninjected line"
+    data = json.loads(path.read_text())
+    data.update(
+        state="blocked",
+        base=bad,
+        facts=[bad],
+        branch=bad,
+        checkout=str(repo) + "\x1b[31m\nmore",
+        blocked_on={"kind": "owner", "ref": bad, "why": bad, "since": bad},
+        agent={"tool": bad, "session": bad, "helper": bad, "kind": bad, "call": bad},
+    )
+    data["history"].append({"at": bad, "state": "blocked", "by": bad, "why": bad})
+    path.write_text(json.dumps(data))
+    shown = card(capsys, "show", short)
+    assert "\x1b" not in shown
+    assert not any(line.startswith("injected") for line in shown.splitlines())
+    assert len(shown.splitlines()) == 9, shown
