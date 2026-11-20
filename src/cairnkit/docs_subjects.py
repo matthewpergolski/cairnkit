@@ -53,7 +53,9 @@ class Need:
     name: str  # a full dotted name, a status code, a cron line, or a literal
     source: Source | None = field(default=None, compare=False)
 
-    def met_by(self, token: str) -> bool:
+    def met_by(self, token: str, tails: Counter[str]) -> bool:
+        """`tails` counts the last part of each name the subject needs: a bare `stop` cites
+        `host_email.stop` only when no other need ends in `stop`."""
         token = token.strip().removesuffix("()")
         if self.kind is NeedKind.OUTCOME:
             return token.removeprefix("HTTP ").strip() == self.name
@@ -61,12 +63,15 @@ class Need:
             return token == self.name
         if self.name.startswith(("'", '"')):
             return token.strip("'\"") == self.name.strip("'\"")
-        return token == self.name or self.name.endswith("." + token)
+        if token == self.name:
+            return True
+        return self.name.endswith("." + token) and ("." in token or tails[token] == 1)
 
 
 @dataclass(frozen=True)
 class Subject:
-    id: str
+    id: str  # short, for a person to type; another subject with the same name can change it
+    key: str  # what a saved story points at; only a change to the subject itself changes it
     kind: Kind
     title: str
     items: tuple[str, ...]  # sorted, unique; the fingerprint input
@@ -82,7 +87,8 @@ class Subject:
         return fingerprint(self.items)
 
     def gaps(self, tokens: list[str]) -> list[Need]:
-        return [need for need in self.needs if not any(need.met_by(t) for t in tokens)]
+        tails = Counter(need.name.rsplit(".", 1)[-1] for need in self.needs)
+        return [need for need in self.needs if not any(need.met_by(t, tails) for t in tokens)]
 
     @property
     def sources(self) -> tuple[str, ...]:
@@ -117,9 +123,15 @@ def _writers(reach: Reach | None) -> list[tuple[str, Source]]:
     return sorted(found.items())
 
 
+def route_place(route: Route) -> str:
+    """A route's method and path. Its key adds the handler: a story whose handler was only
+    renamed finds the one route at this place (`Workspace.subject_for`)."""
+    return f"route {route.method} {route.path if route.mounted else '...' + route.path}"
+
+
 def _route(route: Route, index: CodeIndex, shape: Shape) -> Subject:
     reach = index.reach(route.handler)
-    path = route.path if route.mounted else "..." + route.path
+    place = route_place(route)
     # A Vercel cron sends a GET to its path.
     schedules = tuple(
         item
@@ -129,7 +141,7 @@ def _route(route: Route, index: CodeIndex, shape: Shape) -> Subject:
         and route.method == "GET"
         and item.target == route.path
     )
-    items = [f"route {route.method} {path}"]
+    items = [place]
     items += [f"before {name}" for name in route.before]
     items += ["before unknown"] if route.before_unknown else []
     items += [f"outcome {code}" for code in route.outcomes]
@@ -142,8 +154,9 @@ def _route(route: Route, index: CodeIndex, shape: Shape) -> Subject:
     needs += [Need(NeedKind.SCHEDULE, item.when, item.source) for item in schedules]
     return Subject(
         id=kebab(f"{route.method} {route.path}"),
+        key=f"{place} {route.handler}",
         kind=Kind.FLOW,
-        title=f"{route.method} {path}",
+        title=place.removeprefix("route "),
         items=tuple(sorted(set(items))),
         needs=tuple(needs),
         worth=len(route.outcomes) >= 4 or len(writers) >= 2,
@@ -165,6 +178,7 @@ def _group(group: StateGroup, model: str) -> Subject:
         writers.setdefault(write.function, write.source)
     return Subject(
         id=kebab(f"{model} {group.fields[0].field}"),
+        key=f"group {group.model}.{group.fields[0].field}",
         kind=Kind.STATECHART,
         title=f"{model}.{group.name}",
         items=tuple(sorted(set(items))),
@@ -184,6 +198,7 @@ def _state_func(func: StateFunc, index: CodeIndex, short: str) -> Subject:
     needs += [Need(NeedKind.WRITE, name, at) for name, at in _writers(reach)]
     return Subject(
         id=kebab(short),
+        key=f"state {func.function}",
         kind=Kind.STATECHART,
         title=f"{short}()",
         items=tuple(sorted(set(items))),
@@ -206,7 +221,8 @@ def _longer(subject: Subject) -> str:
 
 
 def subjects(shape: Shape, index: CodeIndex) -> list[Subject]:
-    """Each subject of the shape, with an id that stays the same while the subject does."""
+    """Each subject of the shape, with a short id that is unique now. Code that adds a subject
+    with the same short name changes an id, so a saved story keeps the `key`."""
     groups = state_groups(shape)
     models = shortest({group.model for group in groups}, 1)
     funcs = [item for item in shape if isinstance(item, StateFunc)]

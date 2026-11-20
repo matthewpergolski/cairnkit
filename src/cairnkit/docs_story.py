@@ -8,10 +8,14 @@ never loads into a session and never shows in `memory search`.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import sys
+import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +43,7 @@ DOCS = "docs"
 STORIES = "stories"
 INDEX = "index.json"
 VIEW = "view.html"
+LOCK = ".index.lock"
 VERSION = 1
 GLOSSARIES = ("GLOSSARY.md", "glossary.md", "docs/GLOSSARY.md", "docs/glossary.md")
 SHOWN = 12  # subjects worth a story that the list shows before it counts the rest
@@ -57,7 +62,7 @@ class Record:
     """What the tool wrote in index.json when a story was saved."""
 
     name: str
-    subject: str
+    key: str  # Subject.key
     kind: str
     title: str
     written: Written
@@ -66,7 +71,7 @@ class Record:
 
     def as_json(self) -> dict:
         return {
-            "subject": self.subject,
+            "key": self.key,
             "kind": self.kind,
             "title": self.title,
             "written": {
@@ -109,7 +114,22 @@ class Gone:
     record: Record
 
 
-Freshness = NoStory | Current | Moved | Gap | Gone
+@dataclass(frozen=True)
+class Missing:
+    """A saved story whose file is gone: `memory docs forget NAME` drops the record."""
+
+    record: Record
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """A saved story whose file cannot be read as a page now, such as an empty file."""
+
+    record: Record
+    problem: str
+
+
+Freshness = NoStory | Current | Moved | Gap | Gone | Missing | Unreadable
 
 
 def docs_dir(memdir: Path) -> Path:
@@ -130,15 +150,15 @@ def _record(name: str, raw: object) -> Record | None:
     written = raw.get("written")
     if not isinstance(written, dict):
         return None
-    texts = [raw.get("subject"), raw.get("kind"), written.get("at"), written.get("fingerprint")]
+    texts = [raw.get("key"), raw.get("kind"), written.get("at"), written.get("fingerprint")]
     if not all(isinstance(text, str) for text in texts):
         return None
     by, commit = written.get("by"), written.get("commit")
     return Record(
         name=name,
-        subject=str(raw["subject"]),
+        key=str(raw["key"]),
         kind=str(raw["kind"]),
-        title=str(raw.get("title") or raw["subject"]),
+        title=str(raw.get("title") or raw["key"]),
         written=Written(
             by=by if isinstance(by, str) else None,
             at=str(written["at"]),
@@ -151,34 +171,83 @@ def _record(name: str, raw: object) -> Record | None:
 
 
 def read_index(memdir: Path) -> tuple[dict[str, Record], str | None]:
-    """The saved stories, and a problem when index.json cannot be read. It never raises."""
+    """The saved stories that can be read, and a problem when index.json, or a record in it,
+    cannot be read. It never raises."""
     path = docs_dir(memdir) / INDEX
     if not os.path.lexists(path):
         return {}, None
     try:
         data = json.loads(plainfile.read_text(plainfile.inside(memdir, path), encoding="utf-8"))
+    except RecursionError:
+        return {}, f"{clean_path(path)} cannot be read (it nests too deep)"
     except (OSError, ValueError) as exc:
-        return {}, f"{clean_path(path)} cannot be read ({exc}); a save writes it again"
+        return {}, f"{clean_path(path)} cannot be read ({exc})"
     stories = data.get("stories") if isinstance(data, dict) else None
-    found = {}
-    for name, raw in (stories or {}).items() if isinstance(stories, dict) else ():
+    if not isinstance(stories, dict):
+        return {}, f"{clean_path(path)} cannot be read (it has no map of stories)"
+    found, bad = {}, []
+    for name, raw in stories.items():
         record = _record(str(name), raw)
-        if record is not None:
+        if record is None:
+            bad.append(str(name))
+        else:
             found[record.name] = record
+    if bad:
+        names = ", ".join(clean(name)[:40] for name in sorted(bad)[:5])
+        return found, f"{_n(len(bad), 'record')} in {clean_path(path)} cannot be read: {names}"
     return found, None
 
 
-def _write_index(memdir: Path, records: dict[str, Record]) -> None:
-    folder = plainfile.inside(memdir, docs_dir(memdir))
+def replace_file(memdir: Path, path: Path, text: str) -> None:
+    """Write a file of the memory folder whole, through a temp file and `os.replace`. A link at
+    the path or above it is refused (plainfile.Linked), so no write lands outside the folder."""
+    folder = plainfile.inside(memdir, path.parent)
     folder.mkdir(parents=True, exist_ok=True)
-    data = {
-        "version": VERSION,
-        "note": "Written by `memory docs save`. Do not edit; a save writes it again.",
-        "stories": {name: records[name].as_json() for name in sorted(records)},
-    }
-    temp = folder / f".{INDEX}.{os.getpid()}.tmp"
-    plainfile.write_text(temp, json.dumps(data, indent=2, ensure_ascii=False) + "\n", "utf-8")
-    os.replace(temp, folder / INDEX)
+    plainfile.inside(memdir, path)
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
+
+
+def _aside(path: Path) -> Path:
+    base = f"{path.name}.bad-{time.strftime('%Y%m%dT%H%M%S')}"
+    found, count = path.with_name(base), 1
+    while os.path.lexists(found):
+        count += 1
+        found = path.with_name(f"{base}-{count}")
+    return found
+
+
+def update_index(memdir: Path, change: Callable[[dict[str, Record]], None]) -> str | None:
+    """Change the saved records inside the lock, and write index.json again. An index.json that
+    cannot be read moves aside first, so no write drops what it held. Returns a note that says
+    where it went. Raises OSError, such as plainfile.Linked."""
+    path = docs_dir(memdir) / INDEX
+    with locked(docs_dir(memdir) / LOCK, root=memdir):
+        records, problem = read_index(memdir)
+        note = None
+        if problem:
+            aside = _aside(path)
+            if os.path.lexists(path):
+                os.rename(plainfile.inside(memdir, path.parent) / path.name, aside)
+            note = (
+                f"{problem}. The tool moved it to {clean_path(aside)} and kept each record "
+                "that it could read. `memory docs story` lists the stories with no record."
+            )
+        change(records)
+        data = {
+            "version": VERSION,
+            "note": "Written by `memory docs save`. Do not edit; a save writes it again.",
+            "stories": {name: records[name].as_json() for name in sorted(records)},
+        }
+        replace_file(memdir, path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return note
 
 
 def read_story(memdir: Path, name: str) -> str | None:
@@ -191,25 +260,28 @@ def read_story(memdir: Path, name: str) -> str | None:
         return None
 
 
-def page_tokens(text: str | None) -> list[str] | None:
-    if text is None:
-        return None
-    try:
-        return read_page(text).tokens
-    except PageError:
-        return None
+def story_names(memdir: Path) -> list[str]:
+    """The names of the story files, saved or not."""
+    folder = memdir / DOCS / STORIES
+    return sorted(
+        path.stem for path in plainfile.files_in(memdir, folder, "*.md") if valid_name(path.stem)
+    )
 
 
-def freshness(record: Record | None, found: dict[str, Subject], text: str | None) -> Freshness:
-    """How a saved story compares with the shape now. A story file that is gone is NoStory.
-    The gaps come from the story file as it is now, so an edit after the save shows."""
-    if record is None or text is None:
+def freshness(record: Record | None, subject: Subject | None, text: str | None) -> Freshness:
+    """How a saved story compares with the shape now. The gaps come from the story file as it
+    is now, so an edit after the save shows."""
+    if record is None:
         return NoStory()
-    subject = found.get(record.subject)
+    if text is None:
+        return Missing(record)
     if subject is None:
         return Gone(record)
-    tokens = page_tokens(text)
-    gaps = tuple(subject.gaps(list(record.cited) if tokens is None else tokens))
+    try:
+        tokens = read_page(text).tokens
+    except PageError as exc:
+        return Unreadable(record, str(exc))
+    gaps = tuple(subject.gaps(tokens))
     if subject.fingerprint != record.written.fingerprint:
         old, new = set(record.items), set(subject.items)
         return Moved(record, tuple(sorted(new - old)), tuple(sorted(old - new)), gaps)
@@ -260,8 +332,29 @@ class Workspace:
             glossary=glossary,
         )
 
+    def subject_for(self, record: Record) -> Subject | None:
+        """The subject of a saved story, by its key. A route whose handler was only renamed
+        keeps its story when it is the one route with that method and path."""
+        by_key = {subject.key: subject for subject in self.subjects.values()}
+        found = by_key.get(record.key)
+        if found is None and record.key.startswith("route "):
+            place = record.key.rsplit(" ", 1)[0]
+            same = [s for key, s in by_key.items() if key.rsplit(" ", 1)[0] == place]
+            found = same[0] if len(same) == 1 else None
+        return found
+
+    def told(self) -> set[str]:
+        """The keys of the subjects that a story tells now."""
+        return {
+            subject.key
+            for name, record in self.records.items()
+            if (subject := self.subject_for(record)) and read_story(self.memdir, name) is not None
+        }
+
     def freshness(self, name: str) -> Freshness:
-        return freshness(self.records.get(name), self.subjects, read_story(self.memdir, name))
+        record = self.records.get(name)
+        subject = self.subject_for(record) if record else None
+        return freshness(record, subject, read_story(self.memdir, name))
 
     def known(self, token: str) -> bool:
         """Whether a code span in a story names something in the code."""
@@ -295,25 +388,24 @@ class Workspace:
 def _resolve(ws: Workspace, name: str, subject_flag: str | None) -> tuple[Subject | None, str]:
     """The subject of a story name, and a message when there is none."""
     record = ws.records.get(name)
-    wanted = subject_flag or (record.subject if record else None)
-    if wanted is None and name in ws.subjects:
-        wanted = name
-    if wanted is None:
-        close = [s for s in ws.subjects if name in s or s in name][:5]
-        hint = f" Close: {', '.join(close)}." if close else ""
-        return None, (
-            f"no subject or saved story named {name}. `memory docs story` lists the subjects; "
-            f"name one with --subject ID.{hint}"
+    if subject_flag:
+        subject = ws.subjects.get(subject_flag)
+        return subject, "" if subject else f"no subject {subject_flag}; `memory docs story` lists"
+    if record is not None:
+        subject = ws.subject_for(record)
+        return subject, "" if subject else (
+            f"the code no longer has the subject of {name} ({record.title}). Save it with "
+            f"--subject ID to point it at another subject, or run `memory docs forget {name}` "
+            "and remove the story file."
         )
-    subject = ws.subjects.get(wanted)
-    if subject is None:
-        if record is not None and subject_flag is None:
-            return None, (
-                f"the code no longer has the subject of {name} ({record.title}). Save it with "
-                "--subject ID to point it at another subject, or remove the story file."
-            )
-        return None, f"no subject {wanted}; `memory docs story` lists them"
-    return subject, ""
+    if name in ws.subjects:
+        return ws.subjects[name], ""
+    close = [s for s in ws.subjects if name in s or s in name][:5]
+    hint = f" Close: {', '.join(close)}." if close else ""
+    return None, (
+        f"no subject or saved story named {name}. `memory docs story` lists the subjects; "
+        f"name one with --subject ID.{hint}"
+    )
 
 
 def _workspace(project: Project, path: str | None) -> Workspace | int:
@@ -342,7 +434,23 @@ def state_word(state: Freshness) -> str:
         return "Gap"
     if isinstance(state, Gone):
         return "Gone"
+    if isinstance(state, Missing):
+        return "Missing (no story file)"
+    if isinstance(state, Unreadable):
+        return "Unreadable"
     return "NoStory"
+
+
+def fix_line(name: str, state: Freshness) -> str | None:
+    """What an agent does about a saved story whose file is gone or cannot be read."""
+    if isinstance(state, Missing):
+        return (
+            f"The story file is gone. Write it again and run `memory docs save {name}`, or run "
+            f"`memory docs forget {name}` to drop its record."
+        )
+    if isinstance(state, Unreadable):
+        return f"The story file cannot be read: {state.problem}. Fix it, then save it again."
+    return None
 
 
 def _subject_line(subject: Subject) -> str:
@@ -356,7 +464,10 @@ def _need_counts(needs: tuple[Need, ...]) -> list[tuple[NeedKind, int]]:
 
 def _list(ws: Workspace, show_all: bool) -> int:
     if ws.index_problem:
-        print(f"note: {ws.index_problem}")
+        print(
+            f"note: {ws.index_problem}. The next `memory docs save` moves it aside and keeps "
+            "each record that it can read."
+        )
     if ws.records:
         print(f"Stories ({len(ws.records)}) in {clean_path(ws.memdir / DOCS / STORIES)}:")
         for name in sorted(ws.records):
@@ -365,8 +476,16 @@ def _list(ws: Workspace, show_all: bool) -> int:
                 f"  {name}  {record.kind}  {clean(record.title)}  {state_word(state)} "
                 f"(saved at {_commit(record.written.commit)})"
             )
-    told = {record.subject for record in ws.records.values()}
-    rest = [s for s in ranked(list(ws.subjects.values())) if s.id not in told]
+            if fix := fix_line(name, state):
+                print(f"    {clean(fix)}")
+    unsaved = [name for name in story_names(ws.memdir) if name not in ws.records]
+    if unsaved:
+        print(
+            f"Story files with no saved record ({len(unsaved)}): {', '.join(unsaved)}. Save each "
+            "with `memory docs save NAME --subject ID`."
+        )
+    told = ws.told()
+    rest = [s for s in ranked(list(ws.subjects.values())) if s.key not in told]
     worth = [s for s in rest if s.worth]
     shown = rest if show_all else worth[:SHOWN]
     if shown:
@@ -517,9 +636,11 @@ def brief(ws: Workspace, subject: Subject, name: str) -> list[str]:
 def _detail(ws: Workspace, name: str, subject: Subject) -> int:
     record = ws.records.get(name)
     text = read_story(ws.memdir, name)
-    state = freshness(record, ws.subjects, text)
+    state = ws.freshness(name)
     print(f"# {name}: a {subject.kind} about {clean(subject.title)} (subject {subject.id})")
     print(f"State: {state_word(state)}")
+    if fix := fix_line(name, state):
+        print(clean(fix))
     if record is not None:
         print(
             f"Saved at {_commit(record.written.commit)} by {record.written.by or 'an agent'} "
@@ -601,7 +722,7 @@ def run_save(project: Project, path: str | None, name: str, subject: str | None)
     tool = running_tool()
     record = Record(
         name=name,
-        subject=found.id,
+        key=found.key,
         kind=found.kind.value,
         title=found.title,
         written=Written(
@@ -613,12 +734,36 @@ def run_save(project: Project, path: str | None, name: str, subject: str | None)
         cited=tuple(sorted(set(page.tokens))),
         items=found.items,
     )
-    with locked(docs_dir(ws.memdir) / ".index.lock", root=ws.memdir):
-        records, _ = read_index(ws.memdir)
-        records[name] = record
-        _write_index(ws.memdir, records)
+    try:
+        note = update_index(ws.memdir, lambda records: records.__setitem__(name, record))
+    except OSError as exc:
+        return fail(f"{exc}\nNothing was saved.")
+    if note:
+        print(f"note: {clean(note)}", file=sys.stderr)
     print(
         f"saved {name}: a {found.kind} about {clean(found.title)}, at {_commit(ws.revision)}, "
         f"fingerprint {found.fingerprint[:19]}. `memory docs --open` shows it."
     )
+    return 0
+
+
+def run_forget(project: Project, path: str | None, name: str) -> int:
+    """Drop one saved record. The story file, if any, stays."""
+    if not valid_name(name):
+        return fail(f"{name!r} is not a story name; use lowercase kebab-case, such as guest-reply")
+    try:
+        memdir = Memory.open(project, path).dir
+    except MemoryMissing as exc:
+        return fail(str(exc))
+    records, _ = read_index(memdir)
+    if name not in records:
+        return fail(f"no saved story named {name}; `memory docs story` lists them")
+    try:
+        note = update_index(memdir, lambda found: found.pop(name, None))
+    except OSError as exc:
+        return fail(f"{exc}\nNothing was changed.")
+    if note:
+        print(f"note: {clean(note)}", file=sys.stderr)
+    left = " The story file stays." if read_story(memdir, name) is not None else ""
+    print(f"forgot the record of {name}.{left}")
     return 0

@@ -512,7 +512,7 @@ def build_parser() -> argparse.ArgumentParser:
     # A subcommand's own --path must not reset one given before it.
     story_common = argparse.ArgumentParser(add_help=False)
     story_common.add_argument("--path", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-    docs_sub = p.add_subparsers(dest="docs_command", metavar="story|save")
+    docs_sub = p.add_subparsers(dest="docs_command", metavar="story|save|forget")
     s = docs_sub.add_parser(
         "story",
         parents=[story_common],
@@ -537,6 +537,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("name", metavar="NAME", help="the story name")
     s.add_argument("--subject", metavar="ID", help="the subject, the first time a name is saved")
+    s = docs_sub.add_parser(
+        "forget",
+        parents=[story_common],
+        help="drop the saved record of one story; the story file stays",
+        description="Remove the record of NAME from <memory>/docs/index.json, such as after "
+        "the story file was deleted or renamed. The story file, if any, stays.",
+    )
+    s.add_argument("name", metavar="NAME", help="the story name")
     return parser
 
 
@@ -585,6 +593,10 @@ def run(args) -> int:
             from cairnkit.docs_story import run_save
 
             return run_save(project, args.path, args.name, args.subject)
+        if args.docs_command == "forget":
+            from cairnkit.docs_story import run_forget
+
+            return run_forget(project, args.path, args.name)
         if args.open:
             if any(flags[:3]):
                 return fail("--open cannot be combined with --check, --dry-run or --force")

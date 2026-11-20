@@ -15,7 +15,6 @@ import os
 import re
 import sys
 
-from cairnkit import plainfile
 from cairnkit.docs_pages_behavior import shape_line
 from cairnkit.docs_shape import Route, StateFunc, StateGroup, Verb
 from cairnkit.docs_story import (
@@ -26,15 +25,18 @@ from cairnkit.docs_story import (
     Gone,
     Moved,
     NoStory,
+    Unreadable,
     Workspace,
     _workspace,
     read_story,
+    replace_file,
     state_word,
 )
 from cairnkit.docs_story_page import PageError, front_matter
 from cairnkit.docs_subjects import Need, NeedKind, Subject, ranked, short_name
 from cairnkit.paths import Project
 from cairnkit.selection import clean_path
+from cairnkit.writing import fail
 
 MERMAID_VERSION = "12.2.0"
 MERMAID_URL = f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.min.js"
@@ -227,6 +229,11 @@ def _tool_lines(name: str, state: Freshness) -> list[str]:
             f"{shown}{more}. An agent can update it with "
             f"<code>memory docs story {esc(name)}</code>.</p>"
         )
+    if isinstance(state, Unreadable):
+        lines.append(
+            f'<p class="warn">The story file cannot be read: {esc(state.problem)}. An agent can '
+            f"fix it and save it again with <code>memory docs save {esc(name)}</code>.</p>"
+        )
     if isinstance(state, Gone):
         lines.append(
             f'<p class="warn">Gone. The code no longer has {esc(record.title)}. This story tells '
@@ -308,7 +315,7 @@ def _story(ws: Workspace, name: str) -> tuple[str, str]:
         pass
     # The page's own heading already shows the title.
     body = re.sub(rf"\A\s*#\s+{re.escape(title)}\s*\n", "", body)
-    subject = ws.subjects.get(record.subject)
+    subject = ws.subject_for(record)
     parts = [
         f'<article id="story-{esc(name)}">',
         f"<h2>{esc(title)}</h2>",
@@ -338,8 +345,8 @@ def _structure(ws: Workspace) -> str:
             "<p>No structure pages yet. <code>memory docs</code> writes them to "
             "<code>docs/state</code>.</p>"
         )
-    told = {r.subject for r in ws.records.values()}
-    worth = [s for s in ranked(list(ws.subjects.values())) if s.worth and s.id not in told]
+    told = ws.told()
+    worth = [s for s in ranked(list(ws.subjects.values())) if s.worth and s.key not in told]
     if worth:
         items = "".join(
             f"<li><code>{esc(s.id)}</code>: {esc(s.kind)} about <code>{esc(s.title)}</code></li>"
@@ -353,7 +360,7 @@ def _structure(ws: Workspace) -> str:
 
 
 def render(ws: Workspace) -> str:
-    names = [name for name in sorted(ws.records) if read_story(ws.memdir, name)]
+    names = [name for name in sorted(ws.records) if read_story(ws.memdir, name) is not None]
     stories = [_story(ws, name) for name in names]
     nav = "".join(
         f'<li><a href="#story-{esc(name)}">{esc(label)}</a></li>'
@@ -400,10 +407,11 @@ def run_open(project: Project, path: str | None) -> int:
     ws = _workspace(project, path)
     if isinstance(ws, int):
         return ws
-    folder = plainfile.inside(ws.memdir, ws.memdir / DOCS)
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / VIEW
-    plainfile.write_text(target, render(ws), encoding="utf-8")
+    target = ws.memdir / DOCS / VIEW
+    try:
+        replace_file(ws.memdir, target, render(ws))
+    except OSError as exc:
+        return fail(str(exc))
     print(f"wrote {clean_path(target)}")
     if _can_open():
         import webbrowser

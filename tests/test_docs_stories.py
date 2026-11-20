@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from cairnkit.cli import main
-from cairnkit.docs_story import Current, Gap, Gone, Moved, NoStory, Workspace
+from cairnkit.docs_story import Current, Gap, Gone, Missing, Moved, Unreadable, Workspace
 from cairnkit.docs_story_page import diagram
 from cairnkit.paths import find_project
 
@@ -238,7 +238,7 @@ def test_save_writes_index_json_and_leaves_the_story_as_it_is(party, repo, monke
     assert path.read_text(encoding="utf-8") == STATECHART, "the tool never writes a story"
     data = json.loads((party / "docs" / "index.json").read_text())
     record = data["stories"]["address"]
-    assert record["subject"] == "party-reply-to"
+    assert record["key"] == "group party.models.Party.reply_to"
     assert record["kind"] == "statechart"
     assert record["written"]["by"] == "agent:claude"
     assert re.fullmatch(r"[0-9a-f]{40}", record["written"]["commit"])
@@ -296,6 +296,26 @@ def test_save_refuses_a_missing_story_file_and_an_unknown_subject(party, repo, c
     story(party, "address", STATECHART)
     assert save("address") == 1
     assert "no subject or saved story named address" in capsys.readouterr().err
+
+
+def test_a_bare_name_cites_a_write_site_only_when_one_need_ends_with_it(party, repo, capsys):
+    story(party, "address", STATECHART.replace("- `host_email.stop`", "- `stop`"))
+    assert save("address", "party-reply-to") == 0, "only host_email.stop ends with stop"
+    write(
+        repo / "backend" / "party" / "cleanup.py",
+        "from .models import Party\n\n\ndef stop() -> None:\n"
+        "    Party.objects.update(reply_to=None)\n",
+    )
+    assert save("address") == 1
+    err = capsys.readouterr().err
+    assert "not cited: write site `host_email.stop`" in err
+    assert "not cited: write site `cleanup.stop`" in err
+    story(
+        party,
+        "address",
+        STATECHART.replace("- `host_email.stop`", "- `host_email.stop`, `cleanup.stop`"),
+    )
+    assert save("address") == 0, capsys.readouterr().err
 
 
 def test_a_line_move_a_comment_or_a_format_change_keeps_the_fingerprint(party: Path, repo: Path):
@@ -358,13 +378,149 @@ def test_an_edit_that_drops_a_citation_is_a_gap(party: Path, repo: Path):
     assert [need.name for need in state.gaps] == ["party.host_email.clear"]
 
 
-def test_a_subject_that_leaves_the_code_is_gone(party: Path, repo: Path):
+def test_a_subject_that_leaves_the_code_is_gone(party: Path, repo: Path, capsys):
     story(party, "guest-reply", FLOW)
     assert save("guest-reply", "post-api-reply") == 0
     write(repo / "backend" / "party" / "api.py", API.replace('"/reply"', '"/answer"'))
     assert isinstance(workspace(repo, party).freshness("guest-reply"), Gone)
-    (party / "docs" / "stories" / "guest-reply.md").unlink()
-    assert isinstance(workspace(repo, party).freshness("guest-reply"), NoStory)
+    assert save("guest-reply") == 1
+    assert "memory docs forget guest-reply" in capsys.readouterr().err
+
+
+def test_a_model_with_the_same_name_elsewhere_keeps_the_story(party: Path, repo: Path):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    write(repo / "backend" / "shop" / "__init__.py", "")
+    write(
+        repo / "backend" / "shop" / "models.py",
+        "from django.db import models\n\n\nclass Party(models.Model):\n"
+        "    open = models.BooleanField()\n",
+    )
+    ws = workspace(repo, party)
+    assert "party-reply-to" not in ws.subjects, "the short id changed"
+    assert isinstance(ws.freshness("address"), Current)
+    assert save("address") == 0
+
+
+def test_a_module_with_the_same_name_elsewhere_keeps_a_state_function_story(party, repo, capsys):
+    text = STATECHART.replace("id: address", "id: states") + (
+        "\nCode: `host_email.NoAddress`, `host_email.Waiting`.\n"
+    )
+    story(party, "states", text)
+    assert save("states", "host-email-state") == 0, capsys.readouterr().err
+    write(repo / "backend" / "other" / "__init__.py", "")
+    write(repo / "backend" / "other" / "host_email.py", HOST_EMAIL)
+    ws = workspace(repo, party)
+    assert "host-email-state" not in ws.subjects, "the short id changed"
+    assert isinstance(ws.freshness("states"), Current)
+
+
+def test_a_route_story_keeps_its_route_when_the_short_ids_shift(party: Path, repo: Path):
+    story(party, "guest-reply", FLOW)
+    assert save("guest-reply", "post-api-reply") == 0
+    write(
+        repo / "backend" / "party" / "api.py",
+        API + '\n\n@api.post("/reply")\ndef reply_again(request):\n    raise ValueError\n',
+    )
+    ws = workspace(repo, party)
+    assert "post-api-reply" not in ws.subjects, "two routes share the short id now"
+    state = ws.freshness("guest-reply")
+    assert isinstance(state, Current), state
+
+
+def test_a_renamed_handler_keeps_its_story_and_moves_it(party: Path, repo: Path):
+    story(party, "guest-reply", FLOW)
+    assert save("guest-reply", "post-api-reply") == 0
+    write(repo / "backend" / "party" / "api.py", API.replace("def reply(", "def answer("))
+    state = workspace(repo, party).freshness("guest-reply")
+    assert isinstance(state, Moved)
+    assert "party.api.answer calls party.replies.save" in state.added
+
+
+def test_a_save_on_a_broken_index_keeps_a_copy_and_the_records_it_can_read(party, repo, capsys):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    story(party, "guest-reply", FLOW)
+    index = party / "docs" / "index.json"
+    broken = index.read_text()[:-5]
+    index.write_text(broken)
+    assert main(["docs", "story"]) == 0
+    out = capsys.readouterr().out
+    assert "cannot be read" in out and "moves it aside" in out
+    assert "Story files with no saved record (2): address, guest-reply" in out
+    assert save("guest-reply", "post-api-reply") == 0
+    assert "moved it to" in capsys.readouterr().err
+    [aside] = (party / "docs").glob("index.json.bad-*")
+    assert aside.read_text() == broken
+    assert sorted(json.loads(index.read_text())["stories"]) == ["guest-reply"]
+    assert main(["docs", "story"]) == 0
+    assert "Story files with no saved record (1): address" in capsys.readouterr().out
+
+
+def test_a_save_keeps_a_copy_of_a_record_it_cannot_read(party: Path, repo: Path, capsys):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    index = party / "docs" / "index.json"
+    data = json.loads(index.read_text())
+    data["stories"]["odd"] = {"key": 3}
+    index.write_text(json.dumps(data))
+    story(party, "guest-reply", FLOW)
+    assert save("guest-reply", "post-api-reply") == 0
+    assert "1 record in" in capsys.readouterr().err
+    assert sorted(json.loads(index.read_text())["stories"]) == ["address", "guest-reply"]
+    [aside] = (party / "docs").glob("index.json.bad-*")
+    assert "odd" in json.loads(aside.read_text())["stories"]
+
+
+@pytest.mark.parametrize("nested", ["[" * 100_000 + "]" * 100_000, '{"stories": {"\udcff": 1}}'])
+def test_an_index_nested_too_deep_or_not_utf8_is_a_note(party, repo, capsys, nested):
+    (party / "docs").mkdir()
+    (party / "docs" / "index.json").write_text(nested, errors="surrogateescape")
+    assert main(["docs", "story"]) == 0
+    assert "index.json cannot be read" in capsys.readouterr().out
+
+
+def test_no_write_goes_through_a_link_in_the_docs_folder(party, repo, tmp_path, capsys):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me\n")
+    docs = party / "docs"
+    docs.mkdir()
+    (docs / "view.html").symlink_to(outside)
+    assert main(["docs", "--open"]) == 1
+    assert "is a link" in capsys.readouterr().err
+    (docs / ".index.lock").symlink_to(outside)
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 1
+    assert "Nothing was saved" in capsys.readouterr().err
+    (docs / ".index.lock").unlink()
+    (docs / "index.json").symlink_to(outside)
+    assert save("address", "party-reply-to") == 0
+    assert outside.read_text() == "keep me\n"
+    assert not (docs / "index.json").is_symlink()
+    assert [p.is_symlink() for p in docs.glob("index.json.bad-*")] == [True]
+
+
+def test_an_empty_story_file_is_unreadable_not_current(party: Path, repo: Path, capsys):
+    path = story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    path.write_text("")
+    assert isinstance(workspace(repo, party).freshness("address"), Unreadable)
+    assert main(["docs", "story"]) == 0
+    assert "address  statechart  Party.reply_to*  Unreadable" in capsys.readouterr().out
+
+
+def test_a_deleted_story_file_is_missing_and_forget_drops_its_record(party, repo, capsys):
+    path = story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    path.unlink()
+    assert isinstance(workspace(repo, party).freshness("address"), Missing)
+    assert main(["docs", "story"]) == 0
+    out = capsys.readouterr().out
+    assert "Missing (no story file)" in out and "memory docs forget address" in out
+    assert out.count("party-reply-to") == 1, "the subject is worth a story again"
+    assert main(["docs", "forget", "address"]) == 0
+    assert json.loads((party / "docs" / "index.json").read_text())["stories"] == {}
+    assert main(["docs", "forget", "address"]) == 1
 
 
 def test_view_escapes_story_and_repo_text(party: Path, repo: Path, capsys):
@@ -413,10 +569,23 @@ def test_view_says_what_moved(party: Path, repo: Path):
     assert "does not cite: <code>cleanup.forget</code>" in page
 
 
-def test_the_memory_folder_keeps_docs_in_its_layout():
-    from cairnkit.migrate_refs import is_new_layout
+def test_an_old_note_in_docs_is_a_stray_and_what_the_tool_writes_there_is_not(party, repo, capsys):
+    from cairnkit.migrate_refs import stray_files
 
-    assert is_new_layout("docs")
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    (party / "docs" / "index.json").write_text("{")
+    assert save("address", "party-reply-to") == 0, "a broken index moves aside"
+    assert main(["docs", "--open"]) == 0
+    write(party / "docs" / "api.md", "# The old API note\n")
+    assert stray_files(party) == ["docs/api.md"]
+    capsys.readouterr()
+    assert main(["migrate", "--preset", "none"]) == 0
+    out = capsys.readouterr().out
+    assert "docs/api.md" in out
+    assert "stories" not in out and "index.json" not in out and "view.html" not in out
+    assert main(["load"]) == 0
+    assert "outside notes/" in capsys.readouterr().out
 
 
 def test_docs_flags_do_not_mix_with_a_story_command(party: Path, repo: Path, capsys):
