@@ -226,3 +226,34 @@ def owner_said(monkeypatch, text: str, session: str = "s") -> None:
     record = {"type": "user", "message": {"role": "user", "content": text}}
     transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+
+
+COMPARED: set[str] = set()
+
+
+@pytest.fixture(autouse=True)
+def old_readers_agree(monkeypatch):
+    """Each transcript that a test makes cairnkit read gives the same turns from the old readers
+    of owner_evidence as from transcripts.py through the adapter."""
+    from cairnkit import owner_evidence
+
+    new = owner_evidence._read_turns
+
+    def both(agent, path, width):
+        got = new(agent, path, width)
+        old = owner_evidence.READERS.get(agent)
+        want = None
+        if old is not None and isinstance(path, str) and path and not path.endswith(".zst"):
+            try:
+                want = list(old(owner_evidence._tail_lines(path, width)))
+            except (OSError, ValueError):
+                want = None
+        assert got == want, path
+        COMPARED.add(f"{agent}:{path}")
+        return got
+
+    monkeypatch.setattr(owner_evidence, "_read_turns", both)
+
+
+def pytest_terminal_summary(terminalreporter):
+    terminalreporter.write_line(f"old and new transcript readers agreed on {len(COMPARED)} reads")

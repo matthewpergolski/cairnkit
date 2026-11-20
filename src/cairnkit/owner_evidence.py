@@ -69,10 +69,12 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
-from cairnkit import plainfile
+from cairnkit import plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
@@ -94,6 +96,7 @@ from cairnkit.told_match import (
     stem,
     tokens,
 )
+from cairnkit.transcripts import AgentText, Event, HelperStart, OwnerPrompt, ToolCall, ToolResult
 
 PROMPTS_KEPT = 12
 PROMPT_CHARS = 1500
@@ -564,15 +567,39 @@ def _codex_turns(lines: list[str]):
 READERS = {"claude": _claude_turns, "codex": _codex_turns}
 
 
+def _turns(events: Iterable[Event]) -> list[tuple[str, list[str]]]:
+    """(role, texts) for each source record, newest first. The role is "owner", "agent" or
+    "tool". A tool step gives the text of a result only for an agent question (QUESTION_TOOL),
+    matched by the id of its call. Injected text is no turn."""
+    events = list(events)
+    asked = {e.call_id for e in events if isinstance(e, ToolCall) and e.name == QUESTION_TOOL}
+    turns: list[tuple[str, list[str]]] = []
+    for _, group in groupby(events, key=lambda event: event.seq):
+        record = list(group)
+        kinds = {type(event) for event in record}
+        if kinds & {ToolCall, HelperStart}:
+            turns.append(("tool", []))
+        elif ToolResult in kinds:
+            texts = [e.text for e in record if isinstance(e, ToolResult) and e.call_id in asked]
+            turns.append(("tool", texts))
+        elif kinds & {AgentText, OwnerPrompt}:
+            texts = [e.text for e in record if isinstance(e, (AgentText, OwnerPrompt))]
+            turns.append(("agent" if AgentText in kinds else "owner", texts))
+    return turns[::-1]
+
+
+def _read_turns(agent: str, path: object, width: int) -> list[tuple[str, list[str]]] | None:
+    """The turns of the last `width` bytes of a transcript, or None when it cannot be read."""
+    if agent not in transcripts.READERS or not isinstance(path, str) or not path:
+        return None
+    found = transcripts.read(agent, path, width)
+    return None if found.session.unreadable else _turns(found.events)
+
+
 def last_agent_message(agent: str, path: object, prompt: str) -> str | None:
     """The agent's message just before this prompt, from the end of the transcript, or None."""
-    reader = READERS.get(agent)
-    if reader is None or not isinstance(path, str) or not path or path.endswith(".zst"):
-        return None
-    try:
-        return _last_reply(reader(_tail_lines(path)), prompt)
-    except (OSError, ValueError):
-        return None
+    turns = _read_turns(agent, path, TAIL_BYTES)
+    return None if turns is None else _last_reply(turns, prompt)
 
 
 def _last_prompt(data: dict) -> float:
@@ -612,13 +639,11 @@ class Seen:
 
 def transcript_seen(memory: Memory, data: dict) -> Seen | None:
     """What the session's transcripts hold, newest first, or None when none can be read."""
-    reader = READERS.get(str(data.get("agent")))
     turns, read = [], False
     for path in reversed(_transcripts(data)):
-        if reader is None or path.endswith(".zst"):
-            continue
-        with contextlib.suppress(OSError, ValueError):
-            turns += list(reader(_tail_lines(path, PROOF_BYTES)))
+        found = _read_turns(str(data.get("agent")), path, PROOF_BYTES)
+        if found is not None:
+            turns += found
             read = True
     if not read:
         return None
@@ -690,7 +715,7 @@ def _session_evidence(memory: Memory) -> list[Evidence] | Verdict:
     if not data or not data.get("agent"):
         return Verdict(False, "no owner prompt of this session was found")
     seen = None
-    if data["agent"] in READERS:
+    if data["agent"] in transcripts.READERS:
         seen = transcript_seen(memory, data)
         if seen is None:
             return Verdict(False, "the transcript of this session could not be read")
