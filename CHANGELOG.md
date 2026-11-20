@@ -35,15 +35,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added `cleanup._forget_address`"), and `memory docs story NAME`, edit, `memory docs save
   NAME`. A subject that `memory docs story` ranks worth a story, with no story, one of whose
   own fields or functions the session changed, gets one such line too: at most one in each
-  session. Each subject is asked once in a session. The line rides on the capture block, and
-  when nothing else blocks, it blocks once by itself. A format, a comment or a docstring change
-  asks nothing. No ask at session start, in a git hook, to the person, or at a subagent stop.
+  session. Each subject is asked once in a session. A refresh rides on the capture block, and
+  when nothing else blocks, it blocks once by itself; a seed never blocks by itself. Only the
+  session's own change asks: not work left uncommitted before it, not a pull, merge, switch or
+  reset, and not a format, a comment, a docstring or another part of the same file. No ask at session start, in a git hook, to the person, or at a subagent stop.
   A stop with no new code change reads no shape. The new setting `docs_stories` in
   `config.toml` decides: `"auto"` (the default) asks; `"board"` asks nothing and puts one card
   for each subject in the backlog ("Story out of date: ..." or "No story yet: ..."), which the
   tool moves to done when the story matches the shape again; `"off"` does neither. A bad value
-  falls back to `"board"`, and `memory check` names it. Cards that a stop makes have
-  `source: docs`.
+  falls back to `"board"`, and `memory check` names it, as it names a key close to
+  `docs_stories`. Cards that a stop makes have `source: hook` and a `docs` field, so an older
+  build reads them, and the helper moves never touch them.
 - `memory docs` writes a "How it behaves" page (`docs/state/how-it-behaves.md`) for a
   project that is not cairnkit. It reads the code with no model and shows three tables:
   what a person can do (Django Ninja and FastAPI routes by what runs before each one, with

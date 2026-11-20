@@ -117,7 +117,7 @@ stops before the home folder and the file system root.
   board/.card-*.tmp, board/done/.card-*.tmp   a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)
   tool-version.json             the tool version that last wrote the repo files (section 6)
-  .sessions/<session>.json      hook state per session (safe to delete); its `docs` entry holds a hash of the session's code files at the last stop, the story subjects that the stop asked about, and whether it asked for a new story
+  .sessions/<session>.json      hook state per session (safe to delete); `code_start` maps each Python file that was dirty or untracked at the session start to the git blob of its content then; the `docs` entry holds a hash of the session's code files at the last look, the HEAD at the last stop, the compare commit of each file that a HEAD move from elsewhere changed, the story subjects that the stop asked about, whether it asked for a new story, a seed that waits for a stop that can say it, and whether a look ran out of time
   .sessions/{before,asked,stash}-<hash>.json  what a session heard once, written under a lock: facts before a command, stop events, the stash refusal of each agent (safe to delete)
   .sessions/live/<session>-<checkout>  a session in a turn in that checkout: holds its path, and the file time is the last event (safe to delete)
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
@@ -185,8 +185,8 @@ not include cards. Each card is one file, one JSON object: `board/<id>.json` whi
 | `checkout`, `branch`, `base` | Where the work is: the helper's own checkout, else the checkout where `memory card start` ran, its branch (read from the git files, with no git), and HEAD when the work started. |
 | `facts` | Fact ids. A fact does not link back. |
 | `done_by` | Null, or `{"kind": "commit" \| "pr" \| "fact" \| "said", "ref"}` while the state is `done`. `memory card done --fact ID` writes `fact`; else `said`, with the `--why` text as `ref`. |
-| `source` | `agent`, `hook` for a card that a helper call made, or `docs` for a card that a stop made in `docs_stories = "board"` mode (section 5). |
-| `docs` | Only on a `source: docs` card: `{"subject": KEY, "id": ID, "story": NAME or null, "fingerprint": "sha256:..."}`. `subject` is the subject key of `docs/index.json`, `id` its short id, `story` the saved story (null for "No story yet"), and `fingerprint` the subject's shape when the card was made. |
+| `source` | `agent`, or `hook` for a card that a helper call or a stop made. |
+| `docs` | Only on a card that a stop made in `docs_stories = "board"` mode (section 5): `{"subject": KEY, "id": ID, "story": NAME or null, "fingerprint": "sha256:..."}`. `subject` is the subject key of `docs/index.json`, `id` its short id, `story` the saved story (null for "No story yet"), and `fingerprint` the subject's shape when the card was made. |
 | `history` | Each move and each helper event, kept for good: `at`, `state` (the state after it, one of the states above), `by` (`agent`, `agent:TOOL`, `hook:helper-call`, `hook:subagent-start`, `hook:subagent-stop`, `hook:helper-result`, `tool:helper-end`, `tool:load`, `tool:docs-stop`, `tool:docs-save`) and `why`. |
 
 A reader leaves out a field that it does not know. A file that is not such an object, whose `id`
@@ -212,10 +212,11 @@ and `memory board` say that the time ran out before each card was read, and the 
 `memory board` has `"complete": false`. One load, with its passes, and one stop read the open
 cards once.
 
-The tool moves a `source: docs` card to `done`, with `done_by: {"kind": "said", "ref": "the
+The tool moves a card with a `docs` field to `done`, with `done_by: {"kind": "said", "ref": "the
 story's fingerprint matches the shape again"}`, when `memory docs save` saves a story for its
 subject (by `tool:docs-save`), or when a stop finds that story Current (by `tool:docs-stop`). It
-moves no other card of that kind, and none that an agent made.
+moves no other card of that kind, and none that an agent made. A card with a `docs` field
+is never one of the helper cards below.
 
 The only other move that the tool makes by itself takes a card with `source: hook` and state
 `doing` to `done`, with `done_by: {"kind": "said", "ref": PROOF}`, when the helper that holds it
@@ -446,8 +447,10 @@ off, the safest behavior. `memory check` names each bad setting, and `memory rep
 (`memory docs story`). `auto`: one line in the stop's block asks the agent to update each saved
 story whose shape moved, and to write at most one new story for each session. `board`: no ask;
 the stop puts one card for each subject in the backlog (section 2, Cards). `off`: neither. A
-file that cannot be parsed and a bad value give `board`, which spends no tokens, and `memory
-repair` writes `docs_stories = "board"` in place of a bad value.
+file that cannot be parsed, a bad value and a key close to `docs_stories` (such as
+`docs_story`) give `board`, which spends no tokens; a close key whose value is `"off"` gives
+`off`. `memory check` names each, and `memory repair` writes `docs_stories = "board"` (or
+`"off"`) in place of the bad line.
 
 A file from an older version may hold `short_term_days` or `rules_file`. The tool
 uses neither.
