@@ -1156,3 +1156,24 @@ def test_a_session_row_takes_the_title_of_its_card_and_not_a_branch_note(
     assert "at work" in lines[at + 1]
     [row] = [line for line in lines if ".worktrees/other" in line]
     assert row.startswith("  no agent in .worktrees/other"), "no card, so no title line"
+
+
+def test_a_helper_end_never_moves_a_card_with_docs(repo, mem, hooks):
+    hooks.call(repo, "toolu_1")
+    hooks.start(repo, "a1", repo)
+    [path] = (mem / "board").glob("c-*.json")
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps({**data, "docs": {"subject": "group x", "story": None}}))
+    hooks.subagent_stop(repo, "a1", repo)
+    [data] = stored(mem)
+    assert data["state"] == "doing", "only the story's fingerprint closes a docs card"
+    assert data["history"][-1]["why"] == cards.HELPER_ENDED
+
+
+def test_extra_fields_of_a_new_card_cannot_replace_its_own(repo, mem):
+    memory = Memory.open(find_project(repo))
+    with pytest.raises(ValueError, match="state"):
+        cards.create(memory, "T", "backlog", by="tool:x", extra={"state": "done"})
+    assert stored(mem) == []
+    made = cards.create(memory, "T", "backlog", by="tool:x", extra={"docs": {"id": "a"}})
+    assert made["state"] == "backlog" and made["docs"] == {"id": "a"}

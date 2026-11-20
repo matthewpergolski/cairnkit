@@ -97,3 +97,61 @@ def test_a_good_config_is_quiet(mem, capsys, text):
 def test_a_missing_config_uses_the_defaults(mem):
     (mem / "config.toml").unlink()
     assert load_config(mem)["auto_tidy"] == "auto"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['docs_stories = "sometimes"\n', "docs_stories = true\n", 'docs_stories = "Auto"\n'],
+)
+def test_a_bad_docs_stories_value_falls_back_to_board_and_check_names_it(mem, capsys, text):
+    _write(mem, text)
+    assert load_config(mem)["docs_stories"] == "board"
+    capsys.readouterr()
+    assert main(["check", "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "docs_stories" in out and "board" in out
+
+
+def test_an_unreadable_config_gives_board_for_stories(mem):
+    _write(mem, 'docs_stories = "auto"\n[areas\n')
+    assert load_config(mem)["docs_stories"] == "board"
+
+
+@pytest.mark.parametrize("mode", ["auto", "board", "off"])
+def test_each_docs_stories_mode_is_quiet(mem, capsys, mode):
+    _write(mem, f'docs_stories = "{mode}"\n')
+    assert load_config(mem)["docs_stories"] == mode
+    capsys.readouterr()
+    assert main(["check", "--strict"]) == 0
+
+
+def test_stories_default_to_auto(mem):
+    (mem / "config.toml").unlink()
+    assert load_config(mem)["docs_stories"] == "auto"
+
+
+def test_a_repair_keeps_a_bad_docs_stories_value_at_board(mem, capsys):
+    _write(mem, 'docs_stories = "sometimes"\n')
+    assert main(["repair"]) == 0
+    assert load_config(mem)["docs_stories"] == "board"
+    assert 'docs_stories = "board"' in (mem / "config.toml").read_text()
+
+
+@pytest.mark.parametrize(
+    ("text", "mode"),
+    [
+        ('docs_story = "off"\n', "off"),
+        ('doc_stories = "off"\n', "off"),
+        ('docs_story = "auto"\n', "board"),
+        ("docs_storys = true\n", "board"),
+    ],
+)
+def test_a_misspelled_docs_stories_key_is_named_and_never_asks(mem, capsys, text, mode):
+    _write(mem, text)
+    assert load_config(mem)["docs_stories"] == mode, "a near key never turns the asks on"
+    capsys.readouterr()
+    assert main(["check", "--strict"]) == 1
+    assert "did you mean docs_stories?" in capsys.readouterr().out
+    assert main(["repair"]) == 0
+    assert load_config(mem)["docs_stories"] == mode
+    assert f'docs_stories = "{mode}"' in (mem / "config.toml").read_text()

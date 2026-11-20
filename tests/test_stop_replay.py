@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 from conftest import git
+from test_docs_stories import STATECHART, plant, story
 
 from cairnkit.cli import main
 
@@ -115,7 +116,8 @@ class Session:
             return json.loads(out).get("followup_message")
         return out
 
-    def begin(self):
+    def begin(self, before=None):
+        """Commit the project, then start the session. `before` runs on the repo in between."""
         (self.repo / "src").mkdir()
         (self.repo / "tests").mkdir()
         (self.repo / "src/old_helper.py").write_text("a\n")
@@ -123,6 +125,8 @@ class Session:
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "code")
         (self.repo / "scratch.txt").write_text("tmp\n")
+        if before:
+            before(self.repo)
         self.heard.append(self.hook("session-start", source="startup"))
 
     def shell(self, command):
@@ -178,6 +182,96 @@ def test_twenty_ordinary_turns_block_at_most_three_times(session, turns):
     session.begin()
     session.replay(turns)
     assert len(session.blocks) <= 3, [(number, said[:80]) for number, said in session.blocks]
+
+
+def save_a_story(repo, mem):
+    plant(repo)
+    story(mem, "address", STATECHART)
+    assert main(["docs", "save", "address", "--subject", "party-reply-to"]) == 0
+
+
+@pytest.mark.parametrize("session", AGENTS, indirect=True)
+@pytest.mark.parametrize(
+    ("turns", "writes", "most"),
+    [(PLAIN, False, 1), (MIXED, False, 3), (PLAIN, True, 3)],
+    ids=["plain-never-writes", "mixed-never-writes", "plain-writes"],
+)
+def test_twenty_turns_beside_a_saved_story_keep_the_block_counts(session, mem, turns, writes, most):
+    save_a_story(session.repo, mem)
+    session.begin()
+    session.replay(turns, write_a_fact if writes else None)
+    blocks = [number for number, _ in session.blocks]
+    assert 1 in blocks and len(blocks) <= most, blocks
+    assert not any("memory docs" in said for _, said in session.blocks)
+
+
+CLEANUP = "backend/party/cleanup.py"
+FORGET = (
+    "from .models import Party\n\n\ndef forget(party: Party) -> None:\n"
+    "    Party.objects.filter(pk=party.pk).update(reply_to=None)\n"
+)
+WRITER = (
+    "\n\ndef forget(party: Party) -> None:\n"
+    "    Party.objects.filter(pk=party.pk).update(reply_to=None)\n"
+)
+# A turn that adds a writer of Party.reply_to, the top ranked subject: a seed with no story.
+SEEDED = list(PLAIN)
+SEEDED[5] = (
+    "let the host forget the reply address",
+    [f"printf '%s' '{WRITER}' >> backend/party/host_email.py"],
+    [("pytest", 1)],
+)
+PULLED = list(PLAIN)
+PULLED[4] = ("pull the latest from upstream", ["git merge -q --no-edit upstream"], [])
+
+
+def dirty_cleanup(repo):
+    (repo / CLEANUP).write_text(FORGET)
+
+
+def upstream_cleanup(repo):
+    branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    git(repo, "checkout", "-qb", "upstream")
+    dirty_cleanup(repo)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "theirs")
+    git(repo, "checkout", "-q", branch)
+
+
+def story_said(session) -> int:
+    return sum(
+        "memory docs save" in said for said in [*session.heard, *(s for _, s in session.blocks)]
+    )
+
+
+@pytest.mark.parametrize("session", AGENTS, indirect=True)
+@pytest.mark.parametrize(
+    ("writes", "most"), [(False, 1), (True, 3)], ids=["never-writes", "writes"]
+)
+def test_twenty_turns_that_change_a_ranked_subject_keep_the_block_counts(session, writes, most):
+    plant(session.repo)
+    session.begin()
+    session.replay(SEEDED, write_a_fact if writes else None)
+    blocks = [number for number, _ in session.blocks]
+    assert 1 in blocks and len(blocks) <= most, blocks
+    assert story_said(session) == 1, "a seed is said once, with no block of its own"
+
+
+@pytest.mark.parametrize("session", AGENTS, indirect=True)
+@pytest.mark.parametrize(
+    ("before", "turns"),
+    [(dirty_cleanup, PLAIN), (upstream_cleanup, PULLED)],
+    ids=["dirty-start", "pull"],
+)
+def test_twenty_turns_beside_work_that_the_session_did_not_make_ask_nothing(
+    session, mem, before, turns
+):
+    save_a_story(session.repo, mem)
+    session.begin(before)
+    session.replay(turns)
+    blocks = [number for number, _ in session.blocks]
+    assert 1 in blocks and len(blocks) <= 1, blocks
+    assert story_said(session) == 0, "the cleanup is not this session's change"
 
 
 @pytest.mark.parametrize("session", AGENTS, indirect=True)

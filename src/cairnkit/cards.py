@@ -16,9 +16,11 @@ the lock of its card for at most LOCK_WAIT, and a write is atomic (a temp file a
 No card is removed, and each move adds a line to `history`.
 
 Each text is agent-written: it is masked and made one line before it is stored, and a reader
-cleans it again. The tool moves a card by itself in one case only: a card that a helper call made
+cleans it again. The tool moves a card by itself in two cases only: a card that a helper call made
 goes to done when its helper ended and is known to have left no work (`_end_proof` at the end of
-a helper, `settle` at a load). Unknown work never moves a card.
+a helper, `settle` at a load), and a card with a `docs` field goes to done when its story
+matches the code's shape again (`docs_stop`). The helper moves never touch a card with `docs`,
+and the docs moves touch only those. Unknown work never moves a card.
 """
 
 from __future__ import annotations
@@ -54,6 +56,12 @@ BLOCK_KINDS = ("owner", "card", "helper", "check", "other")
 BLOCK_REFS = ("card", "helper", "check")
 DONE_KINDS = ("commit", "pr", "fact", "said")
 SOURCES = ("agent", "hook")
+CORE_KEYS = frozenset(
+    {
+        *("id", "title", "state", "rank", "blocked_on", "agent", "checkout", "branch", "base"),
+        *("facts", "done_by", "source", "created_at", "updated_at", "history"),
+    }
+)
 AGENT_KEYS = ("tool", "session", "helper", "kind", "call")
 TITLE_WORDS = helpers.ABOUT_WORDS
 # A title with no spaces, such as a long URL, is not cut by its words.
@@ -410,10 +418,14 @@ def create(
     facts: list[str] | None = None,
     source: str = "agent",
     cards: list[dict] | None = None,
+    extra: dict | None = None,
 ) -> dict:
     """Write a new card. Its hex digits differ from those of each other card, by the file names
     alone, so the lock of new cards is held only for a list of two folders and one write.
-    `cards` are the open cards that the caller read, for the rank."""
+    `cards` are the open cards that the caller read, for the rank. `extra` adds fields that only
+    its writer reads, such as `docs`. A key of a card's own field in `extra` raises ValueError."""
+    if extra and extra.keys() & CORE_KEYS:
+        raise ValueError(f"extra holds a card field: {', '.join(sorted(extra.keys() & CORE_KEYS))}")
     rank = _next_rank(read_all(memory) if cards is None else cards, state)
     with _lock(memory, folder(memory) / ".new.lock", "new"):
         names = _names(folder(memory))
@@ -450,6 +462,7 @@ def create(
             "created_at": moment,
             "updated_at": moment,
             "history": [{"at": moment, "state": state, "by": by, "why": why}],
+            **(extra or {}),
         }
         _file_away(memory, card, _write(memory, card, folder(memory)))
     _prune(memory, folder(memory), names)
@@ -736,6 +749,11 @@ def _isolated_and_gone(card: dict) -> bool:
     return bool(card.get("base") and checkout and not os.path.isdir(checkout))
 
 
+def _helper_made(card: dict) -> bool:
+    """A card that a helper call made. A docs card has `source: hook` too, and no helper."""
+    return card["source"] == "hook" and "docs" not in card
+
+
 def _end_proof(memory: Memory, card: dict, record: helpers.Helper | None) -> str | None:
     """Why the hook card of a helper that ends now holds no work, or None when that is not known.
 
@@ -743,7 +761,7 @@ def _end_proof(memory: Memory, card: dict, record: helpers.Helper | None) -> str
     lead's session row shows it. A helper whose own checkout Claude Code removed is known to
     have no work when git says so (`_gone_work`). A checkout that is still there waits for the
     load, which reads it."""
-    if card["source"] != "hook" or card["state"] != "doing" or record is None:
+    if not _helper_made(card) or card["state"] != "doing" or record is None:
         return None
     if record.checkout is None:
         plain = started(card) and helpers._same(card.get("checkout"), record.parent)
@@ -783,7 +801,7 @@ def _end(
 
         def end(card: dict, proof: str | None = proof) -> dict:
             card = noted(card, by, HELPER_ENDED)
-            if proof and card["state"] == "doing" and card["source"] == "hook":
+            if proof and card["state"] == "doing" and _helper_made(card):
                 card = _done(card, "tool:helper-end", proof)
             return card
 
@@ -832,7 +850,7 @@ def settle(memory: Memory, records: list[helpers.Helper], budget: float = 1.5) -
     checks = 0
     with deadline.within(budget):
         for card in read_all(memory):
-            if card["source"] != "hook" or card["state"] != "doing":
+            if not _helper_made(card) or card["state"] != "doing":
                 continue
             proof, why = None, ""
             if any(holds_helper(card, h.agent, h.call) for h in ended):
