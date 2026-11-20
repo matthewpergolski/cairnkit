@@ -996,8 +996,10 @@ def _start(memory: Memory, card: dict, holder: dict, by: str, why: str) -> int:
 
     def change(card: dict) -> dict | None:
         old = agent_of(card)
-        # A helper that runs the command in its own checkout keeps its hold.
-        keep = bool(old.get("helper")) and _same(card.get("checkout"), root)
+        # A helper that runs the command in its own checkout keeps its hold until it ends.
+        keep = (
+            bool(old.get("helper")) and _same(card.get("checkout"), root) and not helper_ended(card)
+        )
         new = {**holder, **{key: old.get(key) for key in ("helper", "kind", "call")}}
         new = new if keep else holder
         if card["state"] == "doing" and old == new:

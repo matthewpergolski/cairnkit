@@ -1082,3 +1082,18 @@ def test_a_tool_with_only_a_stop_hook_is_told_of_an_ended_helper_once_it_hears_i
     assert said and "Helper ended; card " in said, "the line waited for a stop that blocks"
     again = hookrun.stop_message(project, None, "generic", {"session_id": "s9"}) or ""
     assert "Helper ended" not in again
+
+
+def test_the_lead_takes_a_card_from_a_plain_helper_only_after_it_ended(
+    repo, mem, hooks, capsys, monkeypatch
+):
+    short = added(capsys, "Build the API")
+    hooks.call(repo, "toolu_1", description=f"[{short}] Build the API")
+    hooks.start(repo, "a1", repo)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    card(capsys, "start", short)
+    assert one(mem, short)["agent"]["helper"] == "a1", "a running helper keeps its card"
+    hooks.subagent_stop(repo, "a1", repo)
+    assert "held by session s1" in card(capsys, "start", short)
+    data = one(mem, short)
+    assert data["agent"]["helper"] is None and data["agent"]["session"] == "s1"
