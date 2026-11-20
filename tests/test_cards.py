@@ -824,3 +824,17 @@ def test_a_held_lock_on_one_card_does_not_stop_the_hook_on_the_next(repo, mem):
         cards.on_end(memory, {"agent_id": "a1"})
     assert one(mem, cards.short(second["id"]))["history"][-1]["why"] == cards.HELPER_ENDED
     assert one(mem, cards.short(first["id"]))["history"][-1]["why"] != cards.HELPER_ENDED
+
+
+def test_a_background_helper_whose_launch_is_heard_before_its_start_gets_its_checkout(
+    repo, mem, hooks
+):
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree", run_in_background=True)
+    hooks.returned(repo, "toolu_1", {"status": "async_launched", "agentId": "a1"})
+    [data] = stored(mem)
+    assert data["agent"]["helper"] == "a1" and data["checkout"] == str(repo)
+    hooks.start(repo, "a1", path)
+    [data] = stored(mem)
+    assert data["checkout"] == str(path) and data["branch"] == path.name and data["base"]
+    assert [line["why"] for line in data["history"]] == [cards.HELPER_CALLED, cards.HELPER_STARTED]

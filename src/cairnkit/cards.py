@@ -528,6 +528,17 @@ def helper_ended(card: dict) -> bool:
     return False
 
 
+def started(card: dict) -> bool:
+    """True when a "helper started" line came after the newest "helper called" line. A background
+    launch can name the helper id before its start is heard, so the holder cannot say this."""
+    for line in reversed(card["history"]):
+        if line["why"] == HELPER_STARTED:
+            return True
+        if line["why"] == HELPER_CALLED:
+            return False
+    return False
+
+
 def ended_at(card: dict) -> str:
     return next(
         (line["at"] for line in reversed(card["history"]) if line["why"] == HELPER_ENDED), ""
@@ -619,7 +630,7 @@ def on_start(memory: Memory, payload: dict) -> None:
 
         def join(card: dict) -> dict | None:
             holder = agent_of(card)
-            first = holder.get("helper") != agent
+            first = not started(card)
             card["agent"] = {**holder, "helper": agent, "kind": holder.get("kind") or kind}
             if record is not None and first:
                 card.update(checkout=place, branch=branch, base=record.base)
