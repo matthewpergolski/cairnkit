@@ -12,17 +12,29 @@ from cairnkit.githook import DEFAULT_GUARD_PATTERNS, DEFAULT_IDENTITY_PATTERNS
 from cairnkit.secretscan import KnownValues, mask, real_secrets
 
 AUTO_TIDY_MODES = ("auto", "report", "on", "off")
+DOCS_STORIES_MODES = ("auto", "board", "off")
+# A value that cannot be read gives this mode: it spends no tokens and still tells the owner.
+DOCS_STORIES_FALLBACK = "board"
 DEFAULTS = {
     "areas": {},
     "auto_tidy": "auto",
+    "docs_stories": "auto",
     "skills_check": True,
     "skills_auto_update": False,
     "guard_patterns": DEFAULT_GUARD_PATTERNS,
     "guard_identity_patterns": DEFAULT_IDENTITY_PATTERNS,
 }
-KNOWN_KEYS = {"auto_tidy", "skills_check", "skills_auto_update", "areas", "commit_msg_guard"}
+KNOWN_KEYS = {
+    "auto_tidy",
+    "docs_stories",
+    "skills_check",
+    "skills_auto_update",
+    "areas",
+    "commit_msg_guard",
+}
 OLD_KEYS = {"short_term_days", "rules_file"}  # an older file may hold them; nothing reads them
 OFF_NOTE = "auto-tidy is off until this is fixed"
+BOARD_NOTE = f"stories use {DOCS_STORIES_FALLBACK!r} until this is fixed"
 _KEY_LINE = re.compile(r"\s*\[?\s*([\w-]+)")
 
 
@@ -40,7 +52,8 @@ def _read(path: Path) -> tuple[dict, list[str], list[str], bool]:
     try:
         data = tomllib.loads(plainfile.read_text(path, encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return _defaults(), [f"cannot read it ({exc}); {OFF_NOTE}"], [], True
+        config = {**_defaults(), "docs_stories": DOCS_STORIES_FALLBACK}
+        return config, [f"cannot read it ({exc}); {OFF_NOTE}; {BOARD_NOTE}"], [], True
     return _read_data(data)
 
 
@@ -59,6 +72,13 @@ def _read_data(data: dict) -> tuple[dict, list[str], list[str], bool]:
             f"auto_tidy = {mode!r} is not one of {', '.join(AUTO_TIDY_MODES)}; {OFF_NOTE}"
         )
         off = True
+    stories = data.get("docs_stories")
+    if _stories_ok(stories):
+        config["docs_stories"] = stories
+    elif "docs_stories" in data:
+        modes = ", ".join(DOCS_STORIES_MODES)
+        errors.append(f"docs_stories = {stories!r} is not one of {modes}; {BOARD_NOTE}")
+        config["docs_stories"] = DOCS_STORIES_FALLBACK
     for key in ("skills_check", "skills_auto_update"):
         if isinstance(data.get(key), bool):
             config[key] = data[key]
@@ -96,10 +116,16 @@ def _mode_ok(mode: object) -> bool:
     return isinstance(mode, bool) or (isinstance(mode, str) and mode in AUTO_TIDY_MODES)
 
 
+def _stories_ok(mode: object) -> bool:
+    return isinstance(mode, str) and mode in DOCS_STORIES_MODES
+
+
 def _bad_keys(data: dict) -> set[str]:
     bad = set(data) - KNOWN_KEYS - OLD_KEYS
     if "auto_tidy" in data and not _mode_ok(data["auto_tidy"]):
         bad.add("auto_tidy")
+    if "docs_stories" in data and not _stories_ok(data["docs_stories"]):
+        bad.add("docs_stories")
     for key in ("skills_check", "skills_auto_update"):
         if key in data and not isinstance(data[key], bool):
             bad.add(key)
@@ -188,8 +214,9 @@ def repair_config(memdir: Path, known: KnownValues | None = None) -> list[str]:
     """Drop what is bad in config.toml, keep a copy, and return what it did.
 
     It keeps each line that still parses. When a dropped line could be the auto_tidy setting,
-    the file says `off`, so that a repair never turns unattended retires back on. No value that
-    looks secret stays in the file or in the copy.
+    the file says `off`, so that a repair never turns unattended retires back on. A dropped
+    docs_stories line becomes `board`, so that a repair never starts asks that spend tokens. No
+    value that looks secret stays in the file or in the copy.
     """
     path = memdir / "config.toml"
     done = _mask_bad_copies(memdir, known)
@@ -220,6 +247,9 @@ def repair_config(memdir: Path, known: KnownValues | None = None) -> list[str]:
     data = tomllib.loads("\n".join(kept))
     if any(_might_be_auto_tidy(line) for line in dropped) and not _mode_ok(data.get("auto_tidy")):
         kept.insert(0, 'auto_tidy = "off"')
+    stories = [x for x in dropped if (m := _KEY_LINE.match(x)) and m.group(1) == "docs_stories"]
+    if stories and not _stories_ok(data.get("docs_stories")):
+        kept.insert(0, f'docs_stories = "{DOCS_STORIES_FALLBACK}"')
     plainfile.write_text(plainfile.inside(memdir, path), "\n".join(kept) + "\n", encoding="utf-8")
     # A key can hold the value too, so each name passes the mask.
     keys = [mask(m.group(1), known) for x in dropped if (m := _KEY_LINE.match(x))]

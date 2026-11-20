@@ -69,6 +69,13 @@ CONFIG = """\
 # undone. "report", "on" and "off" force a mode. `memory tidy --auto` always retires.
 # auto_tidy = "auto"
 
+# What a stop does when this session's code changes reach a behavior story
+# (`memory docs story`). "auto" (the default) asks the agent, in the stop's
+# block, to update a story whose shape moved, and to write at most one new
+# story for each session. "board" asks nothing and puts a card on the board.
+# "off" does neither. `memory docs story` works in each mode.
+# docs_stories = "auto"
+
 # Map path prefixes to areas. `memory load` ranks facts higher when the
 # branch changes files under a prefix.
 [areas]
