@@ -145,6 +145,7 @@ class ProjectInventory:
     entry_points: tuple[EntryPoint, ...]
     routes: tuple[Route, ...]
     unread: int  # code files past MAX_CODE_FILES, left out so the run stays bounded
+    listed: tuple[str, ...]  # every file the listing kept, code or not
 
 
 def join(folder: str, name: str) -> str:
@@ -675,7 +676,8 @@ def read_project(root: Path, listed: list[str]) -> _Read:
 
 def inventory(root: Path) -> ProjectInventory:
     name, summary = read_name(root)
-    found = read_project(root, project_paths(root))
+    listed = project_paths(root)
+    found = read_project(root, listed)
     return ProjectInventory(
         kind=detect_project_kind(root),
         project_name=name,
@@ -688,6 +690,7 @@ def inventory(root: Path) -> ProjectInventory:
         entry_points=found.entry_points,
         routes=found.routes,
         unread=found.unread,
+        listed=tuple(listed),
     )
 
 

@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from cairnkit import docs_pages_behavior as behavior
 from cairnkit.docs_cmd import _ATLAS_FRONT_MATTER, STATE_DIR, Page
 from cairnkit.docs_inventory import (
     MAX_CODE_FILES,
@@ -19,6 +20,7 @@ from cairnkit.docs_inventory import (
     read_file,
     relative,
 )
+from cairnkit.docs_shape import Shape, extract
 
 SYSTEM_COMPONENTS = 40
 DIAGRAM_FILES = 30
@@ -85,7 +87,7 @@ class _Graph:
 
 
 def _page_ids(inv: ProjectInventory, root_id: str) -> dict[str, str]:
-    taken = {root_id}
+    taken = {root_id, behavior.PAGE_ID}
     found: dict[str, str] = {}
     for comp in inv.components:
         base = _slug(comp.path) or "repo-root"
@@ -179,8 +181,22 @@ def _entry_component(entry: EntryPoint, graph: _Graph, inv: ProjectInventory) ->
     return None
 
 
+def _by_component(shape: Shape, graph: _Graph) -> dict[str, Shape]:
+    found: dict[str, list] = {}
+    for item in shape:
+        if item.source.path in graph.files:
+            found.setdefault(graph.files[item.source.path].component, []).append(item)
+    return {folder: tuple(items) for folder, items in found.items()}
+
+
 def _system_page(
-    root: Path, inv: ProjectInventory, graph: _Graph, root_id: str, page_ids: dict[str, str]
+    root: Path,
+    inv: ProjectInventory,
+    graph: _Graph,
+    root_id: str,
+    page_ids: dict[str, str],
+    shape: Shape,
+    own: dict[str, Shape],
 ) -> Page:
     parts = [
         f"# {inv.project_name}",
@@ -227,9 +243,11 @@ def _system_page(
         parts.append("## Source roots\n\n" + "\n".join(rows))
         rows = ["| Component | What it is | Files | Summary |", "| --- | --- | --- | --- |"]
         for comp in inv.components:
+            line = behavior.shape_line(own.get(comp.path, ()))
+            said = " ".join(part for part in (comp.summary, f"{line}." if line else "") if part)
             rows.append(
                 f"| [{_display(comp.path)}](components/{page_ids[comp.path]}.md) "
-                f"| {comp.label} | {len(comp.files)} | {_cell(comp.summary or '-')} |"
+                f"| {comp.label} | {len(comp.files)} | {_cell(said or '-')} |"
             )
         parts.append("## Components\n\n" + "\n".join(rows))
     if inv.entry_points:
@@ -245,6 +263,13 @@ def _system_page(
         parts.append(
             f"## Routes\n\n{len(inv.routes)} HTTP routes. Each component page lists its own.\n\n"
             + "\n".join(lines)
+        )
+    if behavior.has_page(shape):
+        line = behavior.shape_line(shape)
+        parts.append(
+            f"## How it behaves\n\n[How it behaves]({behavior.PAGE_PATH}) lists what a "
+            "person can do, what runs by itself, and what can change a thing, read from the "
+            "code with no model." + (f" {line}." if line else "")
         )
     if inv.unread:
         parts.append(
@@ -336,15 +361,24 @@ def _reaches(after: dict[str, set[str]], start: str, goal: str) -> bool:
 
 
 def _component_page(
-    inv: ProjectInventory, comp: Component, graph: _Graph, root_id: str, page_ids: dict[str, str]
+    inv: ProjectInventory,
+    comp: Component,
+    graph: _Graph,
+    root_id: str,
+    page_ids: dict[str, str],
+    shape: Shape,
 ) -> Page:
     langs = _languages(comp.files, graph)
     name = _display(comp.path)
-    summary = comp.summary or f"{comp.label} with {_files(len(comp.files))}."
+    line = behavior.shape_line(shape)
+    said = f"{comp.label}: {line}." if line else f"{comp.label} with {_files(len(comp.files))}."
+    summary = comp.summary or said
     facts = [f"{comp.label}.", f"Source root {_code(_display(comp.root))}."]
     if Language.PYTHON in langs and comp.path != comp.root:
         facts.append(f"Import name {_code(relative(comp.path, comp.root).replace('/', '.'))}.")
     facts.append(f"{_files(len(comp.files))}.")
+    if line:
+        facts.append(f"{line} ([How it behaves](../{behavior.PAGE_PATH})).")
     diagram, links = _component_diagram(comp, graph, page_ids)
     parts = [f"# {name}", *([comp.summary] if comp.summary else []), " ".join(facts)]
     note = (
@@ -423,6 +457,13 @@ def build_generic_pages(root: Path, inv: ProjectInventory) -> list[Page]:
     root_id = _hand_root_id(root) or _slug(inv.project_name) or "project"
     graph = _Graph(inv)
     page_ids = _page_ids(inv, root_id)
-    pages = [_system_page(root, inv, graph, root_id, page_ids)]
-    pages.extend(_component_page(inv, comp, graph, root_id, page_ids) for comp in inv.components)
+    shape = extract(root, inv)
+    own = _by_component(shape, graph)
+    pages = [_system_page(root, inv, graph, root_id, page_ids, shape, own)]
+    pages.extend(
+        _component_page(inv, comp, graph, root_id, page_ids, own.get(comp.path, ()))
+        for comp in inv.components
+    )
+    if behavior.has_page(shape):
+        pages.append(behavior.behavior_page(shape, root_id))
     return pages
