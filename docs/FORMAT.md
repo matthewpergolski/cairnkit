@@ -105,6 +105,9 @@ stops before the home folder and the file system root.
   proposals/migrate-candidates.jsonl   output of `memory migrate`
   proposals/migrate-followups.md       the agent task of `memory migrate` (removed when nothing is open)
   proposals/old-copies/**              copies that lost to a note; an agent compares, then deletes each one
+  board/<id>.json               one card of the board (section 2, Cards); never removed
+  board/.<id>.lock, board/.new.lock   the lock of one card, and of a new card
+  board/.card-*.tmp             a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)
   tool-version.json             the tool version that last wrote the repo files (section 6)
   .sessions/<session>.json      hook state per session (safe to delete)
@@ -131,6 +134,68 @@ stops before the home folder and the file system root.
 An implementation must create `facts/`, `notes/`, `branches/`, `README.md`
 and `config.toml`. It may skip the other files. Files that start with a dot
 are caches or locks.
+
+### Cards
+
+A card is one piece of work on the board (`memory board`, `## Board` in the load). It is no
+fact: it moves several times a day, and it shows by its state, not by rank. `memory export` does
+not include cards. Each card is one file, `board/<id>.json`, one JSON object:
+
+```json
+{
+  "id": "c-20261119-a3f0",
+  "title": "Host link per invitation: API and migration 0016",
+  "state": "doing",
+  "rank": 2,
+  "blocked_on": null,
+  "agent": {"tool": "claude", "session": "3f2a...", "helper": "a94fe09f91b4ea340",
+            "kind": "general-purpose", "call": "toolu_01..."},
+  "checkout": "/repo/.claude/worktrees/agent-a94fe09f91b4ea340",
+  "branch": "worktree-agent-a94fe09f91b4ea340",
+  "base": "e01841c...",
+  "facts": ["f-20261119-77aa"],
+  "done_by": null,
+  "source": "hook",
+  "created_at": "2026-11-19T13:24:00+00:00",
+  "updated_at": "2026-11-19T13:58:00+00:00",
+  "history": [
+    {"at": "2026-11-19T13:24:00+00:00", "state": "doing", "by": "hook:helper-call", "why": "helper called"},
+    {"at": "2026-11-19T13:24:02+00:00", "state": "doing", "by": "hook:subagent-start", "why": "helper started"}
+  ]
+}
+```
+
+| Field | Values |
+|---|---|
+| `id` | `c-YYYYMMDD-xxxx`, the same as the file name. The last four hex digits are unique in the folder, so the short id `c-xxxx` names one card. `memory card` takes the short id, the id, or a unique start of the id. |
+| `title` | At most 12 words, masked and made one line. |
+| `state` | `backlog`, `next`, `doing`, `blocked`, `done`, `dropped`. Only `memory card`, the helper call and the one move of the tool (below) change it. |
+| `rank` | A whole number: the order in `next` and `backlog`. `memory card next ID` gives the card the lowest rank in `next`. |
+| `blocked_on` | Null, or `{"kind": "owner" \| "card" \| "helper" \| "check" \| "other", "ref", "why", "since"}` while the state is `blocked`. `ref` is a card id, a helper id or a command, else `""`. |
+| `agent` | Null for a free card, or who holds it: `tool` (the agent tool, `""` when unknown), `session` (the session id: the hook payload's, or `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `GROK_SESSION_ID` in the shell), and for a helper `helper` (its `agent_id`), `kind` (its agent type) and `call` (the `tool_use_id` of its call). `next` and `backlog` set it to null. |
+| `checkout`, `branch`, `base` | Where the work is: the helper's own checkout, else the checkout where `memory card start` ran, its branch (read from the git files, with no git), and HEAD when the work started. |
+| `facts` | Fact ids. A fact does not link back. |
+| `done_by` | Null, or `{"kind": "commit" \| "pr" \| "fact" \| "said", "ref"}` while the state is `done`. `memory card done --fact ID` writes `fact`; else `said`, with the `--why` text as `ref`. |
+| `source` | `agent`, or `hook` for a card that a helper call made. |
+| `history` | Each move and each helper event, kept for good: `at`, `state` (the state after it), `by` (`agent`, `agent:TOOL`, `hook:helper-call`, `hook:subagent-start`, `hook:subagent-stop`, `hook:helper-result`, `tool:load`) and `why`. |
+
+A reader leaves out a field that it does not know. A file that is not such an object, whose `id`
+is not its file name, or with a field of the wrong type, is no card: the board and the load leave
+it out, and `memory check` names it (section 9). Each text is masked and made one line before it
+is written, and each view cleans it again and shows it as data.
+
+A write takes the lock of the card (`board/.<id>.lock`) for at most 0.5 seconds, reads the card,
+writes a temp file and renames it over the card. A new card takes `board/.new.lock`. When the
+wait ends, nothing is written: `memory card` says so and exits 1, and a hook goes on without the
+card. One file for each card, so two helpers that write at the same time never write the same
+file.
+
+The only move that the tool makes by itself: a load that finds a helper record with
+`"ended": true` whose own checkout holds no commit since `base` that a landing ref lacks and no
+uncommitted change (the evidence by which the load removes such a record, section 7) moves each
+card with `source: hook` and state `doing` that this helper holds to `done`, with
+`done_by: {"kind": "said", "ref": "helper ended"}` and a history line by `tool:load`. No card ends
+or hides because of its age.
 
 ### Pages, front matter and index
 
@@ -547,7 +612,15 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   setting and the command. It adds the capture check when no fact followed new work or a statement
   of the owner, and the guide. Events with no capture check get the `memory add` line and no guide.
   A payload with `agent_id` gets no capture check. It adds no text
-  for news, unless the agent is `generic`, which has no other hook. Output is
+  for news, unless the agent is `generic`, which has no other hook. A stop with no `agent_id` has
+  at most one board line. When a card that a helper of this session holds is `doing` and its
+  newest hook line says that the helper ended, the line names that card (at most 3), once for
+  each card and end (`told` in `.sessions/<session>.json`). Else, when the capture check found
+  that the work changed and no `doing` card is held by this session (or, for a card with no
+  session, held in this checkout), the line says that no card names the work. The helper line
+  joins a block that runs for another reason; the "no card" line never does, so a capture block
+  keeps its size. A line that joins no block is held for the next prompt or tool result
+  (`heard_next`), so it costs no turn. Output is
   `{"decision": "block", "reason": TEXT}` for `claude`, `codex` and `grok`,
   `{"followup_message": TEXT}` for `cursor`, TEXT on stdout with exit 0 for `pi` and
   `opencode`, and TEXT on stderr with exit 1 for `generic`. With nothing to say it
@@ -603,7 +676,12 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   checkout of the project named `agent-<agent_id>`, as Claude Code names the worktree of an
   isolated helper (`.claude/worktrees/agent-<agent_id>`), it adds a record with `call` set to the
   `agent_id` and no `about` or `task`. A plain helper runs in the parent's checkout, which can be a
-  linked worktree on the owner's own branch, so it gets no such record.
+  linked worktree on the owner's own branch, so it gets no such record. Then, in its own error
+  guard, it fills the open card that holds the call of that record or that `agent_id`: `helper`,
+  `kind`, and on the first start `checkout` (the helper's own checkout, else the parent's),
+  `branch` and `base`, with the history line "helper started", or "helper started again" after an
+  end. The `## Board` of this load shows only the card of this helper and the card that it waits
+  on (`blocked_on` of kind `card`), under `## Board (your card)`.
 - `helper-call` (Claude Code `PreToolUse`, matcher `Agent|Task`) and `subagent-stop` (Claude Code
   `SubagentStop`): print nothing and exit 0, so they never allow, deny or stop anything. They give
   up after 2.5 seconds. `helper-call` adds a record to `.sessions/helpers/open.json`: a JSON list
@@ -624,6 +702,14 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   for `"status": "async_launched"`, adds its `agentId`. When the record's own `checkout` is still
   there, these two set `"ended": true` in place of the removal. `stop` removes the calls of its turn with
   no helper, and each record that its session's load named whose checkout is not there.
+  After the record, in its own error guard, `helper-call` writes the card of the helper (section
+  2, Cards). A card id in brackets in the `description`, such as `[c-a3f0] Build the API`, names a
+  card: the helper joins it, and it moves to `doing` with `agent` set to this tool, session,
+  `subagent_type` and `tool_use_id`. With no such card, it makes a card with `source: hook`,
+  `state: doing`, and the `description` (without the id) as its title. A call heard twice makes
+  one card. `subagent-stop`, and `after-shell` on the result of a call that was no background
+  launch, add the history line "helper ended" to the open card of that helper; its state stays.
+  For a background launch, `after-shell` sets the `helper` of the card from `agentId`.
 - The load adds one `- [helper]` line under `## Live work` for each of the 3 newest records (with
   the count of the others) whose `started_at` is in the last 24 hours, or whose own checkout still
   holds uncommitted changes or commits since `base` that no `main`, `master`, `dev` or `develop`
@@ -640,14 +726,33 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   `reload` puts the records of its own session first, says "started by this session" on their
   lines, and does not add its session to their `told`, so its next stop does not end them. The load
   of a helper (`subagent-start`) leaves out the records of its own session, which are its siblings.
+  A helper that holds an open card starts its line with `card c-xxxx`, before its quoted
+  `about`, and `## Board` names that card with `(title under Live work)` in place of its title.
+- The load adds ``## Board (open cards; `memory board` shows all)`` inside the frame, after
+  `## Live work` (or first in the frame), when a card is open. It has at most 6 lines with the
+  heading, and at most 120 words: the `blocked` cards (newest move first), then the `doing` cards
+  (those of this session first), then one line with the first 2 cards of `next`, then one line
+  with the count of the `backlog` and of the open cards not shown. A line is left out when it
+  would pass a limit. Done and dropped cards do not load. Each line has the state (and what a
+  blocked card waits on), the short id, the quoted title, who holds it and where, and the badges
+  "helper ended" (the newest hook line says so) and "no agent at work" (a `doing` card of another
+  session that has no marker in `.sessions/live/`). Before it adds the section, the load makes the
+  one move of the tool (section 2, Cards). A cut (`hookrun.CUT_ORDER`) drops `## Board` after
+  `## Short-term` and before `## Pinned`.
 - `prompt` and `after-shell` also write the marker in `.sessions/live/` for this session and
   checkout. `stop` removes the markers of its session, except for the stop of a subagent. Before
   it removes them, it adds each other checkout that they name to `helpers` in
   `.sessions/<session>.json`: a map from the checkout path to a hash of the work seen there at the
   last capture check, empty before the first. A Claude Code subagent with its own worktree writes
   such a marker. The capture check reads at most 8 of these checkouts that still exist.
-- `memory board` reads `.sessions/helpers/open.json`, the markers in `.sessions/live/` and
-  `notes/status.md`, and writes no file. It leaves out a marker older than 30 minutes, and does not
+- `memory board` reads the cards in `board/`, `.sessions/helpers/open.json`, the markers in
+  `.sessions/live/` and `notes/status.md`, and writes no file. Each card is a row of the group of
+  its state; done and dropped cards are in Done. A card that holds a helper takes the row of that
+  helper, with the card's title and the helper's checkout, branch and work. Next and Backlog list
+  the cards (by `rank`) before the lines of the status note. Done shows the cards that moved to
+  done or dropped since the newest session started (the largest `clock` in
+  `.sessions/<session>.json`), and at most 5 more, newest first, and says how many it left out;
+  `--all` shows all. It leaves out a marker older than 30 minutes, and does not
   remove it. It shows a record that ended, or whose `started_at` is older than 24 hours, only while
   git says that its own checkout holds commits since `base` that no landing ref holds, or
   uncommitted changes, or while git gives no answer, or while its folder is there but is not a
@@ -659,18 +764,22 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   note, a branch) is masked and made one line, and is cut at 200 characters with `...`. A marker
   whose text holds a NUL is left out. `--agent WHO` keeps the helper rows whose id starts with WHO
   or whose type is WHO; only `--agent lead` keeps the session rows, and an empty WHO is refused.
-  `--session` and a filter by tool name come with phase 2, when cards record the tool of their
-  holder. `--json` prints an object with `project`, `memory`, `filters`, `groups` (`key` and
+  `--agent TOOL` (a name of `memory hook --agent`) keeps the rows whose card names that tool.
+  `--session ID` keeps the rows whose card or helper record names that session, and the row of a
+  session at work whose marker is that session's. `--json` prints an object with `project`, `memory`, `filters` (`agent`, `session`, `here`, `all`), `groups` (`key` and
   `title`, in print order: `doing`, `blocked`, `next`, `backlog`, `done`), `counts` (the rows of
   each group before the filters), `complete` (false when a checkout or a helper was not read, or
   when git gave no answer before the board began) and `rows`. Each row has `group`, `holder`
-  (`helper`, `session`, `none` or `""` for a line of the status note), `agent` (the helper id or
-  the session key of the marker), `kind`, `title`, `checkout` (the resolved real path, the same
-  form for a helper and a checkout, or `""`), `branch`, `badges` (a list of text for a person, not
-  a contract), `card` (`""`), `commits` (the helper's commits that no landing ref holds, or null
-  when they were not counted; always null for a `session` or `none` row), `files` (the changed file
-  names, or null when git did not read them) and `work_known` (true when git read the checkout and,
-  for a helper, counted its commits).
+  (`helper`, `session`, `none`, or `""` for a line of the status note or a free card), `agent`
+  (the helper id, the session id of a card, or the session key of the marker), `kind`, `title`,
+  `checkout` (the resolved real path, the same form for a helper and a checkout, or `""`),
+  `branch`, `badges` (a list of text for a person, not a contract), `card` (the short id, or
+  `""`), `commits` (the helper's commits that no landing ref holds, or null when they were not
+  counted; always null for a `session` or `none` row), `files` (the changed file names, or null
+  when git did not read them), `work_known` (true when git read the checkout and, for a helper,
+  counted its commits), `tool` (the tool that the card names, or `""`), `session` (the session id
+  of the card's holder or of the helper's parent, or `""`) and `state` (the stored state of the
+  card, or `""`).
 - `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches
@@ -792,6 +901,9 @@ User-level skill markers (not in the memory folder; under
 - the current `held_by` of a promoted fact, when it does not exist here or in the history of any
   branch. `memory change ID --status active` clears it;
 - a missing, broken or wrong `memory-bank` link, or a real folder in its place, in any checkout.
+
+A file in `board/` that is no card (section 2, Cards), with the reason, is a warning: the board
+and the load leave it out, so `memory card add` can write that card again.
 
 A writer name that differs from the file name is a warning, not an error.
 So is an active rule fact that `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`

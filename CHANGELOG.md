@@ -13,19 +13,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owner only looks at. It prints groups in this order: In progress (helpers with no end, sessions
   at work, and checkouts with changes where no agent is at work), Blocked, Next (the first 8
   lines of `notes/status.md`), Backlog (a count of the other lines; `--all` lists them) and Done
-  with work left (helpers that ended and left commits that no landing branch holds, or
-  uncommitted changes). Each row names its holder, checkout, branch and badges.
+  (helpers that ended and left commits that no landing branch holds, or uncommitted changes).
+  Each row names its holder, checkout, branch and badges.
   `--agent lead|ID|TYPE` and `--here` filter the rows, and `--json` prints them for a script,
   each with `commits`, `files` and `work_known` beside the badge text.
-  Only `lead` matches a session, and an empty `--agent` is refused. `--session` and a filter by
-  tool name come with phase 2, when cards record the tool of their holder. Stored text is masked
+  Only `lead` matches a session, and an empty `--agent` is refused. Stored text is masked
   and made one line, and a title or a line of the status note is cut at 200 characters.
   It reads only what cairnkit records today, and it writes no file. The whole command, with the
   search for the project and its checkouts, has a budget of 5 seconds. A git that is slow or
   fails gives an unknown badge and keeps the helper on the board, so unknown work never reads as
   no work. When `git worktree list` gives no answer, a helper whose folder is not a listed
-  checkout stays as unknown work, and no git runs in that folder. No record says yet what work
-  waits on, so Blocked says so in one line.
+  checkout stays as unknown work, and no git runs in that folder.
+- Cards on the board. `memory card add "TITLE" [--start|--backlog] [--fact ID]`, `start`,
+  `block ID --on owner|card ID|helper ID|check CMD|other --why "..."`, `done [--fact ID]`,
+  `drop --why "..."`, `next`, `backlog` and `show` write and move cards, one JSON file each in
+  `<memory>/board/`. They are shell commands, so they work in each agent tool. A move adds a
+  history line, and no card is deleted. A write is atomic and takes the lock of its card for at
+  most 0.5 seconds, so two agents that write at once lose no move. Card text is masked when it is
+  written and shown as data. The short id `c-a3f0` names a card. `memory export` does not include
+  cards.
+- A Claude Code helper call joins the card whose id is in its description, such as
+  `[c-a3f0] Build the API`, and moves it to doing. With no id, it makes a doing card from the
+  description. The helper's start fills the card's helper id, checkout, branch and base, and its
+  end adds "helper ended" to the history. A card step has its own error guard, so a card error
+  never loses the helper record.
+- `## Board` in the session load: the blocked and doing cards, the first 2 cards of next, and a
+  count line, at most 6 lines and about 120 words, after `## Live work`. A hook cut drops it after
+  the short-term facts and before the pinned facts. A helper's own load shows only its card and
+  the card that it waits on. A helper line in Live work names its card, and `## Board` then
+  leaves out that card's title, so the title is said once, in the list that a cut drops last.
+- `memory board` shows the cards in the group of their state, with the helper's checkout, branch
+  and work when a helper holds the card, and badges such as `helper ended`, `no agent at work` and
+  `on owner: QUESTION`. Done shows the cards done since the newest session started and at most 5
+  more. `--session ID` and `--agent TOOL` filter the rows, and each JSON row has `card`, `state`,
+  `tool` and `session`.
+- A stop names the card of a helper that ended once. It joins a block that runs anyway, else the
+  next prompt or tool result says it. A turn that changed work while the session holds no doing
+  card gets one line at the next prompt. Neither adds a turn.
+- The one move of the tool: a card that a helper call made, whose helper ended with no work left
+  in its own checkout, goes to done at the next load, with `done_by` "said: helper ended".
+- `memory check` warns about each file in `board/` that is no card, and the board and the load
+  leave it out.
 
 ### Fixed
 
