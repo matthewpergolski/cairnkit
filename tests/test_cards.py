@@ -7,6 +7,7 @@ is the path for Cursor, Pi, OpenCode and Grok. They replay the Claude Code helpe
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -771,3 +772,55 @@ def test_parallel_creates_with_thousands_of_done_cards_all_succeed(repo, mem, tm
         assert proc.returncode == 0, err
     made = list((mem / "board").glob("c-*.json"))
     assert len(made) == 30, "no create lost its card to a held lock"
+
+
+# A hook that meets a held card lock.
+
+
+def helper_holder(agent="a1", call="toolu_1") -> dict:
+    return {"tool": "claude", "session": "s1", "helper": agent, "kind": "", "call": call}
+
+
+@contextlib.contextmanager
+def held_lock(mem, card_id, seconds):
+    """Hold the lock of one card from another thread, for `seconds`."""
+    import fcntl
+    import threading
+
+    (mem / "board" / ".locks").mkdir(parents=True, exist_ok=True)
+    fh = (mem / "board" / ".locks" / f"{card_id}.lock").open("ab")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+
+    def release():
+        time.sleep(seconds)
+        fcntl.flock(fh, fcntl.LOCK_UN)
+
+    thread = threading.Thread(target=release)
+    thread.start()
+    try:
+        yield
+    finally:
+        thread.join()
+        fh.close()
+
+
+def test_a_hook_waits_once_more_for_a_card_lock_held_past_one_wait(repo, mem):
+    from cairnkit import deadline
+
+    memory = Memory.open(find_project(repo))
+    made = cards.create(memory, "Build the API", "doing", by="test", agent=helper_holder())
+    with held_lock(mem, made["id"], cards.LOCK_WAIT * 1.5), deadline.within(3.0):
+        cards.on_end(memory, {"agent_id": "a1"})
+    assert one(mem, cards.short(made["id"]))["history"][-1]["why"] == cards.HELPER_ENDED
+
+
+def test_a_held_lock_on_one_card_does_not_stop_the_hook_on_the_next(repo, mem):
+    from cairnkit import deadline
+
+    memory = Memory.open(find_project(repo))
+    first = cards.create(memory, "First", "doing", by="test", agent=helper_holder())
+    second = cards.create(memory, "Second", "doing", by="test", agent=helper_holder())
+    with held_lock(mem, first["id"], cards.LOCK_WAIT * 3), deadline.within(3.0):
+        cards.on_end(memory, {"agent_id": "a1"})
+    assert one(mem, cards.short(second["id"]))["history"][-1]["why"] == cards.HELPER_ENDED
+    assert one(mem, cards.short(first["id"]))["history"][-1]["why"] != cards.HELPER_ENDED

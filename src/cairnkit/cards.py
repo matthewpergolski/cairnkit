@@ -534,6 +534,24 @@ def ended_at(card: dict) -> str:
     )
 
 
+def _retried(write: Callable[[], dict | None]) -> dict | None:
+    """A write of a hook. When another process holds the lock, it waits once more if the hook's
+    budget has room for that wait; else, or on a second miss, the write is skipped."""
+    try:
+        return write()
+    except CardBusy:
+        if deadline.left() <= 2 * LOCK_WAIT:
+            return None
+    try:
+        return write()
+    except CardBusy:
+        return None
+
+
+def _hook_update(memory: Memory, card_id: str, change: Callable[[dict], dict | None]):
+    return _retried(lambda: update(memory, card_id, change))
+
+
 def _description(payload: dict) -> tuple[str, str]:
     tool_input = payload.get("tool_input")
     tool_input = tool_input if isinstance(tool_input, dict) else {}
@@ -567,19 +585,21 @@ def on_call(memory: Memory, session: str, tool: str, payload: dict) -> None:
             card.update(agent=holder, checkout=parent, branch=None, base=None)
             return moved(card, "doing", "hook:helper-call", HELPER_CALLED)
 
-        update(memory, card["id"], join)
+        _hook_update(memory, card["id"], join)
         return
     title = TAG.sub("", description).strip() or prompt
-    create(
-        memory,
-        title or "a helper with no description",
-        "doing",
-        by="hook:helper-call",
-        why=HELPER_CALLED,
-        agent=holder,
-        checkout=parent,
-        source="hook",
-        cards=cards,
+    _retried(
+        lambda: create(
+            memory,
+            title or "a helper with no description",
+            "doing",
+            by="hook:helper-call",
+            why=HELPER_CALLED,
+            agent=holder,
+            checkout=parent,
+            source="hook",
+            cards=cards,
+        )
     )
 
 
@@ -609,13 +629,13 @@ def on_start(memory: Memory, payload: dict) -> None:
                 return noted(card, "hook:subagent-start", HELPER_AGAIN)
             return None
 
-        update(memory, card["id"], join)
+        _hook_update(memory, card["id"], join)
 
 
 def _end(memory: Memory, agent: str | None, call: str | None, by: str) -> None:
     for card in read_all(memory):
         if card["state"] in OPEN and holds_helper(card, agent, call) and not helper_ended(card):
-            update(memory, card["id"], lambda card: noted(card, by, HELPER_ENDED))
+            _hook_update(memory, card["id"], lambda card: noted(card, by, HELPER_ENDED))
 
 
 def on_end(memory: Memory, payload: dict) -> None:
@@ -641,7 +661,7 @@ def on_result(memory: Memory, payload: dict) -> None:
     agent = str(response["agentId"])
     for card in read_all(memory):
         if holds_helper(card, None, call) and not agent_of(card).get("helper"):
-            update(
+            _hook_update(
                 memory,
                 card["id"],
                 lambda card: {**card, "agent": {**card["agent"], "helper": agent}},
@@ -666,7 +686,7 @@ def settle(memory: Memory, records: list[helpers.Helper]) -> list[str]:
             card["done_by"] = {"kind": "said", "ref": HELPER_ENDED}
             return card
 
-        if update(memory, card["id"], finish):
+        if _hook_update(memory, card["id"], finish):
             moved_ids.append(card["id"])
     return moved_ids
 
