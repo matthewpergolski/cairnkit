@@ -466,6 +466,10 @@ def update(memory: Memory, card_id: str, change: Callable[[dict], dict | None]) 
         card = _load(path)[0] if path else None
         if path is None or card is None:
             return None
+        if card["state"] in CLOSED and path.parent != done_folder(memory):
+            # A kill between the write and the rename of a move to done left it here.
+            _file_away(memory, card, path)
+            path = done_folder(memory) / path.name
         new = change(copy.deepcopy(card))
         if new is None or new == card:
             return None
@@ -498,6 +502,10 @@ def resolve(
     by_id = {card["id"]: card for card in cards}
     found = _matches(list(by_id), ref)
     card = by_id[found[0]] if len(found) == 1 else None
+    if not found and closed:
+        left = {c["id"]: c for c in scan(memory).cards if c["state"] in CLOSED}
+        found = _matches(list(left), ref)
+        card = left[found[0]] if len(found) == 1 else None
     if not found and closed:
         names = [name[:-5] for name in _names(done_folder(memory)) if name.endswith(".json")]
         found = _matches([name for name in names if ID.fullmatch(name)], ref)
@@ -690,12 +698,35 @@ def _gone_work(memory: Memory, card: dict) -> str | None:
     found = run_git(root, "for-each-ref", "--format=%(refname)", ref, timeout=LIVE_GIT_TIMEOUT)
     if found is None:
         return None
-    if ref not in found.split():
-        return NO_WORK_LEFT
     if not HEX.fullmatch(base):
         return None
     landed = [f"^{name}" for name in _landed_refs(root, branch)]
-    count = run_git(root, "rev-list", "--count", ref, f"^{base}", *landed, timeout=LIVE_GIT_TIMEOUT)
+    if ref in found.split():
+        heads = [ref]
+    else:
+        # A rename looks the same as a delete, so a missing branch proves nothing alone: no other
+        # branch that holds the base and that no checkout holds may keep commits since it.
+        listed = run_git(
+            root,
+            "for-each-ref",
+            "--contains",
+            base,
+            "--format=%(refname) %(worktreepath)",
+            "refs/heads",
+            timeout=LIVE_GIT_TIMEOUT,
+        )
+        if listed is None:
+            return None
+        heads = []
+        for line in listed.splitlines():
+            name, _, place = line.partition(" ")
+            if name and not place.strip():
+                heads.append(name)
+        if not heads:
+            return NO_WORK_LEFT
+    count = run_git(
+        root, "rev-list", "--count", *heads, f"^{base}", *landed, timeout=LIVE_GIT_TIMEOUT
+    )
     return NO_WORK_LEFT if count is not None and count.strip() == "0" else None
 
 

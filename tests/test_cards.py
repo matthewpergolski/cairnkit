@@ -959,6 +959,39 @@ def test_a_removed_checkout_whose_branch_holds_commits_keeps_the_card_doing(repo
     assert data["state"] == "doing" and data["history"][-1]["why"] == cards.HELPER_ENDED
 
 
+def test_a_helper_branch_renamed_with_commits_keeps_the_card_doing(repo, mem, hooks):
+    path = worktree(repo)
+    hooks.call(repo, "toolu_1", isolation="worktree")
+    hooks.start(repo, "a1", path)
+    (path / "api.py").write_text("work\n")
+    git(path, "add", "api.py")
+    git(path, "commit", "-q", "-m", "api")
+    git(path, "branch", "-m", "renamed-api")
+    git(repo, "worktree", "remove", "--force", str(path))
+    hooks.subagent_stop(repo, "a1", path)
+    hooks.load(repo, "s2")
+    [data] = stored(mem)
+    assert data["state"] == "doing", "a rename looks like a delete, so the commits keep the card"
+
+
+def test_a_done_card_that_a_kill_left_in_the_open_folder_is_still_reached(
+    repo, mem, capsys, monkeypatch
+):
+    short = added(capsys, "Build the API")
+    card_id = one(mem, short)["id"]
+
+    def killed(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(cards.os, "rename", killed)
+        card(capsys, "done", short, "--why", "it works")
+    assert card_files(mem, card_id) == [f"{card_id}.json"]
+    assert short in card(capsys, "show", short)
+    card(capsys, "done", short, "--why", "it works")
+    assert card_files(mem, card_id) == [f"done/{card_id}.json"], "the next write ends the move"
+
+
 def test_a_git_that_gives_no_answer_keeps_the_card_doing(repo, mem, hooks, monkeypatch):
     from cairnkit import paths
 
