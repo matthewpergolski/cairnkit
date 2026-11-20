@@ -143,8 +143,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables; a locked database gives up after 0.2 seconds; a read takes the newest whole messages
   that fit its byte budget, and a message too large for it is a tool step with no text, so one
   large tool output does not hide the owner's prompts before it; a `synthetic` text part is
-  injected text, a child session is a helper, and the double quotes that `opencode run` puts
-  around a prompt are not the owner's.
+  injected text, a child session is a helper, and the plugin takes off the double quotes that
+  `opencode run` puts around a prompt, in that process only and before OpenCode stores it, so a
+  prompt in double quotes in the TUI stays quoted and confirms nothing.
   Pi: a session file in Pi's sessions folder, where a `custom_message` from an extension is
   injected text and only the path to the newest entry counts. A Grok, OpenCode or Pi session in
   no checkout of this project proves nothing, and none of its text is read.

@@ -849,17 +849,6 @@ OPENCODE_MESSAGES = (
     " (SELECT id FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?)"
     " ORDER BY message.time_created DESC, message.id DESC, part.id DESC"
 )
-# `opencode run` joins its words, and puts each word with a space in double quotes, with a
-# backslash before each double quote in it (read in the 1.18.32 binary; measured: the hook and
-# the database both get `"MAIN-TASK: ..."`).
-RUN_QUOTED = re.compile(r'"((?:[^"\\]|\\.)* (?:[^"\\]|\\.)*)"', re.DOTALL)
-
-
-def _opencode_typed(text: str) -> str:
-    """The prompt of `opencode run "<prompt>"` as the owner typed it: one pair of double quotes
-    that wraps the whole prompt goes, and so does the backslash before a double quote in it."""
-    found = RUN_QUOTED.fullmatch(text)
-    return found.group(1).replace('\\"', '"') if found else text
 
 
 def _sqlite(path: str) -> sqlite3.Connection:
@@ -915,9 +904,7 @@ def _opencode_events(record: dict, stamp: dict) -> list[Event]:
         found: list[Event] = [
             Injected(**stamp, text=str(part.get("text") or ""), kind="synthetic")
             if part.get("synthetic") is True
-            else OwnerPrompt(
-                **stamp, text=_opencode_typed(str(part.get("text") or "")), origin="unknown"
-            )
+            else OwnerPrompt(**stamp, text=str(part.get("text") or ""), origin="unknown")
             for part in parts
             if part.get("type") == "text"
         ]
@@ -974,7 +961,8 @@ def _opencode(locator: str, tail: int | None, roots: Roots = None) -> Transcript
     A transcript is `<db path>#<session id>`, because cairnkit's plugin gives only the session
     id. The session row is read first, and a session in no checkout of this project gives no
     text. A helper is a child session (`parent_id`). OpenCode marks no origin of a prompt and no
-    paste. `opencode run` keeps its prompt in double quotes (`_opencode_typed`)."""
+    paste. cairnkit's plugin takes off the double quotes that `opencode run` puts around a
+    prompt before OpenCode stores it (adapters.py), so the reader gives each text as stored."""
     path, mark, session_id = locator.rpartition("#")
     if not mark or not path or not session_id:
         raise _Cannot(Unreadable("unknown-format", "no <database>#<session id>"))
@@ -1097,16 +1085,6 @@ def _pi_transcript(payload: dict) -> str | None:
     if path is None or not any(path.is_relative_to(folder) for folder in _pi_sessions()):
         return None
     return session
-
-
-# How a tool changes the owner's prompt before the hook and the transcript get it.
-TYPED_FORMS: dict[str, Callable[[str], str]] = {"opencode": _opencode_typed}
-
-
-def as_typed(agent: str, prompt: str) -> str:
-    """The prompt that a hook got, as the owner typed it, the same way the reader gives it."""
-    form = TYPED_FORMS.get(agent)
-    return form(prompt) if form else prompt
 
 
 # How to find the transcript of a hook's session when its payload names none.

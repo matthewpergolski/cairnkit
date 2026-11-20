@@ -671,9 +671,15 @@ up: a busy database confirms nothing. A read takes the newest whole messages tha
 budget. A message too large for it gives no text and counts as a tool step: it ends the agent's
 message before it, and the older messages still come. Like any SQLite reader, a `mode=ro` open
 can leave a `-shm` file and an empty `-wal` file in OpenCode's folder. A text part with `synthetic: true` never counts; cairnkit's own plugin
-marks the text it adds that way. A child session is a helper. `opencode run` puts a prompt with a
-space in double quotes, so the hook and the check both take off one pair of double quotes that
-wraps the whole prompt. OpenCode stores a `/command` template, expanded, and a prompt that a
+marks the text it adds that way. A child session is a helper. `opencode run` puts each of its
+words that has a space in double quotes, and sends that as the prompt. The plugin runs in that
+process and sees those words, so when the prompt is one such word, it gives back the word as the
+owner typed it before OpenCode stores the prompt. The model gets that text too. The hook and the
+check both take the text that OpenCode stores, as it is. The interactive TUI runs the plugin in a
+worker with no such words (measured in 1.18.32), so a prompt that the owner puts in double quotes
+there stays quoted and confirms nothing. A run prompt of more words, of which one has a space,
+and a prompt that `opencode run --attach` sends to a server in another process, keep the quotes
+and confirm nothing. OpenCode stores a `/command` template, expanded, and a prompt that a
 plugin sends with `client.session.prompt()` as plain user messages, with no mark. The plugin
 keeps no prompt after OpenCode's `command.execute.before` for that session, and none for a
 message whose hook input names no model, as a plugin's prompt can (the TUI and `opencode run` name

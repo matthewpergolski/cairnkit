@@ -384,6 +384,12 @@ function hook(event, payload, cwd) {
 export const CairnkitMemory = async ({ client, directory }) => {
   const continued = new Set();
   const commands = new Set();
+  // `opencode run` puts each of its words that has a space in double quotes, with a backslash
+  // before each double quote in it, and sends that as the prompt (1.18.32). The plugin runs in
+  // that process, with those words in process.argv; the TUI runs it in a worker with none.
+  const runWords = process.argv[2] === "run" ? process.argv.slice(3) : [];
+  const runWord = (text) =>
+    runWords.find((word) => word.includes(" ") && `"${word.replace(/"/g, '\\\\"')}"` === text);
   // A subagent runs in a child session, and session.idle fires for that session too.
   const isChild = async (id) => {
     try {
@@ -431,6 +437,9 @@ export const CairnkitMemory = async ({ client, directory }) => {
       const parts = owner
         ? output.parts.filter((part) => part.type === "text" && !part.synthetic)
         : [];
+      // Give back the word that the owner typed. OpenCode stores the part after this hook, so
+      // the transcript and the hook get the same text, and a quoted TUI prompt stays quoted.
+      for (const part of parts) part.text = runWord(part.text) ?? part.text;
       const prompt = parts.map((part) => part.text).join("\\n");
       hook("prompt", { session_id: input.sessionID, prompt }, directory);
     },

@@ -268,7 +268,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     `memory check` line, a paste) keeps nothing and leaves the turn open: Claude Code gives such
     prompts to the agent in the middle of the owner's turn, also while a dialog is open.
     """
-    prompt = transcripts.as_typed(agent, str(payload.get("prompt") or ""))
+    prompt = str(payload.get("prompt") or "")
     path = evidence_path(memory, key)
     old = _read(path)
     transcript, built = transcripts.locate(agent, payload)

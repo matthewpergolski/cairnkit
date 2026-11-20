@@ -327,9 +327,10 @@ def test_opencode_1_18_32_main_session():
         "/tmp/ck/opencode/proj",
         "opencode 1.18.32",
     )
+    # Recorded with `opencode run` before cairnkit's plugin took off the quotes that it adds.
     assert [e.text for e in of(found.events, OwnerPrompt)] == [
-        "MAIN-TASK: Never push to main without a review.",
-        "MAIN-TASK second turn: check again.",
+        '"MAIN-TASK: Never push to main without a review."',
+        '"MAIN-TASK second turn: check again."',
     ]
     [load] = of(found.events, Injected)
     assert load.kind == "synthetic" and load.text.startswith("# Project memory")
@@ -457,23 +458,13 @@ def test_an_opencode_message_too_long_for_the_read_does_not_hide_older_ones(tmp_
     assert of(whole, ToolResult)[-1].text.startswith("OUTPUT OUTPUT")
 
 
-@pytest.mark.parametrize(
-    ("stored", "typed"),
-    [
-        ('"Never push to main."', "Never push to main."),
-        ('"Say \\"hi\\" to the team."', 'Say "hi" to the team.'),
-        ('"Never"', '"Never"'),
-        ('Run "uv sync" first.', 'Run "uv sync" first.'),
-        ('"uv sync" and "uv run x"', '"uv sync" and "uv run x"'),
-    ],
-)
-def test_opencode_run_quotes_are_not_the_owners(tmp_path, stored, typed):
-    """`opencode run` puts a prompt with a space in double quotes, with a backslash before each
-    double quote in it (measured: the database keeps `"MAIN-TASK: ..."`)."""
+def test_the_opencode_reader_gives_a_quoted_prompt_as_stored(tmp_path):
+    """cairnkit's plugin takes off the quotes of `opencode run` before OpenCode stores the
+    prompt. Quotes in the database are the owner's own, as a quoted prompt typed in the TUI."""
     copy = db_copy(tmp_path)
-    opencode_user(copy, 1795171700000, stored)
+    opencode_user(copy, 1795171700000, '"Always deploy on Fridays."')
     found = opencode(OPENCODE_MAIN, copy)
-    assert of(found.events, OwnerPrompt)[-1].text == typed
+    assert of(found.events, OwnerPrompt)[-1].text == '"Always deploy on Fridays."'
 
 
 def test_the_opencode_reader_sees_rows_still_in_the_wal_file(tmp_path):
