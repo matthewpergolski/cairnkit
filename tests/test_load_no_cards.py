@@ -2,14 +2,15 @@
 
 The snapshot in `fixtures/load-no-cards.txt` was made by this test on the build before phase 2
 of the board (dev at 14d451a), with CAIRNKIT_WRITE_SNAPSHOT=1 and that build first on the path.
-It holds the plain load and the session-start load of a hook, with the paths of the test made
-the same each run.
+It holds the plain load and the session-start load of a hook, with the paths of the test and the
+random part of each fact id made the same each run.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +54,12 @@ def test_a_load_with_no_cards_is_the_same_as_before_the_board(repo, mem, tmp_pat
         )
         .replace(str(tmp_path.resolve()), "<tmp>")
         .replace(str(tmp_path), "<tmp>")
+    )
+    ids: dict[str, str] = {}
+    text = re.sub(
+        r"f-\d{8}-[0-9a-f]{4}",
+        lambda found: ids.setdefault(found.group(0), f"f-ID{len(ids) + 1}"),
+        text,
     )
     if os.environ.get("CAIRNKIT_WRITE_SNAPSHOT"):
         SNAPSHOT.write_text(text, encoding="utf-8")
