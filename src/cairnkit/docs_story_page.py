@@ -194,8 +194,11 @@ _CLASS = r"(?::::[\w-]+)?"
 _NODE = re.compile(rf"\s*({_NODE_ID_RE}){_CLASS}")
 _ARROW = re.compile(r"\s*(<?(?:-{2,}|={2,}|-\.+-|~{3,})(?:>|x|o)?)\s*(?:\|([^|]*)\|)?\s*")
 _TEXT_ARROW = re.compile(r"\s*(?:--|==|-\.)\s+(.+?)\s+(?:-->|==>|\.->|---|===|\.-)\s*")
-_FLOW_SKIP = re.compile(r"(?:end|subgraph|direction|class|classDef|style|linkStyle|click)\b")
-_STATE_SKIP = re.compile(r"(?:direction|class|classDef)\b")
+# A keyword is a whole word: `end-state` and `class-a` are node ids.
+_FLOW_SKIP = re.compile(
+    r"(?:end|subgraph|direction|class|classDef|style|linkStyle|click)(?=\s|;|$)"
+)
+_STATE_SKIP = re.compile(r"(?:direction|class|classDef)(?=\s|;|$)")
 _STATE_ID = rf"(\[\*\]|[\w.-]+?){_CLASS}"
 _STATE_EDGE = re.compile(rf"^{_STATE_ID}\s*-->\s*{_STATE_ID}\s*(?::\s*(.*))?$")
 

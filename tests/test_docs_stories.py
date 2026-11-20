@@ -709,6 +709,8 @@ def test_diagram_reads_compact_classed_and_quoted_mermaid():
         '    M["a ] b"] --> N\n'
         "    O-- text -->P\n"
         "    subgraph Box [The box]\n        Q --> R\n    end\n"
+        "    end-state --> S\n    class-a --> T\n    style-x --> U\n    click-me-->V\n"
+        "    class S,T red\n    style U fill:#fff\n"
     )
     assert flow.kind == "flowchart"
     assert set(flow.edges) == {
@@ -722,18 +724,23 @@ def test_diagram_reads_compact_classed_and_quoted_mermaid():
         ("M", "N", ""),
         ("O", "P", "text"),
         ("Q", "R", ""),
+        ("end-state", "S", ""),
+        ("class-a", "T", ""),
+        ("style-x", "U", ""),
+        ("click-me", "V", ""),
     }
     assert "Box" in flow.nodes and "red" not in flow.nodes
     chart = diagram(
         "stateDiagram-v2\n    directionSet --> Idle\n    endless-->Busy: go\n"
         "    Idle:::cold --> Busy\n    note right of Busy\n        Ghost --> Busy\n    end note\n"
-        "    note left of Idle : a note\n"
+        "    note left of Idle : a note\n    class-a --> Idle\n"
     )
-    assert chart.nodes == {"directionSet", "Idle", "endless", "Busy"}
+    assert chart.nodes == {"directionSet", "Idle", "endless", "Busy", "class-a"}
     assert chart.edges == {
         ("directionSet", "Idle", ""),
         ("endless", "Busy", "go"),
         ("Idle", "Busy", ""),
+        ("class-a", "Idle", ""),
     }
 
 
