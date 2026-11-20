@@ -588,8 +588,72 @@ def test_view_says_what_moved(party: Path, repo: Path):
     )
     assert main(["docs", "--open"]) == 0
     page = (party / "docs" / "view.html").read_text(encoding="utf-8")
-    assert "Out of date." in page and "party.cleanup.forget writes" in page
+    assert (
+        "Out of date. Since this was written, the code added <code>cleanup.forget</code>, which "
+        "clears <code>reply_to</code> of <code>Party</code>. <code>memory docs story address"
+        "</code> lists each change"
+    ) in page
     assert "does not cite: <code>cleanup.forget</code>" in page
+
+
+def test_view_says_what_matters_first_and_counts_the_other_changes(party: Path, repo: Path):
+    story(party, "guest-reply", FLOW)
+    assert save("guest-reply", "post-api-reply") == 0
+    write(
+        repo / "backend" / "party" / "replies.py",
+        REPLIES.replace("    guest.save()\n", "    guest.save()\n    raise Refused(409)\n"),
+    )
+    assert main(["docs", "--open"]) == 0
+    page = (party / "docs" / "view.html").read_text(encoding="utf-8")
+    assert "Since this was written, there is 1 change in the functions it reaches." in page
+    write(repo / "backend" / "party" / "api.py", API.replace("409: dict", "409: dict, 403: dict"))
+    assert main(["docs", "--open"]) == 0
+    page = (party / "docs" / "view.html").read_text(encoding="utf-8")
+    assert (
+        "Out of date. Since this was written, it can now answer HTTP 403. And 1 other change in "
+        "the functions it reaches."
+    ) in page
+    assert "save raises" not in page, "the full list is in `memory docs story NAME`"
+
+
+def test_view_pins_its_scripts_and_follows_the_color_scheme(party: Path, repo: Path):
+    import base64
+    import hashlib
+
+    from cairnkit.docs_view import MERMAID_URL
+
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    assert main(["docs", "--open"]) == 0
+    page = (party / "docs" / "view.html").read_text(encoding="utf-8")
+    policy = re.search(r'Content-Security-Policy" content="([^"]*)"', page).group(1)
+    inline = re.search(r"<script>(.*?)</script>", page, re.DOTALL).group(1)
+    digest = base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode()
+    assert f"script-src {MERMAID_URL} 'sha256-{digest}';" in policy
+    for rule in ("base-uri 'none'", "form-action 'none'", "object-src 'none'"):
+        assert rule in policy
+    assert "prefers-color-scheme: dark" in inline and "--scheme" in inline
+
+
+@pytest.mark.parametrize(
+    ("platform", "env", "opens"),
+    [
+        ("linux", {}, False),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, True),
+        ("linux", {"DISPLAY": ":0"}, True),
+        ("darwin", {}, True),
+    ],
+)
+def test_view_opens_a_browser_only_where_one_can_show(monkeypatch, platform, env, opens):
+    from cairnkit import docs_view
+
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "PYTEST_CURRENT_TEST", "CI"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(docs_view.sys, "platform", platform)
+    monkeypatch.setattr(docs_view.sys.stdout, "isatty", lambda: True)
+    assert docs_view._can_open() is opens
 
 
 def test_an_old_note_in_docs_is_a_stray_and_what_the_tool_writes_there_is_not(party, repo, capsys):

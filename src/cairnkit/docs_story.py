@@ -587,6 +587,57 @@ def change_lines(state: Freshness) -> list[str]:
     return []
 
 
+_WRITE_LINE = re.compile(r"^(\S+) writes (\S+?)\((.*)\)$")
+SAID = 4  # changes that matter most to a story, said in words before the rest are counted
+
+
+def _said(line: str, added: bool, old_functions: set[str]) -> str | None:
+    """One shape line in plain words for a person, when it is a change that matters most to
+    the story: a write site, an outcome, a state, a schedule or a field. Code is in backticks."""
+    if match := _WRITE_LINE.match(line):
+        function, model, sets = match.groups()
+        fields = [part.partition("=") for part in sets.split(", ") if part]
+        clears = all(value in ("None", "False", "''", '""') for _, _, value in fields)
+        names = [f"`{name}`" for name, _, _ in fields]
+        if len(names) > 3:
+            names = [*names[:2], f"{len(names) - 2} more fields"]
+        listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        what = f"{listed} of `{model.rsplit('.', 1)[-1]}`"
+        who = f"`{short_name(function)}`"
+        if not added:
+            return f"{who} no longer {'clears' if clears else 'sets'} {what}"
+        if function not in old_functions:
+            return f"the code added {who}, which {'clears' if clears else 'sets'} {what}"
+        return f"{who} now {'clears' if clears else 'sets'} {what}"
+    word, _, rest = line.partition(" ")
+    if word == "outcome":
+        return f"it {'can now answer' if added else 'no longer answers'} HTTP {rest}"
+    if word == "schedule":
+        return f"it {'now runs' if added else 'no longer runs'} on the schedule `{rest}`"
+    if word == "field":
+        name = ".".join(rest.split(" ", 1)[0].rsplit(".", 2)[-2:])
+        return f"the code {'added' if added else 'removed'} the field `{name}`"
+    if rest.startswith("returns "):
+        returned = short_name(rest.removeprefix("returns "))
+        how = "can now return" if added else "no longer returns"
+        return f"`{short_name(word)}` {how} `{returned}`"
+    return None
+
+
+def change_summary(state: Moved) -> tuple[list[str], int]:
+    """The changes that matter most to the story in plain words, at most SAID of them, and how
+    many other changes there are. `memory docs story NAME` lists each change."""
+    old_functions = {line.split(" ", 1)[0] for line in state.record.items}
+    said, other = [], 0
+    for line, added in [*((x, True) for x in state.added), *((x, False) for x in state.removed)]:
+        words = _said(line, added, old_functions)
+        if words is None or len(said) == SAID:
+            other += 1
+        else:
+            said.append(words)
+    return said, other
+
+
 def brief(ws: Workspace, subject: Subject, name: str) -> list[str]:
     path = story_path(ws.memdir, name)
     flow = subject.kind is Kind.FLOW

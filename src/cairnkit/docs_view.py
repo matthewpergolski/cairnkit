@@ -28,6 +28,7 @@ from cairnkit.docs_story import (
     Unreadable,
     Workspace,
     _workspace,
+    change_summary,
     read_story,
     replace_file,
     state_word,
@@ -42,19 +43,39 @@ MERMAID_VERSION = "12.2.0"
 MERMAID_URL = f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.min.js"
 # sha384 of that file, computed from the file as served; it matches the npm tarball.
 MERMAID_SRI = "sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxft5NYgp"
-LISTED = 5  # changed lines that a story's out-of-date line names before it counts the rest
-
-_INIT = (
-    "if (window.mermaid) { var dark = matchMedia('(prefers-color-scheme: dark)').matches; "
-    "mermaid.initialize({startOnLoad: false, securityLevel: 'strict', "
-    "theme: dark ? 'dark' : 'default'}); mermaid.run({querySelector: 'pre.mermaid'}); }"
-)
+# The diagram takes its colors from the page's own CSS, so it follows the page in light and
+# dark, and it draws again when the color scheme changes.
+_INIT = """(function () {
+  if (!window.mermaid) return;
+  var blocks = Array.prototype.slice.call(document.querySelectorAll('pre.mermaid'));
+  blocks.forEach(function (b) { b.dataset.source = b.textContent; });
+  function draw() {
+    var css = getComputedStyle(document.documentElement);
+    var v = function (name) { return css.getPropertyValue(name).trim(); };
+    mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: 'base',
+      themeVariables: {darkMode: v('--scheme') === 'dark', background: v('--card'),
+        primaryColor: v('--node'), primaryTextColor: v('--fg'), primaryBorderColor: v('--muted'),
+        secondaryColor: v('--node'), tertiaryColor: v('--card'), lineColor: v('--muted'),
+        textColor: v('--fg'), nodeTextColor: v('--fg'), edgeLabelBackground: v('--card'),
+        clusterBkg: v('--bg'), clusterBorder: v('--line'), noteBkgColor: v('--warn-bg'),
+        noteTextColor: v('--fg'), fontFamily: 'system-ui, sans-serif'}});
+    blocks.forEach(function (b) {
+      b.removeAttribute('data-processed');
+      b.textContent = b.dataset.source;
+    });
+    mermaid.run({nodes: blocks});
+  }
+  draw();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+})();"""
 
 _STYLE = """
-:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fbfbfa; --muted: #5f6368;
-  --line: #d9d9d6; --card: #ffffff; --warn: #8a4b00; --warn-bg: #fff4e0; --ok: #1e6b3a; }
-@media (prefers-color-scheme: dark) { :root { --fg: #e8e8e6; --bg: #161617; --muted: #a0a3a8;
-  --line: #38383a; --card: #1f1f21; --warn: #ffcf8a; --warn-bg: #3a2a12; --ok: #8fd6a4; } }
+:root { color-scheme: light dark; --scheme: light; --fg: #1d1d1f; --bg: #fbfbfa;
+  --muted: #5f6368; --line: #d9d9d6; --card: #ffffff; --node: #eef1f6; --warn: #8a4b00;
+  --warn-bg: #fff4e0; --ok: #1e6b3a; }
+@media (prefers-color-scheme: dark) { :root { --scheme: dark; --fg: #e8e8e6; --bg: #161617;
+  --muted: #a0a3a8; --line: #38383a; --card: #1f1f21; --node: #2b2f36; --warn: #ffcf8a;
+  --warn-bg: #3a2a12; --ok: #8fd6a4; } }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 52rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
@@ -202,6 +223,23 @@ def _need_name(need: Need) -> str:
     )
 
 
+def out_of_date(name: str, state: Moved) -> str:
+    """The out-of-date line as HTML: first what matters most to the story, in words, then a
+    count of the other changes."""
+    said, other = change_summary(state)
+    sentences = [f"Since this was written, {said[0]}"] if said else []
+    sentences += [part[0].upper() + part[1:] for part in said[1:]]
+    if other:
+        changes = f"{other} {'other ' if said else ''}change{'s' if other > 1 else ''}"
+        start = "And" if said else f"Since this was written, there {'is' if other == 1 else 'are'}"
+        sentences.append(f"{start} {changes} in the functions it reaches")
+    text = " ".join(f"{sentence}." for sentence in sentences)
+    return (
+        f"Out of date. {inline(text)} <code>memory docs story {esc(name)}</code> lists each "
+        "change, and an agent can update the story from there."
+    )
+
+
 def _tool_lines(name: str, state: Freshness) -> list[str]:
     if isinstance(state, NoStory):
         return []
@@ -218,17 +256,7 @@ def _tool_lines(name: str, state: Freshness) -> list[str]:
         "has the same shape. It does not check the words.</p>"
     ]
     if isinstance(state, Moved):
-        changed = [
-            *(f"added {line}" for line in state.added),
-            *(f"removed {line}" for line in state.removed),
-        ]
-        shown = "; ".join(f"<code>{esc(line)}</code>" for line in changed[:LISTED])
-        more = f", and {len(changed) - LISTED} more" if len(changed) > LISTED else ""
-        lines.append(
-            f'<p class="warn">Out of date. Since this was written, the shape of the code changed: '
-            f"{shown}{more}. An agent can update it with "
-            f"<code>memory docs story {esc(name)}</code>.</p>"
-        )
+        lines.append(f'<p class="warn">{out_of_date(name, state)}</p>')
     if isinstance(state, Unreadable):
         lines.append(
             f'<p class="warn">The story file cannot be read: {esc(state.problem)}. An agent can '
@@ -369,7 +397,8 @@ def render(ws: Workspace) -> str:
     script_hash = base64.b64encode(hashlib.sha256(_INIT.encode()).digest()).decode()
     policy = (
         "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
-        f"script-src https://cdn.jsdelivr.net 'sha256-{script_hash}'"
+        f"script-src {MERMAID_URL} 'sha256-{script_hash}'; base-uri 'none'; "
+        "form-action 'none'; object-src 'none'"
     )
     project = esc(ws.project.main_root.name)
     intro = (
@@ -396,8 +425,13 @@ def render(ws: Workspace) -> str:
 
 
 def _can_open() -> bool:
+    """A browser opens only at a terminal, and on Linux only with a display to show it on."""
+    display = not sys.platform.startswith("linux") or any(
+        os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY")
+    )
     return (
         sys.stdout.isatty()
+        and display
         and not os.environ.get("PYTEST_CURRENT_TEST")
         and not os.environ.get("CI")
     )
