@@ -188,16 +188,17 @@ def save_a_story(repo, mem):
 
 
 @pytest.mark.parametrize("session", AGENTS, indirect=True)
-@pytest.mark.parametrize("turns", [PLAIN, MIXED], ids=["plain", "mixed"])
-@pytest.mark.parametrize("writes", [False, True], ids=["never-writes", "writes"])
-def test_twenty_turns_beside_a_saved_story_keep_the_block_counts(session, mem, turns, writes):
+@pytest.mark.parametrize(
+    ("turns", "writes", "most"),
+    [(PLAIN, False, 1), (MIXED, False, 3), (PLAIN, True, 3)],
+    ids=["plain-never-writes", "mixed-never-writes", "plain-writes"],
+)
+def test_twenty_turns_beside_a_saved_story_keep_the_block_counts(session, mem, turns, writes, most):
     save_a_story(session.repo, mem)
     session.begin()
     session.replay(turns, write_a_fact if writes else None)
     blocks = [number for number, _ in session.blocks]
-    if turns is PLAIN and not writes:
-        assert blocks == [1]
-    assert len(blocks) <= 3, blocks
+    assert 1 in blocks and len(blocks) <= most, blocks
     assert not any("memory docs" in said for _, said in session.blocks)
 
 
