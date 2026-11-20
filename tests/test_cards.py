@@ -838,3 +838,35 @@ def test_a_background_helper_whose_launch_is_heard_before_its_start_gets_its_che
     [data] = stored(mem)
     assert data["checkout"] == str(path) and data["branch"] == path.name and data["base"]
     assert [line["why"] for line in data["history"]] == [cards.HELPER_CALLED, cards.HELPER_STARTED]
+
+
+# What a card id in a helper's description joins.
+
+
+@pytest.mark.parametrize("close", [("done",), ("drop", "--why", "not needed")])
+def test_a_card_id_of_a_done_or_dropped_card_makes_a_new_card(repo, mem, hooks, capsys, close):
+    short = added(capsys, "Build the API")
+    card(capsys, close[0], short, *close[1:])
+    state = one(mem, short)["state"]
+    hooks.call(repo, "toolu_1", description=f"[{short}] Build the API again")
+    assert one(mem, short)["state"] == state and len(one(mem, short)["history"]) == 2
+    [new] = [data for data in stored(mem) if data["source"] == "hook"]
+    assert new["state"] == "doing" and new["agent"]["call"] == "toolu_1"
+    assert new["title"] == "Build the API again"
+
+
+def test_a_second_helper_on_a_card_that_a_live_helper_holds_gets_its_own_card(
+    repo, mem, hooks, capsys
+):
+    short = added(capsys, "Build the API")
+    hooks.call(repo, "toolu_1", description=f"[{short}] Build the API")
+    hooks.start(repo, "a1", repo)
+    hooks.call(repo, "toolu_2", description=f"[{short}] Test the API")
+    data = one(mem, short)
+    assert data["agent"]["call"] == "toolu_1" and data["agent"]["helper"] == "a1"
+    [new] = [card for card in stored(mem) if card["source"] == "hook"]
+    assert new["agent"]["call"] == "toolu_2" and new["title"] == "Test the API"
+    assert data["history"][-1]["why"] == f"{cards.SECOND_HELPER}: card {cards.short(new['id'])}"
+    hooks.subagent_stop(repo, "a1", repo)
+    hooks.call(repo, "toolu_3", description=f"[{short}] Fix the API")
+    assert one(mem, short)["agent"]["call"] == "toolu_3", "a helper that ended gives the card up"

@@ -72,6 +72,7 @@ HELPER_CALLED = "helper called"
 HELPER_STARTED = "helper started"
 HELPER_AGAIN = "helper started again"
 HELPER_ENDED = "helper ended"
+SECOND_HELPER = "a second helper was started for this card"
 NO_WORK = "helper ended with no work left in its checkout"
 STALE_TEMP = 3600
 BUSY = (
@@ -517,6 +518,12 @@ def holds_helper(card: dict, agent: str | None, call: str | None) -> bool:
     return bool((agent and holder.get("helper") == agent) or (call and holder.get("call") == call))
 
 
+def helper_holds(card: dict) -> bool:
+    """True when a helper with no end holds the card."""
+    holder = agent_of(card)
+    return bool(holder.get("helper") or holder.get("call")) and not helper_ended(card)
+
+
 def helper_ended(card: dict) -> bool:
     """True when the newest hook line of a card that a helper holds says that the helper ended."""
     holder = agent_of(card)
@@ -570,8 +577,10 @@ def _description(payload: dict) -> tuple[str, str]:
 
 
 def on_call(memory: Memory, session: str, tool: str, payload: dict) -> None:
-    """`PreToolUse` on the Agent tool: the helper joins the card that its description names and
-    moves it to doing. With no card id, it makes a card with `source: hook`."""
+    """`PreToolUse` on the Agent tool: the helper joins the open card that its description names
+    and moves it to doing. With no card id, with the id of a done or dropped card, or with the id
+    of a card that a helper with no end holds, it makes a card with `source: hook`; the card that
+    a helper holds gets a history line that names the new card."""
     if payload.get("tool_name") not in helpers.AGENT_TOOLS:
         return
     description, prompt = _description(payload)
@@ -590,16 +599,21 @@ def on_call(memory: Memory, session: str, tool: str, payload: dict) -> None:
         return  # the same call heard twice
     tag = TAG.search(description)
     card = resolve(memory, cards, tag.group(1), closed=False)[0] if tag else None
-    if card is not None:
+    taken = [card is not None and helper_holds(card)]
+    if card is not None and not taken[0]:
 
-        def join(card: dict) -> dict:
+        def join(card: dict) -> dict | None:
+            taken[0] = helper_holds(card)
+            if taken[0]:
+                return None
             card.update(agent=holder, checkout=parent, branch=None, base=None)
             return moved(card, "doing", "hook:helper-call", HELPER_CALLED)
 
         _hook_update(memory, card["id"], join)
-        return
+        if not taken[0]:
+            return
     title = TAG.sub("", description).strip() or prompt
-    _retried(
+    made = _retried(
         lambda: create(
             memory,
             title or "a helper with no description",
@@ -612,6 +626,9 @@ def on_call(memory: Memory, session: str, tool: str, payload: dict) -> None:
             cards=cards,
         )
     )
+    if taken[0] and made is not None and card is not None:
+        why = f"{SECOND_HELPER}: card {short(made['id'])}"
+        _hook_update(memory, card["id"], lambda card: noted(card, "hook:helper-call", why))
 
 
 def on_start(memory: Memory, payload: dict) -> None:
