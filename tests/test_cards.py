@@ -29,7 +29,9 @@ SECRET = "sk-abcdefghijklmnopqrstuvwxyz123456"
 
 
 def stored(mem) -> list[dict]:
-    return [json.loads(path.read_text()) for path in sorted((mem / "board").glob("c-*.json"))]
+    """Each card, open (`board/`) or done and dropped (`board/done/`)."""
+    paths = [*(mem / "board").glob("c-*.json"), *(mem / "board" / "done").glob("c-*.json")]
+    return [json.loads(path.read_text()) for path in sorted(paths, key=lambda path: path.name)]
 
 
 def one(mem, short: str) -> dict:
@@ -358,9 +360,10 @@ def test_a_held_card_lock_skips_the_card_and_keeps_the_hook_in_time(repo, mem, h
 
     short = added(capsys, "Build the API")
     card_id = one(mem, short)["id"]
+    (mem / "board" / ".locks").mkdir(exist_ok=True)
     with (
         (mem / "board" / ".new.lock").open("ab") as new,
-        (mem / "board" / f".{card_id}.lock").open("ab") as held,
+        (mem / "board" / ".locks" / f"{card_id}.lock").open("ab") as held,
     ):
         fcntl.flock(new, fcntl.LOCK_EX)
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -426,7 +429,7 @@ def test_two_writers_on_two_cards_and_on_one_card_lose_no_move(repo, mem, capsys
     assert all(f"{tag} {n}" in whys for tag in "acd" for n in range(count))
     run_together(repo, ("add", "-", "e", 10), ("add", "-", "f", 10))
     ids = [data["id"] for data in stored(mem)]
-    assert len(ids) == 22 and len({card_id[-4:] for card_id in ids}) == 22
+    assert len(ids) == 22 and len({cards.suffix(card_id) for card_id in ids}) == 22
     assert not list((mem / "board").glob(".card-*.tmp")), "each write replaced its temp file"
 
 
@@ -589,3 +592,182 @@ def test_a_board_folder_reached_through_a_link_is_not_written(repo, mem, tmp_pat
     (mem / "board").symlink_to(outside)
     assert "error:" in card(capsys, "add", "Through a link", code=1)
     assert not list(outside.iterdir())
+
+
+# Done cards live in `board/done/`, so the cost of a hook does not grow with them.
+
+
+def card_files(mem, card_id) -> list[str]:
+    return [
+        str(path.relative_to(mem / "board"))
+        for path in (mem / "board" / f"{card_id}.json", mem / "board" / "done" / f"{card_id}.json")
+        if path.exists()
+    ]
+
+
+def test_a_done_card_is_one_file_in_the_done_folder_until_a_reopen(repo, mem, capsys):
+    short = added(capsys, "Build the API")
+    card_id = one(mem, short)["id"]
+    assert len(cards.suffix(card_id)) == 6 and card_files(mem, card_id) == [f"{card_id}.json"]
+    card(capsys, "done", short, "--why", "it works")
+    assert card_files(mem, card_id) == [f"done/{card_id}.json"]
+    assert short in card(capsys, "show", short), "a short id names a done card too"
+    card(capsys, "next", short)
+    assert card_files(mem, card_id) == [f"{card_id}.json"]
+    card(capsys, "drop", short[:-2], "--why", "not needed")
+    assert card_files(mem, card_id) == [f"done/{card_id}.json"]
+    assert [line["state"] for line in one(mem, short)["history"]] == [
+        "next",
+        "done",
+        "next",
+        "dropped",
+    ]
+
+
+def test_a_card_of_an_older_build_with_four_hex_digits_still_works(repo, mem, capsys):
+    newer = added(capsys, "A newer card")
+    old = json.loads(json.dumps(one(mem, newer)))
+    old["id"] = "c-20261101-a3f0"
+    (mem / "board" / f"{old['id']}.json").write_text(json.dumps(old))
+    assert "c-a3f0 is doing" in card(capsys, "start", "c-a3f0")
+    assert "c-a3f0" in board_text(capsys) and newer in board_text(capsys)
+
+
+def write_done_cards(mem, count) -> None:
+    """Done cards as a long project leaves them, written fast with no command."""
+    place = mem / "board" / "done"
+    place.mkdir(parents=True, exist_ok=True)
+    at = "2026-11-01T10:00:00Z"
+    for n in range(count):
+        card_id = f"c-20261101-{n:06x}"
+        data = {
+            "id": card_id,
+            "title": f"Old card {n}",
+            "state": "done",
+            "rank": n,
+            "blocked_on": None,
+            "agent": None,
+            "checkout": None,
+            "branch": None,
+            "base": None,
+            "facts": [],
+            "done_by": {"kind": "said", "ref": ""},
+            "source": "agent",
+            "created_at": at,
+            "updated_at": at,
+            "history": [{"at": at, "state": "done", "by": "agent", "why": ""}],
+        }
+        (place / f"{card_id}.json").write_text(json.dumps(data))
+
+
+@pytest.fixture
+def opens(monkeypatch):
+    """The files that the process opens in `board/done/`."""
+    found: list[str] = []
+    real = os.open
+
+    def counted(path, *args, **kwargs):
+        if f"{os.sep}board{os.sep}done{os.sep}" in os.fsdecode(path):
+            found.append(os.fsdecode(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", counted)
+    return found
+
+
+def test_the_load_the_hooks_and_the_stop_read_no_done_card(repo, mem, capsys, opens):
+    from cairnkit.check import read_health
+
+    write_done_cards(mem, 3000)
+    waiting = added(capsys, "Phone checks")
+    memory = Memory.open(find_project(repo))
+    start_session(memory, "s1")
+    opens.clear()
+    assert waiting in load_text(capsys)
+    payload = {
+        "tool_name": "Agent",
+        "tool_use_id": "toolu_1",
+        "tool_input": {"description": "Build the API", "prompt": "Build it."},
+    }
+    cards.on_call(memory, "s1", "claude", payload)
+    cards.on_start(memory, {"agent_id": "a1", "agent_type": ""})
+    cards.on_end(memory, {"agent_id": "a1"})
+    read_health(find_project(repo))
+    hookrun.stop_message(find_project(repo), None, "claude", {"session_id": "s1"})
+    assert opens == [], "a hook reads the open cards only"
+    assert len(stored(mem)) == 3002
+    capsys.readouterr()
+    text = board_text(capsys)
+    assert "Done (5)" in text and "2995 older done or dropped card(s) not shown" in text
+    assert len(opens) <= board.DONE_MORE + 1, "the board reads the newest done cards only"
+    opens.clear()
+    capsys.readouterr()
+    assert main(["check"]) == 0
+    assert len(opens) == 3000, "`memory check` reads each card"
+
+
+def test_the_load_takes_no_longer_with_thousands_of_done_cards(repo, mem, capsys):
+    added(capsys, "Phone checks")
+
+    def best() -> float:
+        times = []
+        for _ in range(3):
+            begun = time.perf_counter()
+            load_text(capsys)
+            times.append(time.perf_counter() - begun)
+        return min(times)
+
+    few = best()
+    write_done_cards(mem, 3000)
+    many = best()
+    assert many < few * 1.5 + 0.05, (few, many)
+
+
+def test_a_card_read_stops_when_the_time_ends_and_says_so(repo, mem, capsys):
+    from cairnkit import deadline
+
+    added(capsys, "Phone checks")
+    memory = Memory.open(find_project(repo))
+    with deadline.within(-1):
+        found = cards.scan(memory)
+        lines, _ = board.section(memory)
+    assert not found.complete and found.cards == []
+    assert lines[0] == board.LOAD_HEADING and "the time ran out" in lines[-1]
+
+
+CREATE_ONCE = """
+import sys, time
+from pathlib import Path
+from cairnkit import cards
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
+
+memory = Memory.open(find_project())
+go = Path(sys.argv[2])
+while not go.exists():
+    time.sleep(0.001)
+for n in range(int(sys.argv[3])):
+    cards.create(memory, f"{sys.argv[1]} {n}", "doing", by="hook:helper-call", source="hook")
+"""
+
+
+def test_parallel_creates_with_thousands_of_done_cards_all_succeed(repo, mem, tmp_path):
+    write_done_cards(mem, 3000)
+    go = tmp_path / "go"
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", CREATE_ONCE, f"w{n}", str(go), "5"],
+            cwd=repo,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for n in range(6)
+    ]
+    time.sleep(1)
+    go.write_text("")
+    for proc in procs:
+        _, err = proc.communicate(timeout=120)
+        assert proc.returncode == 0, err
+    made = list((mem / "board").glob("c-*.json"))
+    assert len(made) == 30, "no create lost its card to a held lock"

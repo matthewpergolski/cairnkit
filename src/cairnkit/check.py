@@ -527,17 +527,22 @@ def _rule_ids(rules: list[dict], longest: bool = False) -> str:
     return listed([name(state["id"]) for state in sorted(rules, key=lambda s: (size(s), s["id"]))])
 
 
-def board_problems(memory: Memory) -> list[str]:
-    """Each file in the board folder that is no card. The board and the load leave it out."""
+def board_problems(memory: Memory, all_cards: bool = False) -> list[str]:
+    """Each file in the board folder that is no card. The board and the load leave it out. A hook
+    reads only the open cards, so its cost does not grow with the done ones; `all_cards` reads
+    `board/done/` too."""
+    found = cards.scan_all(memory) if all_cards else cards.scan(memory)
     return [
         f"{cards.FOLDER}/{clean_path(file)}: no card that the tool can read ({why}). The board "
         "and the load leave it out. If it held a card, write the card again with `memory card "
         "add`, then remove this file."
-        for file, why in cards.scan(memory)[1]
+        for file, why in found.bad
     ]
 
 
-def _read_health(project: Project, flag: str | None, compare: bool) -> Health:
+def _read_health(
+    project: Project, flag: str | None, compare: bool, all_cards: bool = False
+) -> Health:
     memdir, source = resolve_memory_dir(project, flag)
     health = Health(memdir, source, linked=ensure_all_linked(project, flag))
     health.warnings += _bad_path_file(project)
@@ -568,7 +573,7 @@ def _read_health(project: Project, flag: str | None, compare: bool) -> Health:
     health.errors += record_errors
     hooks = githook.hook_state(project)
     health.warnings += warnings + duplicate_rules(memory) + false_enforcement(memory, hooks)
-    health.warnings += board_problems(memory)
+    health.warnings += board_problems(memory, all_cards)
     catches = note_catches(memory)
     health.note_catches = [catch for catch in catches if not catch.plain]
     health.warnings += [catch.problem for catch in health.note_catches]
@@ -619,14 +624,17 @@ def _read_health(project: Project, flag: str | None, compare: bool) -> Health:
     return health
 
 
-def read_health(project: Project, flag: str | None = None, compare: bool = False) -> Health:
+def read_health(
+    project: Project, flag: str | None = None, compare: bool = False, all_cards: bool = False
+) -> Health:
     """Compute the answer once. A command never fails on the way to saying what is wrong.
 
     `compare` reads the repo files to find out if another build of this version writes them
-    differently. A hook that runs on each turn leaves it off.
+    differently. A hook that runs on each turn leaves it off. `all_cards` also reads the done
+    and dropped cards, for `memory check`.
     """
     try:
-        return _read_health(project, flag, compare)
+        return _read_health(project, flag, compare, all_cards)
     except MemoryTracked as exc:
         return Health(missing=str(exc), gone=True)
     except MemoryMissing as exc:
@@ -641,7 +649,7 @@ def run_check(
     strict: bool = False,
     advisory: bool = False,
 ) -> int:
-    health = read_health(project, flag)
+    health = read_health(project, flag, all_cards=True)
     for line in health.linked:
         print(line)
     if advisory and health.memory:

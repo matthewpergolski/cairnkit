@@ -388,18 +388,19 @@ def fitted_load(project: Project, flag: str | None, budget: int, room: int, **op
     """
     if options.pop("update_notice", True):
         options["notices"] = take_notices(project, flag)
-    for passes in range(1, MAX_LOAD_PASSES + 1):
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            run_load(project, flag, None, budget, update_notice=False, **options)
-        text = buffer.getvalue().rstrip()
-        if len(text) <= room:
-            return text
-        last = passes == MAX_LOAD_PASSES or deadline.left() < LOAD_TIME_LEFT
-        if budget <= LEAST_BUDGET or last:
-            return _cut(text, room)
-        # Words scale with characters. 95 percent of that, and at least a tenth less each time.
-        budget = max(LEAST_BUDGET, min(budget * 9 // 10, int(budget * room / len(text) * 0.95)))
+    with cards.shared():  # each pass reads the same open cards
+        for passes in range(1, MAX_LOAD_PASSES + 1):
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                run_load(project, flag, None, budget, update_notice=False, **options)
+            text = buffer.getvalue().rstrip()
+            if len(text) <= room:
+                return text
+            last = passes == MAX_LOAD_PASSES or deadline.left() < LOAD_TIME_LEFT
+            if budget <= LEAST_BUDGET or last:
+                return _cut(text, room)
+            # Words scale with characters. 95 percent of that, at least a tenth less each time.
+            budget = max(LEAST_BUDGET, min(budget * 9 // 10, int(budget * room / len(text) * 0.95)))
 
 
 def _session_text(
@@ -514,6 +515,11 @@ def stop_message(project: Project, flag: str | None, agent: str, payload: dict) 
     gets the capture check. Its changes are in the parent's checkout, or in a worktree that a
     marker of the session names (`session.note_helpers`).
     """
+    with cards.shared():  # the check and the board line read the open cards once
+        return _stop_message(project, flag, agent, payload)
+
+
+def _stop_message(project: Project, flag: str | None, agent: str, payload: dict) -> str | None:
     parts = []
     key = session_key(payload)
     quiet: list[str] = []

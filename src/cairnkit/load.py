@@ -309,7 +309,15 @@ def take_notices(project: Project, flag: str | None) -> list[str]:
     return lines
 
 
-def run_load(
+def run_load(project: Project, flag: str | None, area: str | None, *args, **options) -> int:
+    """Print the load (`_run_load`). Its steps read the open cards once between them."""
+    from cairnkit import cards
+
+    with cards.shared():
+        return _run_load(project, flag, area, *args, **options)
+
+
+def _run_load(
     project: Project,
     flag: str | None,
     area: str | None,

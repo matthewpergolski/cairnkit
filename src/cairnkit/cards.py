@@ -1,9 +1,15 @@
-"""The cards of the board: one JSON file for each card, `<memory>/board/<id>.json`.
+"""The cards of the board: one JSON file for each card.
 
 An agent writes cards with `memory card`, a shell command, so each agent tool can. The helper hooks
 fill the rest: a helper call joins the card that its description names, as `[c-a3f0] Build the
 API`, or makes a card with `source: hook`. A card is no fact: it moves several times a day, and
 it shows by its state, not by a rank against a word budget.
+
+An open card is `<memory>/board/<id>.json`, and a done or dropped card is
+`<memory>/board/done/<id>.json`. A move writes the card where it is, then renames it into the
+folder of its new state, so one file holds each card at all times. The hooks, the load and the
+stop read only the open cards, so their cost does not grow with each card that was ever done. A
+new card takes its id from the file names of both folders, with no read of a card.
 
 One file for each card, so two helpers that write at once never write the same file. A move takes
 the lock of its card for at most LOCK_WAIT, and a write is atomic (a temp file and `os.replace`).
@@ -25,6 +31,7 @@ import secrets
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cairnkit import deadline, helpers, plainfile
@@ -36,8 +43,11 @@ from cairnkit.selection import clean
 from cairnkit.store import locked
 
 FOLDER = "board"
+DONE = "done"  # the folder of the done and dropped cards, in FOLDER
+LOCKS = ".locks"  # the lock of each card, in FOLDER
 STATES = ("backlog", "next", "doing", "blocked", "done", "dropped")
 OPEN = ("doing", "blocked", "next", "backlog")
+CLOSED = ("done", "dropped")
 BLOCK_KINDS = ("owner", "card", "helper", "check", "other")
 # A block on these names what it waits for.
 BLOCK_REFS = ("card", "helper", "check")
@@ -45,15 +55,19 @@ DONE_KINDS = ("commit", "pr", "fact", "said")
 SOURCES = ("agent", "hook")
 AGENT_KEYS = ("tool", "session", "helper", "kind", "call")
 TITLE_WORDS = helpers.ABOUT_WORDS
+# A title with no spaces, such as a long URL, is not cut by its words.
+TITLE_CHARS = 200
 WHY_WORDS = 40
 REF_CHARS = 200
 LOCK_WAIT = helpers.LOCK_WAIT
 # A card is a few kB. A file past this is no card that the tool wrote.
 MAX_BYTES = 1_000_000
-ID = re.compile(r"c-\d{8}-[0-9a-f]{4}")
-SHORT = re.compile(r"c-[0-9a-f]{4}")
-# A card id in a helper's description, in brackets: `[c-a3f0]` or `[c-20261119-a3f0]`.
-TAG = re.compile(r"\[(c-[0-9a-f-]{4,13})\]")
+# A new card has six hex digits after its date. A card of an older build has four.
+SUFFIX_BYTES = 3
+ID = re.compile(r"c-\d{8}-(?:[0-9a-f]{6}|[0-9a-f]{4})")
+SHORT = re.compile(r"c-[0-9a-f]{4,6}")
+# A card id in a helper's description, in brackets: `[c-a3f0b1]` or `[c-20261119-a3f0b1]`.
+TAG = re.compile(r"\[(c-[0-9a-f-]{4,15})\]")
 HELPER_CALLED = "helper called"
 HELPER_STARTED = "helper started"
 HELPER_AGAIN = "helper started again"
@@ -70,13 +84,28 @@ class CardBusy(Exception):
     """Another process held the lock of the card past LOCK_WAIT. Nothing was written."""
 
 
+@dataclass
+class Scan:
+    cards: list[dict] = field(default_factory=list)
+    bad: list[tuple[str, str]] = field(default_factory=list)  # (path in FOLDER, why)
+    complete: bool = True  # False: the time budget ended before each file was read
+
+
 def folder(memory: Memory) -> Path:
     return memory.dir / FOLDER
 
 
+def done_folder(memory: Memory) -> Path:
+    return folder(memory) / DONE
+
+
+def suffix(card_id: str) -> str:
+    return card_id.rsplit("-", 1)[-1]
+
+
 def short(card_id: str) -> str:
-    """The id that a person types and the views print: `c-` and the last four hex digits."""
-    return f"c-{card_id[-4:]}"
+    """The id that a person types and the views print: `c-` and the hex digits after the date."""
+    return f"c-{suffix(card_id)}"
 
 
 def _texts(value: object, keys: tuple[str, ...], nullable: bool) -> bool:
@@ -92,7 +121,7 @@ def problem(data: object, stem: str) -> str | None:
     if not isinstance(data, dict):
         return "it holds no JSON object"
     if data.get("id") != stem or not isinstance(stem, str) or not ID.fullmatch(stem):
-        return "its id is not c-YYYYMMDD-xxxx, or it is not the file name"
+        return "its id is not c-YYYYMMDD-xxxxxx, or it is not the file name"
     if not isinstance(data.get("title"), str) or data.get("state") not in STATES:
         return f"it needs a title and a state ({', '.join(STATES)})"
     rank = data.get("rank")
@@ -135,40 +164,128 @@ def problem(data: object, stem: str) -> str | None:
     return None
 
 
-def scan(memory: Memory) -> tuple[list[dict], list[tuple[str, str]]]:
-    """The cards, and (file name, why) for each file in the board folder that is no card."""
-    cards, bad = [], []
-    for path in plainfile.files_in(memory.dir, folder(memory), "*.json"):
-        try:
-            data = json.loads(plainfile.read_text(path, encoding="utf-8", limit=MAX_BYTES))
-        except (OSError, ValueError) as exc:
-            bad.append((path.name, "it is no JSON" if isinstance(exc, ValueError) else str(exc)))
-            continue
-        why = problem(data, path.stem)
-        if why:
-            bad.append((path.name, why))
-        else:
-            cards.append(data)
-    return cards, bad
-
-
-def read_all(memory: Memory) -> list[dict]:
-    return scan(memory)[0]
-
-
-def _read_one(memory: Memory, card_id: str) -> dict | None:
-    path = folder(memory) / f"{card_id}.json"
+def _load(path: Path) -> tuple[dict | None, str]:
+    """The card in the file, or None and why it is no card."""
     try:
         data = json.loads(
             plainfile.read_text(path, encoding="utf-8", limit=MAX_BYTES, follow=False)
         )
-    except (OSError, ValueError):
-        return None
-    return None if problem(data, card_id) else data
+    except (OSError, ValueError) as exc:
+        return None, "it is no JSON" if isinstance(exc, ValueError) else str(exc)
+    why = problem(data, path.stem)
+    return (None, why) if why else (data, "")
 
 
-def _write(memory: Memory, card: dict) -> None:
-    place = plainfile.inside(memory.dir, folder(memory))
+def _read_files(paths: list[Path], prefix: str) -> Scan:
+    """Read the files while the time budget lasts."""
+    found = Scan()
+    for path in paths:
+        if deadline.left() <= 0:
+            found.complete = False
+            break
+        data, why = _load(path)
+        if data is None:
+            found.bad.append((prefix + path.name, why))
+        else:
+            found.cards.append(data)
+    return found
+
+
+# A load, a stop and a board read the open cards in several steps. Inside `shared()` the first
+# read serves them all, until this process writes a card.
+_shared: dict[str, Scan] | None = None
+
+
+@contextlib.contextmanager
+def shared() -> Iterator[None]:
+    global _shared
+    if _shared is not None:
+        yield
+        return
+    _shared = {}
+    try:
+        yield
+    finally:
+        _shared = None
+
+
+def _changed(memory: Memory) -> None:
+    if _shared is not None:
+        _shared.pop(str(memory.dir), None)
+
+
+def scan(memory: Memory) -> Scan:
+    """The cards in `board/*.json`: the open cards. No done or dropped card is read."""
+    key = str(memory.dir)
+    if _shared is not None and key in _shared:
+        return _shared[key]
+    found = _read_files(plainfile.files_in(memory.dir, folder(memory), "*.json"), "")
+    if _shared is not None and found.complete:
+        _shared[key] = found
+    return found
+
+
+def read_all(memory: Memory) -> list[dict]:
+    """The open cards. A done card that a killed move left in the folder is left out."""
+    return [card for card in scan(memory).cards if card["state"] in OPEN]
+
+
+def scan_closed(memory: Memory) -> Scan:
+    """Each card in `board/done/`. Only `memory board --all` and `memory check` read them all."""
+    return _read_files(plainfile.files_in(memory.dir, done_folder(memory), "*.json"), f"{DONE}/")
+
+
+def scan_all(memory: Memory) -> Scan:
+    found, closed = scan(memory), scan_closed(memory)
+    return Scan(
+        [*found.cards, *closed.cards],
+        [*found.bad, *closed.bad],
+        found.complete and closed.complete,
+    )
+
+
+def recent_closed(memory: Memory, start: float | None, more: int) -> tuple[Scan, int]:
+    """The done and dropped cards that moved since `start`, and `more` older ones, read newest
+    first by file time, and the count of the files that were not read. A move writes the file,
+    so its time is no older than the move."""
+    dated = []
+    for path in plainfile.files_in(memory.dir, done_folder(memory), "*.json"):
+        with contextlib.suppress(OSError):
+            dated.append((path.stat().st_mtime, path))
+    dated.sort(key=lambda item: item[0], reverse=True)
+    found, older, read = Scan(), 0, 0
+    for at, path in dated:
+        if older >= more and (start is None or at < start):
+            break
+        if deadline.left() <= 0:
+            found.complete = False
+            break
+        read += 1
+        data, why = _load(path)
+        if data is None:
+            found.bad.append((f"{DONE}/{path.name}", why))
+            continue
+        found.cards.append(data)
+        moved = seconds(since(data, data["state"]))
+        older += start is None or moved is None or moved < start
+    return found, len(dated) - read
+
+
+def _path(memory: Memory, card_id: str) -> Path | None:
+    for place in (folder(memory), done_folder(memory)):
+        path = place / f"{card_id}.json"
+        if os.path.lexists(path):
+            return path
+    return None
+
+
+def _read_one(memory: Memory, card_id: str) -> dict | None:
+    path = _path(memory, card_id)
+    return _load(path)[0] if path else None
+
+
+def _write(memory: Memory, card: dict, place: Path) -> Path:
+    place = plainfile.inside(memory.dir, place)
     place.mkdir(parents=True, exist_ok=True)
     path = plainfile.inside(memory.dir, place / f"{card['id']}.json")
     fd, tmp = tempfile.mkstemp(dir=place, prefix=".card-", suffix=".tmp")
@@ -180,30 +297,57 @@ def _write(memory: Memory, card: dict) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+    finally:
+        _changed(memory)
+    return path
 
 
-def _prune(memory: Memory) -> None:
+def _file_away(memory: Memory, card: dict, path: Path) -> None:
+    """Rename the file into the folder of its state, under the lock of the card."""
+    want = done_folder(memory) if card["state"] in CLOSED else folder(memory)
+    if path.parent == want:
+        return
+    plainfile.inside(memory.dir, want).mkdir(parents=True, exist_ok=True)
+    os.rename(path, plainfile.inside(memory.dir, want / path.name))
+    _changed(memory)
+
+
+def _names(place: Path) -> list[str]:
+    try:
+        return os.listdir(place)
+    except OSError:
+        return []
+
+
+def _prune(memory: Memory, place: Path, names: list[str]) -> None:
     """Remove the temp files of writes that a kill ended."""
-    for old in plainfile.files_in(memory.dir, folder(memory), ".card-*.tmp"):
-        with contextlib.suppress(OSError):
-            if old.stat().st_mtime < time.time() - STALE_TEMP:
-                old.unlink()
+    for name in names:
+        if name.startswith(".card-") and name.endswith(".tmp"):
+            old = plainfile.inside(memory.dir, place / name)
+            with contextlib.suppress(OSError):
+                if old.is_file() and old.stat().st_mtime < time.time() - STALE_TEMP:
+                    old.unlink()
 
 
 @contextlib.contextmanager
-def _lock(memory: Memory, name: str, card: str) -> Iterator[None]:
+def _lock(memory: Memory, path: Path, card: str) -> Iterator[None]:
     from cairnkit.store import LockBusy
 
     try:
-        with deadline.within(LOCK_WAIT), locked(folder(memory) / f".{name}.lock", root=memory.dir):
+        with deadline.within(LOCK_WAIT), locked(path, root=memory.dir):
             yield
     except LockBusy as exc:
         raise CardBusy(BUSY.format(card=card, wait=LOCK_WAIT)) from exc
 
 
+def _card_lock(memory: Memory, card_id: str):
+    return _lock(memory, folder(memory) / LOCKS / f"{card_id}.lock", short(card_id))
+
+
 def text(memory: Memory, value: str, words: int) -> str:
     """One masked line of at most `words` words. Masked first, so a cut cannot split a secret."""
-    return helpers._words(value, words, memory)
+    line = helpers._words(value, words, memory)
+    return line if len(line) <= TITLE_CHARS else line[: TITLE_CHARS - 3].rstrip() + "..."
 
 
 def ref_text(memory: Memory, value: str) -> str:
@@ -252,23 +396,36 @@ def create(
     base: str | None = None,
     facts: list[str] | None = None,
     source: str = "agent",
+    cards: list[dict] | None = None,
 ) -> dict:
-    """Write a new card. Its last four hex digits are unique, so its short id names it alone."""
-    with _lock(memory, "new", "new"):
-        cards, bad = scan(memory)
-        used = {card["id"][-4:] for card in cards} | {name[-9:-5] for name, _ in bad}
-        suffix = next(
-            (hexes for hexes in (secrets.token_hex(2) for _ in range(1000)) if hexes not in used),
+    """Write a new card. Its hex digits differ from those of each other card, by the file names
+    alone, so the lock of new cards is held only for a list of two folders and one write.
+    `cards` are the open cards that the caller read, for the rank."""
+    rank = _next_rank(read_all(memory) if cards is None else cards, state)
+    with _lock(memory, folder(memory) / ".new.lock", "new"):
+        names = _names(folder(memory))
+        closed = _names(done_folder(memory))
+        used = {
+            suffix(name[:-5])
+            for name in [*names, *closed]
+            if name.startswith("c-") and name.endswith(".json")
+        }
+        hexes = next(
+            (
+                found
+                for found in (secrets.token_hex(SUFFIX_BYTES) for _ in range(1000))
+                if found not in used
+            ),
             None,
         )
-        if suffix is None:
+        if hexes is None:
             raise CardBusy("no free card id is left. Nothing was written.")
         moment = stamp(now())
         card = {
-            "id": f"c-{now():%Y%m%d}-{suffix}",
+            "id": f"c-{now():%Y%m%d}-{hexes}",
             "title": text(memory, title, TITLE_WORDS),
             "state": state,
-            "rank": _next_rank(cards, state),
+            "rank": rank,
             "blocked_on": None,
             "agent": agent,
             "checkout": checkout,
@@ -281,43 +438,69 @@ def create(
             "updated_at": moment,
             "history": [{"at": moment, "state": state, "by": by, "why": why}],
         }
-        _write(memory, card)
-    _prune(memory)
+        _file_away(memory, card, _write(memory, card, folder(memory)))
+    _prune(memory, folder(memory), names)
+    _prune(memory, done_folder(memory), closed)
     return card
 
 
 def update(memory: Memory, card_id: str, change: Callable[[dict], dict | None]) -> dict | None:
-    """Apply `change` to a copy of the card under its lock, and write the result. Return the new
-    card, or None when the card is gone or `change` kept it. Raises CardBusy."""
-    with _lock(memory, card_id, short(card_id)):
-        card = _read_one(memory, card_id)
-        if card is None:
+    """Apply `change` to a copy of the card under its lock, and write the result in the folder of
+    its state. Return the new card, or None when the card is gone or `change` kept it. Raises
+    CardBusy."""
+    with _card_lock(memory, card_id):
+        path = _path(memory, card_id)
+        card = _load(path)[0] if path else None
+        if path is None or card is None:
             return None
         new = change(copy.deepcopy(card))
         if new is None or new == card:
             return None
         new["updated_at"] = stamp(now())
-        _write(memory, new)
+        _file_away(memory, new, _write(memory, new, path.parent))
         return new
 
 
-def resolve(cards: list[dict], ref: str) -> tuple[dict | None, str | None]:
-    """The card that `ref` names: its id, its short id, or a unique start of its id."""
-    ref = ref.strip().lower()
-    exact = [card for card in cards if card["id"] == ref]
-    if exact:
-        return exact[0], None
-    found = []
+def _matches(ids: list[str], ref: str) -> list[str]:
+    """The ids that `ref` names: the id, then the hex digits, then a start of either."""
+    if ref in ids:
+        return [ref]
     if SHORT.fullmatch(ref):
-        found = [card for card in cards if card["id"].endswith(ref[1:])]
-    if not found and ref.startswith("c-") and len(ref) > 2:
-        found = [card for card in cards if card["id"].startswith(ref)]
-    if len(found) == 1:
-        return found[0], None
+        hexes = ref[2:]
+        found = [card_id for card_id in ids if suffix(card_id) == hexes]
+        found = found or [card_id for card_id in ids if suffix(card_id).startswith(hexes)]
+        if found:
+            return found
+    if ref.startswith("c-") and len(ref) > 2:
+        return [card_id for card_id in ids if card_id.startswith(ref)]
+    return []
+
+
+def resolve(
+    memory: Memory, cards: list[dict], ref: str, closed: bool = True
+) -> tuple[dict | None, str | None]:
+    """The card that `ref` names: its id, its short id, or a unique start of either. The open
+    `cards` come first; with `closed`, the file names in `board/done/` next."""
+    ref = ref.strip().lower()
+    by_id = {card["id"]: card for card in cards}
+    found = _matches(list(by_id), ref)
+    card = by_id[found[0]] if len(found) == 1 else None
+    if not found and closed:
+        names = [name[:-5] for name in _names(done_folder(memory)) if name.endswith(".json")]
+        found = _matches([name for name in names if ID.fullmatch(name)], ref)
+        if len(found) == 1:
+            card = _load(done_folder(memory) / f"{found[0]}.json")[0]
+            if card is None:
+                return None, (
+                    f"card {found[0]} cannot be read, so the board leaves it out. "
+                    "`memory check` says why"
+                )
+    if card is not None:
+        return card, None
     shown = clean(ref)
     if not found:
         return None, f"no card {shown}. `memory board --all` lists the cards"
-    names = ", ".join(card["id"] for card in found[:5])
+    names = ", ".join(found[:5])
     return None, f"{shown} names {len(found)} cards ({names}). Give more of the id"
 
 
@@ -377,7 +560,7 @@ def on_call(memory: Memory, session: str, tool: str, payload: dict) -> None:
     if call and any(holds_helper(card, None, call) for card in cards):
         return  # the same call heard twice
     tag = TAG.search(description)
-    card = resolve(cards, tag.group(1))[0] if tag else None
+    card = resolve(memory, cards, tag.group(1), closed=False)[0] if tag else None
     if card is not None:
 
         def join(card: dict) -> dict:
@@ -396,6 +579,7 @@ def on_call(memory: Memory, session: str, tool: str, payload: dict) -> None:
         agent=holder,
         checkout=parent,
         source="hook",
+        cards=cards,
     )
 
 
@@ -609,7 +793,7 @@ def _block(memory: Memory, cards: list[dict], card: dict, on: list[str], why: st
         return None, f"--on {kind} takes no value"
     ref = refs[0] if refs else ""
     if kind == "card":
-        other, error = resolve(cards, ref)
+        other, error = resolve(memory, cards, ref)
         if other is None:
             return None, error
         if other["id"] == card["id"]:
@@ -680,7 +864,7 @@ def _run(memory: Memory, args) -> int:
     if action == "add":
         return _add(memory, args, holder, by, why, facts)
     cards = read_all(memory)
-    card, error = resolve(cards, args.id)
+    card, error = resolve(memory, cards, args.id)
     if card is None:
         return fail(error or "no card")
     name = short(card["id"])
@@ -735,7 +919,7 @@ def run_done(memory: Memory, args) -> int:
     if unknown:
         return fail(f"no fact {clean(unknown[0])}. `memory search WORDS` finds its id")
     why = text(memory, args.why or "", WHY_WORDS)
-    card, error = resolve(read_all(memory), args.id)
+    card, error = resolve(memory, read_all(memory), args.id)
     if card is None:
         return fail(error or "no card")
     proof = {"kind": "fact", "ref": facts[0]} if facts else {"kind": "said", "ref": why}
