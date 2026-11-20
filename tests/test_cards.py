@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from conftest import git
@@ -1124,6 +1125,198 @@ def test_a_git_read_that_fails_keeps_the_card_of_a_record_that_went_doing(
     assert data["state"] == "doing" and data["history"][-1]["why"] == cards.HELPER_ENDED
     monkeypatch.undo()
     assert cards.settle(memory, []) == [data["id"]], "with git back, the clean checkout settles"
+
+
+def unlanded(repo, branch) -> int:
+    return int(git(repo, "rev-list", "--count", branch, "^main").strip())
+
+
+def test_a_new_checkout_in_the_folder_of_a_removed_one_keeps_the_card_of_the_old_branch_doing(
+    repo, mem, hooks
+):
+    path = helper_in_own_checkout(repo, hooks, end=False)
+    commit(path)
+    hooks.subagent_stop(repo, "a1", path)
+    later_helper_calls_push_out_the_record(repo)
+    git(repo, "worktree", "remove", "--force", str(path))
+    hooks.load(repo, "s2")
+    assert stored(mem)[0]["state"] == "doing", "the kept branch holds the commit"
+    git(repo, "worktree", "add", "-q", "-b", "other", str(path), "main")
+    hooks.load(repo, "s3")
+    assert unlanded(repo, path.name) == 1
+    [data] = stored(mem)
+    assert data["state"] == "doing", "a new checkout in that folder is not the helper's work"
+
+
+MOVES = {
+    "detached at main": ("checkout", "-q", "--detach", "main"),
+    "on a new branch at main": ("switch", "-q", "-c", "next", "main"),
+}
+
+
+@pytest.mark.parametrize("move", MOVES)
+@pytest.mark.parametrize("record", ["read", "of an older build", "went"])
+def test_a_helper_that_moved_head_off_its_commits_keeps_its_card_doing(
+    repo, mem, hooks, move, record
+):
+    path = helper_in_own_checkout(repo, hooks, end=False)
+    commit(path)
+    git(path, *MOVES[move])
+    hooks.subagent_stop(repo, "a1", path)
+    if record == "of an older build":
+        records = mem / ".sessions" / "helpers" / "open.json"
+        rows = json.loads(records.read_text())
+        records.write_text(
+            json.dumps([{k: v for k, v in r.items() if k != "branch"} for r in rows])
+        )
+    if record == "went":
+        later_helper_calls_push_out_the_record(repo)
+    hooks.load(repo, "s2")
+    assert unlanded(repo, path.name) == 1
+    [data] = stored(mem)
+    assert data["state"] == "doing", "the helper's branch holds a commit that main does not"
+
+
+@pytest.mark.parametrize("folder", ["build", "env"])
+@pytest.mark.parametrize("record", ["read", "went"])
+def test_an_uncommitted_change_to_a_tracked_file_in_a_build_folder_keeps_the_card_doing(
+    repo, mem, hooks, folder, record
+):
+    path = helper_in_own_checkout(repo, hooks, end=False)
+    (path / folder).mkdir()
+    commit(path, f"{folder}/gen.py")
+    git(repo, "merge", "-q", "--ff-only", path.name)
+    (path / folder / "gen.py").write_text("an edit that no commit holds\n")
+    hooks.subagent_stop(repo, "a1", path)
+    if record == "went":
+        later_helper_calls_push_out_the_record(repo)
+    hooks.load(repo, "s2")
+    [data] = stored(mem)
+    assert data["state"] == "doing", f"{folder}/gen.py is tracked, so its edit is work"
+
+
+@pytest.mark.parametrize("record", ["read", "went"])
+def test_untracked_build_output_in_the_checkout_is_no_work(repo, mem, hooks, record):
+    path = helper_in_own_checkout(repo, hooks, end=False)
+    (path / "build").mkdir()
+    (path / "build" / "out.o").write_text("output\n")
+    (path / "debug.log").write_text("log\n")
+    hooks.subagent_stop(repo, "a1", path)
+    if record == "went":
+        later_helper_calls_push_out_the_record(repo)
+    hooks.load(repo, "s2")
+    [data] = stored(mem)
+    assert data["state"] == "done"
+
+
+def count_git(monkeypatch) -> list[str]:
+    from cairnkit import live, paths
+
+    calls: list[str] = []
+    for module in (live, paths):
+        real = module.run_git
+        monkeypatch.setattr(
+            module, "run_git", lambda *a, real=real, **k: calls.append(a[1]) or real(*a, **k)
+        )
+    return calls
+
+
+def test_a_load_checks_at_most_max_checks_cards_and_each_landed_card_closes_in_a_few_loads(
+    repo, mem, hooks, monkeypatch
+):
+    names = [f"clean-{n}" for n in range(1, 6)] + ["open-6", "open-7"]
+    paths = [
+        helper_in_own_checkout(repo, hooks, name, n, end=False) for n, name in enumerate(names)
+    ]
+    for n, path in enumerate(paths):
+        if path.name.startswith("open-"):
+            commit(path)
+        hooks.subagent_stop(repo, f"a{n}", path)
+    memory = later_helper_calls_push_out_the_record(repo)
+    calls = count_git(monkeypatch)
+    for _ in range(25):
+        calls.clear()
+        cards.settle(memory, [])
+        assert len(calls) <= 3 * cards.MAX_CHECKS, calls
+        if all(c["state"] == "done" for c in stored(mem) if "clean-" in c["checkout"]):
+            break
+    states = {Path(c["checkout"]).name: c["state"] for c in stored(mem)}
+    assert states == {
+        **{f"clean-{n}": "done" for n in range(1, 6)},
+        "open-6": "doing",
+        "open-7": "doing",
+    }, "a random 3 of 7 each load: a clean card is missed 25 times in a row at (4/7)**25"
+
+
+def test_a_card_whose_record_the_load_read_waits_for_that_read(repo, mem, hooks, monkeypatch):
+    helper_in_own_checkout(repo, hooks)
+    memory = Memory.open(find_project(repo))
+    records = helpers._read(memory)
+    calls = count_git(monkeypatch)
+    assert cards.settle(memory, [], records) == []
+    assert calls == [], "the card path does not read that checkout again"
+    [data] = stored(mem)
+    assert cards.settle(memory, []) == [data["id"]], "with no read, the card path settles it"
+
+
+def test_a_git_count_cut_after_the_status_keeps_the_card_doing(repo, mem, hooks, monkeypatch):
+    from cairnkit import deadline, live
+
+    helper_in_own_checkout(repo, hooks)
+    memory = later_helper_calls_push_out_the_record(repo)
+    real = live.run_git
+
+    def cut_counts(path, *args, **kwargs):
+        if args[0] == "rev-list":
+            deadline.note_git_cut()
+            return None
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(live, "run_git", cut_counts)
+    assert cards.settle(memory, []) == []
+    [data] = stored(mem)
+    assert data["state"] == "doing"
+    monkeypatch.undo()
+    assert cards.settle(memory, []) == [data["id"]]
+
+
+def test_a_helper_resumed_while_the_load_reads_its_checkout_keeps_its_card_doing(
+    repo, mem, hooks, monkeypatch
+):
+    from cairnkit import live
+
+    path = helper_in_own_checkout(repo, hooks)
+    memory = later_helper_calls_push_out_the_record(repo)
+    real = live.helper_work
+
+    def resumed_meanwhile(*args, **kwargs):
+        work = real(*args, **kwargs)
+        cards.on_start(memory, {"agent_id": "a1", "cwd": str(path)})
+        return work
+
+    monkeypatch.setattr(live, "helper_work", resumed_meanwhile)
+    assert cards.settle(memory, []) == []
+    [data] = stored(mem)
+    assert data["state"] == "doing" and data["history"][-1]["why"] == cards.HELPER_AGAIN
+
+
+def test_a_card_whose_check_fails_does_not_stop_the_other_cards(repo, mem, hooks, monkeypatch):
+    bad = helper_in_own_checkout(repo, hooks, "bad", 1, end=False)
+    good = helper_in_own_checkout(repo, hooks, "good", 2, end=False)
+    hooks.subagent_stop(repo, "a1", bad)
+    hooks.subagent_stop(repo, "a2", good)
+    memory = later_helper_calls_push_out_the_record(repo)
+    real = os.path.isdir
+
+    def fails(path):
+        if str(path) == str(bad):
+            raise RuntimeError("Symlink loop")
+        return real(path)
+
+    monkeypatch.setattr(os.path, "isdir", fails)
+    cards.settle(memory, [])
+    states = {Path(c["checkout"]).name: c["state"] for c in stored(mem)}
+    assert states == {"bad": "doing", "good": "done"}
 
 
 def test_the_lead_load_keeps_the_title_of_a_card_that_a_helper_joined_by_its_id(
