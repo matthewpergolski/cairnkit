@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 from conftest import git
+from test_docs_stories import STATECHART, plant, story
 
 from cairnkit.cli import main
 
@@ -178,6 +179,26 @@ def test_twenty_ordinary_turns_block_at_most_three_times(session, turns):
     session.begin()
     session.replay(turns)
     assert len(session.blocks) <= 3, [(number, said[:80]) for number, said in session.blocks]
+
+
+def save_a_story(repo, mem):
+    plant(repo)
+    story(mem, "address", STATECHART)
+    assert main(["docs", "save", "address", "--subject", "party-reply-to"]) == 0
+
+
+@pytest.mark.parametrize("session", AGENTS, indirect=True)
+@pytest.mark.parametrize("turns", [PLAIN, MIXED], ids=["plain", "mixed"])
+@pytest.mark.parametrize("writes", [False, True], ids=["never-writes", "writes"])
+def test_twenty_turns_beside_a_saved_story_keep_the_block_counts(session, mem, turns, writes):
+    save_a_story(session.repo, mem)
+    session.begin()
+    session.replay(turns, write_a_fact if writes else None)
+    blocks = [number for number, _ in session.blocks]
+    if turns is PLAIN and not writes:
+        assert blocks == [1]
+    assert len(blocks) <= 3, blocks
+    assert not any("memory docs" in said for _, said in session.blocks)
 
 
 @pytest.mark.parametrize("session", AGENTS, indirect=True)

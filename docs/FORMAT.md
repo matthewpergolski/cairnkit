@@ -117,7 +117,7 @@ stops before the home folder and the file system root.
   board/.card-*.tmp, board/done/.card-*.tmp   a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)
   tool-version.json             the tool version that last wrote the repo files (section 6)
-  .sessions/<session>.json      hook state per session (safe to delete)
+  .sessions/<session>.json      hook state per session (safe to delete); its `docs` entry holds a hash of the session's code files at the last stop, the story subjects that the stop asked about, and whether it asked for a new story
   .sessions/{before,asked,stash}-<hash>.json  what a session heard once, written under a lock: facts before a command, stop events, the stash refusal of each agent (safe to delete)
   .sessions/live/<session>-<checkout>  a session in a turn in that checkout: holds its path, and the file time is the last event (safe to delete)
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
@@ -178,15 +178,16 @@ not include cards. Each card is one file, one JSON object: `board/<id>.json` whi
 |---|---|
 | `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. The six hex digits differ from those of each other card in `board/` and `board/done/`, so the short id `c-xxxxxx` names one card. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
 | `title` | At most 12 words and 200 characters, masked and made one line. |
-| `state` | `backlog`, `next`, `doing`, `blocked`, `done`, `dropped`. Only `memory card`, the helper call and the one move of the tool (below) change it. |
+| `state` | `backlog`, `next`, `doing`, `blocked`, `done`, `dropped`. Only `memory card`, the helper call and the moves of the tool (below) change it. |
 | `rank` | A whole number: the order in `next` and `backlog`. `memory card next ID` gives the card the lowest rank in `next`. |
 | `blocked_on` | Null, or `{"kind": "owner" \| "card" \| "helper" \| "check" \| "other", "ref", "why", "since"}` while the state is `blocked`. `ref` is a card id, a helper id or a command, else `""`. |
 | `agent` | Null for a free card, or who holds it: `tool` (the agent tool, `""` when unknown), `session` (the session id: the hook payload's, or `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `GROK_SESSION_ID` in the shell), and for a helper `helper` (its `agent_id`), `kind` (its agent type) and `call` (the `tool_use_id` of its call). `next` and `backlog` set it to null. |
 | `checkout`, `branch`, `base` | Where the work is: the helper's own checkout, else the checkout where `memory card start` ran, its branch (read from the git files, with no git), and HEAD when the work started. |
 | `facts` | Fact ids. A fact does not link back. |
 | `done_by` | Null, or `{"kind": "commit" \| "pr" \| "fact" \| "said", "ref"}` while the state is `done`. `memory card done --fact ID` writes `fact`; else `said`, with the `--why` text as `ref`. |
-| `source` | `agent`, or `hook` for a card that a helper call made. |
-| `history` | Each move and each helper event, kept for good: `at`, `state` (the state after it, one of the states above), `by` (`agent`, `agent:TOOL`, `hook:helper-call`, `hook:subagent-start`, `hook:subagent-stop`, `hook:helper-result`, `tool:helper-end`, `tool:load`) and `why`. |
+| `source` | `agent`, `hook` for a card that a helper call made, or `docs` for a card that a stop made in `docs_stories = "board"` mode (section 5). |
+| `docs` | Only on a `source: docs` card: `{"subject": KEY, "id": ID, "story": NAME or null, "fingerprint": "sha256:..."}`. `subject` is the subject key of `docs/index.json`, `id` its short id, `story` the saved story (null for "No story yet"), and `fingerprint` the subject's shape when the card was made. |
+| `history` | Each move and each helper event, kept for good: `at`, `state` (the state after it, one of the states above), `by` (`agent`, `agent:TOOL`, `hook:helper-call`, `hook:subagent-start`, `hook:subagent-stop`, `hook:helper-result`, `tool:helper-end`, `tool:load`, `tool:docs-stop`, `tool:docs-save`) and `why`. |
 
 A reader leaves out a field that it does not know. A file that is not such an object, whose `id`
 is not its file name, or with a field of the wrong type, is no card: the board and the load leave
@@ -211,9 +212,14 @@ and `memory board` say that the time ran out before each card was read, and the 
 `memory board` has `"complete": false`. One load, with its passes, and one stop read the open
 cards once.
 
-The only move that the tool makes by itself takes a card with `source: hook` and state `doing`
-to `done`, with `done_by: {"kind": "said", "ref": PROOF}`, when the helper that holds it ended
-and is known to have left no work:
+The tool moves a `source: docs` card to `done`, with `done_by: {"kind": "said", "ref": "the
+story's fingerprint matches the shape again"}`, when `memory docs save` saves a story for its
+subject (by `tool:docs-save`), or when a stop finds that story Current (by `tool:docs-stop`). It
+moves no other card of that kind, and none that an agent made.
+
+The only other move that the tool makes by itself takes a card with `source: hook` and state
+`doing` to `done`, with `done_by: {"kind": "said", "ref": PROOF}`, when the helper that holds it
+ended and is known to have left no work:
 
 - A plain helper, with no own checkout, whose start was heard in the parent's checkout: its end
   (`subagent-stop`, or the result of a foreground call) moves the card with the proof
@@ -421,6 +427,7 @@ such field, it loads when `writer` is the current writer.
 
 ```toml
 auto_tidy = "auto"            # "auto", "report" (only say), "on" (retire) or "off"
+docs_stories = "auto"         # "auto" (the stop asks), "board" (a card) or "off"
 skills_check = true           # false: no line about the pstack skills (status, init, migrate)
 skills_auto_update = false    # true: session start updates pstack where it is installed (user level)
                               # (adds no tool; does not --adopt same-named folders)
@@ -434,6 +441,13 @@ patterns = ["^co-authored-by:.*(some-tool)", "^generated with "]
 
 A file that cannot be parsed, a bad `auto_tidy` value and a key close to `auto_tidy` turn auto-tidy
 off, the safest behavior. `memory check` names each bad setting, and `memory repair` drops it.
+
+`docs_stories` says what a stop does when the session's own code changes reach a behavior story
+(`memory docs story`). `auto`: one line in the stop's block asks the agent to update each saved
+story whose shape moved, and to write at most one new story for each session. `board`: no ask;
+the stop puts one card for each subject in the backlog (section 2, Cards). `off`: neither. A
+file that cannot be parsed and a bad value give `board`, which spends no tokens, and `memory
+repair` writes `docs_stories = "board"` in place of a bad value.
 
 A file from an older version may hold `short_term_days` or `rules_file`. The tool
 uses neither.

@@ -791,6 +791,10 @@ def run_save(project: Project, path: str | None, name: str, subject: str | None)
         return fail(f"{exc}\nNothing was saved.")
     if note:
         print(f"note: {clean(note)}", file=sys.stderr)
+    with contextlib.suppress(Exception):
+        from cairnkit.docs_stop import SAVE_BY, close_cards
+
+        close_cards(Memory.open(project, path), {found.key}, SAVE_BY)
     print(
         f"saved {name}: a {found.kind} about {clean(found.title)}, at {_commit(ws.revision)}, "
         f"fingerprint {found.fingerprint[:19]}. `memory docs --open` shows it."

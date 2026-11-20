@@ -16,9 +16,10 @@ the lock of its card for at most LOCK_WAIT, and a write is atomic (a temp file a
 No card is removed, and each move adds a line to `history`.
 
 Each text is agent-written: it is masked and made one line before it is stored, and a reader
-cleans it again. The tool moves a card by itself in one case only: a card that a helper call made
+cleans it again. The tool moves a card by itself in two cases only: a card that a helper call made
 goes to done when its helper ended and is known to have left no work (`_end_proof` at the end of
-a helper, `settle` at a load). Unknown work never moves a card.
+a helper, `settle` at a load), and a card with `source: docs` goes to done when its story matches
+the code's shape again (`docs_stop`). Unknown work never moves a card.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ BLOCK_KINDS = ("owner", "card", "helper", "check", "other")
 # A block on these names what it waits for.
 BLOCK_REFS = ("card", "helper", "check")
 DONE_KINDS = ("commit", "pr", "fact", "said")
-SOURCES = ("agent", "hook")
+SOURCES = ("agent", "hook", "docs")
 AGENT_KEYS = ("tool", "session", "helper", "kind", "call")
 TITLE_WORDS = helpers.ABOUT_WORDS
 # A title with no spaces, such as a long URL, is not cut by its words.
@@ -161,7 +162,7 @@ def problem(data: object, stem: str) -> str | None:
     ):
         return f"done_by needs a kind ({', '.join(DONE_KINDS)}) and a ref"
     if data.get("source") not in SOURCES:
-        return "its source is not agent or hook"
+        return f"its source is not one of {', '.join(SOURCES)}"
     if not all(isinstance(data.get(key), str) for key in ("created_at", "updated_at")):
         return "it needs created_at and updated_at"
     history = data.get("history")
@@ -410,10 +411,12 @@ def create(
     facts: list[str] | None = None,
     source: str = "agent",
     cards: list[dict] | None = None,
+    extra: dict | None = None,
 ) -> dict:
     """Write a new card. Its hex digits differ from those of each other card, by the file names
     alone, so the lock of new cards is held only for a list of two folders and one write.
-    `cards` are the open cards that the caller read, for the rank."""
+    `cards` are the open cards that the caller read, for the rank. `extra` adds fields that only
+    its writer reads, such as `docs`."""
     rank = _next_rank(read_all(memory) if cards is None else cards, state)
     with _lock(memory, folder(memory) / ".new.lock", "new"):
         names = _names(folder(memory))
@@ -450,6 +453,7 @@ def create(
             "created_at": moment,
             "updated_at": moment,
             "history": [{"at": moment, "state": state, "by": by, "why": why}],
+            **(extra or {}),
         }
         _file_away(memory, card, _write(memory, card, folder(memory)))
     _prune(memory, folder(memory), names)

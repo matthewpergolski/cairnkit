@@ -29,6 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on each, the changes that matter most in plain words, and the shape under each story. The
   diagram follows the page's light or dark colors. Stories never load into a session and
   never show in `memory search`. No model and no network.
+- Behavior stories stay current as agents work, with no step by the owner. At a stop, a saved
+  story whose shape the session's own code changes moved gets one line in the stop's block,
+  the same on each adapter: it names the story, its subject, what changed (such as "the code
+  added `cleanup._forget_address`"), and `memory docs story NAME`, edit, `memory docs save
+  NAME`. A subject that `memory docs story` ranks worth a story, with no story, one of whose
+  own fields or functions the session changed, gets one such line too: at most one in each
+  session. Each subject is asked once in a session. The line rides on the capture block, and
+  when nothing else blocks, it blocks once by itself. A format, a comment or a docstring change
+  asks nothing. No ask at session start, in a git hook, to the person, or at a subagent stop.
+  A stop with no new code change reads no shape. The new setting `docs_stories` in
+  `config.toml` decides: `"auto"` (the default) asks; `"board"` asks nothing and puts one card
+  for each subject in the backlog ("Story out of date: ..." or "No story yet: ..."), which the
+  tool moves to done when the story matches the shape again; `"off"` does neither. A bad value
+  falls back to `"board"`, and `memory check` names it. Cards that a stop makes have
+  `source: docs`.
 - `memory docs` writes a "How it behaves" page (`docs/state/how-it-behaves.md`) for a
   project that is not cairnkit. It reads the code with no model and shows three tables:
   what a person can do (Django Ninja and FastAPI routes by what runs before each one, with

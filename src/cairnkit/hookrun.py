@@ -23,6 +23,7 @@ from cairnkit import (
     branchgate,
     cards,
     deadline,
+    docs_stop,
     followups,
     forgery,
     githook,
@@ -177,6 +178,8 @@ def auto_retire_note(project: Project, flag: str | None) -> str:
 
 # A git hook must not make push or merge wait. Past this, the step is skipped.
 GIT_HOOK_BUDGET = 3
+# The stories step of a stop reads the code's shape. Past this, the stop goes on without it.
+DOCS_BUDGET = 4.0
 
 
 class _OverBudget(BaseException):
@@ -562,6 +565,20 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
             with contextlib.suppress(Exception):
                 hold_heard(memory, key, "\n".join([*reasons, CAPTURE_GUIDE]))
         parts += reasons
+        story_line = None
+        if not payload.get("agent_id"):
+            # A story ask is a moved shape, so with no other block it blocks once on its own.
+            with (
+                contextlib.suppress(Exception),
+                _time_budget(DOCS_BUDGET),
+                deadline.within(DOCS_BUDGET),
+            ):
+                story_line = docs_stop.at_stop(memory, key)
+        if story_line:
+            parts.append(story_line)
+            if agent in STOP_MAY_BE_DROPPED:
+                with contextlib.suppress(Exception):
+                    hold_heard(memory, key, story_line)
         board_line, joins, told = None, False, []
         if not payload.get("agent_id"):
             with contextlib.suppress(Exception):

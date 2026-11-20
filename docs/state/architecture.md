@@ -20,6 +20,7 @@ sources:
   - src/cairnkit/deadline.py
   - src/cairnkit/detect.py
   - src/cairnkit/discover.py
+  - src/cairnkit/docs_asks.py
   - src/cairnkit/docs_cmd.py
   - src/cairnkit/docs_inventory.py
   - src/cairnkit/docs_pages_behavior.py
@@ -28,6 +29,7 @@ sources:
   - src/cairnkit/docs_python.py
   - src/cairnkit/docs_script.py
   - src/cairnkit/docs_shape.py
+  - src/cairnkit/docs_stop.py
   - src/cairnkit/docs_story.py
   - src/cairnkit/docs_story_page.py
   - src/cairnkit/docs_subjects.py
@@ -124,6 +126,7 @@ flowchart TB
     Library --> deadline[deadline]
     Library --> detect[detect]
     Library --> discover[discover]
+    Library --> docs_asks[docs_asks]
     Library --> docs_inventory[docs_inventory]
     Library --> docs_pages_behavior[docs_pages_behavior]
     Library --> docs_pages_cairnkit[docs_pages_cairnkit]
@@ -131,6 +134,7 @@ flowchart TB
     Library --> docs_python[docs_python]
     Library --> docs_script[docs_script]
     Library --> docs_shape[docs_shape]
+    Library --> docs_stop[docs_stop]
     Library --> docs_story[docs_story]
     Library --> docs_story_page[docs_story_page]
     Library --> docs_subjects[docs_subjects]
