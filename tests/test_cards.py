@@ -1033,3 +1033,22 @@ def test_memory_card_show_cleans_each_stored_field(repo, mem, capsys):
     assert "\x1b" not in shown
     assert not any(line.startswith("injected") for line in shown.splitlines())
     assert len(shown.splitlines()) == 9, shown
+
+
+def test_a_title_of_3000_characters_is_cut_when_written_and_when_shown(repo, mem, capsys):
+    long = "x" * 3000
+    short = added(capsys, long)
+    assert len(one(mem, short)["title"]) == cards.TITLE_CHARS
+    hand = added(capsys, "A card that a hand made long", "--start")
+    path = mem / "board" / f"{one(mem, hand)['id']}.json"
+    data = json.loads(path.read_text())
+    data.update(title=long, state="blocked")
+    data["blocked_on"] = {"kind": "check", "ref": "y" * 3000, "why": "z" * 3000, "since": ""}
+    path.write_text(json.dumps(data))
+    lines = section(stored_notes(load_text(capsys)), "## Board")
+    assert all(len(line) <= board.LINE_CHARS for line in lines), [len(line) for line in lines]
+    assert len("\n".join(lines)) <= board.LOAD_LINES * board.LINE_CHARS
+    assert all(
+        len(row.title) <= board.MAX_CHARS
+        for row in board.read_board(Memory.open(find_project(repo))).rows
+    )

@@ -604,6 +604,8 @@ IN_LIVE = "(title under Live work)"
 HELPER_HEADING = "## Board (your card)"
 LOAD_LINES = 6  # with the heading
 LOAD_WORDS = 120
+# A word can be long, as a URL: each line is cut at this many characters too.
+LINE_CHARS = 2 * MAX_CHARS
 NEXT_SHOWN = 2
 WHY_SHOWN = 15
 
@@ -618,7 +620,7 @@ def _load_line(
     """One line for a blocked or doing card: its state, short id, title and what holds it."""
     state = card["state"]
     # A helper line under `## Live work` holds the title, and a cut drops that list last.
-    title = IN_LIVE if in_live else _quoted(clean(card["title"]))
+    title = IN_LIVE if in_live else _quoted(_safe(memory, card["title"]))
     label = state
     detail = []
     blocked = card.get("blocked_on")
@@ -629,9 +631,9 @@ def _load_line(
             label = f"blocked: {blocked['kind']} {ref}"
         else:
             label = f"blocked: {blocked['kind']}"
-        why = " ".join(clean(blocked.get("why") or "").split()[:WHY_SHOWN])
+        why = _safe(memory, blocked.get("why") or "", WHY_SHOWN)
         if blocked["kind"] == "check" and ref:
-            detail.append(f"check `{' '.join(clean(ref).split()[:WHY_SHOWN])}`")
+            detail.append(f"check `{_safe(memory, ref, WHY_SHOWN)}`")
         if why:
             detail.append(why)
         detail.append(f"since {_ago_of(blocked.get('since') or cards.since(card, 'blocked'))}")
@@ -644,7 +646,13 @@ def _load_line(
         badges = [b for b in badges if b != "no agent at work"]
     detail += badges
     tail = f": {'; '.join(detail)}" if detail else ""
-    return mask(clean(f"- [{label}] {cards.short(card['id'])} {title}{tail}."), memory.env)
+    return _line_cut(
+        mask(clean(f"- [{label}] {cards.short(card['id'])} {title}{tail}."), memory.env)
+    )
+
+
+def _line_cut(line: str) -> str:
+    return line if len(line) <= LINE_CHARS else line[: LINE_CHARS - 3].rstrip() + "..."
 
 
 def _said(card: dict, in_live: dict[str, str]) -> bool:
@@ -653,8 +661,8 @@ def _said(card: dict, in_live: dict[str, str]) -> bool:
 
 
 def _next_line(memory: Memory, shown: list[dict]) -> str:
-    items = "; ".join(f"{cards.short(c['id'])} {_quoted(clean(c['title']))}" for c in shown)
-    return mask(clean(f"- [next] {items}."), memory.env)
+    items = "; ".join(f"{cards.short(c['id'])} {_quoted(_safe(memory, c['title']))}" for c in shown)
+    return _line_cut(mask(clean(f"- [next] {items}."), memory.env))
 
 
 def section(
