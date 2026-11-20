@@ -33,6 +33,7 @@ from cairnkit.transcripts import (
     OwnerPrompt,
     ToolCall,
     ToolResult,
+    Unread,
     read,
 )
 
@@ -416,30 +417,44 @@ def test_an_opencode_session_of_another_project_gives_no_text(monkeypatch, tmp_p
     assert opencode(OPENCODE_MAIN, roots=["/tmp/ck/opencode"]).session.unreadable is None
 
 
-def opencode_user(db: Path, at: int, text: str) -> None:
-    message = json.dumps({"role": "user", "time": {"created": at}})
-    part = json.dumps({"type": "text", "text": text})
+def opencode_message(db: Path, at: int, role: str, part: dict) -> None:
+    message = json.dumps({"role": role, "time": {"created": at}})
     with sqlite3.connect(db) as connection:
         connection.execute("INSERT INTO message VALUES (?, ?, ?, ?, ?)",
                            (f"msg_zz{at}", OPENCODE_MAIN, at, at, message))  # fmt: skip
         connection.execute("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)",
-                           (f"prt_zz{at}", f"msg_zz{at}", OPENCODE_MAIN, at, at, part))  # fmt: skip
+                           (f"prt_zz{at}", f"msg_zz{at}", OPENCODE_MAIN, at, at,
+                            json.dumps(part)))  # fmt: skip
 
 
-def test_an_opencode_read_of_the_end_takes_only_the_newest_messages_that_fit(tmp_path):
-    """A message too long for the bytes of the read ends it, as a long line ends a tail of a
-    file, also when it is among the newest tail // MESSAGE_BYTES messages."""
+def opencode_user(db: Path, at: int, text: str) -> None:
+    opencode_message(db, at, "user", {"type": "text", "text": text})
+
+
+def opencode_shell(db: Path, at: int, output: str) -> None:
+    state = {"status": "completed", "input": {"command": "cat build.log"}, "output": output}
+    opencode_message(db, at, "assistant", {"type": "tool", "tool": "bash", "callID": "call_zz",
+                                           "state": state})  # fmt: skip
+
+
+def test_an_opencode_message_too_long_for_the_read_does_not_hide_older_ones(tmp_path):
+    """A message whose rows do not fit in the bytes of the read is an Unread event in its place,
+    and the older messages that fit still come, also when the long one is the newest."""
     copy = db_copy(tmp_path)
-    opencode_user(copy, 1795171700000, "LONG " * 40_000)
-    opencode_user(copy, 1795171700001, "Never push to main.")
+    opencode_user(copy, 1795171700000, "Never push to main.")
+    opencode_user(copy, 1795171700001, "LONG " * 40_000)
     opencode_user(copy, 1795171700002, "Run the tests first.")
-    end = opencode(OPENCODE_MAIN, copy, tail=64 * 1024)
-    assert [e.text for e in of(end.events, OwnerPrompt)] == [
-        "Never push to main.",
-        "Run the tests first.",
+    opencode_shell(copy, 1795171700003, "OUTPUT " * 40_000)
+    end = opencode(OPENCODE_MAIN, copy, tail=64 * 1024).events
+    assert [(type(e), getattr(e, "text", None)) for e in end[-4:]] == [
+        (OwnerPrompt, "Never push to main."),
+        (Unread, None),
+        (OwnerPrompt, "Run the tests first."),
+        (Unread, None),
     ]
-    whole = [e.text for e in of(opencode(OPENCODE_MAIN, copy).events, OwnerPrompt)]
-    assert whole[0].startswith("MAIN-TASK") and whole[-3].startswith("LONG LONG")
+    whole = opencode(OPENCODE_MAIN, copy).events
+    assert not any(isinstance(e, Unread) for e in whole)
+    assert of(whole, ToolResult)[-1].text.startswith("OUTPUT OUTPUT")
 
 
 @pytest.mark.parametrize(

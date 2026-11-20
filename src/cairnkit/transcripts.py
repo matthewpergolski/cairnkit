@@ -30,6 +30,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -120,6 +121,12 @@ class HelperEnd(_Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class Unread(_Event):
+    """A record that the read left out because it is larger than the bytes of the read. Its
+    text is not known, so it holds no words, and it ends the agent's message before it."""
+
+
+@dataclass(frozen=True, kw_only=True)
 class Injected(_Event):
     text: str
     kind: Literal[
@@ -128,7 +135,15 @@ class Injected(_Event):
 
 
 Event = (
-    OwnerPrompt | OwnerPick | AgentText | ToolCall | ToolResult | HelperStart | HelperEnd | Injected
+    OwnerPrompt
+    | OwnerPick
+    | AgentText
+    | ToolCall
+    | ToolResult
+    | HelperStart
+    | HelperEnd
+    | Injected
+    | Unread
 )
 
 
@@ -819,8 +834,8 @@ OPENCODE_MAJOR = 1  # the major version in `session.version` (1.18.32)
 # the command's budget (deadline.py).
 SQLITE_BUSY_SECONDS = 0.2
 SQLITE_SECONDS = 1.0
-# A read of the last `tail` bytes takes the newest tail // MESSAGE_BYTES messages, and of
-# those only the newest whole messages whose rows fit in `tail` bytes (WHOLE_BYTES with no tail).
+# A read of the last `tail` bytes takes the newest tail // MESSAGE_BYTES messages, each one
+# whole while its rows still fit in `tail` bytes (WHOLE_BYTES with no tail; `_newest_rows`).
 MESSAGE_BYTES = 1024
 # Each query names its tables and columns. The database also holds account and credential
 # tables with access tokens: no query reads them, and none selects `*`.
@@ -893,6 +908,8 @@ def _opencode_events(record: dict, stamp: dict) -> list[Event]:
     that OpenCode or a plugin adds; cairnkit's plugin marks its own (measured in 1.18.32). A
     `/command` template and a plugin's client.session.prompt() have no mark, so cairnkit's
     plugin keeps no prompt for them."""
+    if record["unread"]:
+        return [Unread(**stamp)]
     role, parts = record["role"], record["parts"]
     if role == "user":
         found: list[Event] = [
@@ -916,31 +933,35 @@ def _opencode_events(record: dict, stamp: dict) -> list[Event]:
 
 
 def _newest_rows(rows: Iterable[tuple], budget: int) -> list[tuple]:
-    """The rows of the newest messages whose data fits in `budget` bytes, oldest first, from
-    rows newest first. A message that does not fit whole is left out, as a cut line is."""
+    """The rows of the newest whole messages whose data fits in `budget` bytes, oldest first,
+    from rows newest first. A message that does not fit gives one row with no data in its place
+    (an Unread event), and the older messages still come: one large tool output must not hide
+    the owner's prompts before it."""
     found: list[tuple] = []
-    whole, used = 0, 0
-    for row in rows:
-        new = not found or found[-1][0] != row[0]
-        if new:
-            whole = len(found)
-        message, part = (len(str(data or "").encode()) for data in row[2:4])
-        used += part + (message if new else 0)
-        if used > budget:
-            return found[:whole][::-1]
-        found.append(row)
+    for message_id, group in groupby(rows, key=lambda row: row[0]):
+        message = list(group)
+        size = len(str(message[0][2] or "").encode())
+        size += sum(len(str(row[3] or "").encode()) for row in message)
+        if size > budget:
+            message = [(message_id, message[0][1], None, None)]
+        else:
+            budget -= size
+        found += message
     return found[::-1]
 
 
 def _opencode_records(rows: list[tuple]) -> list[dict]:
-    """One record for each message, with its parts in order."""
+    """One record for each message, with its parts in order. A message with no data is one that
+    `_newest_rows` left out."""
     records: list[dict] = []
     for message_id, created, message, part in rows:
         if not records or records[-1]["id"] != message_id:
-            role = _json_object(message, "a message that is no JSON object").get("role")
-            _known(role in ("user", "assistant"), f"a message of role {role!r}")
-            at = _number(created)
-            records.append({"id": message_id, "at": at and at / 1000, "role": role, "parts": []})
+            unread, role, at = message is None, None, _number(created)
+            if not unread:
+                role = _json_object(message, "a message that is no JSON object").get("role")
+                _known(role in ("user", "assistant"), f"a message of role {role!r}")
+            record = {"id": message_id, "at": at and at / 1000, "role": role, "unread": unread}
+            records.append({**record, "parts": []})
         if part is not None:
             data = _json_object(part, "a part that is no JSON object")
             _known(isinstance(data.get("type"), str), "a part with no type")

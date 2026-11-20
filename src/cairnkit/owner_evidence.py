@@ -111,6 +111,7 @@ from cairnkit.transcripts import (
     OwnerPrompt,
     ToolCall,
     ToolResult,
+    Unread,
     block_texts,
 )
 
@@ -480,15 +481,16 @@ def _last_reply(turns, prompt: str) -> str | None:
 def _turns(events: Iterable[Event]) -> list[tuple[str, list[str]]]:
     """(role, texts) for each source record, newest first. The role is "owner", "agent", "tool"
     or "mark". A tool step gives the text of a result only for an agent question
-    (QUESTION_TOOL), matched by the id of its call. Injected text, and an agent message with no
-    text, is a mark."""
+    (QUESTION_TOOL), matched by the id of its call. A record that the read left out (Unread) is a
+    tool step too: its text is not known, so no message before it ends the turn. Injected text,
+    and an agent message with no text, is a mark."""
     events = list(events)
     asked = {e.call_id for e in events if isinstance(e, ToolCall) and e.name == QUESTION_TOOL}
     turns: list[tuple[str, list[str]]] = []
     for _, group in groupby(events, key=lambda event: event.seq):
         record = list(group)
         kinds = {type(event) for event in record}
-        if kinds & {ToolCall, HelperStart}:
+        if kinds & {ToolCall, HelperStart, Unread}:
             turns.append(("tool", []))
         elif ToolResult in kinds:
             texts = [e.text for e in record if isinstance(e, ToolResult) and e.call_id in asked]

@@ -667,9 +667,10 @@ OpenCode keeps every session of every project in one database
 opens it read-only (`mode=ro`, so it also sees rows not yet written back from the WAL file),
 reads only named columns of the `session`, `message` and `part` tables (never the account or
 credential tables, which hold access tokens), waits at most 0.2 seconds for a lock, and then gives
-up: a busy database confirms nothing. A read takes only the newest whole messages that fit its
-byte budget. Like any SQLite reader, a `mode=ro` open can leave a `-shm` file and an empty `-wal`
-file in OpenCode's folder. A text part with `synthetic: true` never counts; cairnkit's own plugin
+up: a busy database confirms nothing. A read takes the newest whole messages that fit its byte
+budget. A message too large for it gives no text and counts as a tool step: it ends the agent's
+message before it, and the older messages still come. Like any SQLite reader, a `mode=ro` open
+can leave a `-shm` file and an empty `-wal` file in OpenCode's folder. A text part with `synthetic: true` never counts; cairnkit's own plugin
 marks the text it adds that way. A child session is a helper. `opencode run` puts a prompt with a
 space in double quotes, so the hook and the check both take off one pair of double quotes that
 wraps the whole prompt. OpenCode stores a `/command` template, expanded, and a prompt that a

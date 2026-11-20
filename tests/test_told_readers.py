@@ -236,13 +236,18 @@ def opencode_db(repo, tmp_path, monkeypatch) -> Path:
 
 
 def opencode_said(
-    db: Path, session: str, text: str, synthetic: bool = False, role: str = "user"
+    db: Path,
+    session: str,
+    text: str,
+    synthetic: bool = False,
+    role: str = "user",
+    part: dict | None = None,
 ) -> None:
     with sqlite3.connect(db) as connection:
         (count,) = connection.execute("SELECT count(*) FROM message").fetchone()
         message_id, at = f"msg_zz{count:04d}", 1795171700000 + count
         message = json.dumps({"role": role, "time": {"created": at}})
-        part = {"type": "text", "text": text, **({"synthetic": True} if synthetic else {})}
+        part = part or {"type": "text", "text": text, **({"synthetic": True} if synthetic else {})}
         connection.execute("INSERT INTO message VALUES (?, ?, ?, ?, ?)",
                            (message_id, session, at, at, message))  # fmt: skip
         connection.execute("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)",
@@ -294,6 +299,34 @@ def test_an_opencode_run_prompt_binds_without_its_quotes(mem, opencode_db, capsy
     opencode_prompt(capsys, monkeypatch, opencode_db, f'"{RULE}"')
     opencode_add(capsys, monkeypatch, RULE)
     assert loads_as_owner_rule(capsys, RULE)
+
+
+def opencode_shell(db: Path, output: str) -> None:
+    state = {"status": "completed", "input": {"command": "cat build.log"}, "output": output}
+    part = {"type": "tool", "tool": "bash", "callID": "call_zz", "state": state}
+    opencode_said(db, OPENCODE_MAIN, "", role="assistant", part=part)
+
+
+def test_an_opencode_prompt_binds_after_a_tool_output_too_long_for_the_proof(
+    mem, opencode_db, capsys, monkeypatch
+):
+    opencode_prompt(capsys, monkeypatch, opencode_db, RULE)
+    opencode_shell(opencode_db, "x" * (5 * 1024 * 1024))
+    assert "told: confirmed" in opencode_add(capsys, monkeypatch, RULE)
+    assert loads_as_owner_rule(capsys, RULE)
+
+
+def test_a_yes_after_an_agent_message_too_long_for_the_read_approves_nothing(
+    mem, opencode_db, capsys, monkeypatch
+):
+    """The yes answers the long message, whose text the read left out, not the question before
+    it."""
+    opencode_prompt(capsys, monkeypatch, opencode_db, "add a cache to the parser")
+    opencode_said(opencode_db, OPENCODE_MAIN, PROPOSAL, role="assistant")
+    opencode_said(opencode_db, OPENCODE_MAIN, "Done. " * 200_000, role="assistant")
+    opencode_prompt(capsys, monkeypatch, opencode_db, "yes")
+    opencode_add(capsys, monkeypatch, PROPOSED)
+    assert not binds(capsys, APPROVED)
 
 
 OPENCODE_TURN = """

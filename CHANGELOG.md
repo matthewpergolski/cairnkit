@@ -140,9 +140,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent id is its own session id, is a helper; a session of another kind cannot be read.
   OpenCode: the shared SQLite database, opened read-only with `mode=ro`; the queries name each
   column of the `session`, `message` and `part` tables and never read the account or credential
-  tables; a locked database gives up after 0.2 seconds; a read takes only the newest whole
-  messages that fit its byte budget; a `synthetic` text part is injected text, a child session is
-  a helper, and the double quotes that `opencode run` puts around a prompt are not the owner's.
+  tables; a locked database gives up after 0.2 seconds; a read takes the newest whole messages
+  that fit its byte budget, and a message too large for it is a tool step with no text, so one
+  large tool output does not hide the owner's prompts before it; a `synthetic` text part is
+  injected text, a child session is a helper, and the double quotes that `opencode run` puts
+  around a prompt are not the owner's.
   Pi: a session file in Pi's sessions folder, where a `custom_message` from an extension is
   injected text and only the path to the newest entry counts. A Grok, OpenCode or Pi session in
   no checkout of this project proves nothing, and none of its text is read.
