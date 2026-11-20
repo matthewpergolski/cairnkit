@@ -1984,15 +1984,15 @@ def test_the_unconfirmed_note_keeps_do_not_say_it_binds_within_the_word_limit():
             assert len(note.split()) <= TOLD_NOTE_WORDS, (len(note.split()), note)
 
 
-def test_a_prompt_kept_as_a_plain_string_is_the_owners_words():
+def test_a_prompt_kept_as_a_plain_string_is_the_owners_words(tmp_path):
     """Claude Code can keep a typed prompt as a string, not as a list of text blocks."""
-    from cairnkit import owner_evidence
+    from cairnkit import transcripts
 
-    lines = [
-        json.dumps({"type": "user", "message": {"role": "user", "content": "end f-1 please"}}),
-        json.dumps({"type": "user", "message": {"content": [{"type": "text", "text": "end f-2"}]}}),
-    ]
-    assert list(owner_evidence._claude_turns(lines)) == [
-        ("owner", ["end f-1 please"]),
-        ("owner", ["end f-2"]),
-    ]
+    path = claude_transcript(
+        tmp_path,
+        {"type": "user", "message": {"role": "user", "content": "end f-1 please"}},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "end f-2"}]}},
+    )
+    events = transcripts.read("claude", path).events
+    prompts = [e.text for e in events if isinstance(e, transcripts.OwnerPrompt)]
+    assert prompts == ["end f-1 please", "end f-2"]
