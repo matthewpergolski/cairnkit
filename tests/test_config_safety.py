@@ -135,3 +135,23 @@ def test_a_repair_keeps_a_bad_docs_stories_value_at_board(mem, capsys):
     assert main(["repair"]) == 0
     assert load_config(mem)["docs_stories"] == "board"
     assert 'docs_stories = "board"' in (mem / "config.toml").read_text()
+
+
+@pytest.mark.parametrize(
+    ("text", "mode"),
+    [
+        ('docs_story = "off"\n', "off"),
+        ('doc_stories = "off"\n', "off"),
+        ('docs_story = "auto"\n', "board"),
+        ("docs_storys = true\n", "board"),
+    ],
+)
+def test_a_misspelled_docs_stories_key_is_named_and_never_asks(mem, capsys, text, mode):
+    _write(mem, text)
+    assert load_config(mem)["docs_stories"] == mode, "a near key never turns the asks on"
+    capsys.readouterr()
+    assert main(["check", "--strict"]) == 1
+    assert "did you mean docs_stories?" in capsys.readouterr().out
+    assert main(["repair"]) == 0
+    assert load_config(mem)["docs_stories"] == mode
+    assert f'docs_stories = "{mode}"' in (mem / "config.toml").read_text()

@@ -107,6 +107,12 @@ def _read_data(data: dict) -> tuple[dict, list[str], list[str], bool]:
         if "auto_tidy" not in data and difflib.get_close_matches(key, ["auto_tidy"], cutoff=0.7):
             errors.append(f"{key} is not a setting; did you mean auto_tidy? {OFF_NOTE}")
             off = True
+        elif "docs_stories" not in data and _near_stories(key):
+            config["docs_stories"] = _stories_fallback(data[key])
+            errors.append(
+                f"{key} is not a setting; did you mean docs_stories? stories use "
+                f"{config['docs_stories']!r} until this is fixed"
+            )
         else:
             warnings.append(f"{key} is not a setting")
     return config, errors, warnings, off
@@ -118,6 +124,28 @@ def _mode_ok(mode: object) -> bool:
 
 def _stories_ok(mode: object) -> bool:
     return isinstance(mode, str) and mode in DOCS_STORIES_MODES
+
+
+def _near_stories(key: str) -> bool:
+    return bool(difflib.get_close_matches(key.lower(), ["docs_stories"], cutoff=0.7))
+
+
+def _stories_fallback(value: object) -> str:
+    """The mode for a value under a key that is not quite docs_stories: "off" stays off, and any
+    other value gives the fallback, which spends no tokens."""
+    return "off" if value == "off" else DOCS_STORIES_FALLBACK
+
+
+def _stories_line(line: str) -> str | None:
+    """The docs_stories line that a repair writes for a dropped line, or None for another key."""
+    found = _KEY_LINE.match(line)
+    if not found or not _near_stories(found.group(1)):
+        return None
+    try:
+        value = tomllib.loads(line).get(found.group(1))
+    except ValueError:
+        value = None
+    return f'docs_stories = "{_stories_fallback(value)}"'
 
 
 def _bad_keys(data: dict) -> set[str]:
@@ -247,9 +275,9 @@ def repair_config(memdir: Path, known: KnownValues | None = None) -> list[str]:
     data = tomllib.loads("\n".join(kept))
     if any(_might_be_auto_tidy(line) for line in dropped) and not _mode_ok(data.get("auto_tidy")):
         kept.insert(0, 'auto_tidy = "off"')
-    stories = [x for x in dropped if (m := _KEY_LINE.match(x)) and m.group(1) == "docs_stories"]
+    stories = [found for line in dropped if (found := _stories_line(line))]
     if stories and not _stories_ok(data.get("docs_stories")):
-        kept.insert(0, f'docs_stories = "{DOCS_STORIES_FALLBACK}"')
+        kept.insert(0, stories[-1])
     plainfile.write_text(plainfile.inside(memdir, path), "\n".join(kept) + "\n", encoding="utf-8")
     # A key can hold the value too, so each name passes the mask.
     keys = [mask(m.group(1), known) for x in dropped if (m := _KEY_LINE.match(x))]
