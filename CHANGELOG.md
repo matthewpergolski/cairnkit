@@ -165,6 +165,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Each to-do that the answer line counts now follows it on its own `to do:` line, in the session
+  start, `memory load`, `memory check` and `memory status`. `memory check` now compares the repo
+  files with this build, as the session start does, so both count the same items. Before, a
+  session start said "memory check: 1 to do in X (from link)", the next line did not say that it
+  was the item, and `memory check` then said ok. The answer line now says where the folder came
+  from in words, such as "(folder from the memory-bank link)". A pointer file that git tracks, and
+  a `core.hooksPath` that a git older than 2.54 cannot run the memory hooks beside, are now notes,
+  not to-dos, because no agent can end them. Each says that only the owner can end it, and how.
+  The session start names each one once, and `memory check` and `memory status` name it each
+  time. A load that is cut to fit a hook now drops the to-do lines before the answer line and its
+  error pointer. When the compare of the repo files fails, the to-do now says so and names
+  `memory init --refresh --dry-run`, which shows why. Before, it asked for `memory init
+  --refresh`, which failed for the same reason.
 - An agent's `told` claim no longer counts text that no person typed as the owner's words,
   also when the agent tool records that text as a prompt. In Claude Code, a `user` record whose
   turn a person did not start (`turnOrigin` other than `human` or `sdk`: a task notification

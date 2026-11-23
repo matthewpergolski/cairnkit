@@ -582,7 +582,7 @@ def test_a_pointer_is_not_named_as_outside_the_notes(repo, capsys):
 def test_the_load_line_counts_the_items_and_says_which_layer_wins(repo, capsys):
     old_layout(repo)
     migrate(capsys, "--yes")
-    line = next(x for x in load(capsys).splitlines() if x.startswith("Migration follow-up"))
+    line = next(x for x in load(capsys).splitlines() if x.startswith("to do: Migration follow-up"))
     assert "7 item(s)" in line
     assert "memory-bank/proposals/migrate-followups.md" in line
     assert "the agent" in line

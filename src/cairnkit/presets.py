@@ -450,7 +450,7 @@ def run_show(name: str, detect_in=None) -> int:
 def run_add(
     project, flag: str | None, wanted: list[str], dry_run: bool, paths: Sequence[str] = ()
 ) -> int:
-    from cairnkit.paths import resolve_memory_dir
+    from cairnkit.paths import no_memory_folder, resolve_memory_dir
 
     if not wanted and not paths:
         print("error: name a preset, or a preset file with --file PATH", file=sys.stderr)
@@ -463,7 +463,7 @@ def run_add(
         return 1
     memdir, source = resolve_memory_dir(project, flag)
     if not (memdir / "facts").is_dir():
-        print(f"error: no memory folder at {clean_path(memdir)} (from {source}); run `memory init`")
+        print(f"error: {no_memory_folder(memdir, source)}")
         return 1
     if dry_run:
         print("Dry run: nothing will change.")

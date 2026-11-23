@@ -262,21 +262,28 @@ def repo_line(project: Project, flag: str | None, compare: bool = False) -> str 
             )
         stale_hook = _hook_text_is_old(project) or any(map(_OPEN_LAUNCH.search, texts))
         running = None
+        fix = f"Run `{COMMAND}` now. It rewrites them in place."
         if version:
             current = not is_behind(version, tool_version()) and not stale_hook
             if compare and current and version == tool_version() and recorded:
                 running = build_commit()
-            other_build = running and recorded != running
-            if current and not (
-                other_build and _writes_other_files(project, flag, memdir, recorded, running)
-            ):
+            if current and not (running and recorded != running):
                 return None
+            if current:
+                try:
+                    if not _writes_other_files(project, flag, memdir, recorded, running):
+                        return None
+                except Exception:
+                    # A refresh fails for the same reason, so the line must not ask for one.
+                    fix = (
+                        f"The tool could not compare the files. `{COMMAND} --dry-run` shows why. "
+                        f"Fix that, then run `{COMMAND}`."
+                    )
         elif not wrote_files(project, memdir) and not stale_hook:
             return None
         return (
             "memory: this repo's hooks and rules block "
-            f"{_origin(version, recorded, running or build_commit())}. "
-            f"Run `{COMMAND}` now. It rewrites them in place."
+            f"{_origin(version, recorded, running or build_commit())}. {fix}"
         )
     except Exception:
         return None
@@ -366,20 +373,13 @@ def _is_plain(step: str) -> bool:
 def _writes_other_files(
     project: Project, flag: str | None, memdir: Path, recorded: str, running: str
 ) -> bool:
-    """True when this build would rewrite a repo file, or when the compare fails. It writes no
-    repo file.
+    """True when this build would rewrite a repo file. It writes no repo file. Raises when the
+    compare fails, and keeps no answer then.
 
     The answer holds until the record, the running build or the guard patterns change, so it is
     kept in the user cache, one small file for each repo. When the cache cannot be read or
     written, it compares.
     """
-    try:
-        return _compare(project, flag, memdir, recorded, running)
-    except Exception:
-        return True
-
-
-def _compare(project: Project, flag: str | None, memdir: Path, recorded: str, running: str) -> bool:
     config = load_config(memdir)
     patterns = json.dumps([config["guard_patterns"], config["guard_identity_patterns"]])
     key = (str(project.root), str(memdir), recorded, running, patterns)

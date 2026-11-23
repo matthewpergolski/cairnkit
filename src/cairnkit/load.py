@@ -17,12 +17,11 @@ from cairnkit import (
     hygiene,
     install_source,
     landed,
-    migrate_refs,
     plainfile,
     rule_notices,
     usage,
 )
-from cairnkit.check import read_health
+from cairnkit.check import read_health, untold_owner_notes
 from cairnkit.clock import now
 from cairnkit.discover import DISCOVER
 from cairnkit.envsecrets import EnvValues
@@ -363,9 +362,12 @@ def _run_load(
         answer = [] if health.is_ok else [health.answer()]
         if health.errors or health.warnings:
             answer.append("`memory check` lists each one with its fix.")
-        todo = [line for line in health.todo if not migrate_refs.is_stray_note(line)]
-        todo.append(migrate_refs.stray_line(health.stray))
-        lines[1:1] = [line for line in (owner, beside, warning, notice, *answer, *todo) if line]
+        todo = health.todo_lines()
+        takes = update_notice or notices is not None
+        once = untold_owner_notes(memory.dir, health.owner_only, session) if takes else []
+        lines[1:1] = [
+            line for line in (owner, beside, warning, notice, *once, *answer, *todo) if line
+        ]
         if notices is not None:
             lines[1:1] = notices
         elif update_notice:

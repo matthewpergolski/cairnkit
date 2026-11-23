@@ -14,6 +14,7 @@ from cairnkit.paths import (
     lost_memory,
     lost_note,
     memory_tracked_by,
+    no_memory_folder,
     resolve_memory_dir,
 )
 from cairnkit.secretscan import (
@@ -101,9 +102,7 @@ class Memory:
             lost = lost_memory(project)
             if lost:
                 raise MemoryMissing(lost_note(lost))
-            raise MemoryMissing(
-                f"no memory folder at {clean_path(memdir)} (from {source}); run `memory init`"
-            )
+            raise MemoryMissing(no_memory_folder(memdir, source))
         tree = memory_tracked_by(project, memdir)
         if tree is not None:
             raise MemoryTracked(tracked_line(tree, memdir))

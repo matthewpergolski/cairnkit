@@ -217,33 +217,27 @@ def pending_line(memdir: Path) -> str | None:
         return None
     return (
         f"Migration follow-up pending ({count} item(s)): a task for you, the agent, in "
-        f"{LINK_NAME}/{TASK}. Where a repo doc names the old layout, `memory instructions` wins."
+        f"{LINK_NAME}/{TASK}. Where a repo doc names the old layout, `memory instructions` wins. "
+        "When each item is fixed, `memory migrate --yes` ends it."
     )
 
 
-def check_notes(memdir: Path) -> list[str]:
-    """Open work beside the facts. These are not problems in the memory."""
-    pending = pending_line(memdir)
-    notes = [pending] if pending else []
-    notes += [
+def stray_notes(rels: list[str]) -> list[str]:
+    """What `memory migrate` does with each file that `stray_line` names."""
+    return [
         f"note: {LINK_NAME}/{rel} is outside notes/, so `memory load` does not read it. "
         f"`memory migrate --yes` moves it to {LINK_NAME}/notes/{rel}, and it replaces only the "
         "empty template there. A note with other text stays, and this file goes to "
         f"{LINK_NAME}/{OLD_COPIES}/{rel} with a task to compare them. No text is lost. "
         "`memory migrate` prints the plan and changes nothing."
-        for rel in map(clean, stray_files(memdir))
+        for rel in map(clean, rels)
     ]
-    return notes
 
 
 def _shown(rel: str, width: int = 40) -> str:
     """A file name from the memory folder, on one line and short. It can hold any text."""
     text = clean(rel)
     return text if len(text) <= width else text[: width - 3] + "..."
-
-
-def is_stray_note(line: str) -> bool:
-    return line.startswith(f"note: {LINK_NAME}/") and " is outside notes/," in line
 
 
 def stray_line(rels: list[str]) -> str | None:

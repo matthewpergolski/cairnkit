@@ -160,6 +160,8 @@ class HookState(NamedTuple):
     line: str
     fixable: bool = False
     dead: bool = False
+    # Git does not run the memory hooks here, and the line says why.
+    hidden: bool = False
 
 
 def git_folder(project: Project) -> Path | None:
@@ -796,6 +798,7 @@ def hook_state(project: Project) -> HookState:
             "warning: the local git config runs the memory hooks through a path that an earlier "
             "install stored, and a move of this repo breaks it. Run `memory hooks install`.",
             fixable=True,
+            hidden=True,
         )
     missing = [hook for hook in PERSONAL_HOOKS if not is_running(project, hook)]
     idle = any(
@@ -809,19 +812,20 @@ def hook_state(project: Project) -> HookState:
         fix = (
             "Run `memory hooks install` to run them beside it. That folder stays as it is."
             if can_fix
-            else f"Git {CONFIG_HOOKS_SINCE} or newer can run them beside it."
+            else f"Only the owner can end this, with git {CONFIG_HOOKS_SINCE} or newer and then "
+            "`memory hooks install`, which runs them beside it."
         )
         return HookState(
-            f"warning: core.hooksPath is {clean_path(setting)}, so git does not run the memory "
-            f"hooks. "
-            f"{fix}",
+            f"{'warning' if can_fix else 'note'}: core.hooksPath is {clean_path(setting)}, so git "
+            f"does not run the memory hooks. {fix}",
             fixable=can_fix,
+            hidden=True,
         )
     if len(missing) == len(PERSONAL_HOOKS):
-        return HookState("git hooks: not installed. `memory hooks install` adds them.")
+        return HookState("the git hooks are not installed. `memory hooks install` adds them.")
     if missing:
         names = ", ".join(missing)
-        return HookState(f"git hooks: {names} missing. `memory hooks install` adds them.")
+        return HookState(f"these git hooks are missing: {names}. `memory hooks install` adds them.")
     where = _running_file(project, PERSONAL_HOOKS[0]).parent
     shown = (
         where.relative_to(project.root).as_posix() if where.is_relative_to(project.root) else where
