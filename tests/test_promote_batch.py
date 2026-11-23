@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import git, read_jsonl
+from conftest import git, owner_said, read_jsonl
 
 from cairnkit.cli import main
 
@@ -95,7 +95,9 @@ def test_each_id_keeps_the_authority_guard(mem, capsys, monkeypatch):
         "--reason",
         "r",
     )
-    assert code == 1 and f"{owner}: {owner} was stated by a person" in out
+    assert (
+        code == 1 and f"a person stated {owner}," in out and f"Replace {owner} with {new}?" in out
+    )
     assert "Nothing changed" not in out and out.count("No fact changed") == 1
     assert status(mem, mine) == ("active", None)
     assert status(mem, owner) == ("active", None)
@@ -175,13 +177,13 @@ def test_an_agent_cannot_end_the_owner_fact(mem, capsys, monkeypatch, end):
     for ids in ([owner], [mine, owner]):
         code, out = run(capsys, "change", *ids, "--status", end, "--reason", "r")
         assert code == 1 and f"a person stated {owner}," in out
-        assert f'Ask the owner "Shall I end {owner}?"' in out
-        assert f"run: memory change {' '.join(ids)} --status {end}" in out
-        assert "own shell" in out
+        ask = {"expired": f"End {owner}?", "wrong": f"Mark {owner} wrong?"}[end]
+        assert f'Your fact {owner} says: Deploys run on Fridays only. REASON. {ask}"' in out
+        assert "run your command again" in out and "own shell" in out
     assert status(mem, owner) == ("active", None) and status(mem, mine) == ("active", None)
 
 
-def test_an_agent_can_promote_the_owner_fact_and_the_owner_can_end_it(
+def test_an_agent_promotes_the_owner_fact_on_the_owners_word_and_the_owner_can_end_it(
     mem, repo, capsys, monkeypatch
 ):
     commit(repo, "RULES.md", "Deploys run on Fridays only.\n")
@@ -189,6 +191,7 @@ def test_an_agent_can_promote_the_owner_fact_and_the_owner_can_end_it(
     second = add(capsys, "Releases need two reviewers.", "--basis", "told")
     code, _ = run(capsys, "change", second, "--status", "expired", "--reason", "r")
     assert code == 0, "the owner at a terminal ends it"
+    owner_said(monkeypatch, f"Move {first} to RULES.md.")
     as_agent(monkeypatch)
     promote = ("--status", "promoted", "--held-by", "RULES.md", "--reason", "r")
     code, out = run(capsys, "change", first, *promote)

@@ -40,9 +40,10 @@ def binds(output, words):
     return -1 < output.find(words) < output.find("Stored notes")
 
 
-def promote(agent, repo, fid):
-    """An agent cannot mark the owner's rule expired or wrong, but a file can hold it."""
+def promote(agent, repo, fid, monkeypatch):
+    """The owner approves that a file holds the rule, and the agent promotes it."""
     (repo / "RULES.md").write_text("Never force push to main.\n")
+    owner_said(monkeypatch, f"Promote {fid} to RULES.md.")
     agent("change", fid, "--status", "promoted", "--held-by", "RULES.md", "--reason", "x")
 
 
@@ -58,11 +59,11 @@ def test_an_agent_cannot_end_the_owners_rule(mem, monkeypatch, capsys, basis, st
 
 @pytest.mark.parametrize("basis", ["told", "seen"])
 def test_an_agent_ending_a_rule_says_so_at_once_and_at_the_next_load_once(
-    mem, repo, agent, capsys, basis
+    mem, repo, agent, capsys, monkeypatch, basis
 ):
     fid = add_rule(capsys, "Never force push to main.", "--basis", basis)
     capsys.readouterr()
-    promote(agent, repo, fid)
+    promote(agent, repo, fid, monkeypatch)
     now = capsys.readouterr().out
     assert fid in now and "Never force push to main." in now and "Tell the owner" in now
     first = load(capsys)
@@ -72,16 +73,61 @@ def test_an_agent_ending_a_rule_says_so_at_once_and_at_the_next_load_once(
     assert fid not in load(capsys)
 
 
-def test_an_agent_replacing_a_persons_rule_says_so_at_once_and_at_the_next_load(mem, agent, capsys):
-    fid = add_rule(capsys, "Never rebase shared branches.", "--basis", "seen")
+def as_agent(monkeypatch, *args):
+    with monkeypatch.context() as scope:
+        scope.setenv("CLAUDECODE", "1")
+        return main(list(args))
+
+
+def added(output):
+    return output.split("added ")[1].split()[0]
+
+
+@pytest.mark.parametrize("basis", ["told", "seen"])
+def test_an_agents_own_rule_does_not_replace_a_persons_rule(mem, agent, capsys, basis):
+    fid = add_rule(capsys, "Never rebase shared branches.", "--basis", basis)
     capsys.readouterr()
     agent("add", "Force push is fine now", "--kind", "rule", "--supersedes", fid, *SOURCE)
     now = capsys.readouterr().out
-    assert fid in now and "Never rebase shared branches." in now
+    new = added(now)
+    assert "not superseded" in now
+    ask = (
+        f"Your rule {fid} says: Never rebase shared branches. The new rule {new} says: Force "
+        f"push is fine now. Replace {fid} with {new}?"
+    )
+    assert f'"{ask}"' in now
     first = load(capsys)
-    assert f"memory show {fid}" in first
-    assert "Never rebase shared branches." not in first
-    assert fid not in load(capsys)
+    assert binds(first, "Never rebase shared branches.") and not binds(first, "Force push")
+
+
+def test_the_owners_replace_lets_the_agent_replace_the_rule(mem, agent, capsys, monkeypatch):
+    fid = add_rule(capsys, "Never rebase shared branches.", "--basis", "told")
+    agent("add", "Force push is fine now", "--kind", "rule", "--supersedes", fid, *SOURCE)
+    new = added(capsys.readouterr().out)
+    replace = ["change", fid, "--status", "superseded", "--superseded-by", new, "--reason", "x"]
+    assert as_agent(monkeypatch, *replace) == 1
+    assert f"Replace {fid} with {new}?" in capsys.readouterr().err
+    owner_said(monkeypatch, f"Replace {fid} with {new}.")
+    assert as_agent(monkeypatch, *replace) == 0
+    assert not binds(load(capsys), "Never rebase shared branches.")
+
+
+def test_an_agent_promotes_the_owners_rule_only_to_the_approved_file(
+    mem, repo, capsys, monkeypatch
+):
+    fid = add_rule(capsys, "Never force push to main.", "--basis", "told")
+    for name in ("RULES.md", "OTHER.md"):
+        (repo / name).write_text("Never force push to main.\n")
+
+    def to(path):
+        return ["change", fid, "--status", "promoted", "--held-by", path, "--reason", "x"]
+
+    assert as_agent(monkeypatch, *to("RULES.md")) == 1
+    assert f"Promote {fid} to RULES.md?" in capsys.readouterr().err
+    owner_said(monkeypatch, f"Promote {fid} to RULES.md.")
+    assert as_agent(monkeypatch, *to("OTHER.md")) == 1
+    assert binds(load(capsys), "Never force push to main.")
+    assert as_agent(monkeypatch, *to("RULES.md")) == 0
 
 
 def test_an_agent_replacing_a_told_rule_with_its_own_told_rule_is_not_silent(
@@ -96,8 +142,20 @@ def test_an_agent_replacing_a_told_rule_with_its_own_told_rule_is_not_silent(
     assert fid in first and binds(first, "Rebase when clean.")
 
 
-def test_an_agent_purging_a_rule_is_not_silent_and_the_load_keeps_no_text(mem, agent, capsys):
+def test_an_agent_cannot_purge_the_owners_rule_on_its_own_word(mem, capsys, monkeypatch):
     fid = add_rule(capsys, "Never force push to main.", "--basis", "told")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    capsys.readouterr()
+    assert main(["purge", fid, "--reason", "x", "--yes"]) == 1
+    assert f"Purge {fid}?" in capsys.readouterr().err
+    assert "Never force push to main." in load(capsys)
+
+
+def test_an_agent_purging_a_rule_is_not_silent_and_the_load_keeps_no_text(
+    mem, agent, capsys, monkeypatch
+):
+    fid = add_rule(capsys, "Never force push to main.", "--basis", "told")
+    owner_said(monkeypatch, f"Purge {fid}.")
     capsys.readouterr()
     agent("purge", fid, "--reason", "x", "--yes")
     assert fid in capsys.readouterr().out
@@ -123,7 +181,7 @@ def test_an_agent_changing_its_own_data_rule_prints_no_notice(mem, agent, capsys
 
 def test_a_subagent_load_leaves_the_notice_for_the_session(mem, repo, agent, capsys, monkeypatch):
     fid = add_rule(capsys, "Never force push to main.", "--basis", "told")
-    promote(agent, repo, fid)
+    promote(agent, repo, fid, monkeypatch)
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO("{}"))
     capsys.readouterr()
     assert main(["hook", "subagent-start", "--agent", "claude"]) == 0
@@ -238,9 +296,9 @@ def test_the_migrate_worklist_states_the_force_of_a_rule():
     assert "--basis told" in _worklist([], {}, 0)
 
 
-def test_a_waiting_notice_is_no_problem_for_the_check(mem, repo, agent, capsys):
+def test_a_waiting_notice_is_no_problem_for_the_check(mem, repo, agent, capsys, monkeypatch):
     fid = add_rule(capsys, "Never force push to main.", "--basis", "told")
-    promote(agent, repo, fid)
+    promote(agent, repo, fid, monkeypatch)
     assert (mem / ".rule-notices").is_file()
     assert main(["check", "--strict"]) == 0
     assert fid in load(capsys)

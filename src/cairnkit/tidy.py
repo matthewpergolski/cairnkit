@@ -13,7 +13,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from cairnkit import followups, landed, plainfile
+from cairnkit import followups, landed, owner_evidence, plainfile
 from cairnkit.autotidy import SNIPPET, outranks, print_unknown
 from cairnkit.clock import now, stamp
 from cairnkit.memory import Memory
@@ -117,10 +117,12 @@ def _landed(memory: Memory, active: list[dict]) -> list[Proposal]:
     for fid, work in sorted(landed_work(memory, active, patient=True).items()):
         reason = f"Work landed in {work.commit} on {work.date}."
         ask = person_said(by_id[fid])
-        # No fact text in the question or the command: it is data, and a shell runs the command.
+        # No fact text in the command: a shell runs it. The question shows it, masked, so that
+        # the owner sees what the rule says.
+        question = owner_evidence.owner_ask(memory, [by_id[fid]], "expired", reason) if ask else ""
         end = (
-            f'{ASK_OWNER} Ask "Shall I end {fid}, whose work landed?" After their yes: memory '
-            f'change {fid} --status expired --reason "{reason[:-1]}; the owner approved."'
+            f'{ASK_OWNER} End your message with: "{question}" After their yes: memory change '
+            f'{fid} --status expired --reason "{reason[:-1]}; the owner approved."'
             if ask
             else f'End it: memory change {fid} --status expired --reason "{reason}"'
         )
