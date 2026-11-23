@@ -78,6 +78,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import posixpath
 import re
 import time
 from collections.abc import Iterable
@@ -699,7 +700,10 @@ class Action:
 ACTIONS = {
     "expired": Action(
         "End {ids}?",
-        (rf"(?:{_END}) {{ids}}", r"{ids} (?:is|are) (?:now )?(?:stale|outdated|obsolete)"),
+        (
+            rf"(?:{_END}) {{ids}}(?: from (?:the )?memory)?",
+            r"{ids} (?:is|are) (?:now )?(?:stale|outdated|obsolete)(?: now)?",
+        ),
         "end it",
     ),
     "wrong": Action(
@@ -716,11 +720,21 @@ ACTIONS = {
     ),
     "purged": Action("Purge {ids}?", (r"purge {ids}",), "purge it"),
 }
-# A typed form may open as a request, and may end in a reason that names no fact.
+# A typed form may open with a yes or as a request, and may end in a short reason that names no
+# fact. The keep words count only before the reason ("End ID, it no longer applies." ends ID);
+# in the reason only a condition or a take-back keeps the fact ("End ID, unless CI is red.").
+_YES = r"(?:(?:yes|yep|ok|okay|sure|go ahead)(?:,| and)? )?"
 _REQUEST = r"(?:please |(?:can|could) you(?: please)? )"
-_TAIL = r"(?:(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
+_TAIL = r"(?P<tail>(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
+TAIL_WORDS = 12
+_TAIL_TEXT = "keep stay retain unless until if except without wait cancel kidding joke"
+_TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split()))
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 SHOWN_CHARS = 120
+
+
+def _keys(text: str) -> set[str]:
+    return {key for key, _ in tokens(text)}
 
 
 def _slots(form: str, literal: bool) -> str:
@@ -744,15 +758,21 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
             pattern
             for a in actions
             for form in a.typed
-            for pattern in (rf"{_REQUEST}{_slots(form, False)}{_TAIL}\?*",
-                            rf"{_REQUEST}?{_slots(form, False)}{_TAIL}[.!]*")
+            for pattern in (rf"{_YES}{_REQUEST}{_slots(form, False)}{_TAIL}\?*",
+                            rf"{_YES}{_REQUEST}?{_slots(form, False)}{_TAIL}[.!]*")
         ]  # fmt: skip
     for form in forms:
         found = re.fullmatch(form, text, re.IGNORECASE)
         if not found or fact_id not in re.findall(ID, found["ids"].lower()):
             continue
         slots = found.groupdict()
-        if (path is None or slots.get("path") == path) and slots.get("new") in (None, new):
+        tail = slots.get("tail") or ""
+        head = text[: found.start("tail")] if tail else text
+        if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & _TAIL_KEEPS:
+            continue
+        typed_path = slots.get("path")
+        same_path = path is None or (typed_path and posixpath.normpath(typed_path) == path)
+        if same_path and slots.get("new") in (None, new):
             return True
     return False
 
@@ -822,9 +842,7 @@ def names_ids(
                     if approved and back and not elsewhere:
                         newest, approved = "keep", False
                     continue
-                approved = not keys & _KEEPS and asks(
-                    status, sentence, fact_id, item.kind, path, new
-                )
+                approved = asks(status, sentence, fact_id, item.kind, path, new)
                 newest = item.kind if approved else "keep"
                 if approved:  # the owner's words, for owner_words: the whole ask, or the sentence
                     words = Match(item.kind, item.text if item.kind == "approval" else sentence)

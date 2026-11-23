@@ -256,3 +256,59 @@ def test_go_with_your_recs_ends_no_stated_rule(mem, repo, capsys, monkeypatch, t
     code, out = agent_change(capsys, monkeypatch, a, *argv, "--reason", "x")
     assert code == 1, out
     assert status(mem, a) == "active"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Yes, end {a}.",
+        "ok end {a}",
+        "Go ahead and end {a}.",
+        "Remove {a} from memory.",
+        "{a} is outdated now.",
+        "End {a}, it no longer applies.",
+        "End {a}, we don't use uv anymore.",
+    ],
+)
+def test_typed_ends_that_worked_before_end_the_rule(mem, capsys, monkeypatch, words):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, words.format(a=a))
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "End {a}, unless CI is red.",
+        "End {a}, but keep it for the docs.",
+        "End {a}: just kidding, we keep using uv for every script in this repo now.",
+        "Do not end {a}, it still applies.",
+        "Yes, do not end {a}.",
+    ],
+)
+def test_a_tail_with_a_condition_or_a_long_tail_ends_nothing(mem, capsys, monkeypatch, words):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, words.format(a=a))
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert code == 1, out
+
+
+def test_yes_end_id_answers_the_ask(mem, capsys, monkeypatch, tmp_path):
+    a = added(owner_add(capsys, UV_RULE))
+    ask = f"Your rule {a} says: Use uv for Python. The project moved to pip. End {a}?"
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, f"Yes, end {a}.", transcript_path=path)
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("typed", ["promote {a} to ./RULES.md", "Promote {a} to RULES.md."])
+def test_a_typed_promote_path_is_cleaned_before_the_compare(mem, repo, capsys, monkeypatch, typed):
+    a = added(owner_add(capsys, UV_RULE))
+    (repo / "RULES.md").write_text("Use uv for Python.\n")
+    prompt(capsys, monkeypatch, typed.format(a=a))
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "promoted", "--held-by", "RULES.md", "--reason", "x"
+    )
+    assert code == 0, out
