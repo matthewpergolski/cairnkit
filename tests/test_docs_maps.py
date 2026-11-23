@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import SCHEMA, plant_cairnkit, write
+from conftest import HOOKRUN, SCHEMA, plant_cairnkit, write
 
 from cairnkit.cli import main
 
@@ -60,6 +60,68 @@ def test_card_page_draws_each_state_from_the_table(mem: Path, repo: Path):
         assert f'state "{value}" as s_{value}' in text
     assert "An arrow from Any state starts at each state that its writer accepts." in text
     assert "s_doing --> s_done" in text
+
+
+def test_hook_page_routes_each_event_to_its_handler(mem: Path, repo: Path):
+    plant_cairnkit(repo)
+    assert main(["docs", "--force"]) == 0
+    text = page(repo, "agent-session.md")
+    assert "id: agent-session" in text and "kind: flow" in text
+    table = {row[0]: row[1] for row in rows(text, "Event")}
+    assert table == {
+        "`pre-push`": "`hookrun.git_event`",
+        "`post-merge`": "`hookrun.git_event`",
+        "`session-start`": "`hookrun.session_start`",
+        "`after-shell`": "`hookrun.after_shell`",
+        "`post-tool`": "`hookrun.after_shell`",
+        "`legacy` (not a `memory hook` choice)": "`hookrun.legacy`",
+        "`stop`": "`hookrun.stop`",
+        "`prompt`": "`hookrun.stop`",
+    }
+    git = text.split('subgraph Git["Git hooks (no payload)"]')[1].split("end")[0]
+    agent = text.split('subgraph Agent["Agent hooks"]')[1].split("end")[0]
+    assert '"pre-push"' in git and '"post-merge"' in git and '"session-start"' not in git
+    assert '"session-start"' in agent and '"prompt"' in agent and '"pre-push"' not in agent
+
+
+def test_a_new_hook_branch_fails_the_check(mem: Path, repo: Path, capsys):
+    plant_cairnkit(repo)
+    assert main(["docs", "--force"]) == 0
+    capsys.readouterr()
+    branch = '    if event == "prompt":\n        return prompt(project, payload)\n'
+    plant_cairnkit(repo, hookrun=HOOKRUN.replace("    return stop(", branch + "    return stop("))
+    assert main(["docs", "--check"]) == 1
+    assert capsys.readouterr().out == "docs/state/agent-session.md\n"
+
+
+def test_architecture_lists_the_commands_that_argparse_shows(mem: Path, repo: Path):
+    plant_cairnkit(repo)
+    assert main(["docs", "--force"]) == 0
+    table = {row[0]: row[1] for row in rows(page(repo, "architecture.md"), "Command")}
+    assert table == {
+        "`memory add`": "write a new fact",
+        "`memory keep`": "make a short-term fact long-term",
+        "`memory card`": "add a card to the board, or move one",
+        "`memory card add`": "write a new card",
+        "`memory card start`": "doing now",
+        "`memory card show`": "print one card",
+    }
+
+
+def test_a_gone_source_drops_its_page_and_its_root_box(mem: Path, repo: Path, capsys):
+    plant_cairnkit(repo)
+    assert main(["docs", "--force"]) == 0
+    gone = "def other():\n    return None\n"
+    plant_cairnkit(repo, hookrun=gone, schema="STATUSES = []\n", cli="def (\n")
+    capsys.readouterr()
+    assert main(["docs", "--force"]) == 0
+    out = capsys.readouterr().out
+    assert "removed docs/state/agent-session.md" in out
+    assert "removed docs/state/fact-lifecycle.md" in out
+    root = page(repo, "README.md")
+    assert "agent-session" not in root and "fact-lifecycle" not in root
+    assert "card-lifecycle" in root
+    assert "## Commands" not in page(repo, "architecture.md")
 
 
 WRITES = """\

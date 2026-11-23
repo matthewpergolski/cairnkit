@@ -3,14 +3,16 @@ or code that no row holds, fails here, so the pages cannot drift from the code."
 
 from __future__ import annotations
 
+import argparse
 import importlib
 from functools import cache
 from pathlib import Path
 
 import pytest
 
+from cairnkit.cli import build_parser
 from cairnkit.docs_inventory import ProjectInventory, inventory
-from cairnkit.docs_maps import ANY, CREATED, literal_writes, state_values
+from cairnkit.docs_maps import ANY, CREATED, hook_routes, literal_writes, parser, state_values
 from cairnkit.docs_pages_cairnkit import LIFECYCLES
 
 REPO = Path(__file__).resolve().parents[1]
@@ -61,3 +63,30 @@ def test_each_literal_write_has_a_row(lifecycle):
 def test_each_label_draws_in_mermaid(lifecycle):
     for move in lifecycle.transitions:
         assert move.label and not set(move.label) & set(";#\n\"'"), move
+
+
+def _shown(found: argparse.ArgumentParser, path: tuple[str, ...] = ()):
+    """Each command that argparse lists in its help, as (path, help), in its own order."""
+    for action in found._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for choice in action._choices_actions:
+                yield (*path, choice.dest), choice.help
+                yield from _shown(action.choices[choice.dest], (*path, choice.dest))
+
+
+def test_the_command_table_is_what_argparse_shows():
+    found = parser(real())
+    assert found is not None
+    drawn = [(command.path, command.help) for command in found.commands]
+    assert drawn == list(_shown(build_parser()))
+
+
+def test_the_hook_flow_routes_each_choice_once():
+    found = parser(real())
+    assert found is not None
+    choices = found.choices[(("hook",), "event")]
+    routes = hook_routes(real(), choices)
+    assert routes
+    routed = [event for route in routes for event in route.events]
+    assert sorted(routed) == sorted(choices), "an event with no route, or with two"
+    assert all(route.handler != "inline" for route in routes)

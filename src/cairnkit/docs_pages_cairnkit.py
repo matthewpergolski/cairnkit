@@ -6,7 +6,16 @@ from pathlib import Path
 
 from cairnkit.docs_cmd import Page
 from cairnkit.docs_inventory import SKIP_MODULES, ProjectInventory, node_id
-from cairnkit.docs_maps import ANY, CREATED, Lifecycle, Transition, lifecycle_page
+from cairnkit.docs_maps import (
+    ANY,
+    CREATED,
+    Lifecycle,
+    Transition,
+    command_table,
+    hook_page,
+    lifecycle_page,
+    parser,
+)
 
 _STATUSES = ("active", "superseded", "expired", "wrong", "promoted")
 FACT_LIFECYCLE = Lifecycle(
@@ -102,7 +111,8 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
     root_id = "cairnkit"
     modules = _module_stems(inv)
     lifecycles = [page for lc in LIFECYCLES if (page := lifecycle_page(inv, lc, root_id))]
-    links: dict[str, str] = {"MemorySession": "agent-session"}
+    session = hook_page(inv, root_id)
+    links: dict[str, str] = {"MemorySession": "agent-session"} if session else {}
     nodes = ["Person[You and agents]", "MemorySession[Memory session]"]
     edges = ["Person --> MemorySession"]
     for page in lifecycles:
@@ -153,35 +163,8 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
             body=root_body,
             source_revision=inv.revision,
         ),
-        Page(
-            state_path="agent-session.md",
-            id="agent-session",
-            title="Agent session",
-            kind="flow",
-            status="implemented",
-            summary="How an agent session loads facts, works, and stops.",
-            parent=root_id,
-            sources=("src/cairnkit/hookrun.py", "src/cairnkit/load.py")
-            if modules
-            else ("memory-bank",),
-            diagram_links={},
-            body=(
-                "# Agent session\n\n"
-                "A session starts with a hook that loads standing facts, then the "
-                "agent works against the checkout, then a stop hook can tidy.\n\n"
-                "```mermaid\n"
-                "flowchart TD\n"
-                "    Start[Session start hook] --> Load[memory load]\n"
-                "    Load --> Work[Agent work in the checkout]\n"
-                "    Work --> Add[memory add or change]\n"
-                "    Work --> Search[memory search]\n"
-                "    Add --> Stop[Session stop hook]\n"
-                "    Search --> Stop\n"
-                "```\n"
-            ),
-        ),
     ]
-    pages += lifecycles
+    pages += [page for page in (session, *lifecycles) if page]
 
     if modules:
         commands = [m for m in modules if m in COMMAND_MODULES]
@@ -204,6 +187,8 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
             "Facts live outside the repo and are linked in as `memory-bank`.\n\n"
             "```mermaid\n" + "\n".join(arch_lines) + "\n```\n"
         )
+        if found := parser(inv):
+            arch_body += "\n## Commands\n\n" + command_table(found)
         pages.append(
             Page(
                 state_path="architecture.md",

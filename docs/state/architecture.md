@@ -183,3 +183,49 @@ flowchart TB
     memory --> store
     load --> memory
 ```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `memory init` | make the memory folder and link it into each checkout |
+| `memory migrate` | fold a prose memory folder (memory-bank) into the memory |
+| `memory preset` | list, show or add rule presets |
+| `memory preset list` | list the presets |
+| `memory preset show` | print the rules of a preset |
+| `memory preset add` | add the missing rules of presets to this memory |
+| `memory skills` | check or install the pstack skills for your agent tools |
+| `memory skills status` | say which tools have pstack, and which version |
+| `memory skills install` | install or update pstack at user level (shows the plan without --yes) |
+| `memory update` | install the newest memory from its source |
+| `memory status` | say the version, the source, and what needs an update |
+| `memory instructions` | print or write the rules block for agents |
+| `memory add` | write a new fact |
+| `memory change` | change the status or links of one or more facts |
+| `memory keep` | make a short-term fact long-term |
+| `memory purge` | remove a fact for good (secrets only) |
+| `memory repair` | settle bad lines and a bad config that `memory check` names; deletes no fact |
+| `memory check` | check facts, links and secrets |
+| `memory hooks` | connect memory to agent tools and git |
+| `memory hooks install` | install the hooks |
+| `memory hooks uninstall` | remove the hooks |
+| `memory load` | print the facts for this session |
+| `memory board` | show what the agent and its helpers work on, what waits and what is left |
+| `memory card` | add a card to the board, or move one |
+| `memory card add` | write a new card (default: in next) |
+| `memory card start` | doing now, held by you and this checkout |
+| `memory card next` | first in next, and free |
+| `memory card backlog` | back to the backlog, and free |
+| `memory card show` | print one card and its history |
+| `memory card block` | the card waits for something |
+| `memory card done` | the work is done |
+| `memory card drop` | the work will not be done |
+| `memory show` | print one fact and its history |
+| `memory tidy` | list clean-up changes that need a decision |
+| `memory search` | find facts, then note lines, by words |
+| `memory export` | print this project's facts as dated lines, to paste into another assistant |
+| `memory import` | add facts from an export, another assistant's answer, or Claude Code's notes |
+| `memory docs` | write a Nessa Docs atlas (docs/state) for this project |
+| `memory docs story` | list the subjects and their stories, or print one subject's shape and a brief |
+| `memory docs save` | check a story against the shape and record its fingerprint |
+| `memory docs forget` | drop the saved record of one story; the story file stays |

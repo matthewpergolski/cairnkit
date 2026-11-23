@@ -236,3 +236,252 @@ def lifecycle_page(inv: ProjectInventory, lifecycle: Lifecycle, parent: str) -> 
         diagram_links={},
         body=body,
     )
+
+
+@dataclass(frozen=True)
+class Command:
+    path: tuple[str, ...]  # ("card", "start") is `memory card start`
+    help: str
+
+
+@dataclass(frozen=True)
+class Parser:
+    """What `cli.build_parser` declares: each command that argparse shows in its help, in source
+    order, and the `choices=` of each positional argument, by command path and argument name."""
+
+    commands: tuple[Command, ...]
+    choices: dict[tuple[tuple[str, ...], str], tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class HookRoute:
+    events: tuple[str, ...]
+    handler: str  # "hookrun.stop", or "inline" when the branch is not one `return f(...)`
+    payload: bool  # False for a branch before `read_payload()`
+
+
+def _function(inv: ProjectInventory, module: str, name: str) -> ast.FunctionDef | None:
+    tree = package_trees(inv).get(module)
+    if tree is None:
+        return None
+    found = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    return found[-1] if found else None
+
+
+def _value(node: ast.expr, names: dict[str, object]) -> object:
+    """A literal, or a name that an unrolled loop binds. Anything else is unknown (None)."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    return None
+
+
+def _text(node: ast.expr, names: dict[str, object]) -> str | None:
+    text = _value(node, names)
+    return text if isinstance(text, str) and text else None
+
+
+def _help(call: ast.Call, names: dict[str, object]) -> str | None:
+    """`help=TEXT`, or `**({"help": TEXT} if TEXT else {})`."""
+    for keyword in call.keywords:
+        if keyword.arg == "help":
+            return _text(keyword.value, names)
+        if keyword.arg is None and isinstance(keyword.value, ast.IfExp):
+            chosen = keyword.value
+            branch = chosen.body if _value(chosen.test, names) else chosen.orelse
+            if isinstance(branch, ast.Dict):
+                for key, value in zip(branch.keys, branch.values, strict=True):
+                    if isinstance(key, ast.Constant) and key.value == "help":
+                        return _text(value, names)
+    return None
+
+
+def _bind(target: ast.expr, item: ast.expr) -> dict[str, object] | None:
+    if isinstance(target, ast.Name) and isinstance(item, ast.Constant):
+        return {target.id: item.value}
+    if not (isinstance(target, ast.Tuple) and isinstance(item, ast.Tuple)):
+        return None
+    pairs = list(zip(target.elts, item.elts, strict=False))
+    if len(target.elts) != len(item.elts) or not all(
+        isinstance(t, ast.Name) and isinstance(e, ast.Constant) for t, e in pairs
+    ):
+        return None
+    return {t.id: e.value for t, e in pairs}  # type: ignore[attr-defined]
+
+
+class _ParserWalk:
+    """One walk of `build_parser` in source order. A name holds a parser or a group of
+    subparsers, each with the command path it adds to and whether argparse shows it."""
+
+    def __init__(self) -> None:
+        self.parsers: dict[str, tuple[tuple[str, ...], bool]] = {}
+        self.groups: dict[str, tuple[tuple[str, ...], bool]] = {}
+        self.commands: list[Command] = []
+        self.choices: dict[tuple[tuple[str, ...], str], tuple[str, ...]] = {}
+
+    def walk(self, body: list[ast.stmt], names: dict[str, object]) -> None:
+        for stmt in body:
+            if isinstance(stmt, ast.For) and isinstance(stmt.iter, (ast.Tuple, ast.List)):
+                for item in stmt.iter.elts:
+                    bound = _bind(stmt.target, item)
+                    if bound is not None:
+                        self.walk(stmt.body, {**names, **bound})
+                continue
+            if isinstance(stmt, (ast.Assign, ast.Expr)) and isinstance(stmt.value, ast.Call):
+                target = None
+                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                    target = getattr(stmt.targets[0], "id", None)
+                self._call(stmt.value, target, names)
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                children = getattr(stmt, field, None)
+                if isinstance(children, list):
+                    self.walk(children, names)
+
+    def _call(self, call: ast.Call, target: str | None, names: dict[str, object]) -> None:
+        func = call.func
+        if not isinstance(func, ast.Attribute):
+            return
+        if func.attr == "ArgumentParser" and target:
+            self.parsers[target] = ((), True)
+            return
+        owner = func.value.id if isinstance(func.value, ast.Name) else None
+        if func.attr == "add_subparsers" and owner in self.parsers and target:
+            self.groups[target] = self.parsers[owner]
+        elif func.attr == "add_parser" and owner in self.groups and call.args:
+            name = _text(call.args[0], names)
+            if name is None:
+                return
+            base, shown = self.groups[owner]
+            text = _help(call, names)
+            path = (*base, name)
+            if shown and text is not None:
+                self.commands.append(Command(path, text))
+            if target:
+                self.parsers[target] = (path, shown and text is not None)
+        elif func.attr == "add_argument" and owner in self.parsers and call.args:
+            name = _text(call.args[0], names)
+            given = next((k.value for k in call.keywords if k.arg == "choices"), None)
+            values = _strings(given)
+            if name and not name.startswith("-") and values:
+                self.choices[(self.parsers[owner][0], name)] = values
+
+
+def parser(inv: ProjectInventory) -> Parser | None:
+    """What `cli.build_parser` declares, or None when it is gone."""
+    fn = _function(inv, "cli", "build_parser")
+    if fn is None:
+        return None
+    walk = _ParserWalk()
+    walk.walk(fn.body, {})
+    return Parser(tuple(walk.commands), walk.choices)
+
+
+def _events(test: ast.expr) -> tuple[str, ...] | None:
+    """`event == "x"` or `event in ("x", "y")`."""
+    if not (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "event"
+        and len(test.ops) == 1
+    ):
+        return None
+    right = test.comparators[0]
+    if isinstance(test.ops[0], ast.Eq) and isinstance(right, ast.Constant):
+        return (right.value,) if isinstance(right.value, str) else None
+    if isinstance(test.ops[0], ast.In):
+        return _strings(right)
+    return None
+
+
+def _returned(stmt: ast.stmt) -> str | None:
+    """`f` for `return f(...)`."""
+    if isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call):
+        func = stmt.value.func
+        return func.id if isinstance(func, ast.Name) else None
+    return None
+
+
+def hook_routes(inv: ProjectInventory, choices: tuple[str, ...]) -> tuple[HookRoute, ...] | None:
+    """Each branch of `hookrun.run_hook` in order, then its default for the `choices` that no
+    branch names. None when `run_hook` is gone."""
+    fn = _function(inv, "hookrun", "run_hook")
+    if fn is None:
+        return None
+    routes: list[HookRoute] = []
+    payload = False
+    for stmt in fn.body:
+        value = getattr(stmt, "value", None)
+        if (
+            isinstance(stmt, ast.Assign)
+            and isinstance(value, ast.Call)
+            and getattr(value.func, "id", None) == "read_payload"
+        ):
+            payload = True
+        elif isinstance(stmt, ast.If) and (events := _events(stmt.test)):
+            name = _returned(stmt.body[0]) if len(stmt.body) == 1 else None
+            routes.append(HookRoute(events, f"hookrun.{name}" if name else "inline", payload))
+        elif name := _returned(stmt):
+            named = {event for route in routes for event in route.events}
+            rest = tuple(event for event in choices if event not in named)
+            if rest:
+                routes.append(HookRoute(rest, f"hookrun.{name}", payload))
+            break
+    return tuple(routes)
+
+
+def hook_page(inv: ProjectInventory, parent: str) -> Page | None:
+    """Which handler each `memory hook` event runs, or None when `run_hook` is gone."""
+    found = parser(inv)
+    choices = found.choices.get((("hook",), "event"), ()) if found else ()
+    routes = hook_routes(inv, choices)
+    if routes is None:
+        return None
+    lines = ["flowchart LR"]
+    for key, title, payload in (
+        ("Git", "Git hooks (no payload)", False),
+        ("Agent", "Agent hooks", True),
+    ):
+        events = [event for route in routes if route.payload is payload for event in route.events]
+        if events:
+            lines.append(f'    subgraph {key}["{title}"]')
+            lines += [f'        e_{node_id(event)}["{event}"]' for event in events]
+            lines.append("    end")
+    drawn: set[str] = set()
+    for index, route in enumerate(routes):
+        inline = route.handler == "inline"
+        key = f"h_inline_{index}" if inline else f"h_{node_id(route.handler)}"
+        if key not in drawn:
+            drawn.add(key)
+            lines.append(f'    {key}["{route.handler}"]')
+        lines += [f"    e_{node_id(event)} --> {key}" for event in route.events]
+    table = ["| Event | Handler |", "|---|---|"]
+    for route in routes:
+        for event in route.events:
+            note = " (not a `memory hook` choice)" if choices and event not in choices else ""
+            table.append(f"| `{event}`{note} | `{route.handler}` |")
+    body = (
+        "# Hook flow\n\n"
+        "Each `memory hook` event and the function that runs it, from `hookrun.run_hook` and "
+        "the `memory hook` choices in `cli.build_parser`. A git hook runs before the hook reads "
+        "a payload. The page shows which handler runs, not what it does.\n\n"
+        "```mermaid\n" + "\n".join(lines) + "\n```\n\n" + "\n".join(table) + "\n"
+    )
+    return Page(
+        state_path="agent-session.md",
+        id="agent-session",
+        title="Hook flow",
+        kind="flow",
+        status="implemented",
+        summary="Which hookrun function each memory hook event runs.",
+        parent=parent,
+        sources=_sources(inv, ["hookrun", "cli"]),
+        diagram_links={},
+        body=body,
+    )
+
+
+def command_table(found: Parser) -> str:
+    rows = ["| Command | What it does |", "|---|---|"]
+    rows += [f"| `memory {' '.join(c.path)}` | {_cell(c.help)} |" for c in found.commands]
+    return "\n".join(rows) + "\n"

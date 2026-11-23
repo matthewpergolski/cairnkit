@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `docs_pages_cairnkit.py`, and `tests/test_maps_cover.py` fails when a row and the code
   disagree. Only the cairnkit repo sees a page change. The pages depend on the installed
   version, so CI and each machine must run the same version.
+- cairnkit's hook flow page (`agent-session`) now comes from the code: each `memory hook`
+  event and the `hookrun` function that runs it, with the git hooks that read no payload in
+  their own group. The architecture page lists each command that `memory --help` shows, read
+  from `cli.build_parser`. A new hook branch or command changes the page.
 - Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
   Nessa Docs page about one subject: a route (a flow), or a state field group or a state
   function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects
