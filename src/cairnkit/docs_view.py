@@ -389,7 +389,8 @@ def _maps(ws: Workspace) -> str:
     Mermaid links do not work in this page, so an "Opens:" line under a diagram links on."""
     pages = build_atlas(ws.project, ws.inv)
     shown = {page.id: page for page in pages[:MAX_MAPS]}
-    state = _freshness_line(freshness(ws.root, pages))
+    found = freshness(ws.root, pages)
+    state = _freshness_line(found)
     parts = ['<h2 id="maps">Maps</h2>', f'<p class="tool">From the code, no model. {state}</p>']
     for page in shown.values():
         html_text = markdown(page.body, shift=2)
@@ -399,7 +400,8 @@ def _maps(ws: Workspace) -> str:
             html_text = html_text[:end] + "\n" + _opens(page, shown) + html_text[end:]
         parts.append(f'<section id="map-{esc(page.id)}">\n{html_text}\n</section>')
     if len(pages) > MAX_MAPS:
-        parts.append(f"<p>{len(pages) - MAX_MAPS} more pages in <code>docs/state</code>.</p>")
+        where = ". <code>memory docs</code> writes them to" if isinstance(found, Absent) else " in"
+        parts.append(f"<p>{len(pages) - MAX_MAPS} more pages{where} <code>docs/state</code>.</p>")
     return "\n".join(parts)
 
 

@@ -827,6 +827,20 @@ def test_view_says_whether_docs_state_matches_the_maps(mem: Path, repo: Path):
     assert "state &quot;held&quot; as s_held" in page, "the maps come from the code, not docs/state"
 
 
+def test_view_says_where_the_maps_it_leaves_out_are(mem: Path, repo: Path, monkeypatch):
+    from conftest import plant_cairnkit
+
+    from cairnkit import docs_view
+
+    monkeypatch.setattr(docs_view, "MAX_MAPS", 2)
+    plant_cairnkit(repo)
+    assert "more pages. <code>memory docs</code> writes them to <code>docs/state</code>." in view(
+        mem
+    )
+    assert main(["docs", "--force"]) == 0
+    assert "more pages in <code>docs/state</code>." in view(mem)
+
+
 def test_view_with_stories_off_puts_maps_first_and_keeps_saved_stories(party: Path, repo: Path):
     story(party, "address", STATECHART)
     assert save("address", "party-reply-to") == 0

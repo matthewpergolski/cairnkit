@@ -184,18 +184,22 @@ def atlas_freshness(project: Project) -> AtlasFreshness:
     """How the atlas on disk compares with the code. No file in the project makes it raise."""
     from cairnkit.docs_inventory import ListingFailed
 
-    if not _atlas_pages(project.root):
+    disk = _atlas_pages(project.root)
+    if not disk:
         return Absent()
     try:
         pages = build_atlas(project)
     except ListingFailed as exc:
         return Unknown(str(exc))
-    return freshness(project.root, pages)
+    return freshness(project.root, pages, disk)
 
 
-def freshness(root: Path, pages: list[Page]) -> Absent | Current | Stale:
-    """How the atlas on disk compares with these pages."""
-    disk = _atlas_pages(root)
+def freshness(
+    root: Path, pages: list[Page], disk: dict[Path, str] | None = None
+) -> Absent | Current | Stale:
+    """How the atlas on disk compares with these pages. `disk` is the atlas on disk when the
+    caller has listed it already."""
+    disk = _atlas_pages(root) if disk is None else disk
     if not disk:
         return Absent()
     fresh = {
