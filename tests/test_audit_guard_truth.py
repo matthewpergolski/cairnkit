@@ -319,6 +319,18 @@ def test_a_type_with_no_way_to_look_stays_as_written(repo, mem, capsys):
     assert main(["check", "--strict"]) == 0
 
 
+def test_a_hook_that_an_older_git_hides_does_not_fail_strict(guarded, mem, capsys, monkeypatch):
+    monkeypatch.setattr(githook, "git_runs_config_hooks", lambda: False)
+    _rule(mem, githook.GUARD_REF)
+    (guarded / ".githooks").mkdir()
+    git(guarded, "config", "core.hooksPath", ".githooks")
+    capsys.readouterr()
+    assert main(["check", "--strict"]) == 0
+    out = capsys.readouterr().out
+    assert "note: core.hooksPath is .githooks" in out
+    assert "no such check here" not in out
+
+
 def test_a_hidden_hook_warns_once_and_does_not_fail_strict(guarded, mem, capsys):
     _rule(mem, githook.GUARD_REF)
     (guarded / ".githooks").mkdir()

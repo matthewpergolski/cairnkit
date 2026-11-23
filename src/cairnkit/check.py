@@ -341,7 +341,7 @@ def false_enforcement(memory: Memory, state: githook.HookState) -> list[str]:
     moment, is_merged = now(), merged_checker(memory.project.root)
     # The hidden-hook warning already explains a git hook that does not run, and it must not
     # fail --strict.
-    hidden = state.dead or state.line.startswith("warning:")
+    hidden = state.dead or state.hidden
     return [
         f"rule {state['id']}: enforced_by {state['enforced_by']}: no such check here. Add the "
         f"check, or run `memory change {state['id']} --no-enforced-by --reason WHY`"

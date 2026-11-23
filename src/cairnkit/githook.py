@@ -160,6 +160,8 @@ class HookState(NamedTuple):
     line: str
     fixable: bool = False
     dead: bool = False
+    # Git does not run the memory hooks here, and the line says why.
+    hidden: bool = False
 
 
 def git_folder(project: Project) -> Path | None:
@@ -796,6 +798,7 @@ def hook_state(project: Project) -> HookState:
             "warning: the local git config runs the memory hooks through a path that an earlier "
             "install stored, and a move of this repo breaks it. Run `memory hooks install`.",
             fixable=True,
+            hidden=True,
         )
     missing = [hook for hook in PERSONAL_HOOKS if not is_running(project, hook)]
     idle = any(
@@ -816,6 +819,7 @@ def hook_state(project: Project) -> HookState:
             f"{'warning' if can_fix else 'note'}: core.hooksPath is {clean_path(setting)}, so git "
             f"does not run the memory hooks. {fix}",
             fixable=can_fix,
+            hidden=True,
         )
     if len(missing) == len(PERSONAL_HOOKS):
         return HookState("the git hooks are not installed. `memory hooks install` adds them.")
