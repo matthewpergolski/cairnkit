@@ -5,14 +5,15 @@ kind: system
 status: implemented
 summary: "A private, dated memory for any project. It lives outside the repo and is linked in."
 parent: null
-sourceRevision: "4244ee0870ffcca2b5f7cd74115ee735f4808766"
+sourceRevision: "46834a54e01bc53e4ec549fda957287470b88e9d"
 sources:
   - README.md
   - pyproject.toml
   - src/cairnkit/cli.py
 diagramLinks:
   MemorySession: agent-session
-  FactStore: fact-lifecycle
+  fact_lifecycle: fact-lifecycle
+  card_lifecycle: card-lifecycle
   Package: architecture
 ---
 
@@ -29,11 +30,13 @@ flowchart LR
     Person[You and agents]
     Package[cairnkit package]
     MemorySession[Memory session]
-    FactStore[Fact store]
+    fact_lifecycle[Fact lifecycle]
+    card_lifecycle[Card lifecycle]
     Person --> Package
     Package --> MemorySession
     Person --> MemorySession
-    MemorySession --> FactStore
+    MemorySession --> fact_lifecycle
+    MemorySession --> card_lifecycle
     subgraph Layout[Top-level layout]
         benchmarks[benchmarks]
         evals[evals]

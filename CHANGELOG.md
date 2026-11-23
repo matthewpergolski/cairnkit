@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- cairnkit's own atlas pages now come from the code, with no model. The fact lifecycle page
+  and a new card lifecycle page draw each value of `schema.STATUSES` and `cards.STATES` (and
+  `purged`), with one row for each move and the function that writes it. The rows are a table
+  in `docs_pages_cairnkit.py`, and `tests/test_maps_cover.py` fails when a row and the code
+  disagree. Only the cairnkit repo sees a page change. The pages depend on the installed
+  version, so CI and each machine must run the same version.
 - Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
   Nessa Docs page about one subject: a route (a flow), or a state field group or a state
   function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects

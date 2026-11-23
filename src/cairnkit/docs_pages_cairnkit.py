@@ -1,4 +1,4 @@
-"""Atlas pages that describe cairnkit itself (session, fact lifecycle, CLI layout)."""
+"""Atlas pages that describe cairnkit itself (session, lifecycles, CLI layout)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,60 @@ from pathlib import Path
 
 from cairnkit.docs_cmd import Page
 from cairnkit.docs_inventory import SKIP_MODULES, ProjectInventory, node_id
+from cairnkit.docs_maps import ANY, CREATED, Lifecycle, Transition, lifecycle_page
+
+_STATUSES = ("active", "superseded", "expired", "wrong", "promoted")
+FACT_LIFECYCLE = Lifecycle(
+    page="fact-lifecycle",
+    title="Fact lifecycle",
+    module="schema",
+    name="STATUSES",
+    field="status",
+    extra=("purged",),
+    transitions=(
+        Transition(CREATED, "active", "memory add", "writing.add_fact"),
+        Transition(CREATED, "active", "a preset rule", "presets._record"),
+        Transition("active", "superseded", "memory add --supersedes", "writing.add_fact"),
+        Transition("active", "superseded", "tidy: duplicate", "tidy._duplicates"),
+        Transition("active", "superseded", "tidy: replaced in words", "tidy._replaced_in_words"),
+        Transition("superseded", "superseded", "tidy: chain to the newest", "tidy._chains"),
+        Transition("active", "expired", "tidy: one-time approval landed", "tidy._landed"),
+        Transition("active", "expired", "tidy: pinned and ended", "tidy.build_proposals"),
+        Transition(
+            "active", "expired", "end date or merged branch", "state.effective_status", True
+        ),
+        Transition("expired", "active", "memory keep (read-time expiry only)", "writing.keep_fact"),
+        *(
+            Transition(ANY, status, "memory change --status", "writing._one_change")
+            for status in _STATUSES
+        ),
+        Transition(ANY, "purged", "memory purge", "writing.purge_fact"),
+    ),
+)
+CARD_LIFECYCLE = Lifecycle(
+    page="card-lifecycle",
+    title="Card lifecycle",
+    module="cards",
+    name="STATES",
+    field="state",
+    extra=(),
+    transitions=(
+        Transition(CREATED, "next", "memory card add", "cards._add"),
+        Transition(CREATED, "backlog", "memory card add --backlog", "cards._add"),
+        Transition(CREATED, "doing", "memory card add --start", "cards._add"),
+        Transition(CREATED, "doing", "a helper call with no open card", "cards.on_call"),
+        Transition(ANY, "doing", "a helper call names an open card", "cards.on_call"),
+        Transition(ANY, "doing", "memory card start", "cards._start"),
+        Transition(ANY, "next", "memory card next", "cards._run"),
+        Transition(ANY, "backlog", "memory card backlog", "cards._run"),
+        Transition(ANY, "blocked", "memory card block", "cards._run"),
+        Transition(ANY, "dropped", "memory card drop", "cards._run"),
+        Transition(ANY, "done", "memory card done", "cards.run_done"),
+        Transition("doing", "done", "its helper ended with proof", "cards._done"),
+        Transition(ANY, "done", "an open story card matches the code", "docs_stop.close_cards"),
+    ),
+)
+LIFECYCLES = (FACT_LIFECYCLE, CARD_LIFECYCLE)
 
 COMMAND_MODULES = frozenset(
     {
@@ -47,9 +101,14 @@ def _module_stems(inv: ProjectInventory) -> list[str]:
 def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
     root_id = "cairnkit"
     modules = _module_stems(inv)
-    links: dict[str, str] = {"MemorySession": "agent-session", "FactStore": "fact-lifecycle"}
-    nodes = ["Person[You and agents]", "MemorySession[Memory session]", "FactStore[Fact store]"]
-    edges = ["Person --> MemorySession", "MemorySession --> FactStore"]
+    lifecycles = [page for lc in LIFECYCLES if (page := lifecycle_page(inv, lc, root_id))]
+    links: dict[str, str] = {"MemorySession": "agent-session"}
+    nodes = ["Person[You and agents]", "MemorySession[Memory session]"]
+    edges = ["Person --> MemorySession"]
+    for page in lifecycles:
+        links[node_id(page.id)] = page.id
+        nodes.append(f"{node_id(page.id)}[{page.title}]")
+        edges.append(f"MemorySession --> {node_id(page.id)}")
     sources = ["README.md"]
     if (root / "pyproject.toml").is_file():
         sources.append("pyproject.toml")
@@ -121,46 +180,8 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
                 "```\n"
             ),
         ),
-        Page(
-            state_path="fact-lifecycle.md",
-            id="fact-lifecycle",
-            title="Fact lifecycle",
-            kind="statechart",
-            status="implemented",
-            summary=(
-                "A fact starts active, can be superseded, expired, wrong, or promoted, "
-                "and can be made active again."
-            ),
-            parent=root_id,
-            sources=("src/cairnkit/schema.py", "src/cairnkit/state.py")
-            if modules
-            else ("memory-bank/facts",),
-            diagram_links={},
-            body=(
-                "# Fact lifecycle\n\n"
-                "New facts are active. Later change records move them to another "
-                "status. No status is final: `memory change ID --status STATUS` sets "
-                "any status from any other, and `--status active` brings an ended fact "
-                "back. A short-term fact past its end date or merged branch reads as "
-                "expired until `memory keep ID` makes it long-term. An agent marks a fact "
-                "that a person stated `expired` or `wrong` only when the owner's own words "
-                "in this session hold its id. Nothing is deleted except a purge for secrets.\n\n"
-                "```mermaid\n"
-                "stateDiagram-v2\n"
-                "    [*] --> Active: memory add\n"
-                "    Active --> Superseded: replaced by a newer fact\n"
-                "    Active --> Expired: short-term end date or merged branch\n"
-                "    Active --> Wrong: marked wrong\n"
-                "    Active --> Promoted: held by a tracked file\n"
-                "    Superseded --> Active: memory change --status active\n"
-                "    Expired --> Active: stored expired, memory change --status active\n"
-                "    Expired --> Active: past its end date or merged branch, memory keep\n"
-                "    Wrong --> Active: memory change --status active\n"
-                "    Promoted --> Active: memory change --status active\n"
-                "```\n"
-            ),
-        ),
     ]
+    pages += lifecycles
 
     if modules:
         commands = [m for m in modules if m in COMMAND_MODULES]

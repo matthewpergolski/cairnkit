@@ -23,6 +23,7 @@ sources:
   - src/cairnkit/docs_asks.py
   - src/cairnkit/docs_cmd.py
   - src/cairnkit/docs_inventory.py
+  - src/cairnkit/docs_maps.py
   - src/cairnkit/docs_pages_behavior.py
   - src/cairnkit/docs_pages_cairnkit.py
   - src/cairnkit/docs_pages_generic.py
@@ -129,6 +130,7 @@ flowchart TB
     Library --> discover[discover]
     Library --> docs_asks[docs_asks]
     Library --> docs_inventory[docs_inventory]
+    Library --> docs_maps[docs_maps]
     Library --> docs_pages_behavior[docs_pages_behavior]
     Library --> docs_pages_cairnkit[docs_pages_cairnkit]
     Library --> docs_pages_generic[docs_pages_generic]

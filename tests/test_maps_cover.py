@@ -1,0 +1,63 @@
+"""The tables of cairnkit's own atlas against the real `src/cairnkit`: a row the code does not hold,
+or code that no row holds, fails here, so the pages cannot drift from the code."""
+
+from __future__ import annotations
+
+import importlib
+from functools import cache
+from pathlib import Path
+
+import pytest
+
+from cairnkit.docs_inventory import ProjectInventory, inventory
+from cairnkit.docs_maps import ANY, CREATED, literal_writes, state_values
+from cairnkit.docs_pages_cairnkit import LIFECYCLES
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@cache
+def real() -> ProjectInventory:
+    return inventory(REPO)
+
+
+@pytest.mark.parametrize("lifecycle", LIFECYCLES, ids=lambda lc: lc.page)
+def test_each_state_has_a_way_in(lifecycle):
+    values = state_values(real(), lifecycle)
+    assert values, f"{lifecycle.module}.{lifecycle.name} is not a literal tuple of str"
+    targets = {move.target for move in lifecycle.transitions}
+    assert set(values) - targets == set(), "a state that no row moves to"
+    assert set(lifecycle.extra) - targets == set(), "an extra value that no row moves to"
+
+
+@pytest.mark.parametrize("lifecycle", LIFECYCLES, ids=lambda lc: lc.page)
+def test_each_row_names_a_known_state(lifecycle):
+    states = set(state_values(real(), lifecycle) or ()) | set(lifecycle.extra)
+    for move in lifecycle.transitions:
+        assert move.source in states | {CREATED, ANY}, move
+        assert move.target in states, move
+
+
+@pytest.mark.parametrize("lifecycle", LIFECYCLES, ids=lambda lc: lc.page)
+def test_each_writer_is_in_the_code(lifecycle):
+    for move in lifecycle.transitions:
+        module, *names = move.writer.split(".")
+        found = importlib.import_module(f"cairnkit.{module}")
+        for name in names:
+            found = getattr(found, name, None)
+        assert callable(found), f"{move.writer} is gone"
+
+
+@pytest.mark.parametrize("lifecycle", LIFECYCLES, ids=lambda lc: lc.page)
+def test_each_literal_write_has_a_row(lifecycle):
+    rows = {(move.writer, move.target) for move in lifecycle.transitions}
+    writes = literal_writes(real(), lifecycle)
+    assert writes, "the write rule finds nothing, so it no longer sees the code"
+    missing = sorted((w.writer, w.value) for w in writes if (w.writer, w.value) not in rows)
+    assert missing == [], "a write that no row of the table holds"
+
+
+@pytest.mark.parametrize("lifecycle", LIFECYCLES, ids=lambda lc: lc.page)
+def test_each_label_draws_in_mermaid(lifecycle):
+    for move in lifecycle.transitions:
+        assert move.label and not set(move.label) & set(";#\n\"'"), move
