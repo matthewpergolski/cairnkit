@@ -163,6 +163,7 @@ PYPROJECT = (
 SCHEMA = 'STATUSES = ("active", "superseded", "expired", "wrong", "promoted")\n'
 CARDS = """\
 STATES = ("backlog", "next", "doing", "blocked", "done", "dropped")
+OPEN = ("doing", "blocked", "next", "backlog")
 
 
 def moved(card, state, by, why=""):

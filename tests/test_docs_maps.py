@@ -36,8 +36,9 @@ def test_fact_page_draws_each_status_and_the_purge(mem: Path, repo: Path):
     text = page(repo, "fact-lifecycle.md")
     for value in ("active", "superseded", "expired", "wrong", "promoted", "purged"):
         assert f'state "{value}" as s_{value}' in text
-    assert 'state "Any state" as Any' in text
-    assert "Any --> s_purged: memory purge" in text
+    assert 'state "Any state but purged" as g_schema_STATUSES' in text
+    assert "g_schema_STATUSES --> s_purged: memory purge" in text
+    assert "Any -->" not in text, "no move starts at purged"
     writers = {row[3] for row in rows(text, "From")}
     assert {"`writing.purge_fact`", "`writing.keep_fact`", "`writing._one_change`"} <= writers
     assert "read time: end date or merged branch" in text
@@ -59,7 +60,13 @@ def test_card_page_draws_each_state_from_the_table(mem: Path, repo: Path):
     assert "id: card-lifecycle" in text and "kind: statechart" in text
     for value in ("backlog", "next", "doing", "blocked", "done", "dropped"):
         assert f'state "{value}" as s_{value}' in text
-    assert "An arrow from Any state starts at each state that its writer accepts." in text
+    open_note = (
+        "Any open state is each value of `cards.OPEN`: `doing`, `blocked`, `next`, `backlog`."
+    )
+    assert open_note in text
+    assert 'state "Any open state" as g_cards_OPEN' in text
+    assert "g_cards_OPEN --> s_doing: a helper call names an open card" in text
+    assert "Any --> s_doing: memory card start" in text
     assert "s_doing --> s_done" in text
 
 
@@ -199,7 +206,21 @@ def test_architecture_draws_areas_with_pages_and_no_counts(mem: Path, repo: Path
 
 
 WRITES = """\
+from dataclasses import dataclass
+
 STATES = ("open", "shut", "lost")
+LOST = "lost"
+OTHER = "other"
+
+
+@dataclass(frozen=True)
+class Change:
+    id: str
+    state: str
+
+
+def made(card, state):
+    return {"id": card, "state": state}
 
 
 def moved(card, state, by):
@@ -243,12 +264,30 @@ class Board:
         card["state"] = "shut"
 
 
+def by_dataclass(card):
+    return Change(card, "shut")
+
+
+def by_dict_param(card):
+    return made(card, "open")
+
+
+def by_constant(card):
+    card["state"] = LOST
+
+
+def by_update(card):
+    card.update(state="shut")
+
+
 def not_writes(card, response, name):
     since(card, "lost")
     response(status=503)
     card["state"] = name
     card["state"] = "unknown"
+    card["state"] = OTHER
     card["note"] = "open"
+    response(state=name)
 """
 
 
@@ -272,8 +311,62 @@ def test_literal_writes_finds_each_form_by_its_outer_function(repo: Path):
         ("cards.by_keyword", "lost"),
         ("cards.outer", "lost"),
         ("cards.Board.close", "shut"),
+        ("cards.by_dataclass", "shut"),
+        ("cards.by_dict_param", "open"),
+        ("cards.by_constant", "lost"),
+        ("cards.by_update", "shut"),
     }
+
+
+def test_literal_writes_reads_a_constant_of_another_module(repo: Path):
+    from cairnkit.docs_inventory import inventory
+    from cairnkit.docs_maps import Lifecycle, literal_writes
+
+    board = "from cairnkit import cards\n\n\ndef park(card):\n    cards.moved(card, cards.LOST)\n"
+    plant_cairnkit(repo, cards=WRITES, board=board)
+    lifecycle = Lifecycle("x", "X", "cards", "STATES", "state", (), ())
+    writes = {(w.writer, w.value) for w in literal_writes(inventory(repo), lifecycle)}
+    assert ("board.park", "lost") in writes
 
 
 def test_literal_writes_needs_the_set_as_a_literal(repo: Path):
     assert writes_of(repo, WRITES.replace('("open", "shut", "lost")', "tuple(NAMES)")) == set()
+
+
+def routes_of(repo: Path, hookrun: str):
+    from cairnkit.docs_inventory import inventory
+    from cairnkit.docs_maps import hook_routes
+
+    plant_cairnkit(repo, hookrun=hookrun)
+    return hook_routes(inventory(repo), ("pre-push", "post-merge", "session-start", "stop"))
+
+
+def test_hook_routes_read_the_payload_by_any_call(repo: Path):
+    text = HOOKRUN.replace("payload = read_payload()", "payload = hooks_io.read_payload() or {}")
+    routes = routes_of(repo, text)
+    assert [(r.events[0], r.payload) for r in routes][:2] == [
+        ("pre-push", False),
+        ("session-start", True),
+    ]
+
+
+def test_hook_routes_fail_loud_on_a_branch_they_cannot_read(repo: Path):
+    unread = (
+        HOOKRUN.replace('if event in ("pre-push", "post-merge"):', "if event in GIT:"),
+        HOOKRUN.replace(
+            'if event in ("after-shell", "post-tool"):',
+            'if event == "after-shell" or event == "post-tool":',
+        ),
+        HOOKRUN.replace(
+            '    if event == "legacy":\n        return legacy(project)\n',
+            '    if event == "legacy":\n        return legacy(project)\n    else:\n        pass\n',
+        ),
+        HOOKRUN.replace(
+            '    if event == "legacy":\n        return legacy(project)\n',
+            '    match event:\n        case "legacy":\n            return legacy(project)\n',
+        ),
+    )
+    for text in unread:
+        assert text != HOOKRUN
+        assert "inline" in {route.handler for route in routes_of(repo, text)}, text
+    assert "inline" not in {route.handler for route in routes_of(repo, HOOKRUN)}

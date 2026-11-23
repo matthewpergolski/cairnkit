@@ -9,6 +9,7 @@ from cairnkit.docs_inventory import ProjectInventory, node_id
 from cairnkit.docs_maps import (
     ANY,
     CREATED,
+    Group,
     Lifecycle,
     Transition,
     architecture_pages,
@@ -17,6 +18,8 @@ from cairnkit.docs_maps import (
 )
 
 _STATUSES = ("active", "superseded", "expired", "wrong", "promoted")
+NOT_PURGED = Group("Any state but purged", "schema", "STATUSES")
+OPEN_CARD = Group("Any open state", "cards", "OPEN")
 FACT_LIFECYCLE = Lifecycle(
     page="fact-lifecycle",
     title="Fact lifecycle",
@@ -33,15 +36,18 @@ FACT_LIFECYCLE = Lifecycle(
         Transition("superseded", "superseded", "tidy: chain to the newest", "tidy._chains"),
         Transition("active", "expired", "tidy: one-time approval landed", "tidy._landed"),
         Transition("active", "expired", "tidy: pinned and ended", "tidy.build_proposals"),
+        Transition("active", "expired", "auto retire: ended or file gone", "autotidy.find"),
+        Transition("active", "superseded", "auto retire: exact repeat", "autotidy.find"),
+        Transition("active", "expired", "a fact the 0.3.1 gate wrote", "legacy.clean"),
         Transition(
             "active", "expired", "end date or merged branch", "state.effective_status", True
         ),
         Transition("expired", "active", "memory keep (read-time expiry only)", "writing.keep_fact"),
         *(
-            Transition(ANY, status, "memory change --status", "writing._one_change")
+            Transition(NOT_PURGED, status, "memory change --status", "writing._one_change")
             for status in _STATUSES
         ),
-        Transition(ANY, "purged", "memory purge", "writing.purge_fact"),
+        Transition(NOT_PURGED, "purged", "memory purge", "writing.purge_fact"),
     ),
 )
 CARD_LIFECYCLE = Lifecycle(
@@ -56,7 +62,8 @@ CARD_LIFECYCLE = Lifecycle(
         Transition(CREATED, "backlog", "memory card add --backlog", "cards._add"),
         Transition(CREATED, "doing", "memory card add --start", "cards._add"),
         Transition(CREATED, "doing", "a helper call with no open card", "cards.on_call"),
-        Transition(ANY, "doing", "a helper call names an open card", "cards.on_call"),
+        Transition(CREATED, "backlog", "a story ask at stop", "docs_asks.post_card"),
+        Transition(OPEN_CARD, "doing", "a helper call names an open card", "cards.on_call"),
         Transition(ANY, "doing", "memory card start", "cards._start"),
         Transition(ANY, "next", "memory card next", "cards._run"),
         Transition(ANY, "backlog", "memory card backlog", "cards._run"),
@@ -64,7 +71,7 @@ CARD_LIFECYCLE = Lifecycle(
         Transition(ANY, "dropped", "memory card drop", "cards._run"),
         Transition(ANY, "done", "memory card done", "cards.run_done"),
         Transition("doing", "done", "its helper ended with proof", "cards._done"),
-        Transition(ANY, "done", "an open story card matches the code", "docs_stop.close_cards"),
+        Transition(OPEN_CARD, "done", "a story card matches the code", "docs_stop.close_cards"),
     ),
 )
 LIFECYCLES = (FACT_LIFECYCLE, CARD_LIFECYCLE)

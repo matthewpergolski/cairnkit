@@ -21,8 +21,17 @@ _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 @dataclass(frozen=True)
+class Group:
+    """The states a move can start from, held in the code as a literal tuple of str."""
+
+    label: str  # "Any open state"
+    module: str  # "cards"
+    name: str  # "OPEN"
+
+
+@dataclass(frozen=True)
 class Transition:
-    source: str  # a state, CREATED, or ANY
+    source: str | Group  # a state, CREATED, ANY, or a group of states
     target: str  # a state of the set, or a value in Lifecycle.extra
     label: str  # owner words: "memory add", "tidy: duplicate"
     writer: str  # dotted top-level function or method: "writing.add_fact"
@@ -72,10 +81,14 @@ def _strings(node: ast.expr | None) -> tuple[str, ...] | None:
     return tuple(e.value for e in node.elts)
 
 
+def set_values(inv: ProjectInventory, module: str, name: str) -> tuple[str, ...] | None:
+    """A set as the code writes it, or None when it is gone or is not a literal tuple of str."""
+    tree = package_trees(inv).get(module)
+    return _strings(_assigned(tree, name)) if tree else None
+
+
 def state_values(inv: ProjectInventory, lifecycle: Lifecycle) -> tuple[str, ...] | None:
-    """The set as the code writes it, or None when it is gone or is not a literal tuple of str."""
-    tree = package_trees(inv).get(lifecycle.module)
-    return _strings(_assigned(tree, lifecycle.name)) if tree else None
+    return set_values(inv, lifecycle.module, lifecycle.name)
 
 
 def _functions(tree: ast.Module):
@@ -96,35 +109,89 @@ def _sets_field(target: ast.expr, field: str) -> bool:
     return isinstance(target, ast.Attribute) and target.attr == field
 
 
+def _is_dataclass(node: ast.ClassDef) -> bool:
+    for decorator in node.decorator_list:
+        func = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if getattr(func, "id", None) == "dataclass" or getattr(func, "attr", None) == "dataclass":
+            return True
+    return False
+
+
+def _written(node: ast.AST, field: str) -> list[ast.expr]:
+    """What this node writes to the field: `x["field"] = v`, `x.field = v`, `{"field": v}` or
+    `f(field=v)`."""
+    if isinstance(node, ast.Assign):
+        return [node.value] if any(_sets_field(t, field) for t in node.targets) else []
+    if isinstance(node, ast.Dict):
+        return [
+            v
+            for k, v in zip(node.keys, node.values, strict=True)
+            if isinstance(k, ast.Constant) and k.value == field
+        ]
+    if isinstance(node, ast.Call):
+        return [k.value for k in node.keywords if k.arg == field]
+    return []
+
+
 def _write_params(trees: dict[str, ast.Module], field: str) -> dict[str, tuple[int | None, str]]:
-    """Each module-level function that sets the field to one of its own parameters, as
-    name -> (position of that parameter or None, its name)."""
+    """Each module-level function that writes the field from one of its own parameters, and each
+    dataclass with the field, as name -> (position of that parameter or None, its name)."""
     found: dict[str, tuple[int | None, str]] = {}
     for tree in trees.values():
         for fn in tree.body:
+            if isinstance(fn, ast.ClassDef) and _is_dataclass(fn):
+                fields = [
+                    s.target.id
+                    for s in fn.body
+                    if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                ]
+                if field in fields:
+                    found[fn.name] = (fields.index(field), field)
             if not isinstance(fn, _FUNCS):
                 continue
             positional = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
             names = {*positional, *(a.arg for a in fn.args.kwonlyargs)}
             for node in ast.walk(fn):
-                if (
-                    isinstance(node, ast.Assign)
-                    and isinstance(node.value, ast.Name)
-                    and node.value.id in names
-                    and any(_sets_field(t, field) for t in node.targets)
-                ):
-                    param = node.value.id
-                    found[fn.name] = (
-                        positional.index(param) if param in positional else None,
-                        param,
-                    )
+                for value in _written(node, field):
+                    if isinstance(value, ast.Name) and value.id in names:
+                        param = value.id
+                        found[fn.name] = (
+                            positional.index(param) if param in positional else None,
+                            param,
+                        )
     return found
 
 
-def _literal(node: ast.expr | None, values: set[str]) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in values:
-        return node.value
-    return None
+def _constants(trees: dict[str, ast.Module]) -> dict[str, dict[str, str]]:
+    """Each module-level `NAME = "text"` of each module."""
+    return {
+        module: {
+            t.id: node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            for t in node.targets
+            if isinstance(t, ast.Name)
+        }
+        for module, tree in trees.items()
+    }
+
+
+def _literal(
+    node: ast.expr | None, values: set[str], module: str, consts: dict[str, dict[str, str]]
+) -> str | None:
+    """A str literal of the set, or a module constant that holds one: `NAME` of this module, or
+    `module.NAME` of another module of the package."""
+    if isinstance(node, ast.Constant):
+        found = node.value
+    elif isinstance(node, ast.Name):
+        found = consts[module].get(node.id)
+    elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        found = consts.get(node.value.id, {}).get(node.attr)
+    else:
+        return None
+    return found if isinstance(found, str) and found in values else None
 
 
 def _call_argument(call: ast.Call, where: tuple[int | None, str]) -> ast.expr | None:
@@ -138,27 +205,21 @@ def literal_writes(inv: ProjectInventory, lifecycle: Lifecycle) -> frozenset[Wri
     """Each place in the package that writes a value of the set as a literal, by its writer."""
     values = set(state_values(inv, lifecycle) or ())
     trees = package_trees(inv)
-    params = _write_params(trees, lifecycle.field)
+    field = lifecycle.field
+    params = _write_params(trees, field)
+    consts = _constants(trees)
     found: set[Write] = set()
     for module, tree in trees.items():
         for name, fn in _functions(tree):
             writer = f"{module}.{name}"
             for node in ast.walk(fn):
-                hits: list[str | None] = []
-                if isinstance(node, ast.Assign):
-                    if any(_sets_field(t, lifecycle.field) for t in node.targets):
-                        hits.append(_literal(node.value, values))
-                elif isinstance(node, ast.Dict):
-                    hits += [
-                        _literal(v, values)
-                        for k, v in zip(node.keys, node.values, strict=True)
-                        if isinstance(k, ast.Constant) and k.value == lifecycle.field
-                    ]
-                elif isinstance(node, ast.Call):
+                given: list[ast.expr | None] = [*_written(node, field)]
+                if isinstance(node, ast.Call):
                     func = node.func
                     called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
                     if called in params:
-                        hits.append(_literal(_call_argument(node, params[called]), values))
+                        given.append(_call_argument(node, params[called]))
+                hits = (_literal(value, values, module, consts) for value in given)
                 found.update(Write(writer, value) for value in hits if value)
     return frozenset(found)
 
@@ -171,8 +232,16 @@ def _how(move: Transition) -> str:
     return f"read time: {move.label}" if move.read_time else move.label
 
 
-def _from(source: str) -> str:
+def _from(source: str | Group) -> str:
+    if isinstance(source, Group):
+        return source.label
     return {CREATED: "(new)", ANY: "Any state"}.get(source, f"`{source}`")
+
+
+def _start(source: str | Group) -> str:
+    if isinstance(source, Group):
+        return f"g_{node_id(f'{source.module}.{source.name}')}"
+    return {CREATED: "[*]", ANY: "Any"}.get(source) or _state_node(source)
 
 
 def _cell(text: str) -> str:
@@ -191,14 +260,14 @@ def lifecycle_page(inv: ProjectInventory, lifecycle: Lifecycle, parent: str) -> 
     if values is None:
         return None
     moves = lifecycle.transitions
+    groups = list(dict.fromkeys(m.source for m in moves if isinstance(m.source, Group)))
     lines = ["stateDiagram-v2"]
     lines += [f'    state "{v}" as {_state_node(v)}' for v in (*values, *lifecycle.extra)]
     if any(move.source == ANY for move in moves):
         lines.append('    state "Any state" as Any')
-    ends = {CREATED: "[*]", ANY: "Any"}
+    lines += [f'    state "{g.label}" as {_start(g)}' for g in groups]
     for source, target, how in dict.fromkeys((m.source, m.target, _how(m)) for m in moves):
-        start = ends.get(source) or _state_node(source)
-        lines.append(f"    {start} --> {_state_node(target)}: {how}")
+        lines.append(f"    {_start(source)} --> {_state_node(target)}: {how}")
     table = ["| From | To | How | Writer |", "|---|---|---|---|"]
     table += [
         f"| {_from(m.source)} | `{m.target}` | {_cell(_how(m))} | `{m.writer}` |" for m in moves
@@ -210,8 +279,12 @@ def lifecycle_page(inv: ProjectInventory, lifecycle: Lifecycle, parent: str) -> 
         f"Each arrow is a row of a table in `{TABLES}`, and a repo test fails when a row and the "
         "code disagree.",
     ]
-    if any(move.source == ANY for move in moves):
-        notes.append("An arrow from Any state starts at each state that its writer accepts.")
+    for group in groups:
+        members = ", ".join(f"`{v}`" for v in set_values(inv, group.module, group.name) or ())
+        held = f"`{group.module}.{group.name}`"
+        notes.append(
+            f"{group.label} is each value of {held}" + (f": {members}." if members else ".")
+        )
     if any(move.read_time for move in moves):
         notes.append("A read time arrow is worked out each time a record is read, and not stored.")
     body = (
@@ -223,7 +296,8 @@ def lifecycle_page(inv: ProjectInventory, lifecycle: Lifecycle, parent: str) -> 
         + "\n".join(table)
         + "\n"
     )
-    modules = [lifecycle.module, *sorted({m.writer.split(".")[0] for m in moves})]
+    writers = {m.writer.split(".")[0] for m in moves} | {g.module for g in groups}
+    modules = [lifecycle.module, *sorted(writers)]
     return Page(
         state_path=f"{lifecycle.page}.md",
         id=lifecycle.page,
@@ -256,7 +330,7 @@ class Parser:
 @dataclass(frozen=True)
 class HookRoute:
     events: tuple[str, ...]
-    handler: str  # "hookrun.stop", or "inline" when the branch is not one `return f(...)`
+    handler: str  # "hookrun.stop", or "inline" for a branch on `event` that this page cannot read
     payload: bool  # False for a branch before `read_payload()`
 
 
@@ -402,25 +476,35 @@ def _returned(stmt: ast.stmt) -> str | None:
     return None
 
 
+def _reads(node: ast.AST, name: str) -> bool:
+    """True when the node reads the name, or calls a function or method by that name."""
+    return any(
+        (isinstance(n, ast.Name) and n.id == name)
+        or (isinstance(n, ast.Attribute) and n.attr == name)
+        for n in ast.walk(node)
+    )
+
+
 def hook_routes(inv: ProjectInventory, choices: tuple[str, ...]) -> tuple[HookRoute, ...] | None:
     """Each branch of `hookrun.run_hook` in order, then its default for the `choices` that no
-    branch names. None when `run_hook` is gone."""
+    branch names. A branch on `event` that is not `if <test>: return f(...)` with a literal test
+    gives an `inline` route, so a repo test fails on it. None when `run_hook` is gone."""
     fn = _function(inv, "hookrun", "run_hook")
     if fn is None:
         return None
     routes: list[HookRoute] = []
     payload = False
     for stmt in fn.body:
-        value = getattr(stmt, "value", None)
-        if (
-            isinstance(stmt, ast.Assign)
-            and isinstance(value, ast.Call)
-            and getattr(value.func, "id", None) == "read_payload"
-        ):
+        if isinstance(stmt, (ast.If, ast.Match)):
+            test = stmt.test if isinstance(stmt, ast.If) else stmt.subject
+            if not _reads(test, "event"):
+                continue
+            events = _events(test) if isinstance(stmt, ast.If) and not stmt.orelse else None
+            name = _returned(stmt.body[0]) if events and len(stmt.body) == 1 else None
+            handler = f"hookrun.{name}" if name else "inline"
+            routes.append(HookRoute(events or (), handler, payload))
+        elif _reads(stmt, "read_payload"):
             payload = True
-        elif isinstance(stmt, ast.If) and (events := _events(stmt.test)):
-            name = _returned(stmt.body[0]) if len(stmt.body) == 1 else None
-            routes.append(HookRoute(events, f"hookrun.{name}" if name else "inline", payload))
         elif name := _returned(stmt):
             named = {event for route in routes for event in route.events}
             rest = tuple(event for event in choices if event not in named)
@@ -457,6 +541,8 @@ def hook_page(inv: ProjectInventory, parent: str) -> Page | None:
         lines += [f"    e_{node_id(event)} --> {key}" for event in route.events]
     table = ["| Event | Handler |", "|---|---|"]
     for route in routes:
+        if not route.events:
+            table.append(f"| (a branch this page cannot read) | `{route.handler}` |")
         for event in route.events:
             note = " (not a `memory hook` choice)" if choices and event not in choices else ""
             table.append(f"| `{event}`{note} | `{route.handler}` |")
@@ -551,8 +637,8 @@ def _area_id(area: str) -> str:
 def architecture_pages(
     inv: ProjectInventory, areas: tuple[tuple[str, tuple[str, ...]], ...], parent: str
 ) -> list[Page]:
-    """The area map with the command table, then one page for each area with modules. None
-    when the package has no module."""
+    """The area map with the command table, then one page for each area with modules. An empty
+    list when the package has no module."""
     found = area_map(inv, areas)
     groups = [(area, stems) for area, stems in found.areas if stems]
     if not groups and not found.unsorted:

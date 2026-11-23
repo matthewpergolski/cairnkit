@@ -5,22 +5,26 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import inspect
 from functools import cache
 from pathlib import Path
 
 import pytest
 
+from cairnkit import hookrun
 from cairnkit.cli import build_parser
 from cairnkit.docs_inventory import ProjectInventory, inventory
 from cairnkit.docs_maps import (
     ANY,
     CREATED,
+    Group,
     area_map,
     claims,
     hook_routes,
     literal_writes,
     module_files,
     parser,
+    set_values,
     state_values,
 )
 from cairnkit.docs_pages_cairnkit import AREAS, LIFECYCLES
@@ -46,7 +50,12 @@ def test_each_state_has_a_way_in(lifecycle):
 def test_each_row_names_a_known_state(lifecycle):
     states = set(state_values(real(), lifecycle) or ()) | set(lifecycle.extra)
     for move in lifecycle.transitions:
-        assert move.source in states | {CREATED, ANY}, move
+        if isinstance(move.source, Group):
+            group = set_values(real(), move.source.module, move.source.name)
+            assert group, f"{move.source} is not a literal tuple of str"
+            assert set(group) <= states, move
+        else:
+            assert move.source in states | {CREATED, ANY}, move
         assert move.target in states, move
 
 
@@ -100,6 +109,42 @@ def test_the_hook_flow_routes_each_choice_once():
     routed = [event for route in routes for event in route.events]
     assert sorted(routed) == sorted(choices), "an event with no route, or with two"
     assert all(route.handler != "inline" for route in routes)
+
+
+class _Ran(Exception):
+    pass
+
+
+def test_the_hook_flow_is_what_run_hook_does(monkeypatch):
+    """Each handler of `hookrun` is a stub, so a call of `run_hook` names the handler it ran."""
+    found = parser(real())
+    assert found is not None
+    choices = found.choices[(("hook",), "event")]
+    drawn = {event: route for route in hook_routes(real(), choices) or () for event in route.events}
+    read = []
+
+    def stub(name):
+        def ran(*_args, **_kwargs):
+            raise _Ran(f"hookrun.{name}")
+
+        return ran
+
+    handlers = [
+        name
+        for name, value in vars(hookrun).items()
+        if inspect.isfunction(value) and value.__module__ == hookrun.__name__
+    ]
+    for name in set(handlers) - {"run_hook"}:
+        monkeypatch.setattr(hookrun, name, stub(name))
+    monkeypatch.setattr(hookrun, "read_payload", lambda: read.append(True) or {})
+    monkeypatch.delenv("GROK_HOOK_EVENT", raising=False)
+    for event in choices:
+        read.clear()
+        with pytest.raises(_Ran) as ran:
+            hookrun.run_hook(None, None, event, "claude")
+        route = drawn.get(event)
+        assert route, f"{event} has no route on the page"
+        assert (str(ran.value), bool(read)) == (route.handler, route.payload), event
 
 
 def test_each_area_pattern_claims_a_module_and_each_module_has_an_area():
