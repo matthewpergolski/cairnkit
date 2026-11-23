@@ -36,6 +36,7 @@ from cairnkit import (
     native,
     owner_evidence,
     plainfile,
+    rule_notices,
     signals,
     skills,
     tidy,
@@ -648,6 +649,21 @@ def stop(project: Project, flag: str | None, agent: str, payload: dict) -> int:
         message = None if continued else stop_message(project, flag, agent, payload)
     except Exception:
         message = None
+    saved = None
+    if not payload.get("agent_id"):  # also on a continued stop, so a save in it is listed
+        with contextlib.suppress(Exception):
+            memory, key = Memory.open(project, flag), session_key(payload)
+            saved = rule_notices.saved_text(memory, key)
+            if saved and agent != "claude":
+                relay = f"{rule_notices.RELAY}\n{saved}"
+                if message or agent in ONLY_STOP:
+                    message = "\n\n".join(filter(None, (message, relay)))
+                else:
+                    hold_heard(memory, key, relay)
+    if agent == "claude" and saved:  # Claude Code shows a systemMessage to the owner
+        block = {"decision": "block", "reason": message} if message else {}
+        print(json.dumps({"systemMessage": saved, **block}))
+        return 0
     if message is None:
         if agent in JSON_NEUTRAL:
             print("{}")

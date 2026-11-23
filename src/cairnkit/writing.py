@@ -26,7 +26,7 @@ from cairnkit.paths import (
     writer_name,
 )
 from cairnkit.ranking import PREFIX_MIN, forms, index_words, query_terms
-from cairnkit.rule_notices import note_change
+from cairnkit.rule_notices import note_change, note_saved
 from cairnkit.schema import MAX_FILES, RELS, file_problem, stated, validate_record
 from cairnkit.secretscan import (
     MASK,
@@ -481,6 +481,7 @@ def add_fact(memory: Memory, args) -> str | None:
     data_rule = fact["kind"] == "rule" and not owner_rule(fact)
     if verdict is not None:
         print(_told_note(verdict, fact))
+        note_saved(memory, fact)
     elif data_rule:
         print(f"note: {DATA_RULE}")
     if fact["kind"] == "fact" and not args.pinned and RULE_START.match(fact["text"]):
@@ -593,7 +594,7 @@ def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
             ask = ""
             if person_said(old) and not person_said(fact):
                 said = _replace_ask(memory, old, fact)
-                ask = f' A person stated it: first end your message with "{said}"'
+                ask = f' A person stated it, so first end your message with "{said}" Then wait.'
             print(
                 f"check: {old['id']} is in the same area and may now be stale ({DATA_LABEL}): "
                 f"{clean(load_text(old))}\nIf the new fact replaces it, run: memory change "

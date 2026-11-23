@@ -51,9 +51,12 @@ resume, a compaction, a clear or a fork) adds a new one, because the tool may wr
 session to a new file. The proof reads the newest transcript and the one before
 it. A transcript that cannot be read proves nothing, and neither does a Grok, OpenCode or Pi
 session in no checkout of this project. For a tool with no reader (Cursor) there is no
-transcript to read, so its evidence counts as kept: that is a known limit. A forger can still
-write a fake transcript, or the evidence file itself; the before-shell hook (forgery.py) refuses
-those commands in the agent's shell.
+transcript to read, so its evidence counts as kept: that is a known limit.
+
+The real limit. This guard stops a confused agent and a naive injection, not a determined forger.
+Any process of the user can write a fake transcript, the evidence file itself, or an instruction
+file that loads. The before-shell hook (forgery.py) refuses some such commands in the agent's
+shell, by their words only: it is a speed bump, not a proof.
 
 How `memory add` finds its session (`session_file`). Claude Code, Codex and Grok put a session id
 in the shell of the agent (SESSION_ENV). The hooks keep each id that they see for a session: the

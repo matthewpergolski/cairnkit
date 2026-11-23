@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import json
+
 import pytest
 from conftest import owner_said
 
@@ -303,3 +306,46 @@ def test_a_waiting_notice_is_no_problem_for_the_check(mem, repo, agent, capsys, 
     assert main(["check", "--strict"]) == 0
     assert fid in load(capsys)
     assert not (mem / ".rule-notices").exists()
+
+
+def stop(capsys, monkeypatch, agent="claude", **extra):
+    payload = json.dumps({"session_id": "s", "hook_event_name": "Stop", **extra})
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    capsys.readouterr()
+    assert main(["hook", "stop", "--agent", agent]) == 0
+    return capsys.readouterr().out
+
+
+def test_the_stop_lists_a_rule_saved_as_the_owners_once_with_its_undo(
+    mem, agent, capsys, monkeypatch
+):
+    owner_said(monkeypatch, "Keep the lockfile.")
+    agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
+    fid = added(capsys.readouterr().out)
+    out = stop(capsys, monkeypatch, stop_hook_active=True)
+    shown = json.loads(out.strip().splitlines()[-1])["systemMessage"]
+    assert "saved these rules as yours" in shown
+    assert f"- Keep the lockfile ({fid}). Not yours? Reply: end {fid}" in shown
+    assert fid not in stop(capsys, monkeypatch)
+    owner_said(monkeypatch, f"end {fid}", session="next")
+    assert as_agent(monkeypatch, "change", fid, "--status", "expired", "--reason", "x") == 0
+
+
+def test_a_tool_with_no_owner_channel_relays_the_saved_rules(mem, agent, capsys, monkeypatch):
+    owner_said(monkeypatch, "Keep the lockfile.")
+    agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
+    fid = added(capsys.readouterr().out)
+    stop(capsys, monkeypatch, agent="codex", stop_hook_active=True)
+    prompt = json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "hi"})
+    monkeypatch.setattr("sys.stdin", io.StringIO(prompt))
+    capsys.readouterr()
+    assert main(["hook", "prompt", "--agent", "codex"]) == 0
+    heard = capsys.readouterr().out
+    assert "Show the owner this, as written:" in heard and f"Reply: end {fid}" in heard
+
+
+def test_an_unconfirmed_or_data_rule_is_not_listed_at_the_stop(mem, agent, capsys, monkeypatch):
+    owner_said(monkeypatch, "Fix the lint.")
+    agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
+    agent("add", "Use tabs", "--kind", "rule", *SOURCE)
+    assert "saved these rules" not in stop(capsys, monkeypatch, stop_hook_active=True)
