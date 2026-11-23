@@ -26,7 +26,7 @@ from cairnkit.paths import (
     writer_name,
 )
 from cairnkit.ranking import PREFIX_MIN, forms, index_words, query_terms
-from cairnkit.rule_notices import note_change
+from cairnkit.rule_notices import note_change, note_saved
 from cairnkit.schema import MAX_FILES, RELS, file_problem, stated, validate_record
 from cairnkit.secretscan import (
     MASK,
@@ -265,14 +265,6 @@ CONFIRM = (
     "To confirm the new fact, quote the owner's words in this turn, or the owner runs the "
     "command from their own shell."
 )
-# An agent's word does not end a person's: the owner's own words must hold the id.
-ENDS = ("expired", "wrong")
-ASK_TO_END = (
-    'Ask the owner "Shall I end {ids}?" as the last sentence of your message (the fact text can '
-    "come before it, in another sentence), and after their yes run: memory change {args} "
-    '--status {status} --reason "...". Or the owner types the id, such as "End {first}." Or the '
-    "owner runs this command from their own shell."
-)
 
 
 def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
@@ -345,7 +337,19 @@ def add_fact(memory: Memory, args) -> str | None:
     unconfirmed = (verdict is not None and not verdict.bound) or (
         inherited and args.basis == "told" and not person_said(masked_target)
     )
-    mine = {"basis": args.basis, **({"confirmed": False} if unconfirmed else {})}
+    tool = running_tool()
+    author = getattr(args, "author", None) or (f"agent:{tool}" if tool else None)
+    mine = {
+        "kind": args.kind,
+        "basis": args.basis,
+        **({"confirmed": False} if unconfirmed else {}),
+        **({"author": author} if author else {}),
+    }
+    clean_copy = (
+        masked_target is not None
+        and not memory.only_plain(masked_target["id"])
+        and _keeps_the_words(str(masked_target.get("text", "")), args.text)
+    )
     summary = getattr(args, "summary", None)
     if isinstance(summary, str):
         summary = summary.strip() or None
@@ -419,8 +423,16 @@ def add_fact(memory: Memory, args) -> str | None:
         target = _need_fact(memory, supersedes) if supersedes else None
         if target and target["status"] != "active":
             raise Refused(f"{supersedes} is {target['status']}, not active")
-        if target and args.supersedes and not masked_target and outranks(target, mine):
-            kept, supersedes = target, None
+        if target and args.supersedes:
+            # A clean copy of a fact that holds a real secret keeps the owner's words, so it
+            # needs no approval. Any other replacement of a person's fact goes through the gate.
+            approval = owner_evidence.gate(memory, [] if clean_copy else [target], "superseded")
+            outranked = not masked_target and not approval.told and outranks(target, mine)
+            if not approval.passed or outranked:
+                kept, supersedes = target, None
+            elif approval.told and not person_said(mine):
+                # The owner approved this replacement, so the new fact binds in its place.
+                args.basis, unconfirmed, verdict = "told", False, approval.verdict
         if supersedes and target and not files:  # a new text keeps what the fact is about
             files = [str(f) for f in target.get("files") or [] if not holds_mask(str(f))]
         for other in (near[0] if near else None, kept, retired[0] if retired else None):
@@ -456,6 +468,9 @@ def add_fact(memory: Memory, args) -> str | None:
             fact["pinned"] = True
         if unconfirmed:
             fact["confirmed"] = False
+        elif verdict is not None and verdict.match is not None:
+            # Data for a later reader: the owner's words that confirmed the claim. Never loads.
+            fact["owner_words"] = {"via": verdict.match.kind, "words": verdict.match.words}
         if args.enforced_by:
             fact["enforced_by"] = args.enforced_by
         fact.update(ends)
@@ -478,6 +493,7 @@ def add_fact(memory: Memory, args) -> str | None:
     data_rule = fact["kind"] == "rule" and not owner_rule(fact)
     if verdict is not None:
         print(_told_note(verdict, fact))
+        note_saved(memory, fact)
     elif data_rule:
         print(f"note: {DATA_RULE}")
     if fact["kind"] == "fact" and not args.pinned and RULE_START.match(fact["text"]):
@@ -488,8 +504,8 @@ def add_fact(memory: Memory, args) -> str | None:
         )
     if fact["kind"] == "rule" and one_work(fact["text"]):
         told = (
-            " It replaces this rule only when the owner's words in this turn confirm it (the "
-            "told check). If they do not, ask the owner."
+            " It replaces this rule only after the owner's yes to the Replace question that the "
+            "tool then prints."
             if fact["basis"] == "told"
             else ""
         )
@@ -528,7 +544,17 @@ def add_fact(memory: Memory, args) -> str | None:
         )
     if repeat:
         print(f"superseded {repeat}: the new fact has the same words")
-    if kept:
+    if kept and running_tool() and person_said(kept):
+        print(
+            f"not superseded: a person stated {kept['id']}, and the owner did not approve its "
+            f"replacement in this session. {fact['id']} is written beside it"
+            f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
+            f"{kept['id']} stays active. To replace it, end your message with this "
+            f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
+            f"memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
+            '--reason "..."'
+        )
+    elif kept:
         print(
             f"not superseded: {kept['id']} was stated by a person (basis told), and the new fact "
             f"is not. Written as {fact['id']}, linked with similar_to. Both stay active and an "
@@ -565,6 +591,11 @@ def add_fact(memory: Memory, args) -> str | None:
     return fact["id"]
 
 
+def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
+    reason = f"The new {new['kind']} {new['id']} says: {owner_evidence.shown(memory, new)}"
+    return owner_evidence.owner_ask(memory, [old], "superseded", reason, new=new["id"])
+
+
 def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
     """Name older facts that the new one may replace. The agent decides. Nothing ends here."""
     is_merged = merged_checker(memory.project.root)
@@ -573,8 +604,10 @@ def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
         for old in possible_conflicts(memory, fact, moment, is_merged):
             if old["id"] in skip:
                 continue
-            told = stated(old)
-            ask = " A person stated it, so ask before you end it." if told else ""
+            ask = ""
+            if person_said(old):
+                said = _replace_ask(memory, old, fact)
+                ask = f' A person stated it, so first end your message with "{said}" Then wait.'
             print(
                 f"check: {old['id']} is in the same area and may now be stale ({DATA_LABEL}): "
                 f"{clean(load_text(old))}\nIf the new fact replaces it, run: memory change "
@@ -588,18 +621,29 @@ def change_fact(memory: Memory, args) -> None:
     Each fact gets every check. One refusal writes nothing, so the same command can run again.
     """
     ids = list(dict.fromkeys(args.ids))
-    at, writer = stamp(now()), writer_name(memory.project.root)
+    moment = now()
+    at, writer = stamp(moment), writer_name(memory.project.root)
     records, where = [], ""
     try:
         states = [_need_fact(memory, fact_id) for fact_id in ids]
         # First, because a refusal below can name the value.
         _check_secrets(memory, args.reason, args.enforced_by, names=(args.held_by,))
         _check_not_itself(args, ids)
-        told = [s for s in states if _ends_told(args, s)]
-        verdict = _check_told(memory, args, [s["id"] for s in told]) if told else None
+        path = _held_by_path(memory, args, ids) if args.held_by else None
+        approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
+        told = approval.told
+        new = _need_fact(memory, args.superseded_by) if args.superseded_by else None
+        # The owner approved NEW in place of a stated fact, so NEW must bind.
+        copy = None
+        if told and new and args.status == "superseded" and not person_said(new):
+            copy = _told_copy(memory, new, approval.verdict.match, moment, writer)
+            records.append(copy)
         for state in states:
             where = f"{state['id']}: "
-            records.append(_one_change(memory, args, state, ids, at, writer))
+            change = _one_change(memory, args, state, ids, at, writer, state in told)
+            records.append({**change, "superseded_by": copy["id"]} if copy else change)
+        if copy:
+            records.append(_copied(new, copy, at, writer))
     except Refused as exc:
         if len(ids) == 1:
             raise
@@ -613,11 +657,17 @@ def change_fact(memory: Memory, args) -> None:
         print(f"changed {fact_id}")
     for state in told:
         print(
-            f"told: {state['id']} is {args.status} on the owner's words, confirmed by "
-            f"{verdict.via} ({DATA_LABEL}): {clean(load_text(state))}"
+            f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "
+            f"by {approval.verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
         )
-    if records[0].get("held_by"):
-        for line in _held_by_notes(memory, records[0]["held_by"], states):
+    if copy:
+        note_saved(memory, copy)
+        print(
+            f"told: {copy['id']} now binds as your {copy['kind']} in place of {new['id']}, "
+            f"approved by {approval.verdict.via}."
+        )
+    if records[-1].get("held_by"):
+        for line in _held_by_notes(memory, records[-1]["held_by"], states):
             print(line)
 
 
@@ -634,46 +684,59 @@ def _check_not_itself(args, ids: list[str]) -> None:
             )
 
 
-def _ends_told(args, state: dict) -> bool:
-    """An agent ends a fact that a person stated. Only the owner's own words may do it."""
-    return args.status in ENDS and bool(running_tool()) and person_said(state)
+def _owner_gate(memory: Memory, states: list[dict], status, path=None, new=None):
+    """The owner gate (owner_evidence.gate), or nothing is written. --reason is the agent's
+    text, so it approves nothing."""
+    approval = owner_evidence.gate(memory, states, status, path, new)
+    if not approval.passed:
+        raise Refused(approval.refusal)
+    return approval
 
 
-def _check_told(memory: Memory, args, told: list[str]) -> owner_evidence.Verdict:
-    """The owner's own evidence of this session holds each id in `told`, or nothing changes.
-    --reason is the agent's text, so it names nothing here."""
-    verdict = owner_evidence.names_ids(memory, told)
-    if not verdict.bound:
-        raise Refused(
-            f"a person stated {', '.join(told)}, so an agent marks such a fact {args.status} only "
-            f"when the owner's own words in this session hold its id, and {verdict.via}. "
-            + ASK_TO_END.format(
-                ids=" and ".join(told),
-                args=" ".join(dict.fromkeys(args.ids)),
-                status=args.status,
-                first=told[0],
-            )
-        )
-    return verdict
+COPIED = (
+    "kind", "text", "summary", "area", "happened_at", "source", "scope", "tags", "files",
+    "pinned", "enforced_by", "expires_at", "until_branch_merged", "branch_tip",
+)  # fmt: skip
 
 
-def _one_change(memory: Memory, args, state: dict, ids: list[str], at: str, writer: str) -> dict:
+def _told_copy(memory: Memory, new: dict, words, moment, writer: str) -> dict:
+    """NEW as the owner's fact: basis told, with the approval as owner_words. The data fact NEW
+    stays the agent's record, and the copy replaces it, so exactly one of them binds."""
+    if new["id"] in memory.masked:
+        raise Refused(f"{new['id']} holds a value that looks secret. {MASK_COPY}")
+    fact = {key: new[key] for key in COPIED if key in new}
+    fact.update(
+        type="fact",
+        id=_new_id(memory, moment.strftime("%Y%m%d")),
+        learned_at=stamp(moment),
+        basis="told",
+        status="active",
+        writer=writer,
+        author=f"agent:{running_tool()}",
+        owner_words={"via": words.kind, "words": words.words},
+    )
+    return _validated(fact)
+
+
+def _copied(new: dict, copy: dict, at: str, writer: str) -> dict:
+    reason = f"The owner approved it: its told copy {copy['id']} binds in its place."
+    change = {"type": "change", "id": new["id"], "at": at, "status": "superseded"}
+    return _validated({**change, "superseded_by": copy["id"], "reason": reason, "writer": writer})
+
+
+def _one_change(
+    memory: Memory, args, state: dict, ids: list[str], at: str, writer: str, approved: bool
+) -> dict:
     fact_id = state["id"]
     change: dict = {"type": "change", "id": fact_id, "at": at}
-    if _ends_told(args, state):
+    if approved:
         change["author"] = f"agent:{running_tool()}"
     if args.status:
         change["status"] = args.status
     if args.reason:
         change["reason"] = args.reason
     if args.superseded_by:
-        new = _need_fact(memory, args.superseded_by)
-        # Like `memory add --supersedes`: an agent's word does not end a person's.
-        if running_tool() and person_said(state) and not person_said(new):
-            raise Refused(
-                f"{fact_id} was stated by a person, and {args.superseded_by} has less authority "
-                f"(not stated, or a told claim that the owner's words did not confirm). {CONFIRM}"
-            )
+        _need_fact(memory, args.superseded_by)
         change["superseded_by"] = args.superseded_by
     if args.held_by:
         change["held_by"] = _held_by_path(memory, args, ids)
@@ -902,6 +965,9 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
         _can_end_a_true_fact(memory, fact_id, reason, yes)
     if any(find_secrets(item.text, memory.env) for item in torn) and not _says_secret(reason, yes):
         raise Refused(_line_route(f"this torn line of {fact_id}", fact_id))
+    state = memory.states.get(fact_id)
+    if state:
+        _owner_gate(memory, [state], "purged")
     if not yes:
         raise Refused(
             f"purge removes {fact_id} for good and cannot be undone. "

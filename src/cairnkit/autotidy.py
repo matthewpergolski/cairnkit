@@ -36,8 +36,8 @@ from cairnkit import plainfile
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.memory import Memory
 from cairnkit.paths import UNKNOWN, branch_reader, branch_tip, merged_checker
-from cairnkit.schema import stated, validate_record
-from cairnkit.selection import clean, clean_path
+from cairnkit.schema import validate_record
+from cairnkit.selection import clean, clean_path, person_said
 from cairnkit.similar import repeat_key
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, locked
@@ -100,7 +100,7 @@ def _protected(state: dict) -> bool:
 
 def outranks(old: dict, new: dict) -> bool:
     """True when `new` must not retire `old`: a person said `old`, and `new` is not their word."""
-    return stated(old) and not stated(new)
+    return person_said(old) and not person_said(new)
 
 
 def _file_gone(memory: Memory, state: dict) -> str | None:

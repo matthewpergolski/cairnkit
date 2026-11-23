@@ -7,7 +7,7 @@ from cairnkit.cli import main
 SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 
 
-def write_with_secret(mem):
+def write_with_secret(mem, basis="seen"):
     path = mem / "facts" / "main.jsonl"
     keep = {
         "type": "fact",
@@ -18,7 +18,7 @@ def write_with_secret(mem):
         "happened_at": "2026-10-01",
         "learned_at": "2026-10-01T00:00:00+00:00",
         "source": "session:2026-10-01",
-        "basis": "seen",
+        "basis": basis,
         "status": "active",
         "scope": "long",
         "writer": "main",
@@ -63,3 +63,10 @@ def test_purge_removes_content_and_leaves_tombstone(mem, capsys):
     assert main(["check"]) == 0
     assert main(["show", "f-20261001-bbbb"]) == 0
     assert "purged" in capsys.readouterr().out
+
+
+def test_an_agent_purges_a_stated_fact_that_holds_a_secret_without_asking(mem, monkeypatch):
+    path = write_with_secret(mem, basis="told")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert main(["purge", "f-20261001-bbbb", "--reason", "secret", "--yes"]) == 0
+    assert SECRET not in path.read_text()

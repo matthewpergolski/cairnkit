@@ -10,7 +10,7 @@ state (see session.py), so the other hooks of a session do not read or write it.
      "built": the one of them that the hook built because no payload named it, or absent,
      "prompts": [{"at", "text"}],                # the newest PROMPTS_KEPT owner prompts
      "choices": [{"at", "kind", "text", "answer"}],  # answers to agent questions, this turn only
-     "approval": {"at", "text", "prompt"} | null}  # what this turn's "yes" approved
+     "approval": {"at", "text", "prompt", "recs"?} | null}  # what this turn's "yes" approved
 
 A prompt keeps only what the owner typed (`signals.owner_typed`): a paste, a quoted line, a
 side agent's note and a quoted sentence are someone else's words. A free answer to an agent
@@ -51,11 +51,14 @@ resume, a compaction, a clear or a fork) adds a new one, because the tool may wr
 session to a new file. The proof reads the newest transcript and the one before
 it. A transcript that cannot be read proves nothing, and neither does a Grok, OpenCode or Pi
 session in no checkout of this project. For a tool with no reader (Cursor) there is no
-transcript to read, so its evidence counts as kept: that is a known limit. A forger can still
-write a fake transcript, or the evidence file itself; the before-shell hook (forgery.py) refuses
-those commands in the agent's shell.
+transcript to read, so its evidence counts as kept: that is a known limit.
 
-How `memory add` finds its session (`_session_file`). Claude Code, Codex and Grok put a session id
+The real limit. This guard stops a confused agent and a naive injection, not a determined forger.
+Any process of the user can write a fake transcript, the evidence file itself, or an instruction
+file that loads. The before-shell hook (forgery.py) refuses some such commands in the agent's
+shell, by their words only: it is a speed bump, not a proof.
+
+How `memory add` finds its session (`session_file`). Claude Code, Codex and Grok put a session id
 in the shell of the agent (SESSION_ENV). The hooks keep each id that they see for a session: the
 payload's id, and the id in the hook's own environment. A session file is the agent's own when one
 of its ids is in the agent's shell. A file is open when its newest owner prompt is less than
@@ -75,6 +78,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import posixpath
 import re
 import time
 from collections.abc import Iterable
@@ -86,11 +90,14 @@ from cairnkit import plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
+from cairnkit.selection import clean, load_text, person_said
 from cairnkit.session import state_path, write_state
 from cairnkit.signals import owner_typed, starts_a_turn, without_quoted_sentences
+from cairnkit.skills import running_tool
 from cairnkit.told_match import (
     NOT,
     Evidence,
+    Match,
     approves_recs,
     best_match,
     choice_evidence,
@@ -100,7 +107,6 @@ from cairnkit.told_match import (
     only_approval,
     recommended,
     sentences,
-    states_a_rule,
     stem,
     tokens,
 )
@@ -161,6 +167,7 @@ VIA = {
     "prompt": "words the owner typed in this session",
     "choice": "the option the owner picked in this turn",
     "approval": "the proposal the owner approved in this turn",
+    "recs": "the proposal the owner approved in this turn (a yes to the recommendations)",
 }
 
 
@@ -173,6 +180,7 @@ APPROVAL_ONLY = (
 class Verdict:
     bound: bool
     via: str  # a VIA value when bound, else why not
+    match: Match | None = None  # what of the owner's evidence the claim copies
 
 
 def evidence_path(memory: Memory, key: str) -> Path:
@@ -297,7 +305,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
             # A cut sentence can lose its `unless ...`, so only whole sentences are kept.
             text = text[:PROPOSAL_CHARS].rpartition("\n")[0]
         if text:
-            approval = {"at": moment, "text": text, "prompt": own}
+            approval = {
+                "at": moment,
+                "text": text,
+                "prompt": own,
+                **({"recs": True} if recs else {}),
+            }
     data = {
         "root": str(memory.project.root),
         "agent": agent,
@@ -526,7 +539,7 @@ def _last_prompt(data: dict) -> float:
     return max((at for at in times if isinstance(at, (int, float))), default=0.0)
 
 
-def _session_file(memory: Memory) -> Path | None:
+def session_file(memory: Memory) -> Path | None:
     """The evidence file of the session that runs this command. See the module text."""
     ids = {os.environ[name] for name in SESSION_ENV if os.environ.get(name)}
     named = {evidence_path(memory, item) for item in ids}
@@ -622,7 +635,8 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
             )
         )
     ):
-        rows.append((approval, Evidence("approval", str(approval.get("text", "")))))
+        kind = "recs" if approval.get("recs") else "approval"
+        rows.append((approval, Evidence(kind, str(approval.get("text", "")))))
     rows.sort(key=lambda pair: at if isinstance(at := pair[0].get("at"), (int, float)) else 0.0)
     return [item for _, item in rows]
 
@@ -630,7 +644,7 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
 def _session_evidence(memory: Memory) -> list[Evidence] | Verdict:
     """The proven evidence of the session that runs this command, or a Verdict that says why
     there is none."""
-    path = _session_file(memory)
+    path = session_file(memory)
     data = _read(path) if path else {}
     if not data or not data.get("agent"):
         return Verdict(False, "no owner prompt of this session was found")
@@ -652,7 +666,7 @@ def check_claim(memory: Memory, text: str) -> Verdict:
     found = best_match(text, items)
     if found is None:
         return Verdict(False, "it is no copy of one sentence the owner said in this session")
-    return Verdict(True, VIA[found.kind])
+    return Verdict(True, VIA[found.kind], found)
 
 
 # A sentence with one of these words keeps the fact, or makes its end wait for something.
@@ -665,40 +679,157 @@ _TAKES_BACK = _KEEPS | {*map(stem, ["wait", "cancel", "hold", "scratch"])}
 # takes the end back: the owner may have named the wrong fact.
 _KEEP_ONLY = frozenset(map(stem, ["keep", "stay", "retain"]))
 _ELSEWHERE = frozenset(map(stem, ["rest", "other", "others", "else", "remaining"]))
-# A proposal that the owner approved ends a fact only when it says so in the sentence with the id:
-# "I recommend we revisit ID after the release" ends nothing.
-_END_VERBS = frozenset(map(stem, ["end", "expire", "forget", "drop", "remove", "retire", "delete"]))
-# A request in the form of a question: "Can you end ID?", "Please end ID?". Only the ids follow
-# the verb, so "Can you end the note in ID?" asks for no end. "Will you" and "would you" often ask
-# about the agent's plan, so they do not count.
-_END_REQUEST = re.compile(
-    rf"(?i)(?:(?:can|could) you(?: please)?|please) (?:end|expire|forget|drop|remove)"
-    rf" {ID}(?:(?:,? and|,) {ID})*(?:,? please)?\?*"
-)
+_IDS = rf"(?P<ids>{ID}(?:(?:,? and|,) {ID})*)"
+_SLOTS = {"{ids}": _IDS, "{path}": r"(?P<path>\S+?)", "{new}": rf"(?P<new>{ID})"}
+_END = "end|expire|forget|drop|remove|retire|delete"
 
 
-def names_ids(memory: Memory, ids: list[str]) -> Verdict:
-    """Does the owner's own evidence of this session hold each id, so that an agent may end
-    the fact that a person stated?
+@dataclass(frozen=True)
+class Action:
+    """How the owner approves one way that a fact a person stated stops being active."""
 
-    Only a sentence that the owner typed (a prompt, or an answer that is no option) or a
-    sentence of the proposal that the owner approved in this turn counts, with the transcript
-    proof of `check_claim`. The id must be in that sentence itself: words that only share a word
-    with the fact name nothing, and a sentence of a proposal must hold a word of _END_VERBS too.
-    The newest such sentence decides, so "Keep ID" after "End ID" keeps it. A sentence with a word
-    of _KEEPS ("Do not end ID") keeps the fact, and so does a later sentence without that id and
-    with a word of _TAKES_BACK ("End ID. Wait, I meant ID2."), also in a later prompt. Only a
-    sentence whose take-back words are all of _KEEP_ONLY, and that names another id or a word of
-    _ELSEWHERE ("Keep the rest."), leaves the end. A question that the owner typed ("Should we
-    end ID?") counts for nothing, unless it is a request of _END_REQUEST ("Can you end ID?").
+    ask: str  # the exact question that the agent asks as the last sentence of its message
+    typed: tuple[str, ...]  # the forms of a sentence that the owner types, as patterns
+    verb: str  # what the agent may do, for the refusal
+    also: str | None = None  # a status whose ask and forms approve this one too
+
+
+# The one table of approvals. A yes approves only a message whose last sentence is `ask`, and
+# a typed sentence counts only in one of the `typed` forms: "f-X is correct, thanks." and a yes
+# to "Did you drop the tests in f-X?" end nothing.
+ACTIONS = {
+    "expired": Action(
+        "End {ids}?",
+        (
+            rf"(?:{_END}) {{ids}}(?: from (?:the )?memory)?",
+            r"{ids} (?:is|are) (?:now )?(?:stale|outdated|obsolete)(?: now)?",
+        ),
+        "end it",
+    ),
+    "wrong": Action(
+        "Mark {ids} wrong?",
+        (r"mark {ids} (?:as )?(?:wrong|incorrect)", r"{ids} (?:is|are) (?:wrong|incorrect)"),
+        "mark it wrong",
+        also="expired",
+    ),
+    "promoted": Action(
+        "Promote {ids} to {path}?", (r"(?:promote|move) {ids} to {path}",), "promote it"
+    ),
+    "superseded": Action(
+        "Replace {ids} with {new}?", (r"replace {ids}(?: with {new})?",), "replace it"
+    ),
+    "purged": Action("Purge {ids}?", (r"purge {ids}",), "purge it"),
+}
+# A typed form may open with a yes or as a request, and may end in a short reason that names no
+# fact. The keep words count only before the reason ("End ID, it no longer applies." ends ID);
+# in the reason only a condition or a take-back keeps the fact ("End ID, unless CI is red.").
+_YES = r"(?:(?:yes|yep|ok|okay|sure|go ahead)(?:,| and)? )?"
+_REQUEST = r"(?:please |(?:can|could) you(?: please)? )"
+_TAIL = r"(?P<tail>(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
+TAIL_WORDS = 12
+_TAIL_TEXT = "keep stay retain unless until if except without wait cancel kidding joke"
+_TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split()))
+_QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
+SHOWN_CHARS = 120
+
+
+def _keys(text: str) -> set[str]:
+    return {key for key, _ in tokens(text)}
+
+
+def _slots(form: str, literal: bool) -> str:
+    parts = re.split(r"(\{ids\}|\{path\}|\{new\})", form)
+    return "".join(_SLOTS.get(part) or (re.escape(part) if literal else part) for part in parts)
+
+
+def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=None) -> bool:
+    """Does one sentence of the owner's evidence approve `status` for fact_id?
+
+    An approval (the agent's closing question that the owner said yes to) must be the exact
+    `ask`, with "Shall I" in front or not. A typed sentence must be one of the `typed` forms. The
+    path of a promotion and the new fact of a replacement must be the ones of the command."""
+    action = ACTIONS[status]
+    actions = [action, *([ACTIONS[action.also]] if action.also else [])]
+    text = " ".join(sentence.translate(_QUOTES).strip(" *_`").split())
+    if kind == "approval":
+        forms = [rf"(?:shall i )?{_slots(a.ask, True)}" for a in actions]
+    else:
+        forms = [
+            pattern
+            for a in actions
+            for form in a.typed
+            for pattern in (rf"{_YES}{_REQUEST}{_slots(form, False)}{_TAIL}\?*",
+                            rf"{_YES}{_REQUEST}?{_slots(form, False)}{_TAIL}[.!]*")
+        ]  # fmt: skip
+    for form in forms:
+        found = re.fullmatch(form, text, re.IGNORECASE)
+        if not found or fact_id not in re.findall(ID, found["ids"].lower()):
+            continue
+        slots = found.groupdict()
+        tail = slots.get("tail") or ""
+        head = text[: found.start("tail")] if tail else text
+        if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & _TAIL_KEEPS:
+            continue
+        typed_path = slots.get("path")
+        same_path = path is None or (typed_path and posixpath.normpath(typed_path) == path)
+        if same_path and slots.get("new") in (None, new):
+            return True
+    return False
+
+
+def join_ids(ids: list[str]) -> str:
+    return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
+
+
+def shown(memory: Memory, state: dict) -> str:
+    """A fact's words as an ask shows them: masked, on one line, cut, with no double quote."""
+    text = clean(mask(load_text(state), memory.env)).replace('"', "'").rstrip(" .!?")
+    return text if len(text) <= SHOWN_CHARS else text[: SHOWN_CHARS - 1].rstrip() + "…"
+
+
+def owner_ask(
+    memory: Memory, states: list[dict], status: str, reason: str, path=None, new=None
+) -> str:
+    """What the agent says to the owner (U1): each fact's own words, the reason, then the exact
+    question as the last sentence, so the owner never has to look up an id."""
+    said = " ".join(
+        f"Your {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
+        for state in states
+    )
+    ids = join_ids([state["id"] for state in states])
+    return (
+        f"{said} {reason.rstrip('. ')}. {ACTIONS[status].ask.format(ids=ids, path=path, new=new)}"
+    )
+
+
+def typed_form(status: str, ids: list[str], path=None, new=None) -> str:
+    """The words that the owner can type instead: the ask as a request."""
+    ask = ACTIONS[status].ask.format(ids=join_ids(ids), path=path, new=new).rstrip("?")
+    return ask[0].lower() + ask[1:]
+
+
+def names_ids(
+    memory: Memory, ids: list[str], status: str, path: str | None = None, new: str | None = None
+) -> Verdict:
+    """Does the owner's own evidence of this session approve `status` for each id, so that an
+    agent may change a fact that a person stated?
+
+    Only a sentence that the owner typed (a prompt, or an answer that is no option) or the
+    question that the owner said yes to in this turn counts, with the transcript proof of
+    `check_claim`, and only in the form of ACTIONS (`asks`). The newest sentence with the id
+    decides: one in no such form ("f-X is correct, thanks."), or with a word of _KEEPS ("Do not end
+    ID"), keeps the fact, and so does a later sentence without that id and with a word of
+    _TAKES_BACK ("End ID. Wait, I meant ID2."), also in a later prompt. Only a sentence whose
+    take-back words are all of _KEEP_ONLY, and that names another id or a word of _ELSEWHERE
+    ("Keep the rest."), leaves the approval. A pick never approves.
     """
     items = _session_evidence(memory)
     if isinstance(items, Verdict):
         return items
-    kinds = []
+    kinds, words = [], None
     for fact_id in ids:
         newest = None  # the kind of the evidence of the newest sentence, or "keep"
-        ended = False
+        approved = False
         for item in items:  # oldest first
             if item.kind not in ("prompt", "approval"):
                 continue
@@ -708,23 +839,78 @@ def names_ids(memory: Memory, ids: list[str]) -> Verdict:
                 if fact_id not in named:
                     back = keys & _TAKES_BACK
                     elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
-                    if ended and back and not elsewhere:
-                        newest, ended = "keep", False
+                    if approved and back and not elsewhere:
+                        newest, approved = "keep", False
                     continue
-                if keys & _KEEPS:
-                    newest, ended = "keep", False
-                elif (
-                    (item.kind == "approval" and keys & _END_VERBS)
-                    or (item.kind != "approval" and states_a_rule(sentence))
-                    or _END_REQUEST.fullmatch(" ".join(sentence.split()))
-                ):
-                    newest, ended = item.kind, True
+                approved = asks(status, sentence, fact_id, item.kind, path, new)
+                newest = item.kind if approved else "keep"
+                if approved:  # the owner's words, for owner_words: the whole ask, or the sentence
+                    words = Match(item.kind, item.text if item.kind == "approval" else sentence)
         if newest is None:
             return Verdict(
                 False,
                 f"no sentence that the owner typed or approved in this session holds {fact_id}",
             )
         if newest == "keep":
-            return Verdict(False, f"the newest sentence of the owner with {fact_id} keeps it")
+            return Verdict(
+                False,
+                f"the newest sentence of the owner with {fact_id} does not approve it in the "
+                "exact form",
+            )
         kinds.append(newest)
-    return Verdict(True, " and ".join(VIA[kind] for kind in dict.fromkeys(kinds)))
+    return Verdict(True, " and ".join(VIA[kind] for kind in dict.fromkeys(kinds)), words)
+
+
+@dataclass(frozen=True)
+class Gate:
+    """What the one owner gate decided for an agent's status change of some facts."""
+
+    told: tuple[dict, ...] = ()  # the facts that need the owner's approval
+    verdict: Verdict | None = None  # the approval of them; None when `told` is empty
+    refusal: str = ""  # why the change waits, with the ask to give the owner
+
+    @property
+    def passed(self) -> bool:
+        return self.verdict is None or self.verdict.bound
+
+
+def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
+    """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
+    of active, or purges it. A fact that holds a real secret is free to purge: a `.env` word
+    that anyone can write (`only_plain`) does not make it so."""
+    if status not in ACTIONS or not person_said(state):
+        return False
+    if status == "purged":
+        fact_id = state.get("id")
+        return fact_id not in memory.masked or memory.only_plain(fact_id)
+    return state.get("status") == "active"
+
+
+def gate(
+    memory: Memory,
+    states: list[dict],
+    status: str | None,
+    path: str | None = None,
+    new: str | None = None,
+) -> Gate:
+    """The one gate of each writer that an agent runs to move a fact out of active: `change`,
+    `purge`, `add --supersedes` and `tidy --apply`. Each fact that a person stated needs the
+    owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
+    none."""
+    told = [state for state in states if needs_owner(memory, state, status)]
+    if not told or not running_tool():
+        return Gate()
+    ids = [state["id"] for state in told]
+    verdict = names_ids(memory, ids, status, path=path, new=new)
+    if verdict.bound:
+        return Gate(tuple(told), verdict)
+    ask = owner_ask(memory, told, status, "REASON", path=path, new=new)
+    typed = typed_form(status, ids, path=path, new=new)
+    refusal = (
+        f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on the "
+        f"owner's approval in this session, and {verdict.via}. Nothing was written. Ask the owner: "
+        f"end your message with this exact text, with your reason in one sentence for REASON: "
+        f'"{ask}" After the owner\'s yes, run your command again. Or the owner types "{typed}". '
+        "Or the owner runs your command in their own shell."
+    )
+    return Gate(tuple(told), verdict, refusal)

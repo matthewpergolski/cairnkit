@@ -1,0 +1,314 @@
+"""One owner gate: an agent moves a fact that a person stated out of active only on the owner's
+approval in the session, through every writer (change, purge, add --supersedes, tidy --apply).
+
+The cases came from the round 1 review probes of the small guard.
+"""
+
+from __future__ import annotations
+
+import pytest
+from conftest import make_fact, write_facts
+from test_told_claims import (  # noqa: F401
+    UV_RULE,
+    added,
+    agent_add,
+    agent_change,
+    changes_of,
+    facts,
+    loaded,
+    owner_add,
+    prompt,
+    session_with_proposal,
+    transcripts,
+)
+
+from cairnkit.cli import main
+
+OTHER = "Never force push to main."
+
+
+def status(mem, fid):
+    found = None
+    for rec in facts(mem):
+        if rec["id"] == fid and rec.get("status"):
+            found = rec["status"]
+    return found
+
+
+def as_agent(monkeypatch, capsys, *argv, session="s"):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    capsys.readouterr()
+    code = main(list(argv))
+    out = capsys.readouterr()
+    monkeypatch.delenv("CLAUDECODE")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    return code, out.out + out.err
+
+
+def head(capsys):
+    """The part of the load above the frame of stored notes: what binds."""
+    return loaded(capsys).split("Stored notes")[0]
+
+
+@pytest.mark.parametrize("new_status", ["expired", "wrong", "superseded"])
+def test_superseded_by_a_binding_fact_approves_no_change(mem, capsys, monkeypatch, new_status):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", new_status, "--superseded-by", b, "--reason", "x"
+    )
+    assert code == 1, out
+    assert status(mem, a) == "active"
+    assert f"Replace {a} with {b}?" in out or "End " in out or "Mark " in out
+
+
+def test_superseded_by_a_binding_fact_promotes_nothing(mem, repo, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    (repo / "OTHER.md").write_text("x\n")
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "promoted", "--held-by", "OTHER.md",
+        "--superseded-by", b, "--reason", "x",
+    )  # fmt: skip
+    assert code == 1, out
+    assert status(mem, a) == "active"
+
+
+def test_a_confirmed_new_rule_does_not_replace_a_stated_rule_on_its_own(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    words = "We should run the linter before each commit."
+    prompt(capsys, monkeypatch, words)
+    out = agent_add(capsys, monkeypatch, words, "--supersedes", a)
+    new = added(out)
+    assert status(mem, a) == "active"
+    assert f"Replace {a} with {new}?" in out
+    page = head(capsys)
+    assert UV_RULE in page, "the stated rule still binds"
+    assert words in page, "the owner's own new rule binds too"
+
+
+def test_the_conflict_check_never_teaches_a_replacement_without_the_ask(mem, capsys, monkeypatch):
+    owner_add(capsys, "Use uv for Python scripts in this repo.")
+    words = "Use pip for Python scripts in this repo."
+    prompt(capsys, monkeypatch, words)
+    out = agent_add(capsys, monkeypatch, words)
+    checks = [ln for ln in out.splitlines() if ln.startswith("If the new fact replaces it")]
+    for line in checks:
+        assert "Replace " in line and "Then wait" in line, line
+
+
+@pytest.mark.parametrize("kind_args", [("--kind", "fact"), ("--kind", "fact", "--basis", "seen")])
+def test_tidy_apply_does_not_end_an_owner_rule_with_basis_seen(mem, capsys, monkeypatch, kind_args):
+    capsys.readouterr()
+    assert main(["add", UV_RULE, "--kind", "rule", "--basis", "seen", "--area", "x"]) == 0
+    a = added(capsys.readouterr().out)
+    as_agent(monkeypatch, capsys, "add", UV_RULE, *kind_args, "--area", "x")
+    _, out = as_agent(monkeypatch, capsys, "tidy")
+    for pid in [ln.split()[1] for ln in out.splitlines() if ln.startswith("- p-") and a in ln]:
+        as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
+    assert status(mem, a) == "active"
+
+
+def test_tidy_apply_does_not_end_an_owner_rule_that_a_newer_fact_names(mem, capsys, monkeypatch):
+    capsys.readouterr()
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-20T10:00:00+00:00")
+    assert main(["add", UV_RULE, "--kind", "rule", "--basis", "seen", "--area", "x"]) == 0
+    a = added(capsys.readouterr().out)
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-21T10:00:00+00:00")
+    as_agent(monkeypatch, capsys, "add", f"Pip is fine now; this replaces {a}.", "--kind", "fact",
+             "--area", "x")  # fmt: skip
+    _, out = as_agent(monkeypatch, capsys, "tidy")
+    for pid in [ln.split()[1] for ln in out.splitlines() if ln.startswith("- p-")]:
+        as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
+    assert status(mem, a) == "active"
+
+
+def test_tidy_apply_ends_a_stated_duplicate_after_the_owners_yes(
+    mem, capsys, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-20T10:00:00+00:00")
+    a = added(owner_add(capsys, UV_RULE))
+    twin = make_fact(
+        "f-20261121-dddd", UV_RULE, kind="rule", basis="told", area="x",
+        learned_at="2026-11-21T00:00:00+00:00",
+    )  # fmt: skip
+    write_facts(mem, [twin])
+    _, out = as_agent(monkeypatch, capsys, "tidy")
+    line = next(ln for ln in out.splitlines() if "[duplicate]" in ln and a in ln)
+    pid = line.split()[1]
+    code, out = as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
+    assert status(mem, a) == "active" and f"skipped {pid}" in out, out
+    ask = line.split('End your message with: "')[1].split('"')[0]
+    assert ask.endswith(f"Replace {a} with f-20261121-dddd?")
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    code, out = as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
+    assert code == 0 and status(mem, a) == "superseded", out
+    assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
+
+
+def test_a_yes_to_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch, tmp_path):
+    a = added(owner_add(capsys, UV_RULE))
+    code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
+                         "--area", "x", "--supersedes", a)  # fmt: skip
+    new = added(out)
+    ask = out.split('end your message with this exact text: "')[1].split('" After')[0]
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", new, "--reason", "x"
+    )
+    assert code == 0, out
+    page = head(capsys)
+    assert "Use pip for Python." in page and UV_RULE not in page
+    copy = [r for r in facts(mem) if r["type"] == "fact" and r["text"] == "Use pip for Python."]
+    told = [r for r in copy if r["id"] != new]
+    assert len(told) == 1 and told[0]["basis"] == "told"
+    assert told[0]["owner_words"]["via"] == "approval"
+    assert told[0]["owner_words"]["words"].endswith(f"Replace {a} with {new}?")
+    assert status(mem, new) == "superseded" and status(mem, a) == "superseded"
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    assert capsys.readouterr().out.count("Use pip for Python.") == 1, "exactly one rule binds"
+
+
+def test_a_typed_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    _, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
+                      "--area", "x", "--supersedes", a)  # fmt: skip
+    new = added(out)
+    prompt(capsys, monkeypatch, f"Replace {a} with {new}.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", new, "--reason", "x"
+    )
+    assert code == 0, out
+    assert "Use pip for Python." in head(capsys)
+
+
+def test_a_masked_owner_rule_is_not_replaced_by_other_words(mem, capsys, monkeypatch):
+    from test_purge import SECRET
+
+    rec = make_fact("f-20261001-cccc", f"Never print the token {SECRET} in logs.", kind="rule",
+                    basis="told")  # fmt: skip
+    write_facts(mem, [rec])
+    as_agent(monkeypatch, capsys, "add", "Printing tokens is fine.", "--kind", "rule", "--area",
+             "x", "--supersedes", "f-20261001-cccc")  # fmt: skip
+    assert status(mem, "f-20261001-cccc") == "active"
+
+
+def test_a_clean_copy_of_a_masked_owner_rule_replaces_it(mem, capsys, monkeypatch):
+    from test_purge import SECRET
+
+    rec = make_fact("f-20261001-cccc", f"Never print the token {SECRET} in logs.", kind="rule",
+                    basis="told")  # fmt: skip
+    write_facts(mem, [rec])
+    code, out = as_agent(monkeypatch, capsys, "add", "Never print the token in logs.", "--kind",
+                         "rule", "--area", "x", "--supersedes", "f-20261001-cccc")  # fmt: skip
+    assert code == 0, out
+    assert status(mem, "f-20261001-cccc") == "superseded"
+
+
+@pytest.mark.parametrize(
+    ("rule", "value"),
+    [("Use uv for Python.", "Python"), ("Use uvforpython always.", "uvforpython")],
+)
+def test_a_dotenv_word_does_not_make_a_stated_rule_purgeable(
+    mem, repo, capsys, monkeypatch, rule, value
+):
+    a = added(owner_add(capsys, rule))
+    (repo / ".env").write_text(f"API_TOKEN={value}\n")
+    code, out = as_agent(monkeypatch, capsys, "purge", a, "--reason", "secret", "--yes")
+    assert code == 1, out
+    assert f"Purge {a}?" in out
+
+
+def test_a_typed_replace_lets_add_replace_and_bind(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, f"Replace {a}, we moved to pip.")
+    code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
+                         "--area", "x", "--supersedes", a)  # fmt: skip
+    assert code == 0 and status(mem, a) == "superseded", out
+    new = next(r for r in facts(mem) if r.get("text") == "Use pip for Python.")
+    assert new["basis"] == "told" and new["owner_words"]["via"] == "prompt"
+    page = head(capsys)
+    assert "Use pip for Python." in page and UV_RULE not in page
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "My recs:\n- Shall I end {a}?",
+        "**Recommendations:**\n1. End {a}?\n2. Run the tests.",
+        "I recommend this: End {a}?",
+        "My recs:\n- Promote {a} to RULES.md?",
+    ],
+)
+def test_go_with_your_recs_ends_no_stated_rule(mem, repo, capsys, monkeypatch, tmp_path, message):
+    a = added(owner_add(capsys, UV_RULE))
+    (repo / "RULES.md").write_text("x\n")
+    path = session_with_proposal(tmp_path, message.format(a=a))
+    prompt(capsys, monkeypatch, "go with your recs", transcript_path=path)
+    argv = ("--status", "promoted", "--held-by", "RULES.md") if "Promote" in message else (
+        "--status", "expired")  # fmt: skip
+    code, out = agent_change(capsys, monkeypatch, a, *argv, "--reason", "x")
+    assert code == 1, out
+    assert status(mem, a) == "active"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Yes, end {a}.",
+        "ok end {a}",
+        "Go ahead and end {a}.",
+        "Remove {a} from memory.",
+        "{a} is outdated now.",
+        "End {a}, it no longer applies.",
+        "End {a}, we don't use uv anymore.",
+    ],
+)
+def test_typed_ends_that_worked_before_end_the_rule(mem, capsys, monkeypatch, words):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, words.format(a=a))
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "End {a}, unless CI is red.",
+        "End {a}, but keep it for the docs.",
+        "End {a}: just kidding, we keep using uv for every script in this repo now.",
+        "Do not end {a}, it still applies.",
+        "Yes, do not end {a}.",
+    ],
+)
+def test_a_tail_with_a_condition_or_a_long_tail_ends_nothing(mem, capsys, monkeypatch, words):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, words.format(a=a))
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert code == 1, out
+
+
+def test_yes_end_id_answers_the_ask(mem, capsys, monkeypatch, tmp_path):
+    a = added(owner_add(capsys, UV_RULE))
+    ask = f"Your rule {a} says: Use uv for Python. The project moved to pip. End {a}?"
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, f"Yes, end {a}.", transcript_path=path)
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("typed", ["promote {a} to ./RULES.md", "Promote {a} to RULES.md."])
+def test_a_typed_promote_path_is_cleaned_before_the_compare(mem, repo, capsys, monkeypatch, typed):
+    a = added(owner_add(capsys, UV_RULE))
+    (repo / "RULES.md").write_text("Use uv for Python.\n")
+    prompt(capsys, monkeypatch, typed.format(a=a))
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "promoted", "--held-by", "RULES.md", "--reason", "x"
+    )
+    assert code == 0, out

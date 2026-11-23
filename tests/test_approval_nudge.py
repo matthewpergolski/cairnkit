@@ -62,7 +62,7 @@ def test_a_rule_that_approves_one_piece_of_work_gets_the_note(mem, capsys, text,
 def test_the_note_for_a_told_rule_says_when_it_binds(mem, capsys):
     out = add(capsys, "Yes to migration 0018.", "--kind", "rule", "--basis", "told")
     note = next(line for line in out.splitlines() if NUDGE in line)
-    assert "owner's words in this turn" in note and "ask the owner" in note
+    assert "owner's yes to the Replace question" in note
 
 
 @pytest.mark.parametrize("text", POLICIES)
@@ -75,24 +75,16 @@ def test_a_decision_gets_no_note(mem, capsys):
     assert NUDGE not in out
 
 
-def test_the_printed_command_replaces_a_told_rule_in_the_turn_of_the_owner(
-    mem, capsys, monkeypatch
-):
+def test_the_printed_command_replaces_a_told_rule_after_the_owners_yes(mem, capsys, monkeypatch):
     prompt(capsys, monkeypatch, "Yes to migration 0018.")
     out = agent_add(capsys, monkeypatch, "Yes to migration 0018.")
     rule = facts(mem)[-1]["id"]
     assert "told: confirmed" in out and NUDGE in out
-    out = agent_add(
-        capsys,
-        monkeypatch,
-        "Yes to migration 0018.",
-        "--kind",
-        "decision",
-        "--supersedes",
-        rule,
-        "--files",
-        "README.md",
-    )
+    decision = ("Yes to migration 0018.", "--kind", "decision", "--supersedes", rule)
+    out = agent_add(capsys, monkeypatch, *decision, "--files", "README.md")
+    assert "not superseded" in out and f"Replace {rule} with " in out
+    prompt(capsys, monkeypatch, f"Replace {rule}, it is for one migration.")
+    out = agent_add(capsys, monkeypatch, *decision, "--files", "README.md")
     assert "told: confirmed" in out and "not superseded" not in out
     ended = [r for r in facts(mem) if r.get("id") == rule and r.get("status") == "superseded"]
     assert ended, "the decision replaced the told rule"

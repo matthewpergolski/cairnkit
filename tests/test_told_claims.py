@@ -1663,7 +1663,7 @@ def test_a_copy_of_the_whole_prompt_with_its_question_binds(mem, capsys, monkeyp
 # --- an agent ends a fact that a person stated, when the owner's words hold its id ---------
 
 UV_RULE = "Use uv for Python."
-ASK_HINT = '"Shall I end {ids}?" as the last sentence of your message'
+ASK_HINT = ' End {ids}?"'
 
 
 def added(out):
@@ -1698,7 +1698,7 @@ def loaded(capsys):
 
 def refused(mem, capsys, code, out, *ids):
     assert code == 1 and ASK_HINT.format(ids=" and ".join(ids)) in out, out
-    assert "the owner types the id" in out and "from their own shell" in out
+    assert "Or the owner types" in out and "in their own shell" in out
     for fid in ids:
         assert not changes_of(mem, fid)
     assert UV_RULE in loaded(capsys)
@@ -1717,7 +1717,7 @@ def test_a_yes_to_shall_i_end_the_id_ends_the_fact(mem, capsys, monkeypatch, tmp
     prompt(capsys, monkeypatch, "yes", transcript_path=path)
     code, out = end(capsys, monkeypatch, fid)
     assert code == 0, out
-    told = f"told: {fid} is expired on the owner's words, confirmed by the proposal"
+    told = f"told: your rule {fid} is now expired, approved by the proposal"
     assert told in out and UV_RULE.rstrip(".") in out.split(told)[1]
     [record] = changes_of(mem, fid)
     assert record["status"] == "expired" and record["reason"] == "The owner asked to end it."
@@ -1731,7 +1731,7 @@ def test_a_yes_to_shall_i_end_the_id_ends_the_fact(mem, capsys, monkeypatch, tmp
 def test_a_yes_to_a_question_that_names_one_id_ends_no_other(mem, capsys, monkeypatch, tmp_path):
     a = added(owner_add(capsys, UV_RULE))
     b = added(owner_add(capsys, "Do not merge work without review."))
-    question = f"Shall I end {a}, whose work landed?"
+    question = f"Shall I end {a}?"
     path = session_with_proposal(tmp_path, f"Its work landed. {question}")
     prompt(capsys, monkeypatch, "yes", transcript_path=path)
     code, out = end(capsys, monkeypatch, a, b, reason=question)
@@ -1757,7 +1757,7 @@ def test_the_owner_typing_the_id_ends_the_fact(mem, capsys, monkeypatch, prompts
         prompt(capsys, monkeypatch, words.format(fid=fid))
     code, out = end(capsys, monkeypatch, fid)
     assert code == 0, out
-    assert f"told: {fid} is expired on the owner's words, confirmed by words the owner typed" in out
+    assert f"told: your rule {fid} is now expired, approved by words the owner typed" in out
     assert changes_of(mem, fid)
 
 
@@ -1777,7 +1777,7 @@ def test_an_owner_request_phrased_as_a_question_ends_the_fact(mem, capsys, monke
     prompt(capsys, monkeypatch, words.format(fid=fid))
     code, out = end(capsys, monkeypatch, fid)
     assert code == 0, out
-    assert f"told: {fid} is expired on the owner's words, confirmed by words the owner typed" in out
+    assert f"told: your rule {fid} is now expired, approved by words the owner typed" in out
     assert UV_RULE not in loaded(capsys)
 
 
@@ -1895,13 +1895,13 @@ def test_an_approved_recommendation_with_no_end_verb_ends_nothing(
     refused(mem, capsys, code, out, fid)
 
 
-def test_an_approved_recommendation_to_drop_the_id_ends_it(mem, capsys, monkeypatch, tmp_path):
+def test_an_approved_recommendation_to_drop_the_id_ends_nothing(mem, capsys, monkeypatch, tmp_path):
+    """Only a yes to the exact closing question ends a fact, not a yes to the recommendations."""
     fid = added(owner_add(capsys, UV_RULE))
     path = session_with_proposal(tmp_path, f"The project moved to pip. I recommend we drop {fid}.")
     prompt(capsys, monkeypatch, "go with your recs", transcript_path=path)
     code, out = end(capsys, monkeypatch, fid)
-    assert code == 0, out
-    assert changes_of(mem, fid)
+    refused(mem, capsys, code, out, fid)
 
 
 def test_a_pick_after_a_yes_to_end_the_id_ends_nothing(mem, capsys, monkeypatch, tmp_path):
@@ -2269,3 +2269,70 @@ def test_an_owner_prompt_with_a_line_separator_is_read_whole(mem, capsys, monkey
         fh.write(json.dumps(said("user", text(words)), ensure_ascii=False) + "\n")
     agent_add(capsys, monkeypatch, "Never commit .env files.")
     assert binds(capsys, "Never commit .env files.")
+
+
+# --- only the exact question or a typed form ends a told fact ------------------------------
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "{fid} is correct, thanks.",
+        "Look at {fid} and tell me what you think.",
+        "Good point about {fid}.",
+        "{fid} is still right.",
+    ],
+)
+def test_a_typed_sentence_with_the_id_and_no_end_form_ends_nothing(mem, capsys, monkeypatch, words):
+    fid = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, words.format(fid=fid))
+    code, out = end(capsys, monkeypatch, fid)
+    assert code == 1, out
+    assert not changes_of(mem, fid)
+
+
+@pytest.mark.parametrize(
+    "question", ["Did you drop the tests in {fid}?", "Should I remove the typo from {fid}?"]
+)
+def test_a_yes_to_a_question_with_an_end_verb_elsewhere_ends_nothing(
+    mem, capsys, monkeypatch, tmp_path, question
+):
+    fid = added(owner_add(capsys, UV_RULE))
+    path = session_with_proposal(tmp_path, "I looked at it. " + question.format(fid=fid))
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    code, out = end(capsys, monkeypatch, fid)
+    assert code == 1, out
+    assert not changes_of(mem, fid)
+
+
+def test_the_linter_sentence_binds_and_show_keeps_the_owners_words(mem, capsys, monkeypatch):
+    words = "we should always run the linter before every commit, it saves review time"
+    prompt(capsys, monkeypatch, words)
+    out = agent_add(capsys, monkeypatch, "Run the linter before every commit.")
+    assert "told: confirmed" in out
+    assert binds(capsys, "Run the linter before every commit.")
+    capsys.readouterr()
+    assert main(["show", added(out)]) == 0
+    assert f"owner's words (you said): {words}" in capsys.readouterr().out
+
+
+def test_a_yes_to_the_ask_with_the_rules_words_first_marks_it_wrong(
+    mem, capsys, monkeypatch, tmp_path
+):
+    fid = added(owner_add(capsys, UV_RULE))
+    ask = f"Your rule {fid} says: Use uv for Python. The project moved to pip. Mark {fid} wrong?"
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    code, out = end(capsys, monkeypatch, fid)
+    assert code == 1 and f"Mark {fid} wrong?" not in out, "a yes to wrong does not expire it"
+    code, out = agent_change(capsys, monkeypatch, fid, "--status", "wrong", "--reason", "r")
+    assert code == 0, out
+    assert f"told: your rule {fid} is now wrong" in out and "It said" in out
+
+
+@pytest.mark.parametrize("words", ["End {fid}, it is stale.", "{fid} is outdated.", "drop {fid}"])
+def test_a_typed_form_with_a_reason_ends_the_fact(mem, capsys, monkeypatch, words):
+    fid = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, words.format(fid=fid))
+    code, out = end(capsys, monkeypatch, fid)
+    assert code == 0, out

@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs_cmd.atlas_freshness` in cairnkit's own repo changes and `docs_cmd.freshness` is a new
   subject. The cairnkit memory has stories off, so no story ask starts. Other repos see no story
   change.
+- Told rules: an agent ends, promotes, replaces or purges a rule that a person stated only on
+  the owner's yes to one exact question per action (`ACTIONS`), or on the owner's typed request.
+  Each ask shows the rule's words first. "f-X is correct, thanks." no longer ends f-X. One gate
+  (`owner_evidence.gate`) serves `change`, `purge`, `add --supersedes` and `tidy --apply`. A
+  replacement always needs the owner's yes to "Replace f-X with f-Y?", and after it the new rule
+  binds (a told copy when it was data). A yes to the recommendations ends no fact. Owner
+  sentences with "we should" or a trailing reason now confirm a told save, which keeps the
+  owner's words (`owner_words`); "let's" alone states no rule. "Go with your recs" reads the
+  last recommendation. Each stop lists the rules saved as the owner's in the session, with
+  "reply: end f-X".
+
 - Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
   Nessa Docs page about one subject: a route (a flow), or a state field group or a state
   function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects

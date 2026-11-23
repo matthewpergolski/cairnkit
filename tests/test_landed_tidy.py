@@ -109,7 +109,7 @@ def test_a_told_rule_asks_the_owner_and_apply_skips_it(mem, repo, capsys, monkey
     assert "ask the owner" not in agents
     monkeypatch.setenv("CLAUDECODE", "1")
     applied = tidy(capsys, "--apply", proposal_id(told), proposal_id(agents))
-    assert "skipped" in applied and ids["rule"] in applied and "ask the owner" in applied
+    assert "skipped" in applied and ids["rule"] in applied and "Ask the owner" in applied
     assert status(mem, ids["rule"]) == "active", "an agent does not end a told rule"
     assert status(mem, ids["decision"]) == "expired"
     monkeypatch.delenv("CLAUDECODE")
@@ -118,8 +118,9 @@ def test_a_told_rule_asks_the_owner_and_apply_skips_it(mem, repo, capsys, monkey
     assert status(mem, ids["rule"]) == "expired", "the owner's own apply ends it"
 
 
-def test_the_question_and_command_for_a_told_rule_hold_no_fact_text(mem, repo, capsys, monkeypatch):
-    """Fact text inside a quoted shell command breaks it, or runs what the text holds."""
+def test_the_command_for_a_told_rule_holds_no_fact_text(mem, repo, capsys, monkeypatch):
+    """Fact text inside a quoted shell command breaks it, or runs what the text holds. The
+    question shows the rule's words, so that the owner sees what ends."""
     at(monkeypatch, "05")
     commit(repo, "base", {"db/0018.sql": "a\n"})
     at(monkeypatch, "10")
@@ -130,8 +131,10 @@ def test_the_question_and_command_for_a_told_rule_hold_no_fact_text(mem, repo, c
     line = line_of(tidy(capsys), fid)
     data, asks = line.split(": its work landed", 1)
     assert "touch PWNED" in data, "the fact text shows as data"
-    assert not any(part in asks for part in ("`", "$(", "PWNED", "\\'"))
-    assert f'Ask "Shall I end {fid}, whose work landed?" After their yes:' in asks
+    question, command = asks.split("After their yes:", 1)
+    assert not any(part in command for part in ("`", "$(", "PWNED", "\\'"))
+    assert f'End your message with: "Your rule {fid} says: Yes to migration 0018' in question
+    assert "Work landed in " in question and question.rstrip().endswith(f'End {fid}?"')
     assert (
         f'memory change {fid} --status expired --reason "Work landed in ' in asks
         and '; the owner approved."' in asks
@@ -162,7 +165,7 @@ def test_a_newer_fact_that_replaces_a_rule_in_words_is_proposed(mem, repo, capsy
         "--kind",
         "decision",
         "--basis",
-        "seen",
+        "told",  # a person wrote the old rule, so only a stated fact replaces it
     )
     out = tidy(capsys)
     line = next(line for line in out.splitlines() if "[replaced-in-words]" in line)

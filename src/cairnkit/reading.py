@@ -13,6 +13,13 @@ from cairnkit.secretscan import mask, readable
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, render
 from cairnkit.state import effective_status
 
+OWNER_WORDS = {
+    "prompt": "you said",
+    "choice": "you picked",
+    "approval": "you approved",
+    "recs": "you approved",
+}
+
 
 def run_show(memory: Memory, fact_id: str) -> int:
     for line in memory.secret_lines:
@@ -59,6 +66,10 @@ def run_show(memory: Memory, fact_id: str) -> int:
             if name == "files" and isinstance(value, list):
                 value = ", ".join(map(str, value))
             print(f"  {name}: {clean(value)}")
+    words = state.get("owner_words")
+    if isinstance(words, dict) and words.get("words"):
+        how = OWNER_WORDS.get(str(words.get("via")), "the owner")
+        print(f"  owner's words ({how}): {clean(words['words'])}")
     for link in state.get("links", []):
         print(f"  link: {clean(link['rel'])} {clean(link['id'])}")
     print("History:")
