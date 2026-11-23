@@ -1,4 +1,4 @@
-"""`memory docs --open`: one local HTML page with the stories first, then the structure.
+"""`memory docs --open`: one local HTML page with the stories, the structure and the maps.
 
 All repo and story text is escaped. Story Markdown goes through a small renderer that knows
 headings, paragraphs, lists, tables, code and links, and emits no raw HTML. Mermaid loads from a
@@ -15,6 +15,7 @@ import os
 import re
 import sys
 
+from cairnkit.docs_cmd import Absent, Current, Page, Stale, build_atlas, freshness
 from cairnkit.docs_pages_behavior import shape_line
 from cairnkit.docs_shape import Route, StateFunc, StateGroup, Verb
 from cairnkit.docs_story import (
@@ -357,22 +358,59 @@ def _story(ws: Workspace, name: str) -> tuple[str, str]:
     return "\n".join(part for part in parts if part), label
 
 
+MAX_MAPS = 30
+
+
+def _freshness_line(state: Absent | Current | Stale) -> str:
+    if isinstance(state, Absent):
+        return (
+            "No pages in <code>docs/state</code> yet. <code>memory docs</code> writes these "
+            "pages there."
+        )
+    if isinstance(state, Current):
+        return "The pages in <code>docs/state</code> match these."
+    return (
+        f"{len(state.changed)} page(s) in <code>docs/state</code> differ from these: "
+        f"{_code_list(state.changed)}. <code>memory docs --force</code> writes them again."
+    )
+
+
+def _opens(page: Page, shown: dict[str, Page]) -> str:
+    links = [
+        f'<a href="#map-{esc(child)}">{esc(shown[child].title)}</a>'
+        for child in dict.fromkeys(page.diagram_links.values())
+        if child in shown
+    ]
+    return f'<p class="tool">Opens: {", ".join(links)}</p>' if links else ""
+
+
+def _maps(ws: Workspace) -> str:
+    """The atlas pages, built from the code in memory, so they hold even when docs/state is old.
+    Mermaid links do not work in this page, so an "Opens:" line under a diagram links on."""
+    pages = build_atlas(ws.project, ws.inv)
+    shown = {page.id: page for page in pages[:MAX_MAPS]}
+    state = _freshness_line(freshness(ws.root, pages))
+    parts = ['<h2 id="maps">Maps</h2>', f'<p class="tool">From the code, no model. {state}</p>']
+    for page in shown.values():
+        html_text = markdown(page.body, shift=2)
+        end = html_text.find("</pre>", html_text.find('<pre class="mermaid">'))
+        if end >= 0 and page.diagram_links:
+            end += len("</pre>")
+            html_text = html_text[:end] + "\n" + _opens(page, shown) + html_text[end:]
+        parts.append(f'<section id="map-{esc(page.id)}">\n{html_text}\n</section>')
+    if len(pages) > MAX_MAPS:
+        parts.append(f"<p>{len(pages) - MAX_MAPS} more pages in <code>docs/state</code>.</p>")
+    return "\n".join(parts)
+
+
 def _structure(ws: Workspace) -> str:
     line = shape_line(ws.shape)
-    atlas = ws.root / "docs" / "state" / "README.md"
     parts = ["<h2>Where things live</h2>"]
     if line:
         parts.append(f"<p>From the code, no model: {esc(line)}.</p>")
-    if atlas.is_file():
-        parts.append(
-            f'<p>The structure pages: <a href="{esc(atlas.as_uri())}">{esc(clean_path(atlas))}</a>'
-            " (written by <code>memory docs</code>).</p>"
-        )
-    else:
-        parts.append(
-            "<p>No structure pages yet. <code>memory docs</code> writes them to "
-            "<code>docs/state</code>.</p>"
-        )
+    parts.append('<p>The structure pages: <a href="#maps">Maps</a>.</p>')
+    if ws.stories == "off":
+        return "\n".join(parts)
     told = ws.told()
     worth = [s for s in ranked(list(ws.subjects.values())) if s.worth and s.key not in told]
     if worth:
@@ -385,6 +423,9 @@ def _structure(ws: Workspace) -> str:
             f"<code>memory docs story ID</code>.</p><ul>{items}</ul>"
         )
     return "\n".join(parts)
+
+
+NO_STORY = "<p>No story yet. An agent writes one with <code>memory docs story</code>.</p>"
 
 
 def render(ws: Workspace) -> str:
@@ -401,6 +442,8 @@ def render(ws: Workspace) -> str:
         "form-action 'none'; object-src 'none'"
     )
     project = esc(ws.project.main_root.name)
+    off = ws.stories == "off"
+    maps = _maps(ws)
     intro = (
         "How this project behaves, in stories that agents wrote, and where things live. "
         "The words are an agent's. The lines in grey and the tables come from the tool."
@@ -412,16 +455,17 @@ def render(ws: Workspace) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>{project} docs</title><style>{_STYLE}</style></head><body><main>",
         f"<h1>{project}</h1><p>{esc(intro)}</p>",
-        f"<nav><h2>Stories</h2><ul>{nav}</ul></nav>"
-        if stories
-        else ("<p>No story yet. An agent writes one with <code>memory docs story</code>.</p>"),
+        maps if off else "",
+        f"<nav><h2>Stories</h2><ul>{nav}</ul></nav>" if stories else "",
+        "" if stories or off else NO_STORY,
         *(html_text for html_text, _ in stories),
         _structure(ws),
+        "" if off else maps,
         f'<script src="{MERMAID_URL}" integrity="{MERMAID_SRI}" crossorigin="anonymous"></script>',
         f"<script>{_INIT}</script>",
         "</main></body></html>",
     ]
-    return "\n".join(body) + "\n"
+    return "\n".join(part for part in body if part) + "\n"
 
 
 def _can_open() -> bool:

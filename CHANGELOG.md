@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that no area claims shows in an Unsorted box, and the repo test fails on it. The root page
   has one box for each child page. The fixed list of command modules and every hand diagram
   are gone.
+- `memory docs --open` has a Maps section: each atlas page, built from the code when the view
+  is made, so it holds even when `docs/state` is old. A line says whether `docs/state` matches,
+  and names `memory docs --force` when it does not. An "Opens:" line under a diagram links to
+  each page that it opens. With `docs_stories = "off"`, Maps comes first and the story prompts
+  are hidden, and saved stories still show. The view lists the project files once.
 - Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
   Nessa Docs page about one subject: a route (a flow), or a state field group or a state
   function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects
