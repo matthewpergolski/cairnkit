@@ -349,3 +349,19 @@ def test_an_unconfirmed_or_data_rule_is_not_listed_at_the_stop(mem, agent, capsy
     agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
     agent("add", "Use tabs", "--kind", "rule", *SOURCE)
     assert "saved these rules" not in stop(capsys, monkeypatch, stop_hook_active=True)
+
+
+def test_a_held_list_counts_as_shown_only_once_a_prompt_passes_it_on(
+    mem, agent, capsys, monkeypatch
+):
+    owner_said(monkeypatch, "Keep the lockfile.")
+    agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
+    fid = added(capsys.readouterr().out)
+    stop(capsys, monkeypatch, agent="codex", stop_hook_active=True)
+    log = mem / ".sessions" / "s.saved.json"
+    assert json.loads(log.read_text())["saved"] == [{"id": fid, "shown": False, "held": True}]
+    assert fid not in stop(capsys, monkeypatch, agent="codex", stop_hook_active=True)
+    prompt = json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "hi"})
+    monkeypatch.setattr("sys.stdin", io.StringIO(prompt))
+    assert main(["hook", "prompt", "--agent", "codex"]) == 0
+    assert json.loads(log.read_text())["saved"][0]["shown"] is True
