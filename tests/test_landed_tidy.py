@@ -109,7 +109,7 @@ def test_a_told_rule_asks_the_owner_and_apply_skips_it(mem, repo, capsys, monkey
     assert "ask the owner" not in agents
     monkeypatch.setenv("CLAUDECODE", "1")
     applied = tidy(capsys, "--apply", proposal_id(told), proposal_id(agents))
-    assert "skipped" in applied and ids["rule"] in applied and "ask the owner" in applied
+    assert "skipped" in applied and ids["rule"] in applied and "Ask the owner" in applied
     assert status(mem, ids["rule"]) == "active", "an agent does not end a told rule"
     assert status(mem, ids["decision"]) == "expired"
     monkeypatch.delenv("CLAUDECODE")
@@ -165,7 +165,7 @@ def test_a_newer_fact_that_replaces_a_rule_in_words_is_proposed(mem, repo, capsy
         "--kind",
         "decision",
         "--basis",
-        "seen",
+        "told",  # a person wrote the old rule, so only a stated fact replaces it
     )
     out = tidy(capsys)
     line = next(line for line in out.splitlines() if "[replaced-in-words]" in line)

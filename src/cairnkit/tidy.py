@@ -201,7 +201,30 @@ def build_proposals(memory: Memory) -> list[Proposal]:
     proposals += _chains(states)
     proposals += _landed(memory, active)
     proposals += _replaced_in_words(active)
+    for proposal in proposals:
+        _ask_owner(memory, proposal)
     return proposals
+
+
+def _ask_owner(memory: Memory, proposal: Proposal) -> None:
+    """A proposal that moves a fact that a person stated out of active waits for the owner. Its
+    summary gets the exact question (U1). The landed proposal words its own."""
+    for change in proposal.changes:
+        state = memory.states.get(change["id"])
+        if (
+            proposal.ask
+            or not state
+            or not owner_evidence.needs_owner(memory, state, change["status"])
+        ):
+            continue
+        proposal.ask = True
+        question = owner_evidence.owner_ask(
+            memory, [state], change["status"], change["reason"], new=change.get("superseded_by")
+        )
+        proposal.summary += (
+            f' {ASK_OWNER} End your message with: "{question}" After their yes: memory tidy '
+            f"--apply {proposal.id}"
+        )
 
 
 def write_report(memory: Memory, proposals: list[Proposal]) -> str:
@@ -248,16 +271,25 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
     records = []
     chosen = []
     for pid in apply:
-        if by_id[pid].ask and running_tool():
-            ids = ", ".join(change["id"] for change in by_id[pid].changes)
-            print(
-                f"skipped {pid}: a person stated {ids}, so ask the owner the question that "
-                "`memory tidy` shows, and after their yes run its `memory change` command."
+        changes = by_id[pid].changes
+        approvals = [
+            owner_evidence.gate(
+                memory,
+                [memory.states[change["id"]]] if change["id"] in memory.states else [],
+                change["status"],
+                new=change.get("superseded_by"),
             )
+            for change in changes
+        ]
+        waits = next((approval for approval in approvals if not approval.passed), None)
+        if waits is not None:
+            print(f"skipped {pid}: {waits.refusal}")
             continue
         chosen.append(pid)
-        for change in by_id[pid].changes:
+        for change, approval in zip(changes, approvals, strict=True):
             record = {"type": "change", **change, "at": moment, "writer": WRITER}
+            if approval.told:
+                record["author"] = f"agent:{running_tool()}"
             problems = validate_record(record)
             if problems:
                 print(f"error: {pid}: {'; '.join(problems)}")

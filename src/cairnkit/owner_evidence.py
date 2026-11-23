@@ -89,9 +89,10 @@ from cairnkit import plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
-from cairnkit.selection import clean, load_text
+from cairnkit.selection import clean, load_text, person_said
 from cairnkit.session import state_path, write_state
 from cairnkit.signals import owner_typed, starts_a_turn, without_quoted_sentences
+from cairnkit.skills import running_tool
 from cairnkit.told_match import (
     NOT,
     Evidence,
@@ -831,3 +832,61 @@ def names_ids(
             )
         kinds.append(newest)
     return Verdict(True, " and ".join(VIA[kind] for kind in dict.fromkeys(kinds)))
+
+
+@dataclass(frozen=True)
+class Gate:
+    """What the one owner gate decided for an agent's status change of some facts."""
+
+    told: tuple[dict, ...] = ()  # the facts that need the owner's approval
+    verdict: Verdict | None = None  # the approval of them; None when `told` is empty
+    refusal: str = ""  # why the change waits, with the ask to give the owner
+
+    @property
+    def passed(self) -> bool:
+        return self.verdict is None or self.verdict.bound
+
+
+def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
+    """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
+    of active, or purges it. A fact that holds a real secret is free to purge: a `.env` word
+    that anyone can write (`only_plain`) does not make it so."""
+    if status not in ACTIONS or not person_said(state):
+        return False
+    if status == "purged":
+        fact_id = state.get("id")
+        return fact_id not in memory.masked or memory.only_plain(fact_id)
+    return state.get("status") == "active"
+
+
+def gate(
+    memory: Memory,
+    states: list[dict],
+    status: str | None,
+    path: str | None = None,
+    new: str | None = None,
+    new_binds: bool = False,
+) -> Gate:
+    """The one gate of each writer that an agent runs to move a fact out of active: `change`,
+    `purge`, `add --supersedes` and `tidy --apply`. Each fact that a person stated needs the
+    owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
+    none."""
+    told = [state for state in states if needs_owner(memory, state, status)]
+    if status == "superseded" and (new_binds or person_said(memory.states.get(new or "") or {})):
+        told = []  # the owner's words confirmed the new fact
+    if not told or not running_tool():
+        return Gate()
+    ids = [state["id"] for state in told]
+    verdict = names_ids(memory, ids, status, path=path, new=new)
+    if verdict.bound:
+        return Gate(tuple(told), verdict)
+    ask = owner_ask(memory, told, status, "REASON", path=path, new=new)
+    typed = typed_form(status, ids, path=path, new=new)
+    refusal = (
+        f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on the "
+        f"owner's approval in this session, and {verdict.via}. Nothing was written. Ask the owner: "
+        f"end your message with this exact text, with your reason in one sentence for REASON: "
+        f'"{ask}" After the owner\'s yes, run your command again. Or the owner types "{typed}". '
+        "Or the owner runs your command in their own shell."
+    )
+    return Gate(tuple(told), verdict, refusal)

@@ -337,7 +337,19 @@ def add_fact(memory: Memory, args) -> str | None:
     unconfirmed = (verdict is not None and not verdict.bound) or (
         inherited and args.basis == "told" and not person_said(masked_target)
     )
-    mine = {"basis": args.basis, **({"confirmed": False} if unconfirmed else {})}
+    tool = running_tool()
+    author = getattr(args, "author", None) or (f"agent:{tool}" if tool else None)
+    mine = {
+        "kind": args.kind,
+        "basis": args.basis,
+        **({"confirmed": False} if unconfirmed else {}),
+        **({"author": author} if author else {}),
+    }
+    clean_copy = (
+        masked_target is not None
+        and not memory.only_plain(masked_target["id"])
+        and _keeps_the_words(str(masked_target.get("text", "")), args.text)
+    )
     summary = getattr(args, "summary", None)
     if isinstance(summary, str):
         summary = summary.strip() or None
@@ -411,16 +423,15 @@ def add_fact(memory: Memory, args) -> str | None:
         target = _need_fact(memory, supersedes) if supersedes else None
         if target and target["status"] != "active":
             raise Refused(f"{supersedes} is {target['status']}, not active")
-        # An agent's new fact replaces a person's only when the owner's words confirm it, so two
-        # rules that bind and differ never stand side by side.
-        agent_only = running_tool() and person_said(target or {}) and not stated(mine)
-        if (
-            target
-            and args.supersedes
-            and not masked_target
-            and (outranks(target, mine) or agent_only)
-        ):
-            kept, supersedes = target, None
+        if target and args.supersedes:
+            # A clean copy of a fact that holds a real secret keeps the owner's words, so it
+            # needs no approval. Any other replacement of a person's fact goes through the gate.
+            approval = owner_evidence.gate(
+                memory, [] if clean_copy else [target], "superseded", new_binds=person_said(mine)
+            )
+            outranked = not masked_target and not approval.told and outranks(target, mine)
+            if not approval.passed or outranked:
+                kept, supersedes = target, None
         if supersedes and target and not files:  # a new text keeps what the fact is about
             files = [str(f) for f in target.get("files") or [] if not holds_mask(str(f))]
         for other in (near[0] if near else None, kept, retired[0] if retired else None):
@@ -616,14 +627,11 @@ def change_fact(memory: Memory, args) -> None:
         _check_secrets(memory, args.reason, args.enforced_by, names=(args.held_by,))
         _check_not_itself(args, ids)
         path = _held_by_path(memory, args, ids) if args.held_by else None
-        told = [s for s in states if _gated(args, s)]
-        if args.superseded_by and person_said(_need_fact(memory, args.superseded_by)):
-            told = []  # the owner's words confirmed the new fact
-        new = args.superseded_by
-        verdict = _check_owner(memory, told, args.status, path, new) if told else None
+        approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
+        told = approval.told
         for state in states:
             where = f"{state['id']}: "
-            records.append(_one_change(memory, args, state, ids, at, writer))
+            records.append(_one_change(memory, args, state, ids, at, writer, state in told))
     except Refused as exc:
         if len(ids) == 1:
             raise
@@ -638,7 +646,7 @@ def change_fact(memory: Memory, args) -> None:
     for state in told:
         print(
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "
-            f"by {verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
+            f"by {approval.verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
         )
     if records[0].get("held_by"):
         for line in _held_by_notes(memory, records[0]["held_by"], states):
@@ -658,36 +666,21 @@ def _check_not_itself(args, ids: list[str]) -> None:
             )
 
 
-def _gated(args, state: dict) -> bool:
-    """An agent ends, promotes or replaces a fact that a person stated. Only the owner may."""
-    return args.status in owner_evidence.ACTIONS and bool(running_tool()) and person_said(state)
+def _owner_gate(memory: Memory, states: list[dict], status, path=None, new=None):
+    """The owner gate (owner_evidence.gate), or nothing is written. --reason is the agent's
+    text, so it approves nothing."""
+    approval = owner_evidence.gate(memory, states, status, path, new)
+    if not approval.passed:
+        raise Refused(approval.refusal)
+    return approval
 
 
-def _check_owner(
-    memory: Memory, told: list[dict], status: str, path=None, new=None
-) -> owner_evidence.Verdict:
-    """The owner approved `status` for each fact in `told` in this session, or nothing changes.
-    --reason is the agent's text, so it approves nothing here."""
-    ids = [state["id"] for state in told]
-    verdict = owner_evidence.names_ids(memory, ids, status, path=path, new=new)
-    if verdict.bound:
-        return verdict
-    action = owner_evidence.ACTIONS[status]
-    ask = owner_evidence.owner_ask(memory, told, status, "REASON", path=path, new=new)
-    typed = owner_evidence.typed_form(status, ids, path=path, new=new)
-    raise Refused(
-        f"a person stated {', '.join(ids)}, so an agent may {action.verb} only on the owner's "
-        f"approval in this session, and {verdict.via}. Nothing was written. Ask the owner: end "
-        f'your message with this exact text, with your reason in one sentence for REASON: "{ask}" '
-        f'After the owner\'s yes, run your command again. Or the owner types "{typed}". Or the '
-        "owner runs your command in their own shell."
-    )
-
-
-def _one_change(memory: Memory, args, state: dict, ids: list[str], at: str, writer: str) -> dict:
+def _one_change(
+    memory: Memory, args, state: dict, ids: list[str], at: str, writer: str, approved: bool
+) -> dict:
     fact_id = state["id"]
     change: dict = {"type": "change", "id": fact_id, "at": at}
-    if _gated(args, state):
+    if approved:
         change["author"] = f"agent:{running_tool()}"
     if args.status:
         change["status"] = args.status
@@ -924,9 +917,8 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
     if any(find_secrets(item.text, memory.env) for item in torn) and not _says_secret(reason, yes):
         raise Refused(_line_route(f"this torn line of {fact_id}", fact_id))
     state = memory.states.get(fact_id)
-    # A fact that holds a secret is the agent's to purge; any other fact a person stated is not.
-    if state and running_tool() and person_said(state) and fact_id not in memory.masked:
-        _check_owner(memory, [state], "purged")
+    if state:
+        _owner_gate(memory, [state], "purged")
     if not yes:
         raise Refused(
             f"purge removes {fact_id} for good and cannot be undone. "
