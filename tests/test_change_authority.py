@@ -13,8 +13,6 @@ from test_told_claims import facts, prompt, transcripts  # noqa: F401
 
 from cairnkit.cli import main
 
-HOW = "quote the owner's words in this turn, or the owner runs"
-
 
 def add(capsys, monkeypatch, *args: str, agent: bool = False) -> tuple[str, str]:
     if agent:
@@ -64,7 +62,7 @@ def test_an_unconfirmed_claim_cannot_replace_the_owner_rule(mem, capsys, monkeyp
     )
     assert "told: not confirmed" in out
     code, out = change(capsys, monkeypatch, old, new)
-    assert code != 0 and HOW in out
+    assert code != 0 and f"Replace {old} with {new}?" in out
     assert status(mem, old) == "active"
 
 
@@ -72,7 +70,7 @@ def test_a_seen_fact_cannot_replace_the_owner_rule(mem, capsys, monkeypatch):
     old = owner_rule(capsys, monkeypatch)
     new, _ = add(capsys, monkeypatch, "Force-push is used.", "--basis", "seen", agent=True)
     code, out = change(capsys, monkeypatch, old, new)
-    assert code != 0 and HOW in out
+    assert code != 0 and f"Replace {old} with {new}?" in out
     assert status(mem, old) == "active"
 
 
@@ -122,5 +120,5 @@ def test_add_supersedes_says_how_to_confirm(mem, capsys, monkeypatch):
         old,
         agent=True,
     )
-    assert "not superseded" in out and HOW in out
+    assert "not superseded" in out and f"Replace {old} with f-" in out
     assert status(mem, old) == "active"
