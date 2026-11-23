@@ -504,8 +504,8 @@ def add_fact(memory: Memory, args) -> str | None:
         )
     if fact["kind"] == "rule" and one_work(fact["text"]):
         told = (
-            " It replaces this rule only when the owner's words in this turn confirm it (the "
-            "told check). If they do not, ask the owner."
+            " It replaces this rule only after the owner's yes to the Replace question that the "
+            "tool then prints."
             if fact["basis"] == "told"
             else ""
         )

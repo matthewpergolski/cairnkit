@@ -74,9 +74,7 @@ def test_a_seen_fact_cannot_replace_the_owner_rule(mem, capsys, monkeypatch):
     assert status(mem, old) == "active"
 
 
-def test_a_confirmed_claim_replaces_the_owner_rule_only_on_the_owners_yes(
-    mem, capsys, monkeypatch
-):
+def test_a_confirmed_claim_replaces_the_owner_rule_only_on_the_owners_yes(mem, capsys, monkeypatch):
     old = owner_rule(capsys, monkeypatch)
     prompt(capsys, monkeypatch, "From now on, never force-push to any branch.")
     new, out = add(
