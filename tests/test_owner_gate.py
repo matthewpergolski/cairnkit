@@ -235,3 +235,24 @@ def test_a_typed_replace_lets_add_replace_and_bind(mem, capsys, monkeypatch):
     assert new["basis"] == "told" and new["owner_words"]["via"] == "prompt"
     page = head(capsys)
     assert "Use pip for Python." in page and UV_RULE not in page
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "My recs:\n- Shall I end {a}?",
+        "**Recommendations:**\n1. End {a}?\n2. Run the tests.",
+        "I recommend this: End {a}?",
+        "My recs:\n- Promote {a} to RULES.md?",
+    ],
+)
+def test_go_with_your_recs_ends_no_stated_rule(mem, repo, capsys, monkeypatch, tmp_path, message):
+    a = added(owner_add(capsys, UV_RULE))
+    (repo / "RULES.md").write_text("x\n")
+    path = session_with_proposal(tmp_path, message.format(a=a))
+    prompt(capsys, monkeypatch, "go with your recs", transcript_path=path)
+    argv = ("--status", "promoted", "--held-by", "RULES.md") if "Promote" in message else (
+        "--status", "expired")  # fmt: skip
+    code, out = agent_change(capsys, monkeypatch, a, *argv, "--reason", "x")
+    assert code == 1, out
+    assert status(mem, a) == "active"

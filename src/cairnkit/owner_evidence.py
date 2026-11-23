@@ -10,7 +10,7 @@ state (see session.py), so the other hooks of a session do not read or write it.
      "built": the one of them that the hook built because no payload named it, or absent,
      "prompts": [{"at", "text"}],                # the newest PROMPTS_KEPT owner prompts
      "choices": [{"at", "kind", "text", "answer"}],  # answers to agent questions, this turn only
-     "approval": {"at", "text", "prompt"} | null}  # what this turn's "yes" approved
+     "approval": {"at", "text", "prompt", "recs"?} | null}  # what this turn's "yes" approved
 
 A prompt keeps only what the owner typed (`signals.owner_typed`): a paste, a quoted line, a
 side agent's note and a quoted sentence are someone else's words. A free answer to an agent
@@ -166,6 +166,7 @@ VIA = {
     "prompt": "words the owner typed in this session",
     "choice": "the option the owner picked in this turn",
     "approval": "the proposal the owner approved in this turn",
+    "recs": "the proposal the owner approved in this turn (a yes to the recommendations)",
 }
 
 
@@ -303,7 +304,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
             # A cut sentence can lose its `unless ...`, so only whole sentences are kept.
             text = text[:PROPOSAL_CHARS].rpartition("\n")[0]
         if text:
-            approval = {"at": moment, "text": text, "prompt": own}
+            approval = {
+                "at": moment,
+                "text": text,
+                "prompt": own,
+                **({"recs": True} if recs else {}),
+            }
     data = {
         "root": str(memory.project.root),
         "agent": agent,
@@ -628,7 +634,8 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
             )
         )
     ):
-        rows.append((approval, Evidence("approval", str(approval.get("text", "")))))
+        kind = "recs" if approval.get("recs") else "approval"
+        rows.append((approval, Evidence(kind, str(approval.get("text", "")))))
     rows.sort(key=lambda pair: at if isinstance(at := pair[0].get("at"), (int, float)) else 0.0)
     return [item for _, item in rows]
 

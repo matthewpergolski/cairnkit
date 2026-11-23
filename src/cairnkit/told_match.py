@@ -175,7 +175,7 @@ def _letters(text: str) -> str:
 class Evidence:
     """One piece of the owner's evidence."""
 
-    kind: str  # "prompt", "choice" or "approval"
+    kind: str  # "prompt", "choice", "approval", or "recs" for a yes to the recommendations
     text: str
 
 
@@ -264,7 +264,7 @@ def units(evidence: Evidence) -> list[tuple[str, tuple[Token, ...]]]:
     before every commit" too, but "push to main, but never on Fridays" keeps its clause."""
     found = []
     for raw in _UNIT_END.split(evidence.text):
-        part = _asked(raw) if evidence.kind == "approval" else raw
+        part = _asked(raw) if evidence.kind in ("approval", "recs") else raw
         if evidence.kind == "prompt" and not states_a_rule(_unframed(part)):
             continue
         text = _unframed(part)

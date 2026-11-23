@@ -13,7 +13,12 @@ from cairnkit.secretscan import mask, readable
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, render
 from cairnkit.state import effective_status
 
-OWNER_WORDS = {"prompt": "you said", "choice": "you picked", "approval": "you approved"}
+OWNER_WORDS = {
+    "prompt": "you said",
+    "choice": "you picked",
+    "approval": "you approved",
+    "recs": "you approved",
+}
 
 
 def run_show(memory: Memory, fact_id: str) -> int:
