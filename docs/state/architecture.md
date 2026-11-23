@@ -3,7 +3,7 @@ id: architecture
 title: "Package architecture"
 kind: service
 status: implemented
-summary: "CLI entry points and the main cairnkit modules."
+summary: "The areas of the package, the imports between them, and the commands."
 parent: cairnkit
 sources:
   - src/cairnkit/adapters.py
@@ -23,6 +23,7 @@ sources:
   - src/cairnkit/docs_asks.py
   - src/cairnkit/docs_cmd.py
   - src/cairnkit/docs_inventory.py
+  - src/cairnkit/docs_maps.py
   - src/cairnkit/docs_pages_behavior.py
   - src/cairnkit/docs_pages_cairnkit.py
   - src/cairnkit/docs_pages_generic.py
@@ -87,97 +88,165 @@ sources:
   - src/cairnkit/update.py
   - src/cairnkit/usage.py
   - src/cairnkit/writing.py
-diagramLinks: {}
+diagramLinks:
+  a_cli: area-cli
+  a_docs: area-docs
+  a_hooks: area-hooks
+  a_guards: area-guards
+  a_load: area-load
+  a_facts: area-facts
+  a_tidy: area-tidy
+  a_board: area-board
+  a_rules: area-rules
+  a_trust: area-trust
+  a_setup: area-setup
+  a_core: area-core
 ---
 
 # Package architecture
 
-The `memory` / `cairnkit` CLI dispatches into command modules. Shared helpers sit under library modules. Facts live outside the repo and are linked in as `memory-bank`.
+Each box is an area of modules, named in `AREAS` in `src/cairnkit/docs_pages_cairnkit.py`. An arrow means that a module of one area imports a module of the other, at any depth in the file. A box opens a page that lists its modules.
 
 ```mermaid
 flowchart TB
-    CLI[cli] --> Commands[command modules]
-    CLI --> Library[library modules]
-    Commands --> autotidy[autotidy]
-    Commands --> board[board]
-    Commands --> check[check]
-    Commands --> docs_cmd[docs_cmd]
-    Commands --> followups[followups]
-    Commands --> hookrun[hookrun]
-    Commands --> hooks_cmd[hooks_cmd]
-    Commands --> init[init]
-    Commands --> instructions[instructions]
-    Commands --> load[load]
-    Commands --> migrate[migrate]
-    Commands --> migrate_refs[migrate_refs]
-    Commands --> presets[presets]
-    Commands --> reading[reading]
-    Commands --> refresh[refresh]
-    Commands --> skills[skills]
-    Commands --> tidy[tidy]
-    Commands --> update[update]
-    Commands --> writing[writing]
-    Library --> adapters[adapters]
-    Library --> beforeshell[beforeshell]
-    Library --> branchgate[branchgate]
-    Library --> candidates[candidates]
-    Library --> cards[cards]
-    Library --> clock[clock]
-    Library --> config[config]
-    Library --> deadline[deadline]
-    Library --> detect[detect]
-    Library --> discover[discover]
-    Library --> docs_asks[docs_asks]
-    Library --> docs_inventory[docs_inventory]
-    Library --> docs_pages_behavior[docs_pages_behavior]
-    Library --> docs_pages_cairnkit[docs_pages_cairnkit]
-    Library --> docs_pages_generic[docs_pages_generic]
-    Library --> docs_python[docs_python]
-    Library --> docs_script[docs_script]
-    Library --> docs_shape[docs_shape]
-    Library --> docs_stop[docs_stop]
-    Library --> docs_story[docs_story]
-    Library --> docs_story_page[docs_story_page]
-    Library --> docs_subjects[docs_subjects]
-    Library --> docs_view[docs_view]
-    Library --> enforcement[enforcement]
-    Library --> envsecrets[envsecrets]
-    Library --> forgery[forgery]
-    Library --> githook[githook]
-    Library --> harness_local[harness_local]
-    Library --> helpers[helpers]
-    Library --> hygiene[hygiene]
-    Library --> ignore[ignore]
-    Library --> install_source[install_source]
-    Library --> instruction_files[instruction_files]
-    Library --> landed[landed]
-    Library --> legacy[legacy]
-    Library --> live[live]
-    Library --> loopbreak[loopbreak]
-    Library --> markers[markers]
-    Library --> memory[memory]
-    Library --> native[native]
-    Library --> owner_evidence[owner_evidence]
-    Library --> paths[paths]
-    Library --> plainfile[plainfile]
-    Library --> progress[progress]
-    Library --> ranking[ranking]
-    Library --> repair[repair]
-    Library --> rule_notices[rule_notices]
-    Library --> rules[rules]
-    Library --> rules_target[rules_target]
-    Library --> schema[schema]
-    Library --> secretscan[secretscan]
-    Library --> selection[selection]
-    Library --> session[session]
-    Library --> signals[signals]
-    Library --> similar[similar]
-    Library --> state[state]
-    Library --> store[store]
-    Library --> told_match[told_match]
-    Library --> transcripts[transcripts]
-    Library --> transfer[transfer]
-    Library --> usage[usage]
-    memory --> store
-    load --> memory
+    a_cli["cli"]
+    a_docs["docs"]
+    a_hooks["hooks"]
+    a_guards["guards"]
+    a_load["load"]
+    a_facts["facts"]
+    a_tidy["tidy"]
+    a_board["board"]
+    a_rules["rules"]
+    a_trust["trust"]
+    a_setup["setup"]
+    a_core["core"]
+    a_board --> a_cli
+    a_board --> a_core
+    a_board --> a_facts
+    a_board --> a_hooks
+    a_board --> a_load
+    a_board --> a_setup
+    a_board --> a_trust
+    a_cli --> a_board
+    a_cli --> a_core
+    a_cli --> a_docs
+    a_cli --> a_facts
+    a_cli --> a_hooks
+    a_cli --> a_load
+    a_cli --> a_rules
+    a_cli --> a_setup
+    a_cli --> a_tidy
+    a_core --> a_hooks
+    a_core --> a_load
+    a_core --> a_setup
+    a_core --> a_trust
+    a_docs --> a_board
+    a_docs --> a_core
+    a_docs --> a_facts
+    a_docs --> a_hooks
+    a_docs --> a_load
+    a_docs --> a_setup
+    a_facts --> a_board
+    a_facts --> a_core
+    a_facts --> a_guards
+    a_facts --> a_hooks
+    a_facts --> a_load
+    a_facts --> a_rules
+    a_facts --> a_setup
+    a_facts --> a_tidy
+    a_facts --> a_trust
+    a_guards --> a_core
+    a_guards --> a_load
+    a_guards --> a_setup
+    a_guards --> a_trust
+    a_hooks --> a_board
+    a_hooks --> a_core
+    a_hooks --> a_docs
+    a_hooks --> a_facts
+    a_hooks --> a_guards
+    a_hooks --> a_load
+    a_hooks --> a_rules
+    a_hooks --> a_setup
+    a_hooks --> a_tidy
+    a_hooks --> a_trust
+    a_load --> a_board
+    a_load --> a_core
+    a_load --> a_facts
+    a_load --> a_guards
+    a_load --> a_hooks
+    a_load --> a_rules
+    a_load --> a_setup
+    a_load --> a_tidy
+    a_load --> a_trust
+    a_rules --> a_core
+    a_rules --> a_hooks
+    a_rules --> a_load
+    a_rules --> a_setup
+    a_rules --> a_tidy
+    a_rules --> a_trust
+    a_setup --> a_core
+    a_setup --> a_docs
+    a_setup --> a_facts
+    a_setup --> a_hooks
+    a_setup --> a_load
+    a_setup --> a_rules
+    a_setup --> a_tidy
+    a_setup --> a_trust
+    a_tidy --> a_core
+    a_tidy --> a_facts
+    a_tidy --> a_load
+    a_tidy --> a_rules
+    a_tidy --> a_setup
+    a_tidy --> a_trust
+    a_trust --> a_core
+    a_trust --> a_facts
+    a_trust --> a_hooks
+    a_trust --> a_load
 ```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `memory init` | make the memory folder and link it into each checkout |
+| `memory migrate` | fold a prose memory folder (memory-bank) into the memory |
+| `memory preset` | list, show or add rule presets |
+| `memory preset list` | list the presets |
+| `memory preset show` | print the rules of a preset |
+| `memory preset add` | add the missing rules of presets to this memory |
+| `memory skills` | check or install the pstack skills for your agent tools |
+| `memory skills status` | say which tools have pstack, and which version |
+| `memory skills install` | install or update pstack at user level (shows the plan without --yes) |
+| `memory update` | install the newest memory from its source |
+| `memory status` | say the version, the source, and what needs an update |
+| `memory instructions` | print or write the rules block for agents |
+| `memory add` | write a new fact |
+| `memory change` | change the status or links of one or more facts |
+| `memory keep` | make a short-term fact long-term |
+| `memory purge` | remove a fact for good (secrets only) |
+| `memory repair` | settle bad lines and a bad config that `memory check` names; deletes no fact |
+| `memory check` | check facts, links and secrets |
+| `memory hooks` | connect memory to agent tools and git |
+| `memory hooks install` | install the hooks |
+| `memory hooks uninstall` | remove the hooks |
+| `memory load` | print the facts for this session |
+| `memory board` | show what the agent and its helpers work on, what waits and what is left |
+| `memory card` | add a card to the board, or move one |
+| `memory card add` | write a new card (default: in next) |
+| `memory card start` | doing now, held by you and this checkout |
+| `memory card next` | first in next, and free |
+| `memory card backlog` | back to the backlog, and free |
+| `memory card show` | print one card and its history |
+| `memory card block` | the card waits for something |
+| `memory card done` | the work is done |
+| `memory card drop` | the work will not be done |
+| `memory show` | print one fact and its history |
+| `memory tidy` | list clean-up changes that need a decision |
+| `memory search` | find facts, then note lines, by words |
+| `memory export` | print this project's facts as dated lines, to paste into another assistant |
+| `memory import` | add facts from an export, another assistant's answer, or Claude Code's notes |
+| `memory docs` | write a Nessa Docs atlas (docs/state) for this project |
+| `memory docs story` | list the subjects and their stories, or print one subject's shape and a brief |
+| `memory docs save` | check a story against the shape and record its fingerprint |
+| `memory docs forget` | drop the saved record of one story; the story file stays |

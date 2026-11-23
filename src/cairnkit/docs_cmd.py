@@ -6,12 +6,16 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cairnkit import plainfile
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import Project
 from cairnkit.selection import clean_path
 from cairnkit.writing import fail
+
+if TYPE_CHECKING:
+    from cairnkit.docs_inventory import ProjectInventory
 
 STATE_DIR = Path("docs") / "state"
 _SCALAR = r'(?:[A-Za-z0-9_./-]+|"(?:[^"\\]|\\.)*")'
@@ -108,12 +112,13 @@ def render_page(page: Page) -> str:
     return "\n".join(lines)
 
 
-def build_atlas(project: Project) -> list[Page]:
+def build_atlas(project: Project, inv: ProjectInventory | None = None) -> list[Page]:
+    """The atlas pages from `inv`, or from a new inventory, which raises ListingFailed."""
     from cairnkit.docs_inventory import ProjectKind, inventory
     from cairnkit.docs_pages_cairnkit import build_cairnkit_pages
     from cairnkit.docs_pages_generic import build_generic_pages
 
-    inv = inventory(project.root)  # raises ListingFailed
+    inv = inventory(project.root) if inv is None else inv
     if inv.kind is ProjectKind.CAIRNKIT:
         return build_cairnkit_pages(project.root, inv)
     return build_generic_pages(project.root, inv)
@@ -179,14 +184,24 @@ def atlas_freshness(project: Project) -> AtlasFreshness:
     """How the atlas on disk compares with the code. No file in the project makes it raise."""
     from cairnkit.docs_inventory import ListingFailed
 
-    root = project.root
-    disk = _atlas_pages(root)
+    disk = _atlas_pages(project.root)
     if not disk:
         return Absent()
     try:
         pages = build_atlas(project)
     except ListingFailed as exc:
         return Unknown(str(exc))
+    return freshness(project.root, pages, disk)
+
+
+def freshness(
+    root: Path, pages: list[Page], disk: dict[Path, str] | None = None
+) -> Absent | Current | Stale:
+    """How the atlas on disk compares with these pages. `disk` is the atlas on disk when the
+    caller has listed it already."""
+    disk = _atlas_pages(root) if disk is None else disk
+    if not disk:
+        return Absent()
     fresh = {
         root / STATE_DIR / page.state_path: _strip_source_revision(render_page(page))
         for page in pages

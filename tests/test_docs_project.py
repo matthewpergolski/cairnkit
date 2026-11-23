@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import plant_cairnkit
 
 from cairnkit.cli import main
 from cairnkit.docs_inventory import ProjectKind, detect_project_kind
@@ -216,14 +217,7 @@ def test_docs_generic_rerun_is_byte_stable(mem: Path, repo: Path):
 
 
 def test_docs_cairnkit_kind_writes_session_lifecycle_and_architecture(mem: Path, repo: Path):
-    _write(
-        repo / "pyproject.toml",
-        _pyproject("cairnkit", "A private, dated memory for any project."),
-    )
-    folder = repo / "src" / "cairnkit"
-    _write(folder / "__init__.py", "")
-    for name in ("cli", "hookrun", "load", "schema", "state", "store", "memory", "docs_cmd"):
-        _write(folder / f"{name}.py", f"# {name}\n")
+    plant_cairnkit(repo, load="# load\n", docs_cmd="# docs_cmd\n")
     assert main(["docs", "--force"]) == 0
     names = {p.name for p in state_dir(repo).rglob("*.md")}
     assert {"README.md", "agent-session.md", "fact-lifecycle.md", "architecture.md"} <= names
@@ -233,7 +227,7 @@ def test_docs_cairnkit_kind_writes_session_lifecycle_and_architecture(mem: Path,
     assert "kind: statechart" in life and "stateDiagram" in life
     assert "kind: flow" in session and "```mermaid" in session
     assert "kind: service" in arch
-    assert "Commands --> docs_cmd" in arch
+    assert 'a_docs["docs"]' in arch and "  a_docs: area-docs" in arch
     assert "sourceRevision:" not in life
     assert "sourceRevision:" not in session
     assert "sourceRevision:" not in arch

@@ -5,7 +5,13 @@ import sys
 import time
 
 import pytest
-from conftest import assert_marker_gone, git, hung_marker, write_hung_interpreter
+from conftest import (
+    assert_marker_gone,
+    git,
+    hung_marker,
+    plant_cairnkit,
+    write_hung_interpreter,
+)
 
 from cairnkit.cli import main
 
@@ -18,16 +24,7 @@ def state_dir(repo):
 
 def plant_cairnkit_atlas_sources(repo) -> None:
     """Make the throwaway repo classify as cairnkit so session/lifecycle pages exist."""
-    (repo / "pyproject.toml").write_text(
-        '[project]\nname = "cairnkit"\nversion = "0.3.0"\n'
-        'description = "A private, dated memory for any project."\n',
-        encoding="utf-8",
-    )
-    folder = repo / "src" / "cairnkit"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "__init__.py").write_text("", encoding="utf-8")
-    for name in ("cli", "hookrun", "load", "schema", "state", "store", "memory", "docs_cmd"):
-        (folder / f"{name}.py").write_text(f"# {name}\n", encoding="utf-8")
+    plant_cairnkit(repo, load="# load\n", docs_cmd="# docs_cmd\n")
 
 
 def edit_body(page) -> str:

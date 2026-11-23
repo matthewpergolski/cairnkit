@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- cairnkit's own atlas pages now come from the code, with no model. The fact lifecycle page
+  and a new card lifecycle page draw each value of `schema.STATUSES` and `cards.STATES` (and
+  `purged`), with one row for each move and the function that writes it. The rows are a table
+  in `docs_pages_cairnkit.py`, and `tests/test_maps_cover.py` fails when a row and the code
+  disagree. The test finds a literal write of a state in each form the code uses: a field set
+  to a literal, a dict, a keyword, a dataclass field, a module constant, and a call to a
+  function that writes its parameter. So the automatic retire at session start, the 0.3.1
+  cleanup and the story card have rows. A row can start at a group of states that the code
+  holds, such as "Any open state" (`cards.OPEN`) or "Any state but purged". Only the cairnkit
+  repo sees a page change. The pages depend on the installed version, so CI and each machine
+  must run the same version.
+- cairnkit's hook flow page (`agent-session`) now comes from the code: each `memory hook`
+  event and the `hookrun` function that runs it, with the git hooks that read no payload in
+  their own group. The architecture page lists each command that `memory --help` shows, read
+  from `cli.build_parser`. A new hook branch or command changes the page. The repo test calls
+  `run_hook` for each event with each handler stubbed, so the page must name the handler that
+  really runs. A branch on the event that the page cannot read fails the test.
+- cairnkit's architecture page now draws the areas of the package (a table in
+  `docs_pages_cairnkit.py`) and an arrow where a module of one area imports a module of
+  another, also inside a function. Each area has its own page that lists its modules. A module
+  that no area claims shows in an Unsorted box, and the repo test fails on it. The root page
+  has one box for each child page. The fixed list of command modules and every hand diagram
+  are gone.
+- `memory docs --open` has a Maps section: each atlas page, built from the code when the view
+  is made, so it holds even when `docs/state` is old. A line says whether `docs/state` matches,
+  and names `memory docs --force` when it does not. An "Opens:" line under a diagram links to
+  each page that it opens. With `docs_stories = "off"`, Maps comes first and the story prompts
+  are hidden, and saved stories still show. The view lists the project files once.
+  `atlas_freshness` now calls a new `freshness`, so the story fingerprint of
+  `docs_cmd.atlas_freshness` in cairnkit's own repo changes and `docs_cmd.freshness` is a new
+  subject. The cairnkit memory has stories off, so no story ask starts. Other repos see no story
+  change.
 - Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
   Nessa Docs page about one subject: a route (a flow), or a state field group or a state
   function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects

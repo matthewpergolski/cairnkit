@@ -155,6 +155,85 @@ def mem(repo: Path) -> Path:
     return repo.parent / "proj.memory"
 
 
+# Minimal real sources of a repo of the cairnkit kind, for its atlas pages.
+PYPROJECT = (
+    '[project]\nname = "cairnkit"\nversion = "0.3.0"\n'
+    'description = "A private, dated memory for any project."\n'
+)
+SCHEMA = 'STATUSES = ("active", "superseded", "expired", "wrong", "promoted")\n'
+CARDS = """\
+STATES = ("backlog", "next", "doing", "blocked", "done", "dropped")
+OPEN = ("doing", "blocked", "next", "backlog")
+
+
+def moved(card, state, by, why=""):
+    card["state"] = state
+    return card
+"""
+HOOKRUN = """\
+def run_hook(project, flag, event, agent):
+    if event in ("pre-push", "post-merge"):
+        return git_event(project, flag)
+    payload = read_payload()
+    if event == "session-start":
+        return session_start(project, flag, agent, payload)
+    if event in ("after-shell", "post-tool"):
+        return after_shell(project, flag, agent, payload)
+    if event == "legacy":
+        return legacy(project)
+    return stop(project, flag, agent, payload)
+"""
+CLI = """\
+import argparse
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="memory")
+    common = argparse.ArgumentParser(add_help=False)
+    sub = parser.add_subparsers(dest="command")
+    p = sub.add_parser("add", parents=[common], help="write a new fact")
+    for name, text in (("keep", "make a short-term fact long-term"), ("promote", None)):
+        p = sub.add_parser(name, parents=[common], **({"help": text} if text else {}))
+    p = sub.add_parser("hook", parents=[common])
+    p.add_argument(
+        "event",
+        choices=("session-start", "stop", "pre-push", "post-merge", "after-shell", "post-tool",
+                 "prompt"),
+    )
+    p = sub.add_parser("card", help="add a card to the board, or move one")
+    card_sub = p.add_subparsers(dest="card_command", required=True)
+    h = card_sub.add_parser("add", help="write a new card")
+    for action, text in (("start", "doing now"), ("show", "print one card")):
+        h = card_sub.add_parser(action, help=text)
+    return parser
+"""
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def plant_cairnkit(repo: Path, **sources: str) -> Path:
+    """A repo of the cairnkit kind with minimal real sources. A keyword replaces one module."""
+    write(repo / "pyproject.toml", PYPROJECT)
+    folder = repo / "src" / "cairnkit"
+    modules = {
+        "__init__": "",
+        "schema": SCHEMA,
+        "cards": CARDS,
+        "hookrun": HOOKRUN,
+        "cli": CLI,
+        "state": "from cairnkit import schema\n",
+        "store": "",
+        "memory": "def load():\n    from cairnkit import store\n",
+        **sources,
+    }
+    for name, text in modules.items():
+        write(folder / f"{name}.py", text)
+    return folder
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 # Every rule key of the dev preset. A new or renamed rule must change this set.

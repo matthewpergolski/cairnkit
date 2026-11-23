@@ -21,6 +21,7 @@ from pathlib import Path
 
 from cairnkit import plainfile
 from cairnkit.clock import now, stamp
+from cairnkit.docs_inventory import ProjectInventory
 from cairnkit.docs_shape import (
     CallSite,
     CodeIndex,
@@ -304,6 +305,8 @@ class Workspace:
     records: dict[str, Record]
     index_problem: str | None
     glossary: str | None
+    inv: ProjectInventory
+    stories: str  # the owner's `docs_stories` mode
     _known: set[str] | None = None
 
     @classmethod
@@ -330,6 +333,8 @@ class Workspace:
             records=records,
             index_problem=problem,
             glossary=glossary,
+            inv=inv,
+            stories=memory.config.get("docs_stories", "auto"),
         )
 
     def subject_for(self, record: Record) -> Subject | None:

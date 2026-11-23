@@ -788,3 +788,77 @@ def test_front_matter_keeps_a_comma_inside_quotes():
 
     front, _ = front_matter("---\nx: [\"a, b\", c, 'it''s, so', it's]\ny: {k: \"1, 2\"}\n---\n")
     assert front == {"x": ["a, b", "c", "it's, so", "it's"], "y": {"k": "1, 2"}}
+
+
+def view(mem: Path) -> str:
+    assert main(["docs", "--open"]) == 0
+    return (mem / "docs" / "view.html").read_text(encoding="utf-8")
+
+
+def test_view_draws_each_map_and_each_opens_link_lands(mem: Path, repo: Path):
+    from conftest import plant_cairnkit
+
+    plant_cairnkit(repo)
+    page = view(mem)
+    sections = re.findall(r'<section id="map-([\w-]+)">(.*?)</section>', page, re.DOTALL)
+    ids = [name for name, _ in sections]
+    assert ids[:4] == ["cairnkit", "agent-session", "fact-lifecycle", "card-lifecycle"]
+    assert "architecture" in ids and "area-core" in ids
+    for name, body in sections:
+        assert body.count('<pre class="mermaid">') == (0 if name.startswith("area-") else 1)
+    opens = re.findall(r'<p class="tool">Opens: (.*?)</p>', page)
+    assert len(opens) == 2, "the root and the architecture page"
+    targets = re.findall(r'href="#map-([\w-]+)"', page)
+    assert {"agent-session", "area-core"} <= set(targets)
+    assert set(targets) <= set(ids)
+    assert '<a href="#maps">Maps</a>' in page
+    assert "No pages in <code>docs/state</code> yet." in page
+
+
+def test_view_says_whether_docs_state_matches_the_maps(mem: Path, repo: Path):
+    from conftest import SCHEMA, plant_cairnkit
+
+    plant_cairnkit(repo)
+    assert main(["docs", "--force"]) == 0
+    assert "The pages in <code>docs/state</code> match these." in view(mem)
+    plant_cairnkit(repo, schema=SCHEMA.replace('"promoted"', '"promoted", "held"'))
+    page = view(mem)
+    assert "<code>docs/state/fact-lifecycle.md</code>. <code>memory docs --force</code>" in page
+    assert "state &quot;held&quot; as s_held" in page, "the maps come from the code, not docs/state"
+
+
+def test_view_says_where_the_maps_it_leaves_out_are(mem: Path, repo: Path, monkeypatch):
+    from conftest import plant_cairnkit
+
+    from cairnkit import docs_view
+
+    monkeypatch.setattr(docs_view, "MAX_MAPS", 2)
+    plant_cairnkit(repo)
+    assert "more pages. <code>memory docs</code> writes them to <code>docs/state</code>." in view(
+        mem
+    )
+    assert main(["docs", "--force"]) == 0
+    assert "more pages in <code>docs/state</code>." in view(mem)
+
+
+def test_view_with_stories_off_puts_maps_first_and_keeps_saved_stories(party: Path, repo: Path):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    (party / "config.toml").write_text('docs_stories = "off"\n', encoding="utf-8")
+    page = view(party)
+    assert page.index('<h2 id="maps">') < page.index('<article id="story-address">')
+    assert "Subjects worth a story" not in page
+    assert "No story yet" not in page
+    (party / "docs" / "stories" / "address.md").unlink()
+    page = view(party)
+    assert "No story yet" not in page and '<h2 id="maps">' in page
+
+
+def test_view_lists_the_files_once(party: Path, repo: Path, monkeypatch):
+    from cairnkit import docs_inventory
+
+    calls = []
+    real = docs_inventory.inventory
+    monkeypatch.setattr(docs_inventory, "inventory", lambda root: calls.append(root) or real(root))
+    assert "Subjects worth a story" in view(party)
+    assert len(calls) == 1
