@@ -35,6 +35,7 @@ from cairnkit.paths import (
     recorded_repo,
     resolve_memory_dir,
     root_commits,
+    source_words,
     write_identity,
 )
 from cairnkit.presets import NONE, apply
@@ -323,7 +324,7 @@ def run_init(
     say = print
     if dry_run:
         say("Dry run: nothing will change.")
-    say(f"Memory folder: {clean_path(memdir)} (from {source})")
+    say(f"Memory folder: {clean_path(memdir)} (from {source_words(source)})")
 
     plans = [(c, *plan_link(c, memdir, moved)) for c in project.checkouts]
     problems = [p for _, _, p in plans if p]

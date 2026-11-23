@@ -351,9 +351,10 @@ def _section(lines: list[str], heading: str) -> tuple[int, int] | None:
 
 
 def _cut(text: str, room: int) -> str:
-    """Drop lines until the text fits: stored lines in CUT_ORDER, then notes above the rules,
-    then the lines after the frame. The frame and the rules stay, because a rule binds in each
-    session.
+    """Drop lines until the text fits: stored lines in CUT_ORDER, then notes above the rules from
+    the last one up, then the lines after the frame. The frame and the rules stay, because a rule
+    binds in each session. The to-dos go before the count above them, which also counts the
+    errors.
     """
     lines = text.splitlines()
     if FRAME_FOOTER not in lines:
@@ -375,8 +376,8 @@ def _cut(text: str, room: int) -> str:
         footer -= 1
     top = next((n for n, line in enumerate(lines) if line.startswith(RULE_HEADINGS)), first - 1)
     while size() > room and top > 2:
-        del lines[2]
         top -= 1
+        del lines[top]
     while size() > room and len(lines) > lines.index(FRAME_FOOTER) + 1:
         lines.pop()
     return "\n".join(lines)

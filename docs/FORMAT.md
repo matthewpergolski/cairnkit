@@ -135,6 +135,7 @@ stops before the home folder and the file system root.
   .skills-advisory.json         whether init or migrate named pstack once (safe to delete)
   .agents-seen.json             the agent tools seen at setup and since; a tool not in it is new
   .rule-notices                 ids of rules that an agent changed; the next load names each once
+  .owner-notes-told             {hash of a note on a state that only the owner can end: the session whose load named it} (safe to delete)
   .identity                     this memory's id and its project's root commits (section 1); do not copy it to another memory
 ```
 

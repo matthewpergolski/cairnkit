@@ -229,7 +229,7 @@ def test_check_says_when_no_hooks_are_installed(repo, mem, capsys):
     capsys.readouterr()
     assert main(["check", "--strict"]) == 0
     out = capsys.readouterr().out
-    assert "git hooks: not installed" in out
+    assert "the git hooks are not installed" in out
     assert "warning" not in out
 
 
@@ -252,7 +252,7 @@ def test_an_older_git_skips_and_says_why(tracked, capsys, monkeypatch):
     assert git(tracked, "status", "--porcelain").strip() == ""
     assert main(["check", "--strict"]) == 0
     out = capsys.readouterr().out
-    assert "to do: core.hooksPath is .githooks" in out
+    assert "note: core.hooksPath is .githooks" in out and "Only the owner" in out
     assert "2.54" in out
     assert refresh.repo_line(find_project(), None) is None
 

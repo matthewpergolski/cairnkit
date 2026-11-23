@@ -39,9 +39,11 @@ from cairnkit.paths import (
     lost_memory,
     lost_note,
     merged_checker,
+    no_memory_folder,
     owner_line,
     resolve_memory_dir,
     run_git,
+    source_words,
     tracked_pointers,
 )
 from cairnkit.reading import note_files
@@ -427,6 +429,9 @@ class Health:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     todo: list[str] = field(default_factory=list)
+    # Notes on a state that only the owner can end. No agent can end one, so it is no to-do: a
+    # to-do that came back in each session taught agents to skip the to-dos.
+    owner_only: list[str] = field(default_factory=list)
     info: list[str] = field(default_factory=list)
     linked: list[str] = field(default_factory=list)
     # The warnings that come from a line in a note. A stop must know which file holds each one.
@@ -439,7 +444,7 @@ class Health:
         in a real project the same false catch came back on each check, and a line that never
         ends teaches an agent to skip it."""
         fresh = _untold(self.memdir, self.plain_words) if self.memdir else self.plain_words
-        return [*plain_word_note(fresh), *self.info]
+        return [*plain_word_note(fresh), *self.owner_only, *self.info]
 
     def answer(self, strict: bool = False) -> str:
         if self.missing:
@@ -456,8 +461,8 @@ class Health:
             if count
         ]
         if counts:
-            shown = clean_path(self.memdir)
-            return f"memory check: {', '.join(counts)} in {shown} (folder found by {self.source})"
+            shown, source = clean_path(self.memdir), source_words(self.source)
+            return f"memory check: {', '.join(counts)} in {shown} (folder from {source})"
         files = len(fact_files(self.memdir))
         return f"memory check: ok ({files} fact file(s) in {clean_path(self.memdir)})"
 
@@ -503,6 +508,35 @@ def _untold(memdir: Path, catches: list[NoteCatch]) -> list[NoteCatch]:
     return fresh
 
 
+OWNER_TOLD = ".owner-notes-told"
+
+
+def untold_owner_notes(memdir: Path, lines: list[str], session: str | None) -> list[str]:
+    """The owner notes for a load: each one until a session saw it, then in that session only,
+    whose load can take several passes. When the record cannot be written, none, because the
+    note would show in each session. `memory check` and `memory status` show each note always."""
+    if not lines:
+        return []
+    session = session or f"load-{os.getpid()}"
+    path = memdir / OWNER_TOLD
+    keys = {hashlib.sha256(line.encode()).hexdigest()[:16]: line for line in lines}
+    try:
+        told = json.loads(plainfile.read_text(path, encoding="utf-8"))
+        told = told if isinstance(told, dict) else {}
+    except (OSError, ValueError):
+        told = {}
+    fresh = {key: session for key in keys if key not in told}
+    told |= fresh
+    if fresh:
+        try:
+            temp = plainfile.inside(memdir, path.with_name(f"{OWNER_TOLD}.{os.getpid()}.tmp"))
+            plainfile.write_text(temp, json.dumps(told), encoding="utf-8")
+            os.replace(temp, path)
+        except OSError:
+            return []
+    return [line for key, line in keys.items() if told[key] == session]
+
+
 def plain_word_note(catches: list[NoteCatch]) -> list[str]:
     if not catches:
         return []
@@ -519,6 +553,8 @@ def _hook_lines(state: githook.HookState, health: Health) -> None:
         health.errors.append(state.line)
     elif state.line.startswith("git hooks: on"):
         health.info.append(state.line)
+    elif state.line.startswith("note: "):
+        health.owner_only.append(state.line)
     elif state.line:
         health.todo.append(state.line)
 
@@ -568,10 +604,10 @@ def _read_health(
     memdir, source = resolve_memory_dir(project, flag)
     health = Health(memdir, source, linked=ensure_all_linked(project, flag))
     health.warnings += _bad_path_file(project)
-    health.todo += [
-        f"memory: git tracks {clean_path(path)}, so the tool does not use it to find the memory. "
-        f"A file that git tracks comes with the repo, not from you. "
-        f"`git log -- {path.name}` shows who added it."
+    health.owner_only += [
+        f"note: git tracks {clean_path(path)}, so the tool does not use it to find the memory. "
+        "A file that git tracks comes with the repo, not from you. Only the owner can end this, "
+        f"with a commit that removes it from git. `git log -- {path.name}` shows who added it."
         for path in tracked_pointers(project)
     ]
     has_facts = (memdir / "facts").is_dir()
@@ -581,9 +617,7 @@ def _read_health(
             health.missing, health.gone = lost_note(lost), bool(lost.gone)
             return health
     if not memdir.is_dir() and not any((c / LINK_NAME).is_symlink() for c in project.checkouts):
-        health.missing = (
-            f"no memory folder at {clean_path(memdir)} (from {source}); run `memory init`"
-        )
+        health.missing = no_memory_folder(memdir, source)
         return health
     health.errors += check_links(project, memdir)
     if not has_facts:

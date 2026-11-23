@@ -79,7 +79,7 @@ def no_git_hooks(repo, mem, monkeypatch) -> None:
 KINDS = {
     other_build: "memory init --refresh",
     hooks_hidden: "core.hooksPath",
-    stray_notes: "memory migrate",
+    stray_notes: "outside notes/",
     rule_cap: "f-20261001-0001",
     pending_migration: "memory migrate --yes",
     gone_python: GONE,
@@ -110,8 +110,8 @@ def out_of(capsys, *argv: str) -> list[str]:
     return capsys.readouterr().out.splitlines()
 
 
-def session_start(capsys, monkeypatch) -> list[str]:
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": "t"})))
+def session_start(capsys, monkeypatch, session: str = "t") -> list[str]:
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": session})))
     return out_of(capsys, "hook", "session-start", "--agent", "claude")
 
 
@@ -173,9 +173,11 @@ def test_a_state_only_the_owner_can_end_is_named_once_at_the_start(
     init(monkeypatch)
     setup(repo, repo.parent / "proj.memory", monkeypatch)
     words = OWNER_NOTES[setup]
-    first, later = session_start(capsys, monkeypatch), session_start(capsys, monkeypatch)
+    first, again = session_start(capsys, monkeypatch), session_start(capsys, monkeypatch)
+    later = session_start(capsys, monkeypatch, "next")
     named = [line for line in first if words in line]
     assert len(named) == 1 and "owner" in named[0], first
+    assert [line for line in again if words in line] == named, "a resume or a compact shows it"
     assert not any(words in line for line in later), later
     assert todo_count(first) == todo_count(later) == 0, (first, later)
     for command in ("check", "status", "check"):

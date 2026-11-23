@@ -217,7 +217,8 @@ def pending_line(memdir: Path) -> str | None:
         return None
     return (
         f"Migration follow-up pending ({count} item(s)): a task for you, the agent, in "
-        f"{LINK_NAME}/{TASK}. Where a repo doc names the old layout, `memory instructions` wins."
+        f"{LINK_NAME}/{TASK}. Where a repo doc names the old layout, `memory instructions` wins. "
+        "When each item is fixed, `memory migrate --yes` ends it."
     )
 
 

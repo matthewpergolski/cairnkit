@@ -314,6 +314,20 @@ def resolve_memory_dir(project: Project, flag: str | None = None) -> tuple[Path,
     return default_memory_dir(project), "default"
 
 
+# The sources of resolve_memory_dir whose own name does not read well after "from".
+SOURCE_WORDS = {"flag": "--path", "link": f"the {LINK_NAME} link", "default": "the default place"}
+
+
+def source_words(source: str) -> str:
+    return SOURCE_WORDS.get(source, source)
+
+
+def no_memory_folder(memdir: Path, source: str) -> str:
+    return (
+        f"no memory folder at {clean_path(memdir)} (from {source_words(source)}); run `memory init`"
+    )
+
+
 def holds_memory(folder: Path) -> bool:
     return (folder / "facts").is_dir()
 

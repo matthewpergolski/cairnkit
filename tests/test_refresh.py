@@ -348,7 +348,7 @@ def test_a_build_with_no_commit_keeps_the_version_compare(repo, monkeypatch, cap
     assert "memory init --refresh" not in load_text(capsys)
 
 
-def test_a_compare_that_fails_still_asks_for_a_refresh(repo, monkeypatch, capsys):
+def test_a_compare_that_fails_still_names_the_other_build(repo, monkeypatch, capsys):
     """An error must not hide a new build: the line fails toward telling."""
     files_from_another_build(monkeypatch)
 
@@ -357,7 +357,8 @@ def test_a_compare_that_fails_still_asks_for_a_refresh(repo, monkeypatch, capsys
 
     monkeypatch.setattr(refresh, "_plan", bad_plan)
     origin = f"come from memory {__version__} @6b4bdf0; this is {__version__} @81f8499"
-    assert origin in load_text(capsys)
+    text = load_text(capsys)
+    assert origin in text and "could not compare" in text
 
 
 def test_new_guard_patterns_compare_the_builds_again(repo, monkeypatch, capsys):

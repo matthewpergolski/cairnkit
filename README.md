@@ -1169,10 +1169,11 @@ The tool uses the first of these:
    stays out of the outer work tree.
 
 A `.memory-path` or a `memory-bank` link counts only when it is your file and git does not
-track it. A copy that git tracks came with the repo, from anyone who can commit to it. The load
-and `memory check` name it, and the tool goes on to the next place in the list. `memory init
---path` does not write a `.memory-path` that git tracks. A memory folder that git tracks does
-not load: each hook and `memory load` say why in one line, and `memory check` fails.
+track it. A copy that git tracks came with the repo, from anyone who can commit to it. The
+session start names it once, `memory check` names it each time, and the tool goes on to the next
+place in the list. `memory init --path` does not write a `.memory-path` that git tracks. A memory
+folder that git tracks does not load: each hook and `memory load` say why in one line, and
+`memory check` fails.
 
 Outside git, the walk to a folder with a link or a `.memory-path` takes only your own files. A
 file of another user, such as one in a shared temporary folder, does not count. Outside git no
@@ -1371,7 +1372,11 @@ stop blocks on what `--strict` fails, except a line in a note that this session 
 `memory check: ok` means that nothing is open. Work outside the facts prints as `to do`. The answer
 line counts it. Each item follows on its own `to do:` line, which names the item and the command
 that ends it. `memory check` and the session start count the same items. A to-do exits 0, also with
-`--strict`, because it must not stop a commit.
+`--strict`, because it must not stop a commit. A state that no agent can end is a note, not a
+to-do: a pointer file that git tracks, or a `core.hooksPath` that a git older than 2.54 cannot
+run the memory hooks beside. The note says that only the owner can end it, and how. The session
+start names it once (again after a resume or a compact of that session), and `memory check` and
+`memory status` name it each time.
 
 **Native memory.** Claude Code keeps its own per-project notes, and other agents
 cannot see them. When that store has new notes, the session start names them once,
