@@ -357,17 +357,43 @@ def test_a_report_of_what_another_recommends_is_no_recommendation(message):
     assert recommended(message) == []
 
 
-def test_the_agent_recommends_in_the_first_person_or_under_a_heading():
+@pytest.mark.parametrize(
+    "message",
+    ["Your saved decision puts them after the release, and I recommend keeping that order.",
+     "We'd suggest a short lock.",
+     "**Recommendations:**\n- Sign every commit with SSH.",
+     "## Recs\n- Keep the cache.",
+     "My suggestion is to wait."],
+)  # fmt: skip
+def test_the_agent_recommends_in_the_first_person_or_under_a_heading(message):
+    assert recommended(message) == message.splitlines()
+
+
+def test_only_the_last_recommendation_counts():
     message = (
-        "Your saved decision puts them after the release, and I recommend keeping that order.\n"
-        "We'd suggest a short lock.\n"
+        "I recommend keeping that order.\n"
         "**Recommendations:**\n"
         "- Sign every commit with SSH.\n"
         "## Recs\n"
         "- Keep the cache.\n"
         "My suggestion is to wait."
     )
-    assert recommended(message) == message.splitlines()
+    assert recommended(message) == ["## Recs", "- Keep the cache.", "My suggestion is to wait."]
+    later = "I recommend we drop the cache.\n\nThe tests pass.\n\nI suggest a short lock. Ok?"
+    assert recommended(later) == ["I suggest a short lock."]
+
+
+@pytest.mark.parametrize("tail", ["", "\n\nLet me know!", "\n\nThe tests pass. Want me to go?"])
+def test_a_sign_off_after_the_recommendation_keeps_it(tail):
+    message = "I recommend keeping that order.\n\nThe build is green." + tail
+    assert recommended(message) == ["I recommend keeping that order."]
+    block = "Done.\n\n**Recs:**\n- Keep the cache.\n- Sign every commit." + tail
+    assert recommended(block) == ["**Recs:**", "- Keep the cache.", "- Sign every commit."]
+
+
+def test_a_fact_id_after_the_recommendation_approves_nothing():
+    message = "**Recs:**\n- Keep the cache.\n\nAlso, f-20261101-abcd is old."
+    assert recommended(message) == []
 
 
 @pytest.mark.parametrize(
@@ -504,3 +530,23 @@ def test_a_free_answer_that_holds_a_long_label_or_an_id_is_a_choice():
     labels = ["Drop the cache folder now", "End f-20261031-a25d"]
     assert choice_evidence(labels, "drop the cache folder now; then rest").kind == "choice"
     assert choice_evidence(labels, "ok: End f-20261031-a25d, thanks").kind == "choice"
+
+
+@pytest.mark.parametrize(
+    "owner",
+    [
+        "we should always run the linter before every commit, it saves review time",
+        "we should always run the linter before every commit.",
+        "let's run the linter before every commit",
+        "Always run the linter before every commit, it saves review time.",
+    ],
+)
+def test_an_owner_voice_frame_and_a_trailing_reason_do_not_block_a_copy(owner):
+    assert best_match("Run the linter before every commit.", [said(owner)]) is not None
+
+
+@pytest.mark.parametrize(
+    "owner", ["unless CI is red, push to main", "push to main, but never on Fridays"]
+)
+def test_a_comma_clause_with_a_condition_is_never_left_out(owner):
+    assert best_match("Push to main.", [said(owner)]) is None

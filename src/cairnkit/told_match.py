@@ -74,7 +74,8 @@ _DOUBLE_END = re.compile(r"([b-df-hj-np-tv-z])\1$")
 _RULE_FRAME = (
     r"from now on|going forward|in (?:the )?future|for the future|as a rule|"
     r"remember(?: to| that)?|keep in mind(?: that)?|note(?: that)?|"
-    r"make sure(?: to| that| you)?|be sure to|please|always"
+    r"make sure(?: to| that| you)?|be sure to|please|always|"
+    r"we should|you should|let['\u2019]s|we need to|i want you to"
 )
 _LEAD = re.compile(rf"(?i)^(?:[\W_]*(?:{_RULE_FRAME})\b)+[\W_]*")
 # Who said it and when, ahead of the owner's words in a claim: `The owner said:`, `User
@@ -181,6 +182,7 @@ class Evidence:
 @dataclass(frozen=True)
 class Match:
     kind: str
+    words: str  # the owner's units that the claim copies
 
 
 def stem(word: str) -> str:
@@ -254,17 +256,21 @@ def _asked(unit: str) -> str:
     return _RECOMMEND_LEAD.sub("", text, count=1)
 
 
-def units(evidence: Evidence) -> list[tuple[Token, ...]]:
-    """The units of the evidence that state something, as tokens."""
+def units(evidence: Evidence) -> list[tuple[str, tuple[Token, ...]]]:
+    """The units of the evidence that state something: (the unit's text, its tokens).
+
+    A unit also counts without its last comma clause when that clause holds no token that may
+    never go: "run the linter before every commit, it saves review time" gives "run the linter
+    before every commit" too, but "push to main, but never on Fridays" keeps its clause."""
     found = []
-    for part in _UNIT_END.split(evidence.text):
-        if evidence.kind == "approval":
-            part = _asked(part)
-        elif evidence.kind == "prompt" and not states_a_rule(_unframed(part)):
+    for raw in _UNIT_END.split(evidence.text):
+        part = _asked(raw) if evidence.kind == "approval" else raw
+        if evidence.kind == "prompt" and not states_a_rule(_unframed(part)):
             continue
-        words = tokens(_unframed(part))
-        if words:
-            found.append(words)
+        text = _unframed(part)
+        head, comma, tail = text.rpartition(", ")
+        cut = tokens(head) if comma and not any(keep for _, keep in tokens(tail)) else ()
+        found += [(raw.strip(), words) for words in (tokens(text), cut) if words]
     return found
 
 
@@ -296,8 +302,8 @@ def _whole_prompt(text: str, evidence: list[Evidence]) -> Match | None:
     """The prompt that the claim copies whole, word for word, or None."""
     head, *rest = _UNIT_END.split(text.strip(), maxsplit=1)
     words = _plain(rest[0] if rest and _is_attribution(head.strip()) else text)
-    found = any(item.kind == "prompt" and _plain(item.text) == words for item in evidence)
-    return Match("prompt") if words and found else None
+    found = next((e for e in evidence if e.kind == "prompt" and _plain(e.text) == words), None)
+    return Match("prompt", found.text.strip()) if words and found else None
 
 
 def run_matches(run: tuple[Token, ...], unit: tuple[Token, ...]) -> bool:
@@ -318,15 +324,20 @@ def run_matches(run: tuple[Token, ...], unit: tuple[Token, ...]) -> bool:
     return fits(0, 0)
 
 
-def _matches(claim: list[tuple[Token, ...]], owner: list[tuple[Token, ...]]) -> bool:
-    """True when the claim's units split into runs in a row that each match one owner unit."""
-    done = [True] + [False] * len(claim)
+def _matches(
+    claim: list[tuple[Token, ...]], owner: list[tuple[str, tuple[Token, ...]]]
+) -> list[str] | None:
+    """The owner units, in order, when the claim's units split into runs in a row that each
+    match one of them; else None."""
+    done: list[list[str] | None] = [[]] + [None] * len(claim)
     for end in range(1, len(claim) + 1):
-        done[end] = any(
-            done[start] and any(run_matches(sum(claim[start:end], ()), unit) for unit in owner)
-            for start in range(end)
-        )
-    return bool(claim) and done[-1]
+        for start in (start for start in range(end) if done[start] is not None):
+            run = sum(claim[start:end], ())
+            hit = next((text for text, unit in owner if run_matches(run, unit)), None)
+            if hit is not None:
+                done[end] = [*done[start], hit]
+                break
+    return done[-1] if claim else None
 
 
 def best_match(text: str, evidence: list[Evidence]) -> Match | None:
@@ -344,8 +355,8 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
         return whole
     claim = [tokens(part) for part in parts]
     for item in evidence:
-        if _matches(claim, units(item)):
-            return Match(item.kind)
+        if (found := _matches(claim, units(item))) is not None:
+            return Match(item.kind, " ".join(dict.fromkeys(found)))
     return None
 
 
@@ -434,14 +445,41 @@ _REC_HEADING = re.compile(r"(?i)^[\s#*_]*(?:recs?|recommendations?)[\s*_]*:?[\s*
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
 
 
+def _opens_list(line: str) -> bool:
+    """A heading line (_REC_HEADING), or a line that recommends and ends in `:` ("**My recs:**")."""
+    if _REC_HEADING.match(line):
+        return True
+    said = any(_RECOMMENDS.search(sentence) for sentence in sentences(line))
+    return said and line.rstrip("*_ ").endswith(":")
+
+
+def _block_start(lines: list[str]) -> int | None:
+    """Where the last recommendation starts: the last line that opens a list, or else the first
+    line of the last paragraph (text between blank lines) that holds a sentence that recommends."""
+    opens = [i for i, line in enumerate(lines) if _opens_list(line)]
+    if opens:
+        return opens[-1]
+    says = [i for i, line in enumerate(lines) if any(map(_RECOMMENDS.search, sentences(line)))]
+    if not says:
+        return None
+    start = says[-1]
+    while start and lines[start - 1].strip():
+        start -= 1
+    return start
+
+
 def recommended(message: str) -> list[str]:
-    """The sentences of the agent's message that recommend (_RECOMMENDS), and each list item
-    under a line that opens a list: a line with such a sentence that ends in `:` ("**My
-    recs:**"), or a heading line (_REC_HEADING). A blank line keeps that list open, and another
-    line ends it. A report in the same message recommends nothing."""
+    """The agent's last recommendation: from where it starts (`_block_start`), the sentences that
+    recommend (_RECOMMENDS) and each list item under a line that opens a list. A blank line keeps
+    that list open, and another line ends it. An earlier recommendation counts for nothing, and
+    neither does a report. Text after it, such as a sign-off, may stand; text there that names a
+    fact makes the whole message approve nothing."""
+    lines = message.splitlines()
+    start = _block_start(lines)
     found: list[str] = []
+    rest: list[str] = []
     listed = False
-    for line in message.splitlines():
+    for line in lines[start:] if start is not None else []:
         if not line.strip():
             continue
         if listed and _LIST_ITEM.match(line):
@@ -453,8 +491,9 @@ def recommended(message: str) -> list[str]:
             continue
         said = [sentence for sentence in sentences(line) if _RECOMMENDS.search(sentence)]
         found += said
+        rest += [sentence for sentence in sentences(line) if sentence not in said]
         listed = bool(said) and line.rstrip("*_ ").endswith(":")
-    return found
+    return [] if any(FACT_ID.search(sentence.lower()) for sentence in rest) else found
 
 
 def sentences(text: str) -> list[str]:
