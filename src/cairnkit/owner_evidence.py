@@ -865,15 +865,12 @@ def gate(
     status: str | None,
     path: str | None = None,
     new: str | None = None,
-    new_binds: bool = False,
 ) -> Gate:
     """The one gate of each writer that an agent runs to move a fact out of active: `change`,
     `purge`, `add --supersedes` and `tidy --apply`. Each fact that a person stated needs the
     owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
     none."""
     told = [state for state in states if needs_owner(memory, state, status)]
-    if status == "superseded" and (new_binds or person_said(memory.states.get(new or "") or {})):
-        told = []  # the owner's words confirmed the new fact
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]

@@ -426,9 +426,7 @@ def add_fact(memory: Memory, args) -> str | None:
         if target and args.supersedes:
             # A clean copy of a fact that holds a real secret keeps the owner's words, so it
             # needs no approval. Any other replacement of a person's fact goes through the gate.
-            approval = owner_evidence.gate(
-                memory, [] if clean_copy else [target], "superseded", new_binds=person_said(mine)
-            )
+            approval = owner_evidence.gate(memory, [] if clean_copy else [target], "superseded")
             outranked = not masked_target and not approval.told and outranks(target, mine)
             if not approval.passed or outranked:
                 kept, supersedes = target, None
@@ -545,9 +543,10 @@ def add_fact(memory: Memory, args) -> str | None:
         print(f"superseded {repeat}: the new fact has the same words")
     if kept and running_tool() and person_said(kept):
         print(
-            f"not superseded: a person stated {kept['id']}, and the owner's words in this session "
-            f"do not confirm {fact['id']}. It is written beside {kept['id']} as data, linked with "
-            f"similar_to, and {kept['id']} stays active. To replace it, end your message with this "
+            f"not superseded: a person stated {kept['id']}, and the owner did not approve its "
+            f"replacement in this session. {fact['id']} is written beside it"
+            f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
+            f"{kept['id']} stays active. To replace it, end your message with this "
             f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
             f"memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
             '--reason "..."'
@@ -603,7 +602,7 @@ def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
             if old["id"] in skip:
                 continue
             ask = ""
-            if person_said(old) and not person_said(fact):
+            if person_said(old):
                 said = _replace_ask(memory, old, fact)
                 ask = f' A person stated it, so first end your message with "{said}" Then wait.'
             print(

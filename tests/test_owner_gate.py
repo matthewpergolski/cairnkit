@@ -51,7 +51,7 @@ def head(capsys):
     return loaded(capsys).split("Stored notes")[0]
 
 
-@pytest.mark.parametrize("new_status", ["expired", "wrong"])
+@pytest.mark.parametrize("new_status", ["expired", "wrong", "superseded"])
 def test_superseded_by_a_binding_fact_approves_no_change(mem, capsys, monkeypatch, new_status):
     a = added(owner_add(capsys, UV_RULE))
     b = added(owner_add(capsys, OTHER))
@@ -75,6 +75,29 @@ def test_superseded_by_a_binding_fact_promotes_nothing(mem, repo, capsys, monkey
     )  # fmt: skip
     assert code == 1, out
     assert status(mem, a) == "active"
+
+
+def test_a_confirmed_new_rule_does_not_replace_a_stated_rule_on_its_own(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    words = "We should run the linter before each commit."
+    prompt(capsys, monkeypatch, words)
+    out = agent_add(capsys, monkeypatch, words, "--supersedes", a)
+    new = added(out)
+    assert status(mem, a) == "active"
+    assert f"Replace {a} with {new}?" in out
+    page = head(capsys)
+    assert UV_RULE in page, "the stated rule still binds"
+    assert words in page, "the owner's own new rule binds too"
+
+
+def test_the_conflict_check_never_teaches_a_replacement_without_the_ask(mem, capsys, monkeypatch):
+    owner_add(capsys, "Use uv for Python scripts in this repo.")
+    words = "Use pip for Python scripts in this repo."
+    prompt(capsys, monkeypatch, words)
+    out = agent_add(capsys, monkeypatch, words)
+    checks = [ln for ln in out.splitlines() if ln.startswith("If the new fact replaces it")]
+    for line in checks:
+        assert "Replace " in line and "Then wait" in line, line
 
 
 @pytest.mark.parametrize("kind_args", [("--kind", "fact"), ("--kind", "fact", "--basis", "seen")])
@@ -101,6 +124,30 @@ def test_tidy_apply_does_not_end_an_owner_rule_that_a_newer_fact_names(mem, caps
     for pid in [ln.split()[1] for ln in out.splitlines() if ln.startswith("- p-")]:
         as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
     assert status(mem, a) == "active"
+
+
+def test_tidy_apply_ends_a_stated_duplicate_after_the_owners_yes(
+    mem, capsys, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-20T10:00:00+00:00")
+    a = added(owner_add(capsys, UV_RULE))
+    twin = make_fact(
+        "f-20261121-dddd", UV_RULE, kind="rule", basis="told", area="x",
+        learned_at="2026-11-21T00:00:00+00:00",
+    )  # fmt: skip
+    write_facts(mem, [twin])
+    _, out = as_agent(monkeypatch, capsys, "tidy")
+    line = next(ln for ln in out.splitlines() if "[duplicate]" in ln and a in ln)
+    pid = line.split()[1]
+    code, out = as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
+    assert status(mem, a) == "active" and f"skipped {pid}" in out, out
+    ask = line.split('End your message with: "')[1].split('"')[0]
+    assert ask.endswith(f"Replace {a} with f-20261121-dddd?")
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    code, out = as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
+    assert code == 0 and status(mem, a) == "superseded", out
+    assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
 
 
 def test_a_masked_owner_rule_is_not_replaced_by_other_words(mem, capsys, monkeypatch):

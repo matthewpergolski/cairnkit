@@ -74,7 +74,9 @@ def test_a_seen_fact_cannot_replace_the_owner_rule(mem, capsys, monkeypatch):
     assert status(mem, old) == "active"
 
 
-def test_a_confirmed_claim_replaces_the_owner_rule(mem, capsys, monkeypatch):
+def test_a_confirmed_claim_replaces_the_owner_rule_only_on_the_owners_yes(
+    mem, capsys, monkeypatch
+):
     old = owner_rule(capsys, monkeypatch)
     prompt(capsys, monkeypatch, "From now on, never force-push to any branch.")
     new, out = add(
@@ -88,6 +90,10 @@ def test_a_confirmed_claim_replaces_the_owner_rule(mem, capsys, monkeypatch):
         agent=True,
     )
     assert "told: confirmed" in out
+    code, out = change(capsys, monkeypatch, old, new)
+    assert code == 1 and f"Replace {old} with {new}?" in out, "the new words name no old rule"
+    assert status(mem, old) == "active"
+    prompt(capsys, monkeypatch, f"Replace {old} with {new}.")
     code, _ = change(capsys, monkeypatch, old, new)
     assert code == 0 and status(mem, old) == "superseded"
 

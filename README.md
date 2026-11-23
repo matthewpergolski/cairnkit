@@ -889,9 +889,10 @@ owner says yes, and the agent runs the change in that turn. Or the owner types t
 ID", with "please" or "can you" in front and a short reason after a comma or not. Nothing else
 counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end nothing, and a
 yes to the agent's recommendations ends no fact. A promotion needs the same FILE as `--held-by`.
-A replacement passes without a question when the owner's words in this session confirm the new
-fact; otherwise `memory add --supersedes` writes the new fact beside the old one as data, linked,
-and prints the "Replace" question, so two rules that bind and differ never stand side by side. A
+A replacement always needs the owner's yes to "Replace ID with NEW?" or the typed "replace ID",
+also when the owner's words confirm the new fact: those words prove the new text, not which old
+rule ends. Without it, `memory add --supersedes` writes the new fact beside the old one, linked,
+leaves the old one active, and prints the "Replace" question. A
 fact that holds a masked secret is the agent's to purge without a question. The transcript must
 hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
 words"). `--reason` is the agent's text and does not count. The sentence with the id must have
