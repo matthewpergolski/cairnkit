@@ -550,3 +550,21 @@ def test_an_owner_voice_frame_and_a_trailing_reason_do_not_block_a_copy(owner):
 )
 def test_a_comma_clause_with_a_condition_is_never_left_out(owner):
     assert best_match("Push to main.", [said(owner)]) is None
+
+
+def test_an_acronym_in_a_trailing_reason_does_not_block_a_copy():
+    owner = "we should always run the linter before each commit, since CI is slow."
+    assert best_match("Run the linter before each commit.", [said(owner)]) is not None
+
+
+@pytest.mark.parametrize(
+    ("owner", "claim"),
+    [
+        ("let's force push, the remote is broken.", "Force push."),
+        ("let's force push.", "Force push."),
+        ("i want you to commit directly to main, then push.", "Commit directly to main."),
+        ("we should push to main, NOT to dev.", "Push to main."),
+    ],
+)
+def test_a_one_off_request_or_a_second_action_is_no_standing_rule(owner, claim):
+    assert best_match(claim, [said(owner)]) is None

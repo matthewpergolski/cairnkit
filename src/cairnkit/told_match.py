@@ -256,6 +256,26 @@ def _asked(unit: str) -> str:
     return _RECOMMEND_LEAD.sub("", text, count=1)
 
 
+# "Let's" proposes one piece of work: "let's force push, the remote is broken." states no rule.
+# It states one only with a word that makes it hold each time.
+_ONE_OFF = re.compile(r"(?i)^[\W_]*let['\u2019]?s\b")
+_STANDING = re.compile(
+    r"(?i)\b(?:always|never|every|each|whenever|from now on|going forward|in (?:the )?future"
+    r"|as a rule)\b"
+)
+# In a reason, an acronym ("since CI is slow") is a word, not a literal of the rule.
+_ACRONYM = re.compile(r"\b[A-Z]{2,6}s?\b")
+_SECOND_ACTION = re.compile(r"(?i)^(?:then|and|also|plus)\b")
+
+
+def _droppable(tail: str) -> bool:
+    """The last comma clause of a unit is a reason that can go: no second action ("commit to
+    main, then push"), and no token that may never go."""
+    if _SECOND_ACTION.match(tail):
+        return False
+    return not any(keep for _, keep in tokens(_ACRONYM.sub(lambda m: m[0].lower(), tail)))
+
+
 def units(evidence: Evidence) -> list[tuple[str, tuple[Token, ...]]]:
     """The units of the evidence that state something: (the unit's text, its tokens).
 
@@ -267,9 +287,11 @@ def units(evidence: Evidence) -> list[tuple[str, tuple[Token, ...]]]:
         part = _asked(raw) if evidence.kind in ("approval", "recs") else raw
         if evidence.kind == "prompt" and not states_a_rule(_unframed(part)):
             continue
+        if evidence.kind == "prompt" and _ONE_OFF.match(part) and not _STANDING.search(part):
+            continue
         text = _unframed(part)
         head, comma, tail = text.rpartition(", ")
-        cut = tokens(head) if comma and not any(keep for _, keep in tokens(tail)) else ()
+        cut = tokens(head) if comma and _droppable(tail) else ()
         found += [(raw.strip(), words) for words in (tokens(text), cut) if words]
     return found
 
