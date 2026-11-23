@@ -128,7 +128,7 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
     areas = architecture_pages(inv, AREAS, root_id)
     children += areas[:1]
     map_lines = ["flowchart LR"]
-    map_lines += [f"    {node_id(page.id)}[{page.title}]" for page in children]
+    map_lines += [f"    p_{node_id(page.id)}[{page.title}]" for page in children]
     if inv.layout_entries:
         map_lines.append("    subgraph Layout[Top-level layout]")
         for entry in inv.layout_entries:
@@ -157,7 +157,7 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
         summary=inv.summary,
         parent=None,
         sources=tuple(sources),
-        diagram_links={node_id(page.id): page.id for page in children},
+        diagram_links={f"p_{node_id(page.id)}": page.id for page in children},
         body=root_body,
         source_revision=inv.revision,
     )

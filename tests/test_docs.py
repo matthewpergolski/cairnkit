@@ -97,7 +97,7 @@ def test_docs_writes_architecture_page_for_cairnkit_package(mem: Path, repo: Pat
     )
     assert main(["docs", "--force"]) == 0
     root = (state_dir(repo) / "README.md").read_text(encoding="utf-8")
-    assert "  architecture: architecture\n" in root
+    assert "  p_architecture: architecture\n" in root
     assert (state_dir(repo) / "agent-session.md").is_file()
     assert (state_dir(repo) / "fact-lifecycle.md").is_file()
     arch = state_dir(repo) / "architecture.md"

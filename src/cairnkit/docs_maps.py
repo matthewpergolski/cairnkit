@@ -69,7 +69,7 @@ def _strings(node: ast.expr | None) -> tuple[str, ...] | None:
         return None
     if not all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
         return None
-    return tuple(e.value for e in node.elts)  # type: ignore[attr-defined]
+    return tuple(e.value for e in node.elts)
 
 
 def state_values(inv: ProjectInventory, lifecycle: Lifecycle) -> tuple[str, ...] | None:
@@ -307,7 +307,7 @@ def _bind(target: ast.expr, item: ast.expr) -> dict[str, object] | None:
         isinstance(t, ast.Name) and isinstance(e, ast.Constant) for t, e in pairs
     ):
         return None
-    return {t.id: e.value for t, e in pairs}  # type: ignore[attr-defined]
+    return {t.id: e.value for t, e in pairs}
 
 
 class _ParserWalk:
