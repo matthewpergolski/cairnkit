@@ -12,8 +12,18 @@ import pytest
 
 from cairnkit.cli import build_parser
 from cairnkit.docs_inventory import ProjectInventory, inventory
-from cairnkit.docs_maps import ANY, CREATED, hook_routes, literal_writes, parser, state_values
-from cairnkit.docs_pages_cairnkit import LIFECYCLES
+from cairnkit.docs_maps import (
+    ANY,
+    CREATED,
+    area_map,
+    claims,
+    hook_routes,
+    literal_writes,
+    module_files,
+    parser,
+    state_values,
+)
+from cairnkit.docs_pages_cairnkit import AREAS, LIFECYCLES
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -90,3 +100,12 @@ def test_the_hook_flow_routes_each_choice_once():
     routed = [event for route in routes for event in route.events]
     assert sorted(routed) == sorted(choices), "an event with no route, or with two"
     assert all(route.handler != "inline" for route in routes)
+
+
+def test_each_area_pattern_claims_a_module_and_each_module_has_an_area():
+    stems = list(module_files(real()))
+    for area, patterns in AREAS:
+        for pattern in patterns:
+            assert any(claims(pattern, s) for s in stems), f"{area}: {pattern} claims no module"
+    assert len({area for area, _ in AREAS}) == len(AREAS), "an area named twice"
+    assert area_map(real(), AREAS).unsorted == (), "a module that no area claims"

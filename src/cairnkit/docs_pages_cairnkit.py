@@ -1,20 +1,19 @@
-"""Atlas pages that describe cairnkit itself (session, lifecycles, CLI layout)."""
+"""Atlas pages that describe cairnkit itself, and the tables in code that give them meaning."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from cairnkit.docs_cmd import Page
-from cairnkit.docs_inventory import SKIP_MODULES, ProjectInventory, node_id
+from cairnkit.docs_inventory import ProjectInventory, node_id
 from cairnkit.docs_maps import (
     ANY,
     CREATED,
     Lifecycle,
     Transition,
-    command_table,
+    architecture_pages,
     hook_page,
     lifecycle_page,
-    parser,
 )
 
 _STATUSES = ("active", "superseded", "expired", "wrong", "promoted")
@@ -70,74 +69,74 @@ CARD_LIFECYCLE = Lifecycle(
 )
 LIFECYCLES = (FACT_LIFECYCLE, CARD_LIFECYCLE)
 
-COMMAND_MODULES = frozenset(
-    {
-        "init",
-        "migrate",
-        "migrate_refs",
-        "presets",
-        "skills",
-        "update",
-        "instructions",
-        "writing",
-        "check",
-        "hooks_cmd",
-        "hookrun",
-        "load",
-        "reading",
-        "tidy",
-        "docs_cmd",
-        "refresh",
-        "autotidy",
-        "followups",
-        "board",
-    }
+# Each area of the package and the module stems it claims: an exact stem, or a prefix and `*`.
+# The first area in this order that claims a module wins. A module that none claims is Unsorted.
+AREAS = (
+    ("cli", ("cli",)),
+    ("docs", ("docs_*",)),
+    ("hooks", ("hookrun", "hooks_cmd", "adapters", "githook", "session", "helpers")),
+    ("guards", ("beforeshell", "forgery", "loopbreak", "branchgate", "rule_notices")),
+    ("load", ("load", "selection", "discover", "hygiene", "live", "signals", "native")),
+    ("facts", ("writing", "reading", "ranking", "similar", "usage", "transfer", "check")),
+    ("tidy", ("tidy", "autotidy", "followups", "landed", "repair", "legacy")),
+    ("board", ("board", "cards")),
+    ("rules", ("rules", "rules_target", "presets", "detect", "enforcement", "instruction*")),
+    ("trust", ("secretscan", "envsecrets", "owner_evidence", "told_match", "transcripts")),
+    (
+        "setup",
+        (
+            "init",
+            "migrate*",
+            "candidates",
+            "update",
+            "install_source",
+            "progress",
+            "refresh",
+            "skills",
+            "harness_local",
+        ),
+    ),
+    (
+        "core",
+        (
+            "schema",
+            "state",
+            "store",
+            "memory",
+            "config",
+            "paths",
+            "plainfile",
+            "clock",
+            "deadline",
+            "markers",
+            "ignore",
+        ),
+    ),
 )
-
-
-def _module_stems(inv: ProjectInventory) -> list[str]:
-    return sorted(
-        {
-            stem
-            for item in inv.files
-            if item.path.startswith("src/cairnkit/")
-            and item.path.endswith(".py")
-            and (stem := item.path.rsplit("/", 1)[-1][: -len(".py")]) not in SKIP_MODULES
-        }
-    )
 
 
 def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
     root_id = "cairnkit"
-    modules = _module_stems(inv)
-    lifecycles = [page for lc in LIFECYCLES if (page := lifecycle_page(inv, lc, root_id))]
-    session = hook_page(inv, root_id)
-    links: dict[str, str] = {"MemorySession": "agent-session"} if session else {}
-    nodes = ["Person[You and agents]", "MemorySession[Memory session]"]
-    edges = ["Person --> MemorySession"]
-    for page in lifecycles:
-        links[node_id(page.id)] = page.id
-        nodes.append(f"{node_id(page.id)}[{page.title}]")
-        edges.append(f"MemorySession --> {node_id(page.id)}")
-    sources = ["README.md"]
-    if (root / "pyproject.toml").is_file():
-        sources.append("pyproject.toml")
-    if modules:
-        links["Package"] = "architecture"
-        nodes.insert(1, "Package[cairnkit package]")
-        edges.insert(0, "Person --> Package")
-        edges.insert(1, "Package --> MemorySession")
-        sources.append("src/cairnkit/cli.py")
-
+    children = [
+        page
+        for page in (
+            hook_page(inv, root_id),
+            *(lifecycle_page(inv, lc, root_id) for lc in LIFECYCLES),
+        )
+        if page
+    ]
+    areas = architecture_pages(inv, AREAS, root_id)
+    children += areas[:1]
     map_lines = ["flowchart LR"]
-    map_lines.extend(f"    {line}" for line in nodes)
-    map_lines.extend(f"    {line}" for line in edges)
+    map_lines += [f"    {node_id(page.id)}[{page.title}]" for page in children]
     if inv.layout_entries:
         map_lines.append("    subgraph Layout[Top-level layout]")
         for entry in inv.layout_entries:
             map_lines.append(f"        {node_id(entry)}[{entry}]")
         map_lines.append("    end")
-
+    sources = ["README.md"]
+    if (root / "pyproject.toml").is_file():
+        sources.append("pyproject.toml")
     root_body = (
         f"# {inv.project_name}\n\n"
         f"{inv.summary}\n\n"
@@ -149,58 +148,17 @@ def build_cairnkit_pages(root: Path, inv: ProjectInventory) -> list[Page]:
         "that commit. Child template pages omit `sourceRevision`.\n\n"
         "```mermaid\n" + "\n".join(map_lines) + "\n```\n"
     )
-    pages = [
-        Page(
-            state_path="README.md",
-            id=root_id,
-            title=inv.project_name,
-            kind="system",
-            status="implemented",
-            summary=inv.summary,
-            parent=None,
-            sources=tuple(dict.fromkeys(sources)),
-            diagram_links=links,
-            body=root_body,
-            source_revision=inv.revision,
-        ),
-    ]
-    pages += [page for page in (session, *lifecycles) if page]
-
-    if modules:
-        commands = [m for m in modules if m in COMMAND_MODULES]
-        library = [m for m in modules if m not in COMMAND_MODULES and m != "cli"]
-        arch_lines = ["flowchart TB", "    CLI[cli] --> Commands[command modules]"]
-        if library:
-            arch_lines.append("    CLI --> Library[library modules]")
-        for mod in commands:
-            arch_lines.append(f"    Commands --> {node_id(mod)}[{mod}]")
-        for mod in library:
-            arch_lines.append(f"    Library --> {node_id(mod)}[{mod}]")
-        if "memory" in modules and "store" in modules:
-            arch_lines.append("    memory --> store")
-        if "load" in modules and "memory" in modules:
-            arch_lines.append("    load --> memory")
-        arch_body = (
-            "# Package architecture\n\n"
-            "The `memory` / `cairnkit` CLI dispatches into command modules. "
-            "Shared helpers sit under library modules. "
-            "Facts live outside the repo and are linked in as `memory-bank`.\n\n"
-            "```mermaid\n" + "\n".join(arch_lines) + "\n```\n"
-        )
-        if found := parser(inv):
-            arch_body += "\n## Commands\n\n" + command_table(found)
-        pages.append(
-            Page(
-                state_path="architecture.md",
-                id="architecture",
-                title="Package architecture",
-                kind="service",
-                status="implemented",
-                summary="CLI entry points and the main cairnkit modules.",
-                parent=root_id,
-                sources=tuple(f"src/cairnkit/{m}.py" for m in modules),
-                diagram_links={},
-                body=arch_body,
-            )
-        )
-    return pages
+    readme = Page(
+        state_path="README.md",
+        id=root_id,
+        title=inv.project_name,
+        kind="system",
+        status="implemented",
+        summary=inv.summary,
+        parent=None,
+        sources=tuple(sources),
+        diagram_links={node_id(page.id): page.id for page in children},
+        body=root_body,
+        source_revision=inv.revision,
+    )
+    return [readme, *children, *areas[1:]]

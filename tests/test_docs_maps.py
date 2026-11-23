@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from conftest import HOOKRUN, SCHEMA, plant_cairnkit, write
@@ -122,6 +123,79 @@ def test_a_gone_source_drops_its_page_and_its_root_box(mem: Path, repo: Path, ca
     assert "agent-session" not in root and "fact-lifecycle" not in root
     assert "card-lifecycle" in root
     assert "## Commands" not in page(repo, "architecture.md")
+
+
+def test_root_has_one_box_per_child_page(mem: Path, repo: Path):
+    plant_cairnkit(repo)
+    assert main(["docs", "--force"]) == 0
+    root = page(repo, "README.md")
+    links = re.findall(r"^  (\w+): (\S+)$", root, re.MULTILINE)
+    assert sorted(target for _, target in links) == [
+        "agent-session",
+        "architecture",
+        "card-lifecycle",
+        "fact-lifecycle",
+    ]
+    for node, _ in links:
+        assert f"    {node}[" in root
+
+
+AREAS = (("store", ("store", "memory")), ("tools", ("cli", "hook*")), ("all", ("*",)))
+
+
+def test_area_map_links_areas_by_any_import_and_the_first_area_wins(repo: Path):
+    from cairnkit.docs_inventory import inventory
+    from cairnkit.docs_maps import area_map
+
+    plant_cairnkit(repo, extra="x = 1\n")
+    found = area_map(inventory(repo), (*AREAS[:2], ("schema", ("schema", "store"))))
+    assert found.areas == (
+        ("store", ("memory", "store")),
+        ("tools", ("cli", "hookrun")),
+        ("schema", ("schema",)),
+    )
+    assert found.unsorted == ("cards", "extra", "state")
+    assert ("store", "store") not in found.links
+    assert ("Unsorted", "schema") in found.links, "state imports schema at the top"
+    assert dict(found.imports_from)["memory"] == (), "an import in one area is no link"
+    assert dict(found.imports_from)["state"] == ("schema",)
+
+
+def test_area_map_counts_an_import_inside_a_function(repo: Path):
+    from cairnkit.docs_inventory import inventory
+    from cairnkit.docs_maps import area_map
+
+    plant_cairnkit(repo, memory="def load():\n    from cairnkit import cli\n")
+    found = area_map(inventory(repo), AREAS)
+    assert ("store", "tools") in found.links
+
+
+def test_architecture_draws_areas_with_pages_and_no_counts(mem: Path, repo: Path, capsys):
+    folder = plant_cairnkit(repo, extra="from cairnkit import store\n")
+    assert main(["docs", "--force"]) == 0
+    first = {p.relative_to(repo): p.read_bytes() for p in state_dir(repo).rglob("*.md")}
+    text = page(repo, "architecture.md")
+    assert 'a_Unsorted["Unsorted: extra"]' in text
+    assert "a_Unsorted --> a_core" in text
+    assert "  a_core: area-core" in text
+    assert not re.search(r"--> *\|", text), "no label or count on an arrow"
+    core = page(repo, "areas/core.md")
+    assert "parent: architecture" in core and "id: area-core" in core
+    assert {row[0] for row in rows(core, "Module")} == {
+        "`memory`",
+        "`schema`",
+        "`state`",
+        "`store`",
+    }
+    (folder / "extra.py").unlink()
+    capsys.readouterr()
+    assert main(["docs", "--force"]) == 0
+    assert "Unsorted" not in page(repo, "architecture.md")
+    write(folder / "extra.py", "from cairnkit import store\n")
+    assert main(["docs", "--force"]) == 0
+    second = {p.relative_to(repo): p.read_bytes() for p in state_dir(repo).rglob("*.md")}
+    assert first.keys() == second.keys()
+    assert all(first[k] == second[k] for k in first if k.name != "README.md")
 
 
 WRITES = """\

@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   event and the `hookrun` function that runs it, with the git hooks that read no payload in
   their own group. The architecture page lists each command that `memory --help` shows, read
   from `cli.build_parser`. A new hook branch or command changes the page.
+- cairnkit's architecture page now draws the areas of the package (a table in
+  `docs_pages_cairnkit.py`) and an arrow where a module of one area imports a module of
+  another, also inside a function. Each area has its own page that lists its modules. A module
+  that no area claims shows in an Unsorted box, and the repo test fails on it. The root page
+  has one box for each child page. The fixed list of command modules and every hand diagram
+  are gone.
 - Behavior stories in the memory folder, by request. An agent writes a story, a plain-words
   Nessa Docs page about one subject: a route (a flow), or a state field group or a state
   function (a statechart), with one Mermaid diagram. `memory docs story` lists the subjects

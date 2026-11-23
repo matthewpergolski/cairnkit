@@ -227,7 +227,7 @@ def test_docs_cairnkit_kind_writes_session_lifecycle_and_architecture(mem: Path,
     assert "kind: statechart" in life and "stateDiagram" in life
     assert "kind: flow" in session and "```mermaid" in session
     assert "kind: service" in arch
-    assert "Commands --> docs_cmd" in arch
+    assert 'a_docs["docs"]' in arch and "  a_docs: area-docs" in arch
     assert "sourceRevision:" not in life
     assert "sourceRevision:" not in session
     assert "sourceRevision:" not in arch

@@ -11,7 +11,7 @@ import ast
 from dataclasses import dataclass
 
 from cairnkit.docs_cmd import Page
-from cairnkit.docs_inventory import ProjectInventory, node_id
+from cairnkit.docs_inventory import SKIP_MODULES, ProjectInventory, node_id
 
 PACKAGE = "src/cairnkit"
 CREATED = "[*]"
@@ -485,3 +485,124 @@ def command_table(found: Parser) -> str:
     rows = ["| Command | What it does |", "|---|---|"]
     rows += [f"| `memory {' '.join(c.path)}` | {_cell(c.help)} |" for c in found.commands]
     return "\n".join(rows) + "\n"
+
+
+UNSORTED = "Unsorted"
+
+
+@dataclass(frozen=True)
+class AreaMap:
+    areas: tuple[tuple[str, tuple[str, ...]], ...]  # area, its module stems, in table order
+    unsorted: tuple[str, ...]  # stems that no area claims
+    links: tuple[tuple[str, str], ...]  # area -> area, presence only, sorted
+    imports_from: tuple[tuple[str, tuple[str, ...]], ...]  # stem -> other areas it imports from
+
+
+def claims(pattern: str, stem: str) -> bool:
+    return stem.startswith(pattern[:-1]) if pattern.endswith("*") else stem == pattern
+
+
+def module_files(inv: ProjectInventory) -> dict[str, str]:
+    """Each module of the package by its stem, as its path, in stem order."""
+    found = {
+        f.path.removeprefix(f"{PACKAGE}/").removesuffix(".py"): f.path
+        for f in inv.files
+        if f.path.startswith(f"{PACKAGE}/") and f.path.endswith(".py")
+    }
+    return {
+        stem: found[stem] for stem in sorted(found) if "/" not in stem and stem not in SKIP_MODULES
+    }
+
+
+def area_map(inv: ProjectInventory, areas: tuple[tuple[str, tuple[str, ...]], ...]) -> AreaMap:
+    """Each module in the first area whose pattern claims it, and the imports between areas.
+    An import at any depth of a file counts, so a lazy import draws a link too."""
+    files = module_files(inv)
+    owner = {
+        stem: next(
+            (area for area, patterns in areas if any(claims(p, stem) for p in patterns)),
+            UNSORTED,
+        )
+        for stem in files
+    }
+    stem_of = {path: stem for stem, path in files.items()}
+    order = [area for area, _ in areas] + [UNSORTED]
+    links: set[tuple[str, str]] = set()
+    imports_from = []
+    for item in inv.files:
+        stem = stem_of.get(item.path)
+        if stem is None:
+            continue
+        theirs = {owner[stem_of[p]] for p in item.imports if p in stem_of} - {owner[stem]}
+        links.update((owner[stem], area) for area in theirs)
+        imports_from.append((stem, tuple(sorted(theirs, key=order.index))))
+    return AreaMap(
+        areas=tuple((area, tuple(s for s in files if owner[s] == area)) for area, _ in areas),
+        unsorted=tuple(s for s in files if owner[s] == UNSORTED),
+        links=tuple(sorted(links)),
+        imports_from=tuple(sorted(imports_from)),
+    )
+
+
+def _area_id(area: str) -> str:
+    return f"area-{area}"
+
+
+def architecture_pages(
+    inv: ProjectInventory, areas: tuple[tuple[str, tuple[str, ...]], ...], parent: str
+) -> list[Page]:
+    """The area map with the command table, then one page for each area with modules. None
+    when the package has no module."""
+    found = area_map(inv, areas)
+    groups = [(area, stems) for area, stems in found.areas if stems]
+    if not groups and not found.unsorted:
+        return []
+    lines = ["flowchart TB"]
+    lines += [f'    a_{node_id(area)}["{area}"]' for area, _ in groups]
+    if found.unsorted:
+        lines.append(f'    a_{UNSORTED}["{UNSORTED}: {", ".join(found.unsorted)}"]')
+    lines += [f"    a_{node_id(a)} --> a_{node_id(b)}" for a, b in found.links]
+    commands = parser(inv)
+    body = (
+        "# Package architecture\n\n"
+        f"Each box is an area of modules, named in `AREAS` in `{TABLES}`. An arrow means that a "
+        "module of one area imports a module of the other, at any depth in the file. A box opens "
+        "a page that lists its modules.\n\n"
+        "```mermaid\n" + "\n".join(lines) + "\n```\n"
+    )
+    if commands:
+        body += "\n## Commands\n\n" + command_table(commands)
+    imports = dict(found.imports_from)
+    files = module_files(inv)
+    pages = [
+        Page(
+            state_path="architecture.md",
+            id="architecture",
+            title="Package architecture",
+            kind="service",
+            status="implemented",
+            summary="The areas of the package, the imports between them, and the commands.",
+            parent=parent,
+            sources=tuple(files.values()),
+            diagram_links={f"a_{node_id(area)}": _area_id(area) for area, _ in groups},
+            body=body,
+        )
+    ]
+    for area, stems in groups:
+        table = ["| Module | Imports from other areas |", "|---|---|"]
+        table += [f"| `{s}` | {', '.join(imports.get(s, ())) or 'none'} |" for s in stems]
+        pages.append(
+            Page(
+                state_path=f"areas/{area}.md",
+                id=_area_id(area),
+                title=f"Area: {area}",
+                kind="service",
+                status="implemented",
+                summary=f"The modules of the {area} area and the areas each one imports from.",
+                parent="architecture",
+                sources=tuple(files[s] for s in stems),
+                diagram_links={},
+                body=f"# Area: {area}\n\n" + "\n".join(table) + "\n",
+            )
+        )
+    return pages
