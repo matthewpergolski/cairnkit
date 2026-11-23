@@ -327,7 +327,7 @@ def test_a_hidden_hook_warns_once_and_does_not_fail_strict(guarded, mem, capsys)
     capsys.readouterr()
     assert main(["check", "--strict"]) == 0
     out = capsys.readouterr().out
-    assert "warning: core.hooksPath is .githooks" in out
+    assert "to do: core.hooksPath is .githooks" in out
     assert "enforced_by" not in out
 
 

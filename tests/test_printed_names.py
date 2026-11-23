@@ -163,7 +163,7 @@ def test_a_printed_path_keeps_its_spaces(repo: Path, tmp_path: Path, monkeypatch
     assert f"no memory folder at {memdir} (from" in printed(capsys, "check")
     assert f"Memory folder: {memdir} (from" in printed(capsys, "init", "--preset", "none")
     assert f"# Project memory ({memdir})" in printed(capsys, "load")
-    assert f" in {memdir} (from MEMORY_DIR)" in printed(capsys, "check")
+    assert f" in {memdir} (folder found by MEMORY_DIR)" in printed(capsys, "check")
     (repo / "memory-bank").unlink()
     (repo / "memory-bank").write_text("not a link\n")
     out = printed(capsys, "check")

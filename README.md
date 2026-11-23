@@ -1368,8 +1368,10 @@ worktree raises it.
 
 **One answer.** `memory status`, `memory check` and `memory load` print the same answer line, and
 stop blocks on what `--strict` fails, except a line in a note that this session did not write. A healthy load prints no answer, so it spends no words.
-`memory check: ok` means that nothing is open. Work outside the facts prints as `to do`. It exits 0,
-also with `--strict`, because it must not stop a commit.
+`memory check: ok` means that nothing is open. Work outside the facts prints as `to do`. The answer
+line counts it. Each item follows on its own `to do:` line, which names the item and the command
+that ends it. `memory check` and the session start count the same items. A to-do exits 0, also with
+`--strict`, because it must not stop a commit.
 
 **Native memory.** Claude Code keeps its own per-project notes, and other agents
 cannot see them. When that store has new notes, the session start names them once,

@@ -479,7 +479,7 @@ def run_status(project, flag: str | None) -> int:
         *health.linked,
         health.answer(),
         *health.details(),
-        *health.todo,
+        *health.todo_lines(),
         *health.shown_info(),
     ]:
         print(line)

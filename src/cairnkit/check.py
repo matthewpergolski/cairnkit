@@ -96,6 +96,9 @@ def check_links(project: Project, memdir) -> list[str]:
 
 
 REPAIR = "; run `memory repair`"
+TODO_LABEL = "to do: "
+# The kind that a to-do line had where it came from. Beside the count it would contradict it.
+TODO_KIND = re.compile(r"^(memory|note|warning): ")
 MAX_OLD_FILES = 500
 MAX_OLD_BYTES = 256 * 1024
 # What a list item adds to a line. A worklist row holds the line without it.
@@ -424,8 +427,6 @@ class Health:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     todo: list[str] = field(default_factory=list)
-    # Files in the memory folder that no load reads. `todo` explains each one, a load names them.
-    stray: list[str] = field(default_factory=list)
     info: list[str] = field(default_factory=list)
     linked: list[str] = field(default_factory=list)
     # The warnings that come from a line in a note. A stop must know which file holds each one.
@@ -456,9 +457,13 @@ class Health:
         ]
         if counts:
             shown = clean_path(self.memdir)
-            return f"memory check: {', '.join(counts)} in {shown} (from {self.source})"
+            return f"memory check: {', '.join(counts)} in {shown} (folder found by {self.source})"
         files = len(fact_files(self.memdir))
         return f"memory check: ok ({files} fact file(s) in {clean_path(self.memdir)})"
+
+    def todo_lines(self) -> list[str]:
+        """Each to-do on its own line, with the label that the count in `answer` uses."""
+        return [TODO_LABEL + TODO_KIND.sub("", line) for line in self.todo]
 
     @property
     def is_ok(self) -> bool:
@@ -624,8 +629,10 @@ def _read_health(
         )
     if words + more > RULE_WORD_CAP:
         health.info += list(filter(None, [landed.stale_line(memory, rules)]))
-    health.todo += migrate_refs.check_notes(memdir)
-    health.stray = migrate_refs.stray_files(memdir)
+    stray = migrate_refs.stray_files(memdir)
+    open_work = (migrate_refs.pending_line(memdir), migrate_refs.stray_line(stray))
+    health.todo += [line for line in open_work if line]
+    health.info += migrate_refs.stray_notes(stray)
     _hook_lines(hooks, health)
     # For a hook that it can fix, repo_line says only what the hook state already said.
     repo = (
@@ -666,7 +673,7 @@ def run_check(
     strict: bool = False,
     advisory: bool = False,
 ) -> int:
-    health = read_health(project, flag, all_cards=True)
+    health = read_health(project, flag, compare=True, all_cards=True)
     for line in health.linked:
         print(line)
     if advisory and health.memory:
@@ -674,6 +681,6 @@ def run_check(
     for line in health.details(strict):
         print(line)
     print(health.answer(strict))
-    for line in health.todo + health.shown_info():
+    for line in health.todo_lines() + health.shown_info():
         print(line)
     return health.exit_code(strict)

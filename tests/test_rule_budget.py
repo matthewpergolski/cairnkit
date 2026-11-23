@@ -41,7 +41,7 @@ def test_check_notes_when_rules_exceed_word_cap(mem, capsys):
     capsys.readouterr()
     assert main(["check", "--strict"]) == 0
     out = capsys.readouterr().out
-    assert "note: 20 active rule(s) hold" in out
+    assert "to do: 20 active rule(s) hold" in out
     assert "words" in out
 
 
@@ -134,7 +134,7 @@ def test_check_does_not_count_approvals_as_lasting_rules(mem, capsys):
     assert main(["check"]) == 0
     out = capsys.readouterr().out
     assert "active rule(s) hold" not in out
-    assert "note: 80 rule(s) that may be for one piece of work hold 560 more words" in out
+    assert "to do: 80 rule(s) that may be for one piece of work hold 560 more words" in out
 
 
 def test_a_cut_hook_load_keeps_the_approvals():
