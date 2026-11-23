@@ -150,6 +150,44 @@ def test_tidy_apply_ends_a_stated_duplicate_after_the_owners_yes(
     assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
 
 
+def test_a_yes_to_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch, tmp_path):
+    a = added(owner_add(capsys, UV_RULE))
+    code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
+                         "--area", "x", "--supersedes", a)  # fmt: skip
+    new = added(out)
+    ask = out.split('end your message with this exact text: "')[1].split('" After')[0]
+    path = session_with_proposal(tmp_path, ask)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", new, "--reason", "x"
+    )
+    assert code == 0, out
+    page = head(capsys)
+    assert "Use pip for Python." in page and UV_RULE not in page
+    copy = [r for r in facts(mem) if r["type"] == "fact" and r["text"] == "Use pip for Python."]
+    told = [r for r in copy if r["id"] != new]
+    assert len(told) == 1 and told[0]["basis"] == "told"
+    assert told[0]["owner_words"]["via"] == "approval"
+    assert told[0]["owner_words"]["words"].endswith(f"Replace {a} with {new}?")
+    assert status(mem, new) == "superseded" and status(mem, a) == "superseded"
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    assert capsys.readouterr().out.count("Use pip for Python.") == 1, "exactly one rule binds"
+
+
+def test_a_typed_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    _, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
+                      "--area", "x", "--supersedes", a)  # fmt: skip
+    new = added(out)
+    prompt(capsys, monkeypatch, f"Replace {a} with {new}.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", new, "--reason", "x"
+    )
+    assert code == 0, out
+    assert "Use pip for Python." in head(capsys)
+
+
 def test_a_masked_owner_rule_is_not_replaced_by_other_words(mem, capsys, monkeypatch):
     from test_purge import SECRET
 
@@ -185,3 +223,15 @@ def test_a_dotenv_word_does_not_make_a_stated_rule_purgeable(
     code, out = as_agent(monkeypatch, capsys, "purge", a, "--reason", "secret", "--yes")
     assert code == 1, out
     assert f"Purge {a}?" in out
+
+
+def test_a_typed_replace_lets_add_replace_and_bind(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, f"Replace {a}, we moved to pip.")
+    code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
+                         "--area", "x", "--supersedes", a)  # fmt: skip
+    assert code == 0 and status(mem, a) == "superseded", out
+    new = next(r for r in facts(mem) if r.get("text") == "Use pip for Python.")
+    assert new["basis"] == "told" and new["owner_words"]["via"] == "prompt"
+    page = head(capsys)
+    assert "Use pip for Python." in page and UV_RULE not in page

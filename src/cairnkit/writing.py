@@ -430,6 +430,9 @@ def add_fact(memory: Memory, args) -> str | None:
             outranked = not masked_target and not approval.told and outranks(target, mine)
             if not approval.passed or outranked:
                 kept, supersedes = target, None
+            elif approval.told and not person_said(mine):
+                # The owner approved this replacement, so the new fact binds in its place.
+                args.basis, unconfirmed, verdict = "told", False, approval.verdict
         if supersedes and target and not files:  # a new text keeps what the fact is about
             files = [str(f) for f in target.get("files") or [] if not holds_mask(str(f))]
         for other in (near[0] if near else None, kept, retired[0] if retired else None):
@@ -618,7 +621,8 @@ def change_fact(memory: Memory, args) -> None:
     Each fact gets every check. One refusal writes nothing, so the same command can run again.
     """
     ids = list(dict.fromkeys(args.ids))
-    at, writer = stamp(now()), writer_name(memory.project.root)
+    moment = now()
+    at, writer = stamp(moment), writer_name(memory.project.root)
     records, where = [], ""
     try:
         states = [_need_fact(memory, fact_id) for fact_id in ids]
@@ -628,9 +632,18 @@ def change_fact(memory: Memory, args) -> None:
         path = _held_by_path(memory, args, ids) if args.held_by else None
         approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
         told = approval.told
+        new = _need_fact(memory, args.superseded_by) if args.superseded_by else None
+        # The owner approved NEW in place of a stated fact, so NEW must bind.
+        copy = None
+        if told and new and args.status == "superseded" and not person_said(new):
+            copy = _told_copy(memory, new, approval.verdict.match, moment, writer)
+            records.append(copy)
         for state in states:
             where = f"{state['id']}: "
-            records.append(_one_change(memory, args, state, ids, at, writer, state in told))
+            change = _one_change(memory, args, state, ids, at, writer, state in told)
+            records.append({**change, "superseded_by": copy["id"]} if copy else change)
+        if copy:
+            records.append(_copied(new, copy, at, writer))
     except Refused as exc:
         if len(ids) == 1:
             raise
@@ -647,8 +660,14 @@ def change_fact(memory: Memory, args) -> None:
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "
             f"by {approval.verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
         )
-    if records[0].get("held_by"):
-        for line in _held_by_notes(memory, records[0]["held_by"], states):
+    if copy:
+        note_saved(memory, copy)
+        print(
+            f"told: {copy['id']} now binds as your {copy['kind']} in place of {new['id']}, "
+            f"approved by {approval.verdict.via}."
+        )
+    if records[-1].get("held_by"):
+        for line in _held_by_notes(memory, records[-1]["held_by"], states):
             print(line)
 
 
@@ -672,6 +691,37 @@ def _owner_gate(memory: Memory, states: list[dict], status, path=None, new=None)
     if not approval.passed:
         raise Refused(approval.refusal)
     return approval
+
+
+COPIED = (
+    "kind", "text", "summary", "area", "happened_at", "source", "scope", "tags", "files",
+    "pinned", "enforced_by", "expires_at", "until_branch_merged", "branch_tip",
+)  # fmt: skip
+
+
+def _told_copy(memory: Memory, new: dict, words, moment, writer: str) -> dict:
+    """NEW as the owner's fact: basis told, with the approval as owner_words. The data fact NEW
+    stays the agent's record, and the copy replaces it, so exactly one of them binds."""
+    if new["id"] in memory.masked:
+        raise Refused(f"{new['id']} holds a value that looks secret. {MASK_COPY}")
+    fact = {key: new[key] for key in COPIED if key in new}
+    fact.update(
+        type="fact",
+        id=_new_id(memory, moment.strftime("%Y%m%d")),
+        learned_at=stamp(moment),
+        basis="told",
+        status="active",
+        writer=writer,
+        author=f"agent:{running_tool()}",
+        owner_words={"via": words.kind, "words": words.words},
+    )
+    return _validated(fact)
+
+
+def _copied(new: dict, copy: dict, at: str, writer: str) -> dict:
+    reason = f"The owner approved it: its told copy {copy['id']} binds in its place."
+    change = {"type": "change", "id": new["id"], "at": at, "status": "superseded"}
+    return _validated({**change, "superseded_by": copy["id"], "reason": reason, "writer": writer})
 
 
 def _one_change(

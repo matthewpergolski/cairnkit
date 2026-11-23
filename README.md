@@ -892,7 +892,9 @@ yes to the agent's recommendations ends no fact. A promotion needs the same FILE
 A replacement always needs the owner's yes to "Replace ID with NEW?" or the typed "replace ID",
 also when the owner's words confirm the new fact: those words prove the new text, not which old
 rule ends. Without it, `memory add --supersedes` writes the new fact beside the old one, linked,
-leaves the old one active, and prints the "Replace" question. A
+leaves the old one active, and prints the "Replace" question. After the yes, the new fact binds:
+when it is data, the change writes a told copy of it with the approval as `owner_words`, and the
+copy replaces both, so exactly one rule binds. A
 fact that holds a masked secret is the agent's to purge without a question. The transcript must
 hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
 words"). `--reason` is the agent's text and does not count. The sentence with the id must have

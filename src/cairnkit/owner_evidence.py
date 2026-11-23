@@ -799,7 +799,7 @@ def names_ids(
     items = _session_evidence(memory)
     if isinstance(items, Verdict):
         return items
-    kinds = []
+    kinds, words = [], None
     for fact_id in ids:
         newest = None  # the kind of the evidence of the newest sentence, or "keep"
         approved = False
@@ -819,6 +819,8 @@ def names_ids(
                     status, sentence, fact_id, item.kind, path, new
                 )
                 newest = item.kind if approved else "keep"
+                if approved:  # the owner's words, for owner_words: the whole ask, or the sentence
+                    words = Match(item.kind, item.text if item.kind == "approval" else sentence)
         if newest is None:
             return Verdict(
                 False,
@@ -831,7 +833,7 @@ def names_ids(
                 "exact form",
             )
         kinds.append(newest)
-    return Verdict(True, " and ".join(VIA[kind] for kind in dict.fromkeys(kinds)))
+    return Verdict(True, " and ".join(VIA[kind] for kind in dict.fromkeys(kinds)), words)
 
 
 @dataclass(frozen=True)
