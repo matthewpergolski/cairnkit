@@ -879,23 +879,38 @@ ends only when an agent ends it. `--expires` takes effect only with `--short`.
 `--status wrong`, with a reason. The fact leaves the load, and the archive
 keeps it, so an agent can answer "did we try this before?". `memory change` takes one or more
 IDs with one set of flags. Each ID gets every check, and one refusal changes no fact. An agent
-marks a fact that a person stated (a confirmed told fact or the owner's rule) `expired` or
-`wrong` only when the owner's own words in this session hold its id. The agent asks "Shall I end
-ID?" as the last sentence of its message (the fact text can come before it), the owner says yes,
-and the agent runs the change in that turn. Or the owner types the id: "Forget ID." The
-transcript must hold those words, as for a `told` claim (see "An agent's `told` claim needs the
-owner's words"). `--reason` is the agent's text and does not count, and a sentence that only
-shares a word with the fact ("forget the uv rule") names nothing. The sentence with the id must
-have no word such as not, never, keep or unless. A question that the owner typed does not
-count, except a request that only names ids: "Can you end ID?", "Could you please forget ID?",
-"Please end ID?". "Will you" and "would you" do not count. A later sentence with such a word,
-or with wait, cancel, hold or scratch, takes the end back, also in a later prompt: "End ID. Wait,
-don't." and "End ID. Wait, I meant ID2." end nothing. Only a later sentence whose take-back words
-are keep, stay or retain, and that names another id or a word such as rest, other or else, leaves
-the end: "End ID. Keep the rest." ends the fact. A sentence of an approved proposal ends a fact
-only with an end verb (end, expire, forget, drop, remove, retire or delete) beside the id. The record names the agent as `author`, and the output names each ended fact with its
-text. Anything else refuses, and the refusal says to ask "Shall I end ID?", or that the owner
-types the id or runs the command from their own shell.
+ends, promotes, replaces or purges a fact that a person stated (a confirmed told fact or the
+owner's rule) only on the owner's approval in this session. Each action has one exact question:
+"End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with NEW?" and "Purge ID?". The
+agent ends its message with the fact's own words, its reason, and that question as the last
+sentence ("Your rule ID says: Use uv for Python. The project moved to pip. Mark ID wrong?"), the
+owner says yes, and the agent runs the change in that turn. Or the owner types the request:
+"end ID", "mark ID wrong", "ID is stale", "promote ID to FILE", "replace ID with NEW", "purge
+ID", with "please" or "can you" in front and a short reason after a comma or not. Nothing else
+counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end nothing, and a
+yes to the agent's recommendations ends no fact. A promotion needs the same FILE as `--held-by`.
+A replacement passes without a question when the owner's words in this session confirm the new
+fact; otherwise `memory add --supersedes` writes the new fact beside the old one as data, linked,
+and prints the "Replace" question, so two rules that bind and differ never stand side by side. A
+fact that holds a masked secret is the agent's to purge without a question. The transcript must
+hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
+words"). `--reason` is the agent's text and does not count. The sentence with the id must have
+no word such as not, never, keep or unless. A later sentence with such a word, or with wait,
+cancel, hold or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't."
+and "End ID. Wait, I meant ID2." end nothing. Only a later sentence whose take-back words are
+keep, stay or retain, and that names another id or a word such as rest, other or else, leaves the
+approval: "End ID. Keep the rest." ends the fact. The record names the agent as `author`, and the
+output names each changed fact with its text. Anything else refuses, and the refusal prints the
+exact text to ask, the words the owner can type, and that the owner can run the command from
+their own shell.
+
+**What the guard stops.** It stops a confused agent and a naive injection. It does not stop a
+determined forger: any process of the user can write the session's evidence file, the transcript
+and the instruction files that load.
+
+**Rules saved as yours.** Each stop lists the rules that an agent saved as the owner's in this
+session, once, each with "Not yours? Reply: end ID". Claude Code shows the list to the owner; on
+the other tools the agent relays it.
 
 **The only deletion is `purge`**, for a secret or private data stored by
 mistake: `memory purge ID --reason secret --yes`. It removes every line for
