@@ -31,6 +31,8 @@ FACT_LIFECYCLE = Lifecycle(
         Transition(CREATED, "active", "memory add", "writing.add_fact"),
         Transition(CREATED, "active", "a preset rule", "presets._record"),
         Transition("active", "superseded", "memory add --supersedes", "writing.add_fact"),
+        Transition(CREATED, "active", "the owner approves an agent rule", "writing._told_copy"),
+        Transition("active", "superseded", "its told copy replaces it", "writing._copied"),
         Transition("active", "superseded", "tidy: duplicate", "tidy._duplicates"),
         Transition("active", "superseded", "tidy: replaced in words", "tidy._replaced_in_words"),
         Transition("superseded", "superseded", "tidy: chain to the newest", "tidy._chains"),
