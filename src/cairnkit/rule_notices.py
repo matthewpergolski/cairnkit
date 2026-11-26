@@ -21,7 +21,7 @@ from pathlib import Path
 
 from cairnkit import plainfile
 from cairnkit.memory import Memory
-from cairnkit.selection import DATA_LABEL, clean, owner_rule
+from cairnkit.selection import DATA_LABEL, clean, owner_rule, person_said
 from cairnkit.skills import running_tool
 from cairnkit.store import locked
 
@@ -118,18 +118,29 @@ def note_saved(memory: Memory, fact: dict) -> None:
 
 def saved_text(memory: Memory, key: str) -> tuple[str | None, list[str]]:
     """The rules saved as the owner's in this session that no stop showed or held yet, each with
-    the reply that ends it (or None), and the ids of those rows. It marks nothing: the stop marks
+    the reply that ends it (or None), and the ids of those rows. A rule saved beside a stated
+    rule that it may replace (`similar_to`) names that rule and the reply that replaces it: the
+    owner sees the open pair even when the agent did not ask. It marks nothing: the stop marks
     the rows with `mark_saved` once its output went out."""
     from cairnkit import owner_evidence
 
     new = [row["id"] for row in _saved_rows(_saved_file(memory, key)) if not _done(row)]
     active = [memory.states[i] for i in new if memory.states.get(i, {}).get("status") == "active"]
     width = owner_evidence.NEW_SHOWN_CHARS
-    lines = [
-        f"- {owner_evidence.shown(memory, state, width)} ({state['id']}). Not yours? "
-        f"Reply: end {state['id']}"
-        for state in active
-    ]
+    lines = []
+    for state in active:
+        new = state["id"]
+        lines.append(
+            f"- {owner_evidence.shown(memory, state, width)} ({new}). Not yours? Reply: end {new}"
+        )
+        for link in state.get("links") or []:
+            old = memory.states.get(link.get("id", "")) if link.get("rel") == "similar_to" else None
+            if old and old.get("status") == "active" and person_said(old):
+                lines.append(
+                    f"  It sits beside your {old.get('kind', 'fact')} {old['id']}, which still "
+                    f"binds: {owner_evidence.shown(memory, old)}. If it replaces {old['id']}, "
+                    f"reply: replace {old['id']} with {new}"
+                )
     return ("\n".join([SAVED_HEAD, *lines]) if lines else None), new
 
 

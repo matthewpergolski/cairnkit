@@ -342,6 +342,54 @@ def test_the_stop_shows_a_long_saved_rule_in_full(mem, agent, capsys, monkeypatc
     assert f"- {words} ({fid}). Not yours?" in shown and "…" not in shown
 
 
+BESIDE = "Rebase shared branches only with the team's yes."
+
+
+def saved_beside(agent, capsys, monkeypatch):
+    """The owner's rule, and the owner's new words that the agent saved beside it: the owner's
+    sentence is no replace form, so the add keeps the old rule."""
+    old = add_rule(capsys, "Never rebase shared branches.", "--basis", "told")
+    owner_said(monkeypatch, BESIDE)
+    agent("add", BESIDE, "--kind", "rule", "--basis", "told", "--supersedes", old, *SOURCE)
+    return old, added(capsys.readouterr().out)
+
+
+def test_the_stop_names_a_rule_saved_beside_the_rule_it_may_replace(
+    mem, agent, capsys, monkeypatch
+):
+    old, new = saved_beside(agent, capsys, monkeypatch)
+    out = stop(capsys, monkeypatch, stop_hook_active=True)
+    shown = json.loads(out.strip().splitlines()[-1])["systemMessage"]
+    assert f"replace {old} with {new}" in shown
+    assert f"your rule {old}, which still binds: Never rebase shared branches" in shown
+
+
+def test_the_stop_names_no_pair_for_a_new_rule_alone(mem, agent, capsys, monkeypatch):
+    owner_said(monkeypatch, BESIDE)
+    agent("add", BESIDE, "--kind", "rule", "--basis", "told", *SOURCE)
+    out = stop(capsys, monkeypatch, stop_hook_active=True)
+    assert "saved these rules as yours" in out and "It sits beside" not in out
+
+
+def decision(out):
+    """The stop's block decision: None when it does not block."""
+    last = out.strip().splitlines()[-1] if out.strip() else ""
+    return json.loads(last).get("decision") if last.startswith("{") else None
+
+
+def test_a_pending_replace_and_a_refused_revive_leave_the_stop_as_it_was(
+    mem, agent, capsys, monkeypatch
+):
+    ended = add_rule(capsys, "Never force push to main.", "--basis", "told")
+    assert main(["change", ended, "--status", "expired", "--reason", "x"]) == 0
+    before = decision(stop(capsys, monkeypatch))  # the stop helper asserts exit code 0
+    old, new = saved_beside(agent, capsys, monkeypatch)
+    assert as_agent(monkeypatch, "change", ended, "--status", "active", "--reason", "x") == 1
+    out = stop(capsys, monkeypatch)
+    assert decision(out) == before and before != "block", out
+    assert f"replace {old} with {new}" in out
+
+
 def test_a_tool_with_no_owner_channel_relays_the_saved_rules(mem, agent, capsys, monkeypatch):
     owner_said(monkeypatch, "Keep the lockfile.")
     agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)

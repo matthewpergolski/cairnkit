@@ -934,7 +934,9 @@ determined forger: any process of the user can write the session's evidence file
 and the instruction files that load.
 
 **Rules saved as yours.** Each stop lists the rules that an agent saved as the owner's in this
-session, once, each with "Not yours? Reply: end ID". Claude Code shows the list to the owner; on
+session, once, each with "Not yours? Reply: end ID". When the rule sits beside a rule of yours
+that it may replace, the line says so, with the reply that replaces it. The list is a notice: it
+never stops the agent. Claude Code shows the list to the owner; on
 the other tools the agent relays it, in the stop's text or, when the stop has none, with the
 next prompt. A rule counts as shown only once that text went out.
 
