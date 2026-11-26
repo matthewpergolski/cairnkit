@@ -424,6 +424,7 @@ def test_go_with_your_recs_ends_no_stated_rule(mem, repo, capsys, monkeypatch, t
         "End {a}, nobody uses it.",
         "End {a}, it does not hold anymore.",
         "End {a}, we reverted to npm last week.",
+        "End {a}, we moved to pnpm later that week.",
     ],
 )
 def test_typed_ends_that_worked_before_end_the_rule(mem, capsys, monkeypatch, words):

@@ -739,14 +739,16 @@ _REQUEST = r"(?:please |(?:can|could) you(?: please)? )"
 _TAIL = r"(?P<tail>(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
 TAIL_WORDS = 12
 _TAIL_TEXT = "keep stay retain unless until if except without wait cancel kidding joke"
-# A reason or a next sentence with one of these words defers the action or takes it back.
-_DEFERS = frozenset(map(stem, ["yet", "later", "tomorrow", "maybe", "perhaps", "mind"]))
+# A reason or a next sentence with one of these words doubts the action or takes it back.
+_DEFERS = frozenset(map(stem, ["maybe", "perhaps", "mind"]))
 _TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split())) | _DEFERS
-# These words also tell of the past ("we moved to pip before the release"), so they defer only
-# as the first word: "End ID, after the release." "End ID, or is it still needed?"
+# These words also tell of the past ("we moved to pip before the release", "we moved to pnpm
+# later that week"), so they defer only as the first word: "End ID, after the release." "End
+# ID, later." "End ID, or is it still needed?"
 _TAIL_OPENS = frozenset(
-    map(stem, ["after", "before", "once", "when", "or", "hold", "scratch", "undo", "revert"])
-)
+    map(stem, ["after", "before", "once", "when", "or", "hold", "scratch", "undo", "revert",
+               "yet", "later", "tomorrow"])
+)  # fmt: skip
 # A reason of only these words and a negation is a bare no: "End ID, but not yet." "End ID, no."
 _BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")

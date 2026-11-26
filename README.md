@@ -917,8 +917,8 @@ that adds, drops or changes a word goes through the Replace question. `memory ti
 hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
 words"). `--reason` is the agent's text and does not count. The sentence with the id must have
 no word such as not, never, keep or unless before its reason, and its reason no condition,
-deferral or take-back, such as unless, until, if, keep, wait, later, maybe, never mind, a reason
-that opens with after, before, once, when or or, or a bare no: "End ID, it no longer applies."
+deferral or take-back, such as unless, until, if, keep, wait, maybe, never mind, a reason that
+opens with later, yet, tomorrow, after, before, once, when or or, or a bare no: "End ID, it no longer applies."
 ends the fact, and "End ID, unless CI is red." and "End ID, but not yet." do not. The next
 sentence of the same message defers the same way: "End ID. Maybe later." ends nothing. A later sentence with such a word, or with wait,
 cancel, hold or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't."
