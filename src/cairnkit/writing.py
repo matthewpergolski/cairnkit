@@ -277,6 +277,7 @@ def _inherit(args, old: dict, clean_copy: bool) -> None:
     if clean_copy:
         rule = old.get("kind") == "rule" and owner_rule(old)
         args.basis = "told" if rule else old.get("basis", args.basis)
+    if clean_copy and running_tool():
         args.short = old.get("scope") == "short"
         args.expires = old.get("expires_at")
         args.until_merged = old.get("until_branch_merged")
