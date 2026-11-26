@@ -679,6 +679,8 @@ _TAKES_BACK = _KEEPS | {*map(stem, ["wait", "cancel", "hold", "scratch"])}
 # another id or a word of _ELSEWHERE: "End ID. Keep the rest." "End ID. Wait, I meant ID2." still
 # takes the end back: the owner may have named the wrong fact.
 _KEEP_ONLY = frozenset(map(stem, ["keep", "stay", "retain"]))
+# For these actions a keep word agrees with the action: "Restore ID. Keep it."
+_KEEP_AGREES = ("active", "lasting")
 _ELSEWHERE = frozenset(map(stem, ["rest", "other", "others", "else", "remaining"]))
 _IDS = rf"(?P<ids>{ID}(?:(?:,? and|,) {ID})*)"
 _SLOTS = {"{ids}": _IDS, "{path}": r"(?P<path>\S+?)", "{new}": rf"(?P<new>{ID})"}
@@ -833,7 +835,7 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
         tail = slots.get("tail") or ""
         head = text[: found.start("tail")] if tail else text
         # "Restore ID, we still need it, keep it." brings it back.
-        keeps = _TAIL_KEEPS - _KEEP_ONLY if status == "active" else _TAIL_KEEPS
+        keeps = _TAIL_KEEPS - _KEEP_ONLY if status in _KEEP_AGREES else _TAIL_KEEPS
         if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & keeps:
             continue
         if tail and (_defers(tail) or _bare_no(tail)):
@@ -913,7 +915,9 @@ def names_ids(
                 keys = {key for key, _ in tokens(sentence)}
                 named = re.findall(ID, sentence.lower())
                 if fact_id not in named:
-                    back = keys & _TAKES_BACK
+                    back = keys & (
+                        _TAKES_BACK - _KEEP_ONLY if status in _KEEP_AGREES else _TAKES_BACK
+                    )
                     elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
                     defers = just and not named and _defers(sentence, next_sentence=True)
                     if approved and ((back and not elsewhere) or defers):

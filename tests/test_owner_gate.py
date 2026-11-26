@@ -600,6 +600,8 @@ def test_an_agent_cannot_bring_back_a_replaced_rule(mem, capsys, monkeypatch):
         "Bring back {a}.",
         "Restore {a}, we still need it.",
         "Restore {a}, we still need it, keep it.",
+        "Restore {a}. Keep it.",
+        "Bring back {a}. We still need it, keep it.",
     ],
 )
 def test_a_typed_bring_back_lets_the_agent_revive(mem, capsys, monkeypatch, words):
@@ -639,9 +641,13 @@ def test_keep_does_not_revive_an_ended_owner_rule(mem, capsys, monkeypatch):
     assert UV_RULE not in head(capsys)
 
 
-def test_a_typed_make_lasting_lets_keep_run(mem, capsys, monkeypatch):
+@pytest.mark.parametrize(
+    "words",
+    ["Make {a} lasting.", "Make {a} lasting, keep it.", "Make {a} lasting. Keep it for good."],
+)
+def test_a_typed_make_lasting_lets_keep_run(mem, capsys, monkeypatch, words):
     a = short_owner_rule(capsys, monkeypatch)
-    prompt(capsys, monkeypatch, f"Make {a} lasting.")
+    prompt(capsys, monkeypatch, words.format(a=a))
     code, out = as_agent(monkeypatch, capsys, "keep", a)
     assert code == 0, out
     monkeypatch.setenv("MEMORY_NOW", "2026-12-01T10:00:00+00:00")

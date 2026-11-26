@@ -930,9 +930,11 @@ ID2, maybe later." end ID. A later sentence with such a word, or with wait, canc
 or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't." and "End ID.
 Wait, I meant ID2." end nothing. Only a later sentence whose take-back words are keep, stay or
 retain, and that names another id or a word such as rest, other or else, leaves the approval: "End
-ID. Keep the rest." ends the fact. The record names the agent as `author`, and the output names each
-changed fact with its text. Anything else refuses, and the refusal prints the exact text to ask, the
-words the owner can type, and that the owner can run the command from their own shell.
+ID. Keep the rest." ends the fact. To bring back a fact or make it lasting, keep agrees with the
+action: "Restore ID. Keep it." brings it back. The record names the agent as `author`, and the
+output names each changed fact with its text. Anything else refuses, and the refusal prints the
+exact text to ask, the words the owner can type, and that the owner can run the command from their
+own shell.
 
 **What the guard stops.** It stops a confused agent and a naive injection. It does not stop a
 determined forger: any process of the user can write the session's evidence file, the transcript
