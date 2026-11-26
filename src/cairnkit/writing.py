@@ -269,14 +269,18 @@ def _clean_copy(memory: Memory, old: str, new: str) -> bool:
 
 
 def _inherit(args, old: dict, clean_copy: bool) -> None:
-    """A copy of a masked fact keeps what the fact was. Only a clean copy keeps its basis, and
-    an owner rule's force."""
+    """A copy of a masked fact keeps what the fact was. Only a clean copy keeps its basis, an
+    owner rule's force, and its end: the agent's flags do not make it lasting or end it."""
     args.kind = old.get("kind", args.kind)
     args.pinned = args.pinned or bool(old.get("pinned"))
     args.area = args.area or old.get("area")
     if clean_copy:
         rule = old.get("kind") == "rule" and owner_rule(old)
         args.basis = "told" if rule else old.get("basis", args.basis)
+        args.short = old.get("scope") == "short"
+        args.expires = old.get("expires_at")
+        args.until_merged = old.get("until_branch_merged")
+        args.enforced_by = old.get("enforced_by")
 
 
 CONFIRM = (
@@ -394,7 +398,7 @@ def add_fact(memory: Memory, args) -> str | None:
     ends: dict = {}
     if args.expires:
         ends["expires_at"] = args.expires
-    branch_note = args.short and not args.expires and memory.project.is_git
+    branch_note = args.short and not args.expires and memory.project.is_git and not clean_copy
     if args.until_merged is None and branch_note:
         args.until_merged = ""  # A short note ends with its branch. The clock alone ends nothing.
     if args.until_merged is not None:

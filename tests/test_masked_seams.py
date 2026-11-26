@@ -84,3 +84,35 @@ def test_strict_still_fails_on_a_value_with_its_own_shape(repo, mem, capsys):
     capsys.readouterr()
     assert main(["check", "--strict"]) == 1
     assert "abc123xyz789" not in capsys.readouterr().out
+
+
+COPY = "Never print the token in logs."
+
+
+def clean_copy_binds_on(mem, capsys, monkeypatch, day: str, *flags, **old) -> bool:
+    """The owner's rule with a token, an agent's clean copy of it on 2026-11-20 with `flags`:
+    does the copy bind as the owner's rule on `day`?"""
+    from conftest import make_fact, write_facts
+    from test_purge import SECRET
+
+    text = f"Never print the token {SECRET} in logs."
+    rule = make_fact("f-20261001-cccc", text, basis="told", kind="rule", **old)
+    write_facts(mem, [rule])
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-20T10:00:00+00:00")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    argv = ["add", COPY, "--kind", "rule", "--area", "x", *flags, "--supersedes", rule["id"]]
+    assert main(argv) == 0
+    monkeypatch.delenv("CLAUDECODE")
+    monkeypatch.setenv("MEMORY_NOW", f"{day}T10:00:00+00:00")
+    capsys.readouterr()
+    return COPY.rstrip(".") in load(capsys)[0]
+
+
+def test_a_clean_copy_keeps_the_end_of_a_short_stated_rule(mem, capsys, monkeypatch):
+    end = {"scope": "short", "expires_at": "2026-11-22T00:00:00+00:00"}
+    assert not clean_copy_binds_on(mem, capsys, monkeypatch, "2026-12-20", **end)
+
+
+def test_a_clean_copy_does_not_end_a_lasting_stated_rule(mem, capsys, monkeypatch):
+    flags = ("--short", "--expires", "2026-11-21")
+    assert clean_copy_binds_on(mem, capsys, monkeypatch, "2026-11-25", *flags)
