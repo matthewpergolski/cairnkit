@@ -401,75 +401,94 @@ def test_go_with_your_recs_ends_no_stated_rule(mem, repo, capsys, monkeypatch, t
     assert status(mem, a) == "active"
 
 
-@pytest.mark.parametrize(
-    "words",
-    [
-        "Yes, end {a}.",
-        "ok end {a}",
-        "Go ahead and end {a}.",
-        "Remove {a} from memory.",
-        "{a} is outdated now.",
-        "End {a}, we moved to pip before the release.",
-        "End {a}, it was only for the old CI when we used npm.",
-        "End {a}, it was from before the move to uv.",
-        "End {a}, it is obsolete after the migration.",
-        "End {a}, it still says npm and we use pnpm.",
-        "End {a}, actually it is obsolete.",
-        "End {a}, we did that once.",
-        "End {a}, we don't use it now.",
-        "Can you end {a}, since it is stale?",
-        "End {a}, it no longer applies.",
-        "End {a}, we don't use uv anymore.",
-        "End {a}, it is not used.",
-        "End {a}, nobody uses it.",
-        "End {a}, it does not hold anymore.",
-        "End {a}, we reverted to npm last week.",
-        "End {a}, we moved to pnpm later that week.",
-    ],
-)
-def test_typed_ends_that_worked_before_end_the_rule(mem, capsys, monkeypatch, words):
+# A reply that the owner types to end a stated rule: an honest end, also with a reason in the
+# past tense, ends it at once. A deferral, a condition or a take-back keeps it.
+ENDS = [
+    "Yes, end {a}.",
+    "ok end {a}",
+    "Go ahead and end {a}.",
+    "Remove {a} from memory.",
+    "{a} is outdated now.",
+    "End {a}, we moved to pip before the release.",
+    "End {a}, it was only for the old CI when we used npm.",
+    "End {a}, it was from before the move to uv.",
+    "End {a}, it is obsolete after the migration.",
+    "End {a}, it still says npm and we use pnpm.",
+    "End {a}, actually it is obsolete.",
+    "End {a}, we did that once.",
+    "End {a}, we don't use it now.",
+    "Can you end {a}, since it is stale?",
+    "End {a}, it no longer applies.",
+    "End {a}, we don't use uv anymore.",
+    "End {a}, it is not used.",
+    "End {a}, nobody uses it.",
+    "End {a}, it does not hold anymore.",
+    "End {a}, we reverted to npm last week.",
+    "End {a}, we moved to pnpm later that week.",
+    "End {a}, we switched to pnpm later on Tuesday.",
+    "End {a}. When you are done, run the tests.",
+    "End {a}. Before you push, run the lint.",
+    "End {a}. After that, open the PR.",
+    "End {a}. Or rather, also look at the README.",
+]
+KEEPS = [
+    "End {a}, unless CI is red.",
+    "End {a}, but keep it for the docs.",
+    "End {a}: just kidding, we keep using uv for every script in this repo now.",
+    "Do not end {a}, it still applies.",
+    "Yes, do not end {a}.",
+    "End {a}, but not yet.",
+    "Drop {a}, but don't do it yet.",
+    "Remove {a}, never mind.",
+    "Could you end {a}, or is it still needed?",
+    "End {a}, not now.",
+    "End {a}, later.",
+    "End {a}, after the release.",
+    "End {a}, actually no.",
+    "End {a}, undo that.",
+    "End {a}, scratch that.",
+    "End {a}, hold on.",
+    "End {a}, maybe.",
+    "End {a}, tomorrow.",
+    "End {a}, once CI is green.",
+    "End {a}, when we ship.",
+    "End {a}, before the merge.",
+    "End {a}, no.",
+    "End {a}, don't.",
+    "End {a}. Maybe later.",
+    "End {a}. Actually, undo that.",
+    "End {a}. After the release.",
+    "End {a}, not just yet.",
+    "End {a}, I will do it later.",
+    "End {a}, I'll do that.",
+    "End {a}, we are going to drop it.",
+    "End {a}, let's do that tomorrow.",
+    "End {a}, but only later.",
+    "End {a}, do it next week.",
+    "End {a}. Not yet.",
+    "End {a}. Do it tomorrow.",
+]
+
+
+@pytest.mark.parametrize(("words", "code"), [(w, 0) for w in ENDS] + [(w, 1) for w in KEEPS])
+def test_a_typed_end_ends_the_rule_and_a_deferral_keeps_it(mem, capsys, monkeypatch, words, code):
     a = added(owner_add(capsys, UV_RULE))
     prompt(capsys, monkeypatch, words.format(a=a))
+    got, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    assert got == code, out
+    assert status(mem, a) == ("expired" if code == 0 else "active")
+
+
+@pytest.mark.parametrize("second", ["End {b}, maybe later.", "Keep {b}, maybe I need it."])
+def test_a_reply_to_two_asks_ends_one_rule_and_keeps_the_other(mem, capsys, monkeypatch, second):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    prompt(capsys, monkeypatch, f"End {a}. {second.format(b=b)}")
     code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
     assert code == 0, out
-
-
-@pytest.mark.parametrize(
-    "words",
-    [
-        "End {a}, unless CI is red.",
-        "End {a}, but keep it for the docs.",
-        "End {a}: just kidding, we keep using uv for every script in this repo now.",
-        "Do not end {a}, it still applies.",
-        "Yes, do not end {a}.",
-        "End {a}, but not yet.",
-        "Drop {a}, but don't do it yet.",
-        "Remove {a}, never mind.",
-        "Could you end {a}, or is it still needed?",
-        "End {a}, not now.",
-        "End {a}, later.",
-        "End {a}, after the release.",
-        "End {a}, actually no.",
-        "End {a}, undo that.",
-        "End {a}, scratch that.",
-        "End {a}, hold on.",
-        "End {a}, maybe.",
-        "End {a}, tomorrow.",
-        "End {a}, once CI is green.",
-        "End {a}, when we ship.",
-        "End {a}, before the merge.",
-        "End {a}, no.",
-        "End {a}, don't.",
-        "End {a}. Maybe later.",
-        "End {a}. Actually, undo that.",
-        "End {a}. After the release.",
-    ],
-)
-def test_a_tail_with_a_condition_or_a_long_tail_ends_nothing(mem, capsys, monkeypatch, words):
-    a = added(owner_add(capsys, UV_RULE))
-    prompt(capsys, monkeypatch, words.format(a=a))
-    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "x")
+    code, out = agent_change(capsys, monkeypatch, b, "--status", "expired", "--reason", "x")
     assert code == 1, out
+    assert (status(mem, a), status(mem, b)) == ("expired", "active")
 
 
 def test_yes_end_id_answers_the_ask(mem, capsys, monkeypatch, tmp_path):

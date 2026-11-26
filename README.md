@@ -918,9 +918,14 @@ tidy --apply` goes through the same gate. The transcript must hold the owner's w
 and does not count. The sentence with the id must have no word such as not, never, keep or unless
 before its reason, and its reason no condition, deferral or take-back, such as unless, until, if,
 keep, wait, maybe, never mind, a reason that opens with later, yet, tomorrow, after, before, once,
-when or or, or a bare no: "End ID, it no longer applies." ends the fact, and "End ID, unless CI is
-red." and "End ID, but not yet." do not. The next sentence of the same message defers the same way:
-"End ID. Maybe later." ends nothing. A later sentence with such a word, or with wait, cancel, hold
+when or or, a reason in the future tense (will, going to), yet after a negation, later, yet or
+tomorrow at the end of a clause, next week, or a bare no: "End ID, it no longer applies." and "End
+ID, we moved to pnpm later that week." end the fact, and "End ID, unless CI is red.", "End ID, but
+not yet." and "End ID, I will do it later." do not. When a reply is not clear, the fact stays. The
+next sentence of the same message defers the same way when it names no id, but a future verb does
+not defer there, and after, before, once, when or or before a comma starts a new instruction: "End
+ID. Maybe later." ends nothing, and "End ID. When you are done, run the tests." and "End ID. End
+ID2, maybe later." end ID. A later sentence with such a word, or with wait, cancel, hold
 or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't." and "End ID.
 Wait, I meant ID2." end nothing. Only a later sentence whose take-back words are keep, stay or
 retain, and that names another id or a word such as rest, other or else, leaves the approval: "End

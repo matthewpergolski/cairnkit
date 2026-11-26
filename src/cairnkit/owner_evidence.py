@@ -749,13 +749,24 @@ _TAIL_TEXT = "keep stay retain unless until if except without wait cancel kiddin
 # A reason or a next sentence with one of these words doubts the action or takes it back.
 _DEFERS = frozenset(map(stem, ["maybe", "perhaps", "mind"]))
 _TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split())) | _DEFERS
-# These words also tell of the past ("we moved to pip before the release", "we moved to pnpm
-# later that week"), so they defer only as the first word: "End ID, after the release." "End
-# ID, later." "End ID, or is it still needed?"
-_TAIL_OPENS = frozenset(
-    map(stem, ["after", "before", "once", "when", "or", "hold", "scratch", "undo", "revert",
-               "yet", "later", "tomorrow"])
-)  # fmt: skip
+# These words also tell of the past ("we moved to pip before the release"), so they defer only
+# as the first word: "End ID, after the release." "End ID, later." "End ID, or is it still
+# needed?" In a next sentence with a comma, the connectors start a new instruction: "End ID.
+# When you are done, run the tests."
+_CONNECTORS = frozenset(map(stem, ["after", "before", "once", "when", "or"]))
+_TAIL_OPENS = _CONNECTORS | frozenset(
+    map(stem, ["hold", "scratch", "undo", "revert", "yet", "later", "tomorrow"])
+)
+# A time word defers anywhere when it follows a negation ("not just yet"), ends a clause ("I
+# will do it later", "but only later"), or names a time to come ("next week"). A time word with
+# more words after it can tell of the past: "we moved to pnpm later that week" ends the fact.
+_LATER = re.compile(
+    r"(?:\bnot|\bnever|n't)\b.*\byet\b"
+    r"|\b(?:yet|later|tomorrow|soon|tonight)\s*(?:[,;:.!]|$)"
+    r"|\bnext (?:day|week|month|year|sprint|release|time)\b"
+)
+# A reason that tells of the future defers: "End ID, I will do it." "End ID, we're going to."
+_FUTURE = re.compile(r"\b(?:will|shall|gonna|going to)\b|'ll\b")
 # A reason of only these words and a negation is a bare no: "End ID, but not yet." "End ID, no."
 _BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
@@ -767,14 +778,22 @@ def _keys(text: str) -> set[str]:
     return {key for key, _ in tokens(text)}
 
 
-def _defers(text: str) -> bool:
-    """Does a reason, or the next sentence, defer the action or take it back?"""
-    words = re.findall(r"[a-z']+", text.lower())
+def _defers(text: str, next_sentence: bool = False) -> bool:
+    """Does a reason, or the next sentence, defer the action or take it back? When unsure, it
+    does: a kept fact costs the owner one more answer, an ended fact costs the owner's rule."""
+    lower = text.translate(_QUOTES).lower()
+    words = re.findall(r"[a-z']+", lower)
     if words[:1] in (["because"], ["since"], ["as"]):
         words = words[1:]
     while words[:1] in (["but"], ["actually"]):
         words = words[1:]
-    return bool(_keys(text) & _DEFERS) or (bool(words) and stem(words[0]) in _TAIL_OPENS)
+    opens = _TAIL_OPENS - _CONNECTORS if next_sentence and "," in text else _TAIL_OPENS
+    return (
+        bool(_keys(text) & _DEFERS)
+        or (bool(words) and stem(words[0]) in opens)
+        or bool(_LATER.search(lower))
+        or (not next_sentence and bool(_FUTURE.search(lower)))
+    )
 
 
 def _bare_no(tail: str) -> bool:
@@ -876,8 +895,8 @@ def names_ids(
     _TAKES_BACK ("End ID. Wait, I meant ID2."), also in a later prompt. Only a sentence whose
     take-back words are all of _KEEP_ONLY, and that names another id or a word of _ELSEWHERE
     ("Keep the rest."), leaves the approval. The sentence right after the approving one, in the
-    same message, also takes it back when it defers (`_defers`: "End ID. Maybe later."). A pick
-    never approves.
+    same message, also takes it back when it names no id and defers (`_defers`: "End ID. Maybe
+    later."). "End ID. End ID2, maybe later." approves ID. A pick never approves.
     """
     items = _session_evidence(memory)
     if isinstance(items, Verdict):
@@ -896,7 +915,8 @@ def names_ids(
                 if fact_id not in named:
                     back = keys & _TAKES_BACK
                     elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
-                    if approved and ((back and not elsewhere) or (just and _defers(sentence))):
+                    defers = just and not named and _defers(sentence, next_sentence=True)
+                    if approved and ((back and not elsewhere) or defers):
                         newest, approved = "keep", False
                     just = False
                     continue
