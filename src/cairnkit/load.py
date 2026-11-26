@@ -52,6 +52,7 @@ from cairnkit.selection import (
     clean,
     clean_path,
     name,
+    owner_ref,
     owner_rule,
     pick,
     render,
@@ -201,9 +202,12 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
             out.append(stale)
     rules.sort(key=lambda s: (s.get("learned_at") or "", s["id"]))
     instructions = [s for s in rules if owner_rule(s) and s["id"] not in one_time]
-    false_claims = [s for s in instructions if enforcement.is_false(memory.project, s)]
-    enforced = [s for s in instructions if s.get("enforced_by") and s not in false_claims]
-    advisory = [s for s in instructions if not s.get("enforced_by")]
+    # An agent's check makes no rule enforced (`owner_ref`): its text moves no owner line.
+    false_claims = [
+        s for s in instructions if owner_ref(s) and enforcement.is_false(memory.project, s)
+    ]
+    enforced = [s for s in instructions if owner_ref(s) and s not in false_claims]
+    advisory = [s for s in instructions if not owner_ref(s)]
     if enforced:
         out.append("## Enforced rules (a check fails if broken)")
         out += [render(s, with_files=False) for s in enforced]

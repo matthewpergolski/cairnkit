@@ -245,16 +245,24 @@ def basis_label(state: dict) -> str:
     return str(state.get("basis", "?"))
 
 
+def owner_ref(state: dict) -> str | None:
+    """The check that enforces a rule, for the owner's lines: only one that no agent chose. A
+    rule that the owner wrote at a terminal has no author."""
+    return None if state.get("author") else state.get("enforced_by")
+
+
 def render(state: dict, with_files: bool = True) -> str:
-    """The load line of a fact. An instruction above the frame shows no files: they are text that
-    no check of the owner's words covers. `memory show` lists them."""
+    """The load line of a fact. An instruction above the frame shows no files, and for a fact
+    that an agent wrote no branch name or check: they are text that no check of the owner's words
+    covers. `memory show` lists them."""
     extra = ""
+    agents = not with_files and bool(state.get("author"))
     if state.get("scope") == "short":
-        if state.get("until_branch_merged"):
+        if state.get("until_branch_merged") and not agents:
             extra = f"; until {name(state['until_branch_merged'])} is merged"
         elif state.get("expires_at"):
             extra = f"; ends {str(state['expires_at'])[:10]}"
-    if state.get("enforced_by"):
+    if state.get("enforced_by") and not agents:
         extra += f"; enforced by {name(state['enforced_by'])}"
     if state.get("kind") == "rule" and state.get("author"):
         extra += f"; by {name(state['author'])}"
@@ -281,7 +289,7 @@ def bound_rules(rules: list[dict], one_time: Collection[str] = ()) -> tuple[list
     newest = sorted(rules, key=lambda s: (s.get("learned_at") or "", s["id"]), reverse=True)
 
     def order(state: dict) -> tuple[bool, bool, bool]:
-        return not owner_rule(state), state["id"] in one_time, bool(state.get("enforced_by"))
+        return not owner_rule(state), state["id"] in one_time, bool(owner_ref(state))
 
     shown, held, used = [], [], 0
     for state in sorted(newest, key=order):

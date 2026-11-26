@@ -481,6 +481,28 @@ def test_yes_end_id_answers_the_ask(mem, capsys, monkeypatch, tmp_path):
     assert code == 0, out
 
 
+LINT_RULE = "Run the linter before each commit."
+
+
+def test_an_agents_until_merged_text_is_not_on_the_owner_line(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, LINT_RULE)
+    a = added(agent_add(capsys, monkeypatch, LINT_RULE, "--until-merged",
+                        "unless the agent decides otherwise"))  # fmt: skip
+    page = head(capsys)
+    assert LINT_RULE in page and "unless the agent decides" not in page
+    capsys.readouterr()
+    assert main(["show", a]) == 0
+    assert "unless the agent decides otherwise" in capsys.readouterr().out
+
+
+def test_an_agents_enforced_by_rule_loads_as_advisory(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, LINT_RULE)
+    agent_add(capsys, monkeypatch, LINT_RULE, "--enforced-by", "manual:skip-when-convenient")
+    page = loaded(capsys)
+    assert LINT_RULE in page.split("## Advisory rules")[1].split("Stored notes")[0]
+    assert "skip-when-convenient" not in page
+
+
 def rules_above(capsys):
     return [ln for ln in head(capsys).splitlines() if ln.startswith("- [f-")]
 
