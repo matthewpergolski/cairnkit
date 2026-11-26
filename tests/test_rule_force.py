@@ -331,6 +331,32 @@ def test_the_stop_lists_a_rule_saved_as_the_owners_once_with_its_undo(
     assert as_agent(monkeypatch, "change", fid, "--status", "expired", "--reason", "x") == 0
 
 
+def test_two_saved_rules_are_each_listed_at_one_stop_only(mem, agent, capsys, monkeypatch):
+    owner_said(monkeypatch, "Keep the lockfile. Never force push to main.")
+    agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
+    first = added(capsys.readouterr().out)
+    agent("add", "Never force push to main", "--kind", "rule", "--basis", "told", *SOURCE)
+    second = added(capsys.readouterr().out)
+    out = stop(capsys, monkeypatch, stop_hook_active=True)
+    assert first in out and second in out, out
+    out = stop(capsys, monkeypatch)
+    assert first not in out and second not in out, out
+
+
+def test_a_generic_stop_exits_1_for_saved_rules_only_once(mem, agent, capsys, monkeypatch):
+    owner_said(monkeypatch, "Keep the lockfile. Never force push to main.")
+    agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)
+    agent("add", "Never force push to main", "--kind", "rule", "--basis", "told", *SOURCE)
+    codes = []
+    for again in (False, True, True):
+        payload = json.dumps(
+            {"session_id": "s", "hook_event_name": "Stop", "stop_hook_active": again}
+        )
+        monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+        codes.append(main(["hook", "stop", "--agent", "generic"]))
+    assert codes == [1, 0, 0]
+
+
 def test_the_stop_shows_a_long_saved_rule_in_full(mem, agent, capsys, monkeypatch):
     words = "Keep the lockfile, " + ", ".join(f"check part {n} of the lock list" for n in range(9))
     assert 250 < len(words) < 400

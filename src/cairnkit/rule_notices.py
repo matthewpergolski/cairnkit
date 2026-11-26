@@ -129,9 +129,9 @@ def saved_text(memory: Memory, key: str) -> tuple[str | None, list[str]]:
     width = owner_evidence.NEW_SHOWN_CHARS
     lines = []
     for state in active:
-        new = state["id"]
+        fid = state["id"]
         lines.append(
-            f"- {owner_evidence.shown(memory, state, width)} ({new}). Not yours? Reply: end {new}"
+            f"- {owner_evidence.shown(memory, state, width)} ({fid}). Not yours? Reply: end {fid}"
         )
         for link in state.get("links") or []:
             old = memory.states.get(link.get("id", "")) if link.get("rel") == "similar_to" else None
@@ -139,7 +139,7 @@ def saved_text(memory: Memory, key: str) -> tuple[str | None, list[str]]:
                 lines.append(
                     f"  It sits beside your {old.get('kind', 'fact')} {old['id']}, which still "
                     f"binds: {owner_evidence.shown(memory, old)}. If it replaces {old['id']}, "
-                    f"reply: replace {old['id']} with {new}"
+                    f"reply: replace {old['id']} with {fid}"
                 )
     return ("\n".join([SAVED_HEAD, *lines]) if lines else None), new
 
