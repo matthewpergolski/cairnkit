@@ -764,11 +764,12 @@ _TAIL_OPENS = _CONNECTORS | frozenset(
 # more words after it can tell of the past: "we moved to pnpm later that week" ends the fact.
 _LATER = re.compile(
     r"(?:\bnot|\bnever|n't)\b.*\byet\b"
+    r"|\bnot (?:right )?now\b"
     r"|\b(?:yet|later|tomorrow|soon|tonight)\s*(?:[,;:.!]|$)"
     r"|\bnext (?:day|week|month|year|sprint|release|time)\b"
 )
-# A reason that tells of the future defers: "End ID, I will do it." "End ID, we're going to."
-_FUTURE = re.compile(r"\b(?:will|shall|gonna|going to)\b|'ll\b")
+# A reason that tells of the future or a maybe defers: "End ID, I will do it." "End ID, we may."
+_FUTURE = re.compile(r"\b(?:will|shall|gonna|going to|may|might)\b|'ll\b")
 # A reason of only these words and a negation is a bare no: "End ID, but not yet." "End ID, no."
 _BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")

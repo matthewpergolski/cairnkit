@@ -482,6 +482,9 @@ KEEPS = [
     "End {a}, do it next week.",
     "End {a}. Not yet.",
     "End {a}. Do it tomorrow.",
+    "End {a}, not right now.",
+    "End {a}, we may do it.",
+    "End {a}, I might end it.",
 ]
 
 
