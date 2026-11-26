@@ -1024,10 +1024,15 @@ def test_pin_forms_share_one_clean_remote(raw, clean, pin):
     # No pin left on the remote. ?/# may remain only inside userinfo.
     assert install_source._split_vcs(source.spec) == (source.spec, None)
     assert _pin(source) == pin
+    # A label holds no user name or password.
+    shown = clean
+    for secret in ("user:token@", "user:p?ss@", "user:p#ss@"):
+        shown = shown.replace(secret, "***@")
+    assert "user" not in source.label
     if pin:
-        assert source.label == f"{clean} @ {pin} (git)"
+        assert source.label == f"{shown} @ {pin} (git)"
     else:
-        assert source.label == f"{clean} (git)"
+        assert source.label == f"{shown} (git)"
     assert source == install_source.parse(clean)
     assert install_source.install_spec(source, None) == f"git+{clean}"
     release = install_source.Release("v0.3.1", "0.3.1", RELEASE_SHA)
@@ -1218,6 +1223,52 @@ def write_git_receipt(machine, git_value: str) -> None:
         f'requirements = [{{ name = "cairnkit", git = "{git_value}" }}]\n'
         f'entrypoints = [{{ name = "memory", install-path = "{machine.bin / "memory"}" }}]\n'
     )
+
+
+CRED_URL = "https://dummyuser:MARKER123@example.invalid/cairnkit.git"
+
+
+def newer_at_the_source(args, timeout=3.0):
+    if args[:2] == ["ls-remote", "--tags"]:
+        return f"{'b' * 40}\trefs/tags/v0.3.0\n"
+    if args[:1] == ["ls-remote"]:
+        return f"{'a' * 40}\tHEAD"
+    return None
+
+
+def caches() -> str:
+    folder = install_source.cache_dir()
+    files = [folder / install_source.CACHE, folder / install_source.NOTICE]
+    return "".join(f.read_text() for f in files if f.exists())
+
+
+def test_the_update_notice_holds_no_url_credential(machine, monkeypatch, capsys):
+    write_git_receipt(machine, CRED_URL)
+    monkeypatch.setattr(install_source, "git", newer_at_the_source)
+    assert main(["update", "--check"]) == 0
+    line = install_source.notice_once()
+    out = capsys.readouterr()
+    assert line and "https://***@example.invalid" in line
+    assert "MARKER123" not in out.out + out.err + line + caches()
+    assert (install_source.cache_dir() / install_source.NOTICE).exists()
+
+
+def test_status_shows_no_url_credential(machine, monkeypatch, capsys):
+    write_git_receipt(machine, CRED_URL)
+    monkeypatch.setattr(install_source, "git", newer_at_the_source)
+    main(["status"])
+    out = capsys.readouterr()
+    assert "***@example.invalid" in out.out
+    assert "MARKER123" not in out.out + out.err + caches()
+
+
+def test_an_unreachable_url_error_holds_no_credential(machine, monkeypatch, capsys):
+    write_git_receipt(machine, CRED_URL)
+    monkeypatch.setattr(install_source, "git", lambda args, timeout=3.0: None)
+    assert main(["update", "--check"]) == 1
+    out = capsys.readouterr()
+    assert "Could not reach" in out.err
+    assert "MARKER123" not in out.out + out.err + caches()
 
 
 def make_release_bare(tmp_path: Path) -> tuple[Path, dict[str, str]]:

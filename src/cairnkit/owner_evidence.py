@@ -86,9 +86,10 @@ from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 
-from cairnkit import plainfile, transcripts
+from cairnkit import enforcement, plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
+from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import mask
 from cairnkit.selection import clean, load_text, person_said
 from cairnkit.session import state_path, write_state
@@ -678,6 +679,8 @@ _TAKES_BACK = _KEEPS | {*map(stem, ["wait", "cancel", "hold", "scratch"])}
 # another id or a word of _ELSEWHERE: "End ID. Keep the rest." "End ID. Wait, I meant ID2." still
 # takes the end back: the owner may have named the wrong fact.
 _KEEP_ONLY = frozenset(map(stem, ["keep", "stay", "retain"]))
+# For these actions a keep word agrees with the action: "Restore ID. Keep it."
+_KEEP_AGREES = ("active", "lasting")
 _ELSEWHERE = frozenset(map(stem, ["rest", "other", "others", "else", "remaining"]))
 _IDS = rf"(?P<ids>{ID}(?:(?:,? and|,) {ID})*)"
 _SLOTS = {"{ids}": _IDS, "{path}": r"(?P<path>\S+?)", "{new}": rf"(?P<new>{ID})"}
@@ -686,7 +689,8 @@ _END = "end|expire|forget|drop|remove|retire|delete"
 
 @dataclass(frozen=True)
 class Action:
-    """How the owner approves one way that a fact a person stated stops being active."""
+    """How the owner approves one way to change whether, or how long, a fact that a person
+    stated is active."""
 
     ask: str  # the exact question that the agent asks as the last sentence of its message
     typed: tuple[str, ...]  # the forms of a sentence that the owner types, as patterns
@@ -719,6 +723,22 @@ ACTIONS = {
         "Replace {ids} with {new}?", (r"replace {ids}(?: with {new})?",), "replace it"
     ),
     "purged": Action("Purge {ids}?", (r"purge {ids}",), "purge it"),
+    "active": Action(
+        "Bring back {ids}?",
+        (r"(?:bring back|restore|revive|reactivate) {ids}", r"{ids} (?:still )?(?:applies|holds)"),
+        "bring it back",
+    ),
+    # Not "keep ID": keep is a word of _KEEPS.
+    "lasting": Action(
+        "Make {ids} lasting?", (r"make {ids} (?:lasting|long-term)",), "make it lasting"
+    ),
+    # The check picks the heading and the place in the word budget. `{path}` is the REF.
+    "enforced": Action(
+        "Mark {ids} enforced by {path}?",
+        (r"mark {ids} (?:as )?enforced by {path}",),
+        "mark it enforced",
+    ),
+    "advisory": Action("Make {ids} advisory?", (r"make {ids} advisory",), "make it advisory"),
 }
 # A typed form may open with a yes or as a request, and may end in a short reason that names no
 # fact. The keep words count only before the reason ("End ID, it no longer applies." ends ID);
@@ -728,13 +748,60 @@ _REQUEST = r"(?:please |(?:can|could) you(?: please)? )"
 _TAIL = r"(?P<tail>(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
 TAIL_WORDS = 12
 _TAIL_TEXT = "keep stay retain unless until if except without wait cancel kidding joke"
-_TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split()))
+# A reason or a next sentence with one of these words doubts the action or takes it back.
+_DEFERS = frozenset(map(stem, ["maybe", "perhaps", "mind"]))
+_TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split())) | _DEFERS
+# These words also tell of the past ("we moved to pip before the release"), so they defer only
+# as the first word: "End ID, after the release." "End ID, later." "End ID, or is it still
+# needed?" In a next sentence with a comma, the connectors start a new instruction: "End ID.
+# When you are done, run the tests."
+_CONNECTORS = frozenset(map(stem, ["after", "before", "once", "when", "or"]))
+_TAIL_OPENS = _CONNECTORS | frozenset(
+    map(stem, ["hold", "scratch", "undo", "revert", "yet", "later", "tomorrow"])
+)
+# A time word defers anywhere when it follows a negation ("not just yet"), ends a clause ("I
+# will do it later", "but only later"), or names a time to come ("next week"). A time word with
+# more words after it can tell of the past: "we moved to pnpm later that week" ends the fact.
+_LATER = re.compile(
+    r"(?:\bnot|\bnever|n't)\b.*\byet\b"
+    r"|\bnot (?:right )?now\b"
+    r"|\b(?:yet|later|tomorrow|soon|tonight)\s*(?:[,;:.!]|$)"
+    r"|\bnext (?:day|week|month|year|sprint|release|time)\b"
+)
+# A reason that tells of the future or a maybe defers: "End ID, I will do it." "End ID, we may."
+_FUTURE = re.compile(r"\b(?:will|shall|gonna|going to|may|might)\b|'ll\b")
+# A reason of only these words and a negation is a bare no: "End ID, but not yet." "End ID, no."
+_BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 SHOWN_CHARS = 120
+NEW_SHOWN_CHARS = MAX_TEXT  # the new fact of a Replace ask shows in full, also a long fact
 
 
 def _keys(text: str) -> set[str]:
     return {key for key, _ in tokens(text)}
+
+
+def _defers(text: str, next_sentence: bool = False) -> bool:
+    """Does a reason, or the next sentence, defer the action or take it back? When unsure, it
+    does: a kept fact costs the owner one more answer, an ended fact costs the owner's rule."""
+    lower = text.translate(_QUOTES).lower()
+    words = re.findall(r"[a-z']+", lower)
+    if words[:1] in (["because"], ["since"], ["as"]):
+        words = words[1:]
+    while words[:1] in (["but"], ["actually"]):
+        words = words[1:]
+    opens = _TAIL_OPENS - _CONNECTORS if next_sentence and "," in text else _TAIL_OPENS
+    return (
+        bool(_keys(text) & _DEFERS)
+        or (bool(words) and stem(words[0]) in opens)
+        or bool(_LATER.search(lower))
+        or (not next_sentence and bool(_FUTURE.search(lower)))
+    )
+
+
+def _bare_no(tail: str) -> bool:
+    keys = _keys(tail)
+    return NOT in keys and keys <= _BARE_NO
 
 
 def _slots(form: str, literal: bool) -> str:
@@ -768,11 +835,15 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
         slots = found.groupdict()
         tail = slots.get("tail") or ""
         head = text[: found.start("tail")] if tail else text
-        if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & _TAIL_KEEPS:
+        # "Restore ID, we still need it, keep it." brings it back.
+        keeps = _TAIL_KEEPS - _KEEP_ONLY if status in _KEEP_AGREES else _TAIL_KEEPS
+        if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & keeps:
+            continue
+        if tail and (_defers(tail) or _bare_no(tail)):
             continue
         typed_path = slots.get("path")
         same_path = path is None or (typed_path and posixpath.normpath(typed_path) == path)
-        if same_path and slots.get("new") in (None, new):
+        if same_path and slots.get("new") == new:
             return True
     return False
 
@@ -781,25 +852,30 @@ def join_ids(ids: list[str]) -> str:
     return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
 
 
-def shown(memory: Memory, state: dict) -> str:
+def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
     """A fact's words as an ask shows them: masked, on one line, cut, with no double quote."""
     text = clean(mask(load_text(state), memory.env)).replace('"', "'").rstrip(" .!?")
-    return text if len(text) <= SHOWN_CHARS else text[: SHOWN_CHARS - 1].rstrip() + "…"
+    return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
 def owner_ask(
     memory: Memory, states: list[dict], status: str, reason: str, path=None, new=None
 ) -> str:
-    """What the agent says to the owner (U1): each fact's own words, the reason, then the exact
-    question as the last sentence, so the owner never has to look up an id."""
-    said = " ".join(
+    """What the agent says to the owner (U1): each fact's own words, the new fact's words in full
+    for a Replace, the reason, then the exact question as the last sentence, so the owner never
+    has to look up an id."""
+    said = [
         f"Your {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
         for state in states
-    )
+    ]
+    other = memory.fact(new) if status == "superseded" and new else None
+    if other:
+        words = shown(memory, other, NEW_SHOWN_CHARS)
+        said.append(f"The new {other.get('kind', 'fact')} {new} says: {words}.")
+    if reason.rstrip(". "):
+        said.append(f"{reason.rstrip('. ')}.")
     ids = join_ids([state["id"] for state in states])
-    return (
-        f"{said} {reason.rstrip('. ')}. {ACTIONS[status].ask.format(ids=ids, path=path, new=new)}"
-    )
+    return " ".join([*said, ACTIONS[status].ask.format(ids=ids, path=path, new=new)])
 
 
 def typed_form(status: str, ids: list[str], path=None, new=None) -> str:
@@ -821,7 +897,9 @@ def names_ids(
     ID"), keeps the fact, and so does a later sentence without that id and with a word of
     _TAKES_BACK ("End ID. Wait, I meant ID2."), also in a later prompt. Only a sentence whose
     take-back words are all of _KEEP_ONLY, and that names another id or a word of _ELSEWHERE
-    ("Keep the rest."), leaves the approval. A pick never approves.
+    ("Keep the rest."), leaves the approval. The sentence right after the approving one, in the
+    same message, also takes it back when it names no id and defers (`_defers`: "End ID. Maybe
+    later."). "End ID. End ID2, maybe later." approves ID. A pick never approves.
     """
     items = _session_evidence(memory)
     if isinstance(items, Verdict):
@@ -833,16 +911,21 @@ def names_ids(
         for item in items:  # oldest first
             if item.kind not in ("prompt", "approval"):
                 continue
+            just = False  # the sentence before, in this message, approved
             for sentence in sentences(item.text):
                 keys = {key for key, _ in tokens(sentence)}
                 named = re.findall(ID, sentence.lower())
                 if fact_id not in named:
-                    back = keys & _TAKES_BACK
+                    back = keys & (
+                        _TAKES_BACK - _KEEP_ONLY if status in _KEEP_AGREES else _TAKES_BACK
+                    )
                     elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
-                    if approved and back and not elsewhere:
+                    defers = just and not named and _defers(sentence, next_sentence=True)
+                    if approved and ((back and not elsewhere) or defers):
                         newest, approved = "keep", False
+                    just = False
                     continue
-                approved = asks(status, sentence, fact_id, item.kind, path, new)
+                approved = just = asks(status, sentence, fact_id, item.kind, path, new)
                 newest = item.kind if approved else "keep"
                 if approved:  # the owner's words, for owner_words: the whole ask, or the sentence
                     words = Match(item.kind, item.text if item.kind == "approval" else sentence)
@@ -876,14 +959,27 @@ class Gate:
 
 def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
-    of active, or purges it. A fact that holds a real secret is free to purge: a `.env` word
-    that anyone can write (`only_plain`) does not make it so."""
+    of active, purges it, brings it back into force (unless auto-tidy ended it), makes a stated
+    rule lasting, or moves it between enforced and advisory. A fact that holds a built-in secret
+    shape is free to purge: a `.env` value that any process in the checkout can write does not
+    make it so (`shaped`)."""
     if status not in ACTIONS or not person_said(state):
         return False
     if status == "purged":
-        fact_id = state.get("id")
-        return fact_id not in memory.masked or memory.only_plain(fact_id)
+        return not memory.shaped(state.get("id"))
+    if status == "active":  # a promoted fact comes back freely, and an active one needs nothing
+        return state.get("status") in ("expired", "wrong", "superseded") and not _tool_ended(state)
+    if status in ("lasting", "enforced"):
+        return state.get("kind") == "rule"
+    if status == "advisory":  # dropping a REF that names no check stays free (`memory check`)
+        return state.get("kind") == "rule" and not enforcement.is_false(memory.project, state)
     return state.get("status") == "active"
+
+
+def _tool_ended(state: dict) -> bool:
+    """Auto-tidy wrote the newest end of the fact: its record has a `cid`."""
+    ends = [c for c in state.get("history") or [] if c.get("status") not in (None, "active")]
+    return bool(ends and ends[-1].get("cid"))
 
 
 def gate(
@@ -893,15 +989,18 @@ def gate(
     path: str | None = None,
     new: str | None = None,
 ) -> Gate:
-    """The one gate of each writer that an agent runs to move a fact out of active: `change`,
-    `purge`, `add --supersedes` and `tidy --apply`. Each fact that a person stated needs the
+    """The one gate of each writer that an agent runs to change whether, or how long, a fact
+    that a person stated is active: `change`, `purge`, `keep`, `add --supersedes` and `tidy
+    --apply`. Each fact that a person stated needs the
     owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
     none."""
     told = [state for state in states if needs_owner(memory, state, status)]
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]
-    verdict = names_ids(memory, ids, status, path=path, new=new)
+    # Only a Replace names NEW: "End ID." still approves an end with --superseded-by NEW.
+    named = new if status == "superseded" else None
+    verdict = names_ids(memory, ids, status, path=path, new=named)
     if verdict.bound:
         return Gate(tuple(told), verdict)
     ask = owner_ask(memory, told, status, "REASON", path=path, new=new)

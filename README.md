@@ -872,7 +872,8 @@ so, and names a file in the same folder or with the same name that holds the wor
 
 A short-term fact that has ended reads as `expired`. The tool computes this
 when it reads, and auto-tidy writes it down later. `memory keep ID` makes a
-short-term fact long-term. (`promote` is the old name of `keep`.)
+short-term fact long-term. For a rule that a person stated, an agent needs the owner's yes.
+(`promote` is the old name of `keep`.)
 
 A branch reads as merged when its work is in the default branch, `dev` or `develop`,
 local or on `origin`, by a merge or by a squash, also after a later change to the same
@@ -882,51 +883,69 @@ A remote copy with no local branch counts as open work until a squash or a merge
 takes its tip. A note on the default branch itself never reads as merged. Outside git, or on a detached HEAD, `--short` has no branch, so the note
 ends only when an agent ends it. `--expires` takes effect only with `--short`.
 
-**Forgetting is a status change.** `memory change ID --status expired` or
-`--status wrong`, with a reason. The fact leaves the load, and the archive
-keeps it, so an agent can answer "did we try this before?". `memory change` takes one or more
-IDs with one set of flags. Each ID gets every check, and one refusal changes no fact. An agent
-ends, promotes, replaces or purges a fact that a person stated (a confirmed told fact or the
-owner's rule) only on the owner's approval in this session. Each action has one exact question:
-"End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with NEW?" and "Purge ID?". The
-agent ends its message with the fact's own words, its reason, and that question as the last
-sentence ("Your rule ID says: Use uv for Python. The project moved to pip. Mark ID wrong?"), the
-owner says yes, and the agent runs the change in that turn. Or the owner types the request:
-"end ID", "remove ID from memory", "mark ID wrong", "ID is stale", "promote ID to FILE",
-"replace ID with NEW", "purge ID", with "yes", "ok", "go ahead and", "please" or "can you" in
-front, and a reason of at most 12 words after a comma, "because" or "since", or not. Nothing else
-counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end nothing, and a
-yes to the agent's recommendations ends no fact. A promotion needs the same FILE as `--held-by`.
-A replacement always needs the owner's yes to "Replace ID with NEW?" or the typed "replace ID",
-also when the owner's words confirm the new fact: those words prove the new text, not which old
-rule ends. Without it, `memory add --supersedes` writes the new fact beside the old one, linked,
-leaves the old one active, and prints the "Replace" question. After the yes, the new fact binds:
-when it is data, the change writes a told copy of it with the approval as `owner_words`, and the
-copy replaces both, so exactly one rule binds. A
-fact that holds a real secret is the agent's to purge without a question; a plain word that a
-`.env` file also holds does not count, and neither does a replacement that drops the owner's
-words. `memory tidy --apply` goes through the same gate. The transcript must
-hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
-words"). `--reason` is the agent's text and does not count. The sentence with the id must have
-no word such as not, never, keep or unless before its reason, and its reason no word such as
-unless, until, if, keep or wait: "End ID, it no longer applies." ends the fact, and "End ID,
-unless CI is red." does not. A later sentence with such a word, or with wait,
-cancel, hold or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't."
-and "End ID. Wait, I meant ID2." end nothing. Only a later sentence whose take-back words are
-keep, stay or retain, and that names another id or a word such as rest, other or else, leaves the
-approval: "End ID. Keep the rest." ends the fact. The record names the agent as `author`, and the
+**Forgetting is a status change.** `memory change ID --status expired` or `--status wrong`, with a
+reason. The fact leaves the load, and the archive keeps it, so an agent can answer "did we try this
+before?". `memory change` takes one or more IDs with one set of flags. Each ID gets every check, and
+one refusal changes no fact. An agent ends, promotes, replaces or purges a fact that a person stated
+(a confirmed told fact or the owner's rule) only on the owner's approval in this session. Each
+action has one exact question: "End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with
+NEW?", "Purge ID?", "Bring back ID?", "Make ID lasting?", "Mark ID enforced by REF?" and "Make ID
+advisory?". The same holds when an agent brings such a fact back with `memory change ID --status
+active`, unless auto-tidy ended it, or makes a stated rule lasting with `memory keep ID`, or marks
+it enforced (`--enforced-by`) or advisory (`--no-enforced-by`); `--no-enforced-by` stays free when
+no such check exists. The agent ends its message with the fact's own words, its reason, and that
+question as the last sentence ("Your rule ID says: Use uv for Python. The project moved to pip. Mark
+ID wrong?"), the owner says yes, and the agent runs the change in that turn. Or the owner types the
+request: "end ID", "remove ID from memory", "mark ID wrong", "ID is stale", "promote ID to FILE",
+"replace ID with NEW", "purge ID", "bring back ID", "restore ID", "ID still applies", "make ID
+lasting", "mark ID enforced by REF", "make ID advisory", with "yes", "ok", "go ahead and", "please"
+or "can you" in front, and a reason of at most 12 words after a comma, "because" or "since", or not.
+Nothing else counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end
+nothing, and a yes to the agent's recommendations ends no fact. A promotion needs the same FILE as
+`--held-by`. A replacement always needs the owner's yes to "Replace ID with NEW?", or the typed
+"replace ID" when the new fact is the owner's own words; `memory change` and `tidy --apply` need
+"replace ID with NEW". The owner's words that confirm the new fact alone end no rule: they prove the
+new text, not which old rule ends. Each Replace question shows the new fact's words in full.
+Otherwise `memory add --supersedes` writes the new fact beside the old one, linked, leaves the old
+one active, and prints the Replace question. After the yes, the new fact binds: when it is data, the
+change writes a told copy of it with the approval as `owner_words`, and the copy replaces both, so
+exactly one rule binds. A fact that holds a real secret is the agent's to purge without a question:
+only a value with a built-in secret shape counts. A value that only a `.env` file names does not,
+because any process in the checkout can write that file. The agent's clean copy may only take the
+secret out: a copy that adds, drops or changes a word goes through the Replace question. A clean
+copy keeps the old fact's end and its `--enforced-by`, whatever flags the agent gives. `memory
+tidy --apply` goes through the same gate. The transcript must hold the owner's words, as for a
+`told` claim (see "An agent's `told` claim needs the owner's words"). `--reason` is the agent's text
+and does not count. The sentence with the id must have no word such as not, never, keep or unless
+before its reason, and its reason no condition, deferral or take-back, such as unless, until, if,
+keep, wait, maybe, never mind, a reason that opens with later, yet, tomorrow, after, before, once,
+when or or, a reason in the future tense (will, going to), yet after a negation, later, yet or
+tomorrow at the end of a clause, next week, or a bare no: "End ID, it no longer applies." and "End
+ID, we moved to pnpm later that week." end the fact, and "End ID, unless CI is red.", "End ID, but
+not yet." and "End ID, I will do it later." do not. When a reply is not clear, the fact stays. The
+next sentence of the same message defers the same way when it names no id, but a future verb does
+not defer there, and after, before, once, when or or before a comma starts a new instruction: "End
+ID. Maybe later." ends nothing, and "End ID. When you are done, run the tests." and "End ID. End
+ID2, maybe later." end ID. A later sentence with such a word, or with wait, cancel, hold
+or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't." and "End ID.
+Wait, I meant ID2." end nothing. Only a later sentence whose take-back words are keep, stay or
+retain, and that names another id or a word such as rest, other or else, leaves the approval: "End
+ID. Keep the rest." ends the fact. To bring back a fact or make it lasting, keep agrees with the
+action: "Restore ID. Keep it." brings it back. The record names the agent as `author`, and the
 output names each changed fact with its text. Anything else refuses, and the refusal prints the
-exact text to ask, the words the owner can type, and that the owner can run the command from
-their own shell.
+exact text to ask, the words the owner can type, and that the owner can run the command from their
+own shell.
 
 **What the guard stops.** It stops a confused agent and a naive injection. It does not stop a
 determined forger: any process of the user can write the session's evidence file, the transcript
 and the instruction files that load.
 
 **Rules saved as yours.** Each stop lists the rules that an agent saved as the owner's in this
-session, once, each with "Not yours? Reply: end ID". Claude Code shows the list to the owner; on
-the other tools the agent relays it, in the stop's text or, when the stop has none, with the
-next prompt. A rule counts as shown only once that text went out.
+session, once, each with "Not yours? Reply: end ID". When the rule sits beside a rule of yours
+that it may replace, the line says so, with the reply that replaces it. Claude Code shows the list
+to the owner; on the other tools the agent relays it, in the stop's text or, when the stop has
+none, with the next prompt. The generic adapter has no other channel: the stop that shows the list
+exits 1, with the list in its text. A rule counts as shown only once that text went out.
 
 **The only deletion is `purge`**, for a secret or private data stored by
 mistake: `memory purge ID --reason secret --yes`. It removes every line for

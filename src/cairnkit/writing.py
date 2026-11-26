@@ -29,6 +29,7 @@ from cairnkit.ranking import PREFIX_MIN, forms, index_words, query_terms
 from cairnkit.rule_notices import note_change, note_saved
 from cairnkit.schema import MAX_FILES, RELS, file_problem, stated, validate_record
 from cairnkit.secretscan import (
+    ENV_VALUE,
     MASK,
     find_in_record,
     find_secrets,
@@ -235,30 +236,61 @@ def _retired_match(memory: Memory, args, moment, is_merged) -> tuple[dict, str, 
 
 _WORD = re.compile(r"[\w'-]+")
 _LABEL_AT_END = re.compile(r"\S+\s*[=:]\s*$")
+_ENV_MASK = re.compile(rf"\[secret: (?:[A-Z][A-Z0-9_]{{0,39}}|{ENV_VALUE})\]")
 
 
-def _keeps_the_words(old: str, new: str) -> bool:
-    """Each word of the old text outside a mask is still there, in order. A label can go."""
-    kept = [_LABEL_AT_END.sub("", part) for part in MASK.sub("\0", old).split("\0")]
-    words = iter(_WORD.findall(new))
-    return all(word in words for part in kept for word in _WORD.findall(part))
+def _items(text: str) -> list[tuple[str, bool]]:
+    """The case-folded words and masks of a masked text, in order, each with whether a clean
+    copy may drop it: only a mask of a built-in shape may go, with its label just before it. A
+    `.env` mask is a word like any other."""
+    items, start = [], 0
+    for found in MASK.finditer(text):
+        part, shape = text[start : found.start()], not _ENV_MASK.fullmatch(found[0])
+        label = _LABEL_AT_END.search(part) if shape else None
+        cut = label.start() if label else len(part)
+        items += [(word.casefold(), False) for word in _WORD.findall(part[:cut])]
+        items += [(word.casefold(), True) for word in _WORD.findall(part[cut:])]
+        items.append((found[0], shape))
+        start = found.end()
+    return items + [(word.casefold(), False) for word in _WORD.findall(text[start:])]
 
 
-def _inherit(args, old: dict) -> bool:
-    """A clean copy of a masked fact keeps what the fact was. Only a copy keeps a rule's force.
+def _clean_copy(memory: Memory, old: str, new: str) -> bool:
+    """The new text is the old masked text with only secret shapes (and their labels) taken out:
+    no word added, dropped or changed."""
+    words = [word for word, _ in _items(mask(new, memory.env))]
+    at = 0
+    for word, may_go in _items(old):
+        if at < len(words) and words[at] == word:
+            at += 1
+        elif not may_go:
+            return False
+    return at == len(words)
 
-    True when the basis came from the old fact.
-    """
+
+def _inherit(args, old: dict, clean_copy: bool) -> None:
+    """A copy of a masked fact keeps what the fact was. Only a clean copy keeps its basis, an
+    owner rule's force, and its end: the agent's flags do not make it lasting or end it."""
     args.kind = old.get("kind", args.kind)
     args.pinned = args.pinned or bool(old.get("pinned"))
     args.area = args.area or old.get("area")
-    if old.get("kind") != "rule" or not owner_rule(old):
-        args.basis = old.get("basis", args.basis)
-        return True
-    if _keeps_the_words(str(old.get("text", "")), args.text):
-        args.basis = "told"
-        return True
-    return False
+    if clean_copy:
+        rule = old.get("kind") == "rule" and owner_rule(old)
+        args.basis = "told" if rule else old.get("basis", args.basis)
+    if clean_copy and running_tool():
+        args.short = old.get("scope") == "short"
+        args.expires = old.get("expires_at")
+        args.until_merged = old.get("until_branch_merged")
+        args.enforced_by = old.get("enforced_by")
+
+
+def _why_kept(kept: dict, bare: bool) -> str:
+    if not bare:
+        return "the owner did not approve its replacement in this session"
+    return (
+        f"the owner's \"replace {kept['id']}\" approves only the owner's own words, not these "
+        "(an add with --basis told and the owner's exact sentence replaces it in one step)"
+    )
 
 
 CONFIRM = (
@@ -331,7 +363,15 @@ def add_fact(memory: Memory, args) -> str | None:
     _check_links(memory, links)
     # Before the lock, because the kind that a masked fact gives decides the checks below.
     masked_target = memory.fact(args.supersedes) if args.supersedes in memory.masked else None
-    inherited = bool(masked_target) and _inherit(args, masked_target)
+    # Only a strict copy of a fact with a secret shape keeps it. Any other goes through the gate.
+    clean_copy = (
+        masked_target is not None
+        and memory.shaped(masked_target["id"])
+        and _clean_copy(memory, str(masked_target.get("text", "")), args.text)
+    )
+    inherited = clean_copy
+    if masked_target:
+        _inherit(args, masked_target, clean_copy)
     verdict = None if inherited else _told_check(memory, args)
     # A basis that comes from an older fact keeps whether the owner's words confirmed it.
     unconfirmed = (verdict is not None and not verdict.bound) or (
@@ -345,11 +385,6 @@ def add_fact(memory: Memory, args) -> str | None:
         **({"confirmed": False} if unconfirmed else {}),
         **({"author": author} if author else {}),
     }
-    clean_copy = (
-        masked_target is not None
-        and not memory.only_plain(masked_target["id"])
-        and _keeps_the_words(str(masked_target.get("text", "")), args.text)
-    )
     summary = getattr(args, "summary", None)
     if isinstance(summary, str):
         summary = summary.strip() or None
@@ -373,7 +408,7 @@ def add_fact(memory: Memory, args) -> str | None:
     ends: dict = {}
     if args.expires:
         ends["expires_at"] = args.expires
-    branch_note = args.short and not args.expires and memory.project.is_git
+    branch_note = args.short and not args.expires and memory.project.is_git and not clean_copy
     if args.until_merged is None and branch_note:
         args.until_merged = ""  # A short note ends with its branch. The clock alone ends nothing.
     if args.until_merged is not None:
@@ -399,6 +434,7 @@ def add_fact(memory: Memory, args) -> str | None:
     with write_lock(memory.dir):
         memory.reload()
         repeat = kept = None
+        bare = False  # the owner typed a bare "replace ID", and the new words are the agent's
         old = None if args.supersedes else _find_repeat(memory, args, moment, is_merged)
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
@@ -431,8 +467,8 @@ def add_fact(memory: Memory, args) -> str | None:
             if not approval.passed or outranked:
                 kept, supersedes = target, None
             elif approval.told and not person_said(mine):
-                # The owner approved this replacement, so the new fact binds in its place.
-                args.basis, unconfirmed, verdict = "told", False, approval.verdict
+                # A bare "replace ID" approves no words of the agent: those need the Replace ask.
+                kept, supersedes, bare = target, None, True
         if supersedes and target and not files:  # a new text keeps what the fact is about
             files = [str(f) for f in target.get("files") or [] if not holds_mask(str(f))]
         for other in (near[0] if near else None, kept, retired[0] if retired else None):
@@ -546,8 +582,8 @@ def add_fact(memory: Memory, args) -> str | None:
         print(f"superseded {repeat}: the new fact has the same words")
     if kept and running_tool() and person_said(kept):
         print(
-            f"not superseded: a person stated {kept['id']}, and the owner did not approve its "
-            f"replacement in this session. {fact['id']} is written beside it"
+            f"not superseded: a person stated {kept['id']}, and {_why_kept(kept, bare)}. "
+            f"{fact['id']} is written beside it"
             f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
             f"{kept['id']} stays active. To replace it, end your message with this "
             f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
@@ -592,8 +628,7 @@ def add_fact(memory: Memory, args) -> str | None:
 
 
 def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
-    reason = f"The new {new['kind']} {new['id']} says: {owner_evidence.shown(memory, new)}"
-    return owner_evidence.owner_ask(memory, [old], "superseded", reason, new=new["id"])
+    return owner_evidence.owner_ask(memory, [old], "superseded", "", new=new["id"])
 
 
 def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
@@ -632,6 +667,11 @@ def change_fact(memory: Memory, args) -> None:
         path = _held_by_path(memory, args, ids) if args.held_by else None
         approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
         told = approval.told
+        approved = told  # each fact whose change the owner approved, for `author`
+        if args.enforced_by:
+            approved += _owner_gate(memory, states, "enforced", args.enforced_by).told
+        elif args.no_enforced_by:
+            approved += _owner_gate(memory, states, "advisory").told
         new = _need_fact(memory, args.superseded_by) if args.superseded_by else None
         # The owner approved NEW in place of a stated fact, so NEW must bind.
         copy = None
@@ -640,7 +680,7 @@ def change_fact(memory: Memory, args) -> None:
             records.append(copy)
         for state in states:
             where = f"{state['id']}: "
-            change = _one_change(memory, args, state, ids, at, writer, state in told)
+            change = _one_change(memory, args, state, ids, at, writer, state in approved)
             records.append({**change, "superseded_by": copy["id"]} if copy else change)
         if copy:
             records.append(_copied(new, copy, at, writer))
@@ -875,6 +915,7 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
     if state.get("scope", "long") == "long":
         raise Refused(f"{fact_id} is already long-term")
     _check_secrets(memory, reason)
+    _owner_gate(memory, [state], "lasting")  # keep changes when a stated rule ends
     change = {
         "type": "change",
         "id": fact_id,
@@ -911,7 +952,8 @@ def _can_end_a_true_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -
     raise Refused(
         f"{fact_id} holds true text beyond the value that looks secret ({DATA_LABEL}): "
         f"{clean(state.get('text'))}\n"
-        f'Write what is true first: memory add "TEXT" --supersedes {fact_id}. Then purge it. '
+        f'Write the same words without the value first: memory add "TEXT" --supersedes '
+        f"{fact_id}. Then purge it. "
         "If nothing in it is true, purge it with --reason secret --yes."
     )
 

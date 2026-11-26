@@ -67,8 +67,15 @@ def _run(argv: list[str], timeout: float = 900, cwd: Path | None = None) -> tupl
     return done.returncode, (done.stdout + done.stderr).strip()
 
 
+class _Masked(Progress):
+    """The progress of `memory update`: no line shows the user name or password of a URL."""
+
+    def say(self, text: str) -> None:
+        super().say(src.without_userinfo(text))
+
+
 def _tail(text: str, lines: int = 15) -> str:
-    shown = text.splitlines()[-lines:]
+    shown = src.without_userinfo(text).splitlines()[-lines:]
     return "".join(f"\n  {line}" for line in shown)
 
 
@@ -80,14 +87,15 @@ def run_update(
     *,
     plain: bool = False,
 ) -> int:
-    bar = Progress(anim=False if plain else None)
+    bar = _Masked(anim=False if plain else None)
     try:
         return _update(bar, flag, check, dry_run, channel)
     except SourceError as exc:
         bar.fail()
         bar.close()
         sys.stdout.flush()
-        print(f"error: {exc}\nFix: {exc.fix}", file=sys.stderr)
+        error = src.without_userinfo(f"error: {exc}\nFix: {exc.fix}")
+        print(error, file=sys.stderr)
         return 1
     finally:
         bar.close()
@@ -473,7 +481,7 @@ def run_status(project, flag: str | None) -> int:
         print(f"Channel: {build.channel}")
     print(src.update_line(background=False) or "No update found.")
     for line in src.pending_change_lines():
-        print(line)
+        print(src.without_userinfo(line))
     health = read_health(project, flag, compare=True)
     for line in [
         *health.linked,

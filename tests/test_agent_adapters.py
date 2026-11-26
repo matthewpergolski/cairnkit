@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 import pytest
-from conftest import git
+from conftest import add_worktree, git
 
 from cairnkit import adapters, install_source
 from cairnkit.cli import main
@@ -206,6 +206,33 @@ def test_the_tracked_file_message_lists_each_command_and_no_team(repo, mem, name
     assert "tracked by git" in step
     assert "team" not in step
     assert all(f"hook {event} --agent {name}" in step for event in events)
+
+
+def test_a_hooks_file_tracked_in_a_sibling_worktree_is_not_written(repo, mem):
+    sibling = add_worktree(repo, "b")
+    rel = adapters.ADAPTERS["codex"].rel
+    (sibling / rel).parent.mkdir(parents=True, exist_ok=True)
+    (sibling / rel).write_text("{}\n")
+    git(sibling, "add", "-f", rel)
+    git(sibling, "commit", "-q", "-m", "track the hooks file on b")
+    steps = adapters.apply(find_project(), "codex", True, False)
+    assert any(str(sibling / rel) in s and "tracked by git" in s for s in steps), steps
+    assert (sibling / rel).read_text() == "{}\n"
+    assert "hook" in (repo / rel).read_text()
+
+
+def test_a_file_adapter_tracked_in_a_sibling_worktree_is_not_removed(repo, mem):
+    sibling = add_worktree(repo, "b")
+    adapter = adapters.ADAPTERS["pi"]
+    (sibling / adapter.rel).parent.mkdir(parents=True, exist_ok=True)
+    (sibling / adapter.rel).write_text(adapter.render())
+    git(sibling, "add", "-f", adapter.rel)
+    git(sibling, "commit", "-q", "-m", "track the extension on b")
+    adapters.apply(find_project(), "pi", True, False)
+    steps = adapters.apply(find_project(), "pi", False, False)
+    assert any(str(sibling / adapter.rel) in s and "tracked by git" in s for s in steps), steps
+    assert (sibling / adapter.rel).read_text() == adapter.render()
+    assert not (repo / adapter.rel).exists()
 
 
 PI_DRIVER = """
