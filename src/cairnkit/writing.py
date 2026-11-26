@@ -283,6 +283,15 @@ def _inherit(args, old: dict, clean_copy: bool) -> None:
         args.enforced_by = old.get("enforced_by")
 
 
+def _why_kept(kept: dict, bare: bool) -> str:
+    if not bare:
+        return "the owner did not approve its replacement in this session"
+    return (
+        f"the owner's \"replace {kept['id']}\" approves only the owner's own words, not these "
+        "(an add with --basis told and the owner's exact sentence replaces it in one step)"
+    )
+
+
 CONFIRM = (
     "To confirm the new fact, quote the owner's words in this turn, or the owner runs the "
     "command from their own shell."
@@ -424,6 +433,7 @@ def add_fact(memory: Memory, args) -> str | None:
     with write_lock(memory.dir):
         memory.reload()
         repeat = kept = None
+        bare = False  # the owner typed a bare "replace ID", and the new words are the agent's
         old = None if args.supersedes else _find_repeat(memory, args, moment, is_merged)
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
@@ -457,7 +467,7 @@ def add_fact(memory: Memory, args) -> str | None:
                 kept, supersedes = target, None
             elif approval.told and not person_said(mine):
                 # A bare "replace ID" approves no words of the agent: those need the Replace ask.
-                kept, supersedes = target, None
+                kept, supersedes, bare = target, None, True
         if supersedes and target and not files:  # a new text keeps what the fact is about
             files = [str(f) for f in target.get("files") or [] if not holds_mask(str(f))]
         for other in (near[0] if near else None, kept, retired[0] if retired else None):
@@ -571,8 +581,8 @@ def add_fact(memory: Memory, args) -> str | None:
         print(f"superseded {repeat}: the new fact has the same words")
     if kept and running_tool() and person_said(kept):
         print(
-            f"not superseded: a person stated {kept['id']}, and the owner did not approve its "
-            f"replacement in this session. {fact['id']} is written beside it"
+            f"not superseded: a person stated {kept['id']}, and {_why_kept(kept, bare)}. "
+            f"{fact['id']} is written beside it"
             f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
             f"{kept['id']} stays active. To replace it, end your message with this "
             f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '

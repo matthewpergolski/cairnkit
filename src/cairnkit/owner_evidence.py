@@ -89,7 +89,7 @@ from pathlib import Path
 from cairnkit import enforcement, plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
-from cairnkit.schema import RULE_MAX_TEXT
+from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import mask
 from cairnkit.selection import clean, load_text, person_said
 from cairnkit.session import state_path, write_state
@@ -773,7 +773,7 @@ _FUTURE = re.compile(r"\b(?:will|shall|gonna|going to)\b|'ll\b")
 _BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 SHOWN_CHARS = 120
-NEW_SHOWN_CHARS = RULE_MAX_TEXT  # the new fact of a Replace ask shows in full
+NEW_SHOWN_CHARS = MAX_TEXT  # the new fact of a Replace ask shows in full, also a long fact
 
 
 def _keys(text: str) -> set[str]:

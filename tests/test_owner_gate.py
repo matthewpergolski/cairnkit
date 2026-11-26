@@ -304,6 +304,8 @@ def test_a_bare_typed_replace_with_agent_words_replaces_nothing(mem, capsys, mon
     new = added(out)
     assert code == 0 and status(mem, a) == "active", out
     assert f"Replace {a} with {new}?" in out
+    assert f'"replace {a}" approves only the owner\'s own words' in out
+    assert "did not approve" not in out
     assert UV_RULE in head(capsys)
 
 
@@ -368,6 +370,19 @@ def test_the_change_refusal_shows_the_new_words_in_full(mem, capsys, monkeypatch
     )
     assert code == 1, out
     assert f"The new rule {b} says: {LONG_RULE}." in out and "…" not in out
+
+
+def test_the_replace_ask_of_add_shows_a_long_fact_in_full(mem, capsys, monkeypatch):
+    words = "The release list has " + ", ".join(
+        f"part {n} that we check by hand" for n in range(20)
+    )
+    assert 400 < len(words) < 2000
+    assert main(["add", "The release list has eight parts.", "--basis", "told"]) == 0
+    a = added(capsys.readouterr().out)
+    _, out = as_agent(monkeypatch, capsys, "add", words, "--supersedes", a)
+    new = added(out)
+    assert f"The new fact {new} says: {words}. Replace {a} with {new}?" in out
+    assert "…" not in out
 
 
 def test_the_replace_ask_of_add_shows_a_long_rule_in_full(mem, capsys, monkeypatch):
