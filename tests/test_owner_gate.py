@@ -503,6 +503,54 @@ def test_an_agents_enforced_by_rule_loads_as_advisory(mem, capsys, monkeypatch):
     assert "skip-when-convenient" not in page
 
 
+def ref_rule(capsys, *extra):
+    capsys.readouterr()
+    assert main(["add", UV_RULE, "--kind", "rule", "--basis", "told", "--area", "x", *extra]) == 0
+    return added(capsys.readouterr().out)
+
+
+def test_an_agent_cannot_mark_a_stated_rule_enforced(mem, capsys, monkeypatch):
+    a = ref_rule(capsys)
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", "ci:lint", "--reason", "x")
+    assert code == 1, out
+    assert f"Mark {a} enforced by ci:lint?" in out
+
+
+def test_a_typed_mark_enforced_lets_the_agent_enforce(mem, capsys, monkeypatch):
+    a = ref_rule(capsys)
+    prompt(capsys, monkeypatch, f"Mark {a} enforced by ci:lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", "ci:lint", "--reason", "x")
+    assert code == 0, out
+    assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
+
+
+def test_an_agent_cannot_make_an_enforced_stated_rule_advisory(mem, repo, capsys, monkeypatch):
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_uv.py").write_text("")
+    a = ref_rule(capsys, "--enforced-by", "test:tests/test_uv.py")
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--no-enforced-by", "--reason", "x")
+    assert code == 1, out
+    assert f"Make {a} advisory?" in out
+
+
+def test_dropping_a_false_ref_needs_no_question(mem, capsys, monkeypatch):
+    a = ref_rule(capsys, "--enforced-by", "test:tests/no_such_test.py")
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--no-enforced-by", "--reason", "x")
+    assert code == 0, out
+
+
+def test_unlink_on_a_stated_rule_needs_no_question(mem, capsys, monkeypatch):
+    b = ref_rule(capsys)
+    a = added(owner_add(capsys, OTHER))
+    assert main(["change", a, "--link", f"related:{b}", "--reason", "x"]) == 0
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--unlink", f"related:{b}", "--reason", "x")
+    assert code == 0, out
+
+
 def rules_above(capsys):
     return [ln for ln in head(capsys).splitlines() if ln.startswith("- [f-")]
 

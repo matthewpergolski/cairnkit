@@ -890,15 +890,16 @@ IDs with one set of flags. Each ID gets every check, and one refusal changes no 
 ends, promotes, replaces or purges a fact that a person stated (a confirmed told fact or the
 owner's rule) only on the owner's approval in this session. Each action has one exact question:
 "End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with NEW?", "Purge ID?", "Bring
-back ID?" and "Make ID lasting?". The same holds when an agent brings such a fact back with
+back ID?", "Make ID lasting?", "Mark ID enforced by REF?" and "Make ID advisory?". The same holds when an agent brings such a fact back with
 `memory change ID --status active`, unless auto-tidy ended it, or makes a stated rule lasting
-with `memory keep ID`. The
+with `memory keep ID`, or marks it enforced (`--enforced-by`) or advisory (`--no-enforced-by`);
+`--no-enforced-by` stays free when no such check exists. The
 agent ends its message with the fact's own words, its reason, and that question as the last
 sentence ("Your rule ID says: Use uv for Python. The project moved to pip. Mark ID wrong?"), the
 owner says yes, and the agent runs the change in that turn. Or the owner types the request:
 "end ID", "remove ID from memory", "mark ID wrong", "ID is stale", "promote ID to FILE",
 "replace ID with NEW", "purge ID", "bring back ID", "restore ID", "ID still applies", "make ID
-lasting", with "yes", "ok", "go ahead and", "please" or "can you" in
+lasting", "mark ID enforced by REF", "make ID advisory", with "yes", "ok", "go ahead and", "please" or "can you" in
 front, and a reason of at most 12 words after a comma, "because" or "since", or not. Nothing else
 counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end nothing, and a
 yes to the agent's recommendations ends no fact. A promotion needs the same FILE as `--held-by`.

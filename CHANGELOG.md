@@ -52,7 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rule binds (a told copy when it was data). A reason that defers or takes the end back ("but not
   yet", "never mind", "or is it still needed?", "End ID. Maybe later.") ends nothing. A yes to
   the recommendations ends no fact. An agent's `--until-merged` and `--enforced-by` text no
-  longer prints on an owner rule line. A `.env` value no longer makes a stated rule free to purge
+  longer prints on an owner rule line. An agent marks a stated rule enforced, or advisory,
+  only on the owner's yes. A `.env` value no longer makes a stated rule free to purge
   or replace; only a built-in secret shape does, and the clean copy must keep every other word.
   Owner
   sentences with "we should" or a trailing reason now confirm a told save, which keeps the

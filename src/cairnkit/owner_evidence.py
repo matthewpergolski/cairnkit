@@ -86,7 +86,7 @@ from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 
-from cairnkit import plainfile, transcripts
+from cairnkit import enforcement, plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.schema import RULE_MAX_TEXT
@@ -730,6 +730,13 @@ ACTIONS = {
     "lasting": Action(
         "Make {ids} lasting?", (r"make {ids} (?:lasting|long-term)",), "make it lasting"
     ),
+    # The check picks the heading and the place in the word budget. `{path}` is the REF.
+    "enforced": Action(
+        "Mark {ids} enforced by {path}?",
+        (r"mark {ids} (?:as )?enforced by {path}",),
+        "mark it enforced",
+    ),
+    "advisory": Action("Make {ids} advisory?", (r"make {ids} advisory",), "make it advisory"),
 }
 # A typed form may open with a yes or as a request, and may end in a short reason that names no
 # fact. The keep words count only before the reason ("End ID, it no longer applies." ends ID);
@@ -927,17 +934,20 @@ class Gate:
 
 def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
-    of active, purges it, brings it back into force (unless auto-tidy ended it), or makes a
-    stated rule lasting. A fact that holds a built-in secret shape is free to purge: a
-    `.env` value that any process in the checkout can write does not make it so (`shaped`)."""
+    of active, purges it, brings it back into force (unless auto-tidy ended it), makes a stated
+    rule lasting, or moves it between enforced and advisory. A fact that holds a built-in secret
+    shape is free to purge: a `.env` value that any process in the checkout can write does not
+    make it so (`shaped`)."""
     if status not in ACTIONS or not person_said(state):
         return False
     if status == "purged":
         return not memory.shaped(state.get("id"))
     if status == "active":  # a promoted fact comes back freely, and an active one needs nothing
         return state.get("status") in ("expired", "wrong", "superseded") and not _tool_ended(state)
-    if status == "lasting":
+    if status in ("lasting", "enforced"):
         return state.get("kind") == "rule"
+    if status == "advisory":  # dropping a REF that names no check stays free (`memory check`)
+        return state.get("kind") == "rule" and not enforcement.is_false(memory.project, state)
     return state.get("status") == "active"
 
 

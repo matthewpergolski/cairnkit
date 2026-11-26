@@ -652,6 +652,11 @@ def change_fact(memory: Memory, args) -> None:
         path = _held_by_path(memory, args, ids) if args.held_by else None
         approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
         told = approval.told
+        approved = told  # each fact whose change the owner approved, for `author`
+        if args.enforced_by:
+            approved += _owner_gate(memory, states, "enforced", args.enforced_by).told
+        elif args.no_enforced_by:
+            approved += _owner_gate(memory, states, "advisory").told
         new = _need_fact(memory, args.superseded_by) if args.superseded_by else None
         # The owner approved NEW in place of a stated fact, so NEW must bind.
         copy = None
@@ -660,7 +665,7 @@ def change_fact(memory: Memory, args) -> None:
             records.append(copy)
         for state in states:
             where = f"{state['id']}: "
-            change = _one_change(memory, args, state, ids, at, writer, state in told)
+            change = _one_change(memory, args, state, ids, at, writer, state in approved)
             records.append({**change, "superseded_by": copy["id"]} if copy else change)
         if copy:
             records.append(_copied(new, copy, at, writer))
