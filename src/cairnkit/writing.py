@@ -29,6 +29,7 @@ from cairnkit.ranking import PREFIX_MIN, forms, index_words, query_terms
 from cairnkit.rule_notices import note_change, note_saved
 from cairnkit.schema import MAX_FILES, RELS, file_problem, stated, validate_record
 from cairnkit.secretscan import (
+    ENV_VALUE,
     MASK,
     find_in_record,
     find_secrets,
@@ -235,30 +236,47 @@ def _retired_match(memory: Memory, args, moment, is_merged) -> tuple[dict, str, 
 
 _WORD = re.compile(r"[\w'-]+")
 _LABEL_AT_END = re.compile(r"\S+\s*[=:]\s*$")
+_ENV_MASK = re.compile(rf"\[secret: (?:[A-Z][A-Z0-9_]{{0,39}}|{ENV_VALUE})\]")
 
 
-def _keeps_the_words(old: str, new: str) -> bool:
-    """Each word of the old text outside a mask is still there, in order. A label can go."""
-    kept = [_LABEL_AT_END.sub("", part) for part in MASK.sub("\0", old).split("\0")]
-    words = iter(_WORD.findall(new))
-    return all(word in words for part in kept for word in _WORD.findall(part))
+def _items(text: str) -> list[tuple[str, bool]]:
+    """The case-folded words and masks of a masked text, in order, each with whether a clean
+    copy may drop it: only a mask of a built-in shape may go, with its label just before it. A
+    `.env` mask is a word like any other."""
+    items, start = [], 0
+    for found in MASK.finditer(text):
+        part, shape = text[start : found.start()], not _ENV_MASK.fullmatch(found[0])
+        label = _LABEL_AT_END.search(part) if shape else None
+        cut = label.start() if label else len(part)
+        items += [(word.casefold(), False) for word in _WORD.findall(part[:cut])]
+        items += [(word.casefold(), True) for word in _WORD.findall(part[cut:])]
+        items.append((found[0], shape))
+        start = found.end()
+    return items + [(word.casefold(), False) for word in _WORD.findall(text[start:])]
 
 
-def _inherit(args, old: dict) -> bool:
-    """A clean copy of a masked fact keeps what the fact was. Only a copy keeps a rule's force.
+def _clean_copy(memory: Memory, old: str, new: str) -> bool:
+    """The new text is the old masked text with only secret shapes (and their labels) taken out:
+    no word added, dropped or changed."""
+    words = [word for word, _ in _items(mask(new, memory.env))]
+    at = 0
+    for word, may_go in _items(old):
+        if at < len(words) and words[at] == word:
+            at += 1
+        elif not may_go:
+            return False
+    return at == len(words)
 
-    True when the basis came from the old fact.
-    """
+
+def _inherit(args, old: dict, clean_copy: bool) -> None:
+    """A copy of a masked fact keeps what the fact was. Only a clean copy keeps its basis, and
+    an owner rule's force."""
     args.kind = old.get("kind", args.kind)
     args.pinned = args.pinned or bool(old.get("pinned"))
     args.area = args.area or old.get("area")
-    if old.get("kind") != "rule" or not owner_rule(old):
-        args.basis = old.get("basis", args.basis)
-        return True
-    if _keeps_the_words(str(old.get("text", "")), args.text):
-        args.basis = "told"
-        return True
-    return False
+    if clean_copy:
+        rule = old.get("kind") == "rule" and owner_rule(old)
+        args.basis = "told" if rule else old.get("basis", args.basis)
 
 
 CONFIRM = (
@@ -331,7 +349,15 @@ def add_fact(memory: Memory, args) -> str | None:
     _check_links(memory, links)
     # Before the lock, because the kind that a masked fact gives decides the checks below.
     masked_target = memory.fact(args.supersedes) if args.supersedes in memory.masked else None
-    inherited = bool(masked_target) and _inherit(args, masked_target)
+    # Only a strict copy of a fact with a secret shape keeps it. Any other goes through the gate.
+    clean_copy = (
+        masked_target is not None
+        and memory.shaped(masked_target["id"])
+        and _clean_copy(memory, str(masked_target.get("text", "")), args.text)
+    )
+    inherited = clean_copy
+    if masked_target:
+        _inherit(args, masked_target, clean_copy)
     verdict = None if inherited else _told_check(memory, args)
     # A basis that comes from an older fact keeps whether the owner's words confirmed it.
     unconfirmed = (verdict is not None and not verdict.bound) or (
@@ -345,11 +371,6 @@ def add_fact(memory: Memory, args) -> str | None:
         **({"confirmed": False} if unconfirmed else {}),
         **({"author": author} if author else {}),
     }
-    clean_copy = (
-        masked_target is not None
-        and not memory.only_plain(masked_target["id"])
-        and _keeps_the_words(str(masked_target.get("text", "")), args.text)
-    )
     summary = getattr(args, "summary", None)
     if isinstance(summary, str):
         summary = summary.strip() or None
@@ -910,7 +931,8 @@ def _can_end_a_true_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -
     raise Refused(
         f"{fact_id} holds true text beyond the value that looks secret ({DATA_LABEL}): "
         f"{clean(state.get('text'))}\n"
-        f'Write what is true first: memory add "TEXT" --supersedes {fact_id}. Then purge it. '
+        f'Write the same words without the value first: memory add "TEXT" --supersedes '
+        f"{fact_id}. Then purge it. "
         "If nothing in it is true, purge it with --reason secret --yes."
     )
 

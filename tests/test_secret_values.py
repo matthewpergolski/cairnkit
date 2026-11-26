@@ -282,13 +282,15 @@ def test_supersede_of_an_owner_rule_with_a_mask_keeps_its_force(mem, capsys):
     assert "correct.horse.battery" not in stored(mem)
 
 
-def test_an_agent_replaces_an_owner_rule_and_it_keeps_its_force(mem, capsys, monkeypatch):
+def test_an_agents_copy_of_an_owner_rule_with_other_words_loses_its_force(
+    mem, capsys, monkeypatch
+):
     plant(mem, fact(BAD, f"Never deploy Friday, {OLD_SECRET} account", kind="rule", basis="told"))
     monkeypatch.setenv("CLAUDECODE", "1")
     assert main(["add", "Never deploy Friday, the bot account", "--supersedes", BAD]) == 0
-    capsys.readouterr()
+    assert f"Replace {BAD} with " in capsys.readouterr().out
     assert main(["load"]) == 0
-    assert "the bot account" in capsys.readouterr().out.split("Stored notes")[0]
+    assert "the bot account" not in capsys.readouterr().out.split("Stored notes")[0]
 
 
 def test_a_branch_named_as_a_env_word_keeps_its_note(repo, mem, capsys):

@@ -905,9 +905,10 @@ Otherwise `memory add --supersedes` writes the new fact beside the old one, link
 old one active, and prints the Replace question. After the yes, the new fact binds:
 when it is data, the change writes a told copy of it with the approval as `owner_words`, and the
 copy replaces both, so exactly one rule binds. A
-fact that holds a real secret is the agent's to purge without a question; a plain word that a
-`.env` file also holds does not count, and neither does a replacement that drops the owner's
-words. `memory tidy --apply` goes through the same gate. The transcript must
+fact that holds a real secret is the agent's to purge without a question: only a value with a
+built-in secret shape counts. A value that only a `.env` file names does not, because any process
+in the checkout can write that file. The agent's clean copy may only take the secret out: a copy
+that adds, drops or changes a word goes through the Replace question. `memory tidy --apply` goes through the same gate. The transcript must
 hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
 words"). `--reason` is the agent's text and does not count. The sentence with the id must have
 no word such as not, never, keep or unless before its reason, and its reason no condition,

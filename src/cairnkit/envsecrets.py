@@ -82,6 +82,7 @@ class EnvValues:
             re.compile(rf"(?<![A-Za-z0-9_])(?:{words})(?![A-Za-z0-9_])") if words else None
         )
         self._plain = {item.label for item in self._found.values() if item.plain}
+        self._labels = frozenset(item.label for item in self._found.values())
         self._names = frozenset(item.name for item in self._found.values())
 
     def __repr__(self) -> str:
@@ -108,6 +109,11 @@ class EnvValues:
     def only_plain(self, names: list[str]) -> bool:
         """Each name comes from a plain word in a `.env` file, and no shape matched."""
         return bool(names) and all(name in self._plain for name in names)
+
+    def shaped(self, names: list[str]) -> bool:
+        """A built-in secret shape matched: a name is not a `.env` label. Any process in the
+        checkout can write a `.env` file, so only a shape is sure to be a secret."""
+        return any(name not in self._labels for name in names)
 
 
 def _env_files(root: Path) -> list[Path]:

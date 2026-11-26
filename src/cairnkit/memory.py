@@ -71,8 +71,9 @@ class SecretLine:
 
 def _replace(fact_id: str) -> str:
     return (
-        f'write a clean replacement with `memory add "TEXT" --supersedes {fact_id}`, then purge '
-        f"the old record with `memory purge {fact_id} --reason secret --yes`"
+        f'write the same words without the value with `memory add "TEXT" --supersedes '
+        f"{fact_id}`, then purge the old record with `memory purge {fact_id} --reason secret "
+        "--yes`"
     )
 
 
@@ -158,6 +159,10 @@ class Memory:
 
     def only_plain(self, fact_id: str) -> bool:
         return self.env.only_plain(self.masked[fact_id])
+
+    def shaped(self, fact_id: str) -> bool:
+        """The fact holds a value with a built-in secret shape, not only a `.env` value."""
+        return fact_id in self.masked and self.env.shaped(self.masked[fact_id])
 
     def secret_problem(self, fact_id: str) -> str:
         """One fact, for `check`, `show` and the stop. No line number, so it stays one notice."""

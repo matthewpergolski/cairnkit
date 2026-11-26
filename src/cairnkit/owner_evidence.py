@@ -913,13 +913,12 @@ class Gate:
 
 def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
-    of active, or purges it. A fact that holds a real secret is free to purge: a `.env` word
-    that anyone can write (`only_plain`) does not make it so."""
+    of active, or purges it. A fact that holds a built-in secret shape is free to purge: a
+    `.env` value that any process in the checkout can write does not make it so (`shaped`)."""
     if status not in ACTIONS or not person_said(state):
         return False
     if status == "purged":
-        fact_id = state.get("id")
-        return fact_id not in memory.masked or memory.only_plain(fact_id)
+        return not memory.shaped(state.get("id"))
     return state.get("status") == "active"
 
 

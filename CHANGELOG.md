@@ -50,7 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   f-X with f-Y". Each Replace question shows the new rule's words in full. After the yes the new
   rule binds (a told copy when it was data). A reason that defers or takes the end back ("but not
   yet", "never mind", "or is it still needed?", "End ID. Maybe later.") ends nothing. A yes to
-  the recommendations ends no fact. Owner
+  the recommendations ends no fact. A `.env` value no longer makes a stated rule free to purge
+  or replace; only a built-in secret shape does, and the clean copy must keep every other word.
+  Owner
   sentences with "we should" or a trailing reason now confirm a told save, which keeps the
   owner's words (`owner_words`); "let's" alone states no rule. "Go with your recs" reads the
   last recommendation. Each stop lists the rules saved as the owner's in the session, with
