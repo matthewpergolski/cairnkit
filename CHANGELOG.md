@@ -216,6 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An agent hook file that a linked worktree's branch tracks is no longer written or removed in
+  that worktree.
 - A user name or token in the install source URL no longer prints in the update notice,
   `memory status`, `memory update`, its errors or the update cache files.
 - Each to-do that the answer line counts now follows it on its own `to do:` line, in the session

@@ -584,11 +584,14 @@ def _apply_file(
     project: Project, adapter: FileAdapter, install: bool, dry_run: bool, checkouts
 ) -> list[str]:
     steps: list[str] = []
-    if is_tracked(project, adapter.rel):
-        return [f"skip {adapter.rel}: it is tracked by git. The tool writes no tracked file."]
     text = adapter.render()
+    untracked = False
     for checkout in project.checkouts if checkouts is None else checkouts:
         path = checkout / adapter.rel
+        if is_tracked(project, adapter.rel, checkout):  # each checkout has its own index
+            steps.append(f"skip {path}: it is tracked by git. The tool writes no tracked file.")
+            continue
+        untracked = True
         if behind_link(checkout, adapter.rel):
             steps.append(LINK_SKIP.format(path=path))
             continue
@@ -606,7 +609,7 @@ def _apply_file(
             steps.append(f"remove {path}")
             if not dry_run:
                 remove_file(path, checkout)
-    if install:
+    if install and untracked:
         steps += exclude(project, [adapter.rel], dry_run)
     return steps
 
@@ -619,10 +622,10 @@ def apply(
     if isinstance(adapter, FileAdapter):
         return _apply_file(project, adapter, install, dry_run, checkouts)
     steps: list[str] = []
-    tracked = is_tracked(project, adapter.rel)
+    untracked = False
     for checkout in project.checkouts if checkouts is None else checkouts:
         path = checkout / adapter.rel
-        if tracked:
+        if is_tracked(project, adapter.rel, checkout):  # each checkout has its own index
             if install:
                 commands = " ; ".join(dict.fromkeys(_commands(adapter.add({}))))
                 steps.append(
@@ -630,6 +633,7 @@ def apply(
                     f"Add the hooks by hand in a file that git ignores. Commands: {commands}"
                 )
             continue
+        untracked = True
         if behind_link(checkout, adapter.rel):
             steps.append(LINK_SKIP.format(path=path))
             continue
@@ -654,7 +658,7 @@ def apply(
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         plainfile.write_text(path, json.dumps(data, indent=2) + "\n")
-    if install and not tracked:
+    if install and untracked:
         steps += exclude(project, [adapter.rel], dry_run)
     return steps
 
