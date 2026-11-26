@@ -19,7 +19,7 @@ diagramLinks: {}
 | Module | Imports from other areas |
 |---|---|
 | `envsecrets` | core |
-| `owner_evidence` | hooks, load, facts, core |
+| `owner_evidence` | hooks, load, facts, rules, setup, core |
 | `secretscan` | none |
 | `told_match` | none |
 | `transcripts` | hooks, core |

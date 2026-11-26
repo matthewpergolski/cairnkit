@@ -22,4 +22,4 @@ diagramLinks: {}
 | `branchgate` | setup, core |
 | `forgery` | trust, setup |
 | `loopbreak` | trust, core |
-| `rule_notices` | load, setup, core |
+| `rule_notices` | hooks, load, trust, setup, core |

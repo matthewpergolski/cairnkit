@@ -24,4 +24,4 @@ diagramLinks: {}
 | `landed` | load, core |
 | `legacy` | core |
 | `repair` | load, facts, trust, core |
-| `tidy` | load, facts, setup, core |
+| `tidy` | load, facts, trust, setup, core |

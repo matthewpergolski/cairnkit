@@ -157,6 +157,7 @@ flowchart TB
     a_facts --> a_tidy
     a_facts --> a_trust
     a_guards --> a_core
+    a_guards --> a_hooks
     a_guards --> a_load
     a_guards --> a_setup
     a_guards --> a_trust
@@ -203,6 +204,8 @@ flowchart TB
     a_trust --> a_facts
     a_trust --> a_hooks
     a_trust --> a_load
+    a_trust --> a_rules
+    a_trust --> a_setup
 ```
 
 ## Commands

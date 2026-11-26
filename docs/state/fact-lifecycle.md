@@ -33,6 +33,8 @@ stateDiagram-v2
     [*] --> s_active: memory add
     [*] --> s_active: a preset rule
     s_active --> s_superseded: memory add --supersedes
+    [*] --> s_active: the owner approves an agent rule
+    s_active --> s_superseded: its told copy replaces it
     s_active --> s_superseded: tidy: duplicate
     s_active --> s_superseded: tidy: replaced in words
     s_superseded --> s_superseded: tidy: chain to the newest
@@ -56,6 +58,8 @@ stateDiagram-v2
 | (new) | `active` | memory add | `writing.add_fact` |
 | (new) | `active` | a preset rule | `presets._record` |
 | `active` | `superseded` | memory add --supersedes | `writing.add_fact` |
+| (new) | `active` | the owner approves an agent rule | `writing._told_copy` |
+| `active` | `superseded` | its told copy replaces it | `writing._copied` |
 | `active` | `superseded` | tidy: duplicate | `tidy._duplicates` |
 | `active` | `superseded` | tidy: replaced in words | `tidy._replaced_in_words` |
 | `superseded` | `superseded` | tidy: chain to the newest | `tidy._chains` |
