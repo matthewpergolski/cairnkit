@@ -895,6 +895,7 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
     if state.get("scope", "long") == "long":
         raise Refused(f"{fact_id} is already long-term")
     _check_secrets(memory, reason)
+    _owner_gate(memory, [state], "lasting")  # keep changes when a stated rule ends
     change = {
         "type": "change",
         "id": fact_id,

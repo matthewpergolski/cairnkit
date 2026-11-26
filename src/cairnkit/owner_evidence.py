@@ -687,7 +687,8 @@ _END = "end|expire|forget|drop|remove|retire|delete"
 
 @dataclass(frozen=True)
 class Action:
-    """How the owner approves one way that a fact a person stated stops being active."""
+    """How the owner approves one way to change whether, or how long, a fact that a person
+    stated is active."""
 
     ask: str  # the exact question that the agent asks as the last sentence of its message
     typed: tuple[str, ...]  # the forms of a sentence that the owner types, as patterns
@@ -720,6 +721,15 @@ ACTIONS = {
         "Replace {ids} with {new}?", (r"replace {ids}(?: with {new})?",), "replace it"
     ),
     "purged": Action("Purge {ids}?", (r"purge {ids}",), "purge it"),
+    "active": Action(
+        "Bring back {ids}?",
+        (r"(?:bring back|restore|revive|reactivate) {ids}", r"{ids} (?:still )?(?:applies|holds)"),
+        "bring it back",
+    ),
+    # Not "keep ID": keep is a word of _KEEPS.
+    "lasting": Action(
+        "Make {ids} lasting?", (r"make {ids} (?:lasting|long-term)",), "make it lasting"
+    ),
 }
 # A typed form may open with a yes or as a request, and may end in a short reason that names no
 # fact. The keep words count only before the reason ("End ID, it no longer applies." ends ID);
@@ -794,7 +804,9 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
         slots = found.groupdict()
         tail = slots.get("tail") or ""
         head = text[: found.start("tail")] if tail else text
-        if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & _TAIL_KEEPS:
+        # "Restore ID, we still need it, keep it." brings it back.
+        keeps = _TAIL_KEEPS - _KEEP_ONLY if status == "active" else _TAIL_KEEPS
+        if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & keeps:
             continue
         if tail and (_defers(tail) or _bare_no(tail)):
             continue
@@ -913,13 +925,24 @@ class Gate:
 
 def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
-    of active, or purges it. A fact that holds a built-in secret shape is free to purge: a
+    of active, purges it, brings it back into force (unless auto-tidy ended it), or makes a
+    stated rule lasting. A fact that holds a built-in secret shape is free to purge: a
     `.env` value that any process in the checkout can write does not make it so (`shaped`)."""
     if status not in ACTIONS or not person_said(state):
         return False
     if status == "purged":
         return not memory.shaped(state.get("id"))
+    if status == "active":  # a promoted fact comes back freely, and an active one needs nothing
+        return state.get("status") in ("expired", "wrong", "superseded") and not _tool_ended(state)
+    if status == "lasting":
+        return state.get("kind") == "rule"
     return state.get("status") == "active"
+
+
+def _tool_ended(state: dict) -> bool:
+    """Auto-tidy wrote the newest end of the fact: its record has a `cid`."""
+    ends = [c for c in state.get("history") or [] if c.get("status") not in (None, "active")]
+    return bool(ends and ends[-1].get("cid"))
 
 
 def gate(
@@ -929,8 +952,9 @@ def gate(
     path: str | None = None,
     new: str | None = None,
 ) -> Gate:
-    """The one gate of each writer that an agent runs to move a fact out of active: `change`,
-    `purge`, `add --supersedes` and `tidy --apply`. Each fact that a person stated needs the
+    """The one gate of each writer that an agent runs to change whether, or how long, a fact
+    that a person stated is active: `change`, `purge`, `keep`, `add --supersedes` and `tidy
+    --apply`. Each fact that a person stated needs the
     owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
     none."""
     told = [state for state in states if needs_owner(memory, state, status)]

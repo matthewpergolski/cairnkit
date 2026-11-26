@@ -41,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs_cmd.atlas_freshness` in cairnkit's own repo changes and `docs_cmd.freshness` is a new
   subject. The cairnkit memory has stories off, so no story ask starts. Other repos see no story
   change.
-- Told rules: an agent ends, promotes, replaces or purges a rule that a person stated only on
+- Told rules: an agent ends, promotes, replaces, purges, brings back or makes lasting a rule
+  that a person stated only on
   the owner's yes to one exact question per action (`ACTIONS`), or on the owner's typed request.
   Each ask shows the rule's words first. "f-X is correct, thanks." no longer ends f-X. One gate
   (`owner_evidence.gate`) serves `change`, `purge`, `add --supersedes` and `tidy --apply`. A

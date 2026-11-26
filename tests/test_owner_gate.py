@@ -480,6 +480,126 @@ def test_yes_end_id_answers_the_ask(mem, capsys, monkeypatch, tmp_path):
     assert code == 0, out
 
 
+def rules_above(capsys):
+    return [ln for ln in head(capsys).splitlines() if ln.startswith("- [f-")]
+
+
+def test_an_agent_cannot_bring_back_a_rule_the_owner_ended(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    assert main(["change", a, "--status", "expired", "--reason", "x"]) == 0
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "active", "--reason", "x")
+    assert code == 1, out
+    assert f"Bring back {a}?" in out
+    assert UV_RULE not in head(capsys)
+
+
+def test_an_agent_cannot_bring_back_a_replaced_rule(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, "Use pip for Python."))
+    assert main(["change", a, "--status", "superseded", "--superseded-by", b, "--reason", "x"]) == 0
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "active", "--reason", "x")
+    assert code == 1, out
+    assert len(rules_above(capsys)) == 1
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Bring back {a}.",
+        "Restore {a}, we still need it.",
+        "Restore {a}, we still need it, keep it.",
+    ],
+)
+def test_a_typed_bring_back_lets_the_agent_revive(mem, capsys, monkeypatch, words):
+    a = added(owner_add(capsys, UV_RULE))
+    assert main(["change", a, "--status", "expired", "--reason", "x"]) == 0
+    prompt(capsys, monkeypatch, words.format(a=a))
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "active", "--reason", "x")
+    assert code == 0, out
+    assert UV_RULE in head(capsys)
+
+
+def short_owner_rule(capsys, monkeypatch):
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-18T10:00:00+00:00")
+    capsys.readouterr()
+    assert main(["add", UV_RULE, "--kind", "rule", "--basis", "told", "--area", "x", "--short",
+                 "--expires", "2026-11-22"]) == 0  # fmt: skip
+    return added(capsys.readouterr().out)
+
+
+def test_keep_before_the_end_does_not_make_an_owner_rule_lasting(mem, capsys, monkeypatch):
+    a = short_owner_rule(capsys, monkeypatch)
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-20T10:00:00+00:00")
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = as_agent(monkeypatch, capsys, "keep", a)
+    assert code == 1, out
+    assert f"Make {a} lasting?" in out
+    monkeypatch.setenv("MEMORY_NOW", "2026-12-01T10:00:00+00:00")
+    assert UV_RULE not in head(capsys)
+
+
+def test_keep_does_not_revive_an_ended_owner_rule(mem, capsys, monkeypatch):
+    a = short_owner_rule(capsys, monkeypatch)
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-23T10:00:00+00:00")
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = as_agent(monkeypatch, capsys, "keep", a)
+    assert code == 1, out
+    assert UV_RULE not in head(capsys)
+
+
+def test_a_typed_make_lasting_lets_keep_run(mem, capsys, monkeypatch):
+    a = short_owner_rule(capsys, monkeypatch)
+    prompt(capsys, monkeypatch, f"Make {a} lasting.")
+    code, out = as_agent(monkeypatch, capsys, "keep", a)
+    assert code == 0, out
+    monkeypatch.setenv("MEMORY_NOW", "2026-12-01T10:00:00+00:00")
+    assert UV_RULE in head(capsys)
+
+
+def test_the_auto_tidy_undo_needs_no_question(mem, capsys, monkeypatch):
+    note = make_fact("f-20261001-eeee", "The cache lives in tmp.", basis="told", scope="short")
+    ended = {"type": "change", "id": note["id"], "at": "2026-10-02T00:00:00+00:00",
+             "status": "expired", "reason": "Its branch merged.", "writer": "auto-tidy",
+             "cid": "0123456789ab", "case": "ended"}  # fmt: skip
+    write_facts(mem, [note, ended])
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, note["id"], "--status", "active", "--reason", "x")
+    assert code == 0, out
+    code, out = as_agent(monkeypatch, capsys, "keep", note["id"])
+    assert code == 0, out
+
+
+def test_a_review_mark_on_an_active_stated_fact_needs_no_question(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "active", "--reason", "x")
+    assert code == 0, out
+
+
+def test_keep_of_a_told_short_note_needs_no_question(mem, capsys, monkeypatch):
+    capsys.readouterr()
+    assert main(["add", "The cache lives in tmp.", "--kind", "fact", "--basis", "told", "--area",
+                 "x", "--short", "--expires", "2026-12-22"]) == 0  # fmt: skip
+    a = added(capsys.readouterr().out)
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = as_agent(monkeypatch, capsys, "keep", a)
+    assert code == 0, out
+
+
+def test_a_promoted_owner_rule_whose_file_is_gone_comes_back_freely(mem, repo, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    (repo / "RULES.md").write_text("Use uv for Python.\n")
+    assert (
+        main(["change", a, "--status", "promoted", "--held-by", "RULES.md", "--reason", "x"]) == 0
+    )
+    (repo / "RULES.md").unlink()
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "active", "--reason", "x")
+    assert code == 0, out
+
+
 @pytest.mark.parametrize("typed", ["promote {a} to ./RULES.md", "Promote {a} to RULES.md."])
 def test_a_typed_promote_path_is_cleaned_before_the_compare(mem, repo, capsys, monkeypatch, typed):
     a = added(owner_add(capsys, UV_RULE))
