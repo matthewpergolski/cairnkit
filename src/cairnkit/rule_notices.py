@@ -124,8 +124,9 @@ def saved_text(memory: Memory, key: str) -> tuple[str | None, list[str]]:
 
     new = [row["id"] for row in _saved_rows(_saved_file(memory, key)) if not _done(row)]
     active = [memory.states[i] for i in new if memory.states.get(i, {}).get("status") == "active"]
+    width = owner_evidence.NEW_SHOWN_CHARS
     lines = [
-        f"- {owner_evidence.shown(memory, state)} ({state['id']}). Not yours? "
+        f"- {owner_evidence.shown(memory, state, width)} ({state['id']}). Not yours? "
         f"Reply: end {state['id']}"
         for state in active
     ]

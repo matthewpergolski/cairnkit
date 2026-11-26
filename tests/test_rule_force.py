@@ -331,6 +331,17 @@ def test_the_stop_lists_a_rule_saved_as_the_owners_once_with_its_undo(
     assert as_agent(monkeypatch, "change", fid, "--status", "expired", "--reason", "x") == 0
 
 
+def test_the_stop_shows_a_long_saved_rule_in_full(mem, agent, capsys, monkeypatch):
+    words = "Keep the lockfile, " + ", ".join(f"check part {n} of the lock list" for n in range(9))
+    assert 250 < len(words) < 400
+    owner_said(monkeypatch, f"{words}.")
+    agent("add", words, "--kind", "rule", "--basis", "told", *SOURCE)
+    fid = added(capsys.readouterr().out)
+    out = stop(capsys, monkeypatch, stop_hook_active=True)
+    shown = json.loads(out.strip().splitlines()[-1])["systemMessage"]
+    assert f"- {words} ({fid}). Not yours?" in shown and "…" not in shown
+
+
 def test_a_tool_with_no_owner_channel_relays_the_saved_rules(mem, agent, capsys, monkeypatch):
     owner_said(monkeypatch, "Keep the lockfile.")
     agent("add", "Keep the lockfile", "--kind", "rule", "--basis", "told", *SOURCE)

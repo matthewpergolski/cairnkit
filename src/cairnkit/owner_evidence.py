@@ -89,6 +89,7 @@ from pathlib import Path
 from cairnkit import plainfile, transcripts
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
+from cairnkit.schema import RULE_MAX_TEXT
 from cairnkit.secretscan import mask
 from cairnkit.selection import clean, load_text, person_said
 from cairnkit.session import state_path, write_state
@@ -740,6 +741,7 @@ _TAIL_OPENS = frozenset(
 _BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 SHOWN_CHARS = 120
+NEW_SHOWN_CHARS = RULE_MAX_TEXT  # the new fact of a Replace ask shows in full
 
 
 def _keys(text: str) -> set[str]:
@@ -798,7 +800,7 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
             continue
         typed_path = slots.get("path")
         same_path = path is None or (typed_path and posixpath.normpath(typed_path) == path)
-        if same_path and slots.get("new") in (None, new):
+        if same_path and slots.get("new") == new:
             return True
     return False
 
@@ -807,25 +809,30 @@ def join_ids(ids: list[str]) -> str:
     return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
 
 
-def shown(memory: Memory, state: dict) -> str:
+def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
     """A fact's words as an ask shows them: masked, on one line, cut, with no double quote."""
     text = clean(mask(load_text(state), memory.env)).replace('"', "'").rstrip(" .!?")
-    return text if len(text) <= SHOWN_CHARS else text[: SHOWN_CHARS - 1].rstrip() + "…"
+    return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
 def owner_ask(
     memory: Memory, states: list[dict], status: str, reason: str, path=None, new=None
 ) -> str:
-    """What the agent says to the owner (U1): each fact's own words, the reason, then the exact
-    question as the last sentence, so the owner never has to look up an id."""
-    said = " ".join(
+    """What the agent says to the owner (U1): each fact's own words, the new fact's words in full
+    for a Replace, the reason, then the exact question as the last sentence, so the owner never
+    has to look up an id."""
+    said = [
         f"Your {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
         for state in states
-    )
+    ]
+    other = memory.fact(new) if status == "superseded" and new else None
+    if other:
+        words = shown(memory, other, NEW_SHOWN_CHARS)
+        said.append(f"The new {other.get('kind', 'fact')} {new} says: {words}.")
+    if reason.rstrip(". "):
+        said.append(f"{reason.rstrip('. ')}.")
     ids = join_ids([state["id"] for state in states])
-    return (
-        f"{said} {reason.rstrip('. ')}. {ACTIONS[status].ask.format(ids=ids, path=path, new=new)}"
-    )
+    return " ".join([*said, ACTIONS[status].ask.format(ids=ids, path=path, new=new)])
 
 
 def typed_form(status: str, ids: list[str], path=None, new=None) -> str:
@@ -931,7 +938,9 @@ def gate(
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]
-    verdict = names_ids(memory, ids, status, path=path, new=new)
+    # Only a Replace names NEW: "End ID." still approves an end with --superseded-by NEW.
+    named = new if status == "superseded" else None
+    verdict = names_ids(memory, ids, status, path=path, new=named)
     if verdict.bound:
         return Gate(tuple(told), verdict)
     ask = owner_ask(memory, told, status, "REASON", path=path, new=new)

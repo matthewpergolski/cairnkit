@@ -897,10 +897,12 @@ owner says yes, and the agent runs the change in that turn. Or the owner types t
 front, and a reason of at most 12 words after a comma, "because" or "since", or not. Nothing else
 counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end nothing, and a
 yes to the agent's recommendations ends no fact. A promotion needs the same FILE as `--held-by`.
-A replacement always needs the owner's yes to "Replace ID with NEW?" or the typed "replace ID",
-also when the owner's words confirm the new fact: those words prove the new text, not which old
-rule ends. Without it, `memory add --supersedes` writes the new fact beside the old one, linked,
-leaves the old one active, and prints the "Replace" question. After the yes, the new fact binds:
+A replacement always needs the owner's yes to "Replace ID with NEW?", or the typed "replace ID"
+when the new fact is the owner's own words; `memory change` and `tidy --apply` need "replace ID
+with NEW". The owner's words that confirm the new fact alone end no rule: they prove the new
+text, not which old rule ends. Each Replace question shows the new fact's words in full.
+Otherwise `memory add --supersedes` writes the new fact beside the old one, linked, leaves the
+old one active, and prints the Replace question. After the yes, the new fact binds:
 when it is data, the change writes a told copy of it with the approval as `owner_words`, and the
 copy replaces both, so exactly one rule binds. A
 fact that holds a real secret is the agent's to purge without a question; a plain word that a

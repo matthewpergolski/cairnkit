@@ -45,8 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the owner's yes to one exact question per action (`ACTIONS`), or on the owner's typed request.
   Each ask shows the rule's words first. "f-X is correct, thanks." no longer ends f-X. One gate
   (`owner_evidence.gate`) serves `change`, `purge`, `add --supersedes` and `tidy --apply`. A
-  replacement always needs the owner's yes to "Replace f-X with f-Y?", and after it the new rule
-  binds (a told copy when it was data). A reason that defers or takes the end back ("but not
+  replacement always needs the owner's yes to "Replace f-X with f-Y?", or the typed "replace f-X"
+  when the new rule is the owner's own words; `memory change` and `tidy --apply` need "replace
+  f-X with f-Y". Each Replace question shows the new rule's words in full. After the yes the new
+  rule binds (a told copy when it was data). A reason that defers or takes the end back ("but not
   yet", "never mind", "or is it still needed?", "End ID. Maybe later.") ends nothing. A yes to
   the recommendations ends no fact. Owner
   sentences with "we should" or a trailing reason now confirm a told save, which keeps the

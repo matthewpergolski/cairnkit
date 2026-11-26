@@ -431,8 +431,8 @@ def add_fact(memory: Memory, args) -> str | None:
             if not approval.passed or outranked:
                 kept, supersedes = target, None
             elif approval.told and not person_said(mine):
-                # The owner approved this replacement, so the new fact binds in its place.
-                args.basis, unconfirmed, verdict = "told", False, approval.verdict
+                # A bare "replace ID" approves no words of the agent: those need the Replace ask.
+                kept, supersedes = target, None
         if supersedes and target and not files:  # a new text keeps what the fact is about
             files = [str(f) for f in target.get("files") or [] if not holds_mask(str(f))]
         for other in (near[0] if near else None, kept, retired[0] if retired else None):
@@ -592,8 +592,7 @@ def add_fact(memory: Memory, args) -> str | None:
 
 
 def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
-    reason = f"The new {new['kind']} {new['id']} says: {owner_evidence.shown(memory, new)}"
-    return owner_evidence.owner_ask(memory, [old], "superseded", reason, new=new["id"])
+    return owner_evidence.owner_ask(memory, [old], "superseded", "", new=new["id"])
 
 
 def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:

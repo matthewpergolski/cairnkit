@@ -225,16 +225,88 @@ def test_a_dotenv_word_does_not_make_a_stated_rule_purgeable(
     assert f"Purge {a}?" in out
 
 
-def test_a_typed_replace_lets_add_replace_and_bind(mem, capsys, monkeypatch):
+def test_a_bare_typed_replace_with_agent_words_replaces_nothing(mem, capsys, monkeypatch):
     a = added(owner_add(capsys, UV_RULE))
     prompt(capsys, monkeypatch, f"Replace {a}, we moved to pip.")
     code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
                          "--area", "x", "--supersedes", a)  # fmt: skip
-    assert code == 0 and status(mem, a) == "superseded", out
-    new = next(r for r in facts(mem) if r.get("text") == "Use pip for Python.")
-    assert new["basis"] == "told" and new["owner_words"]["via"] == "prompt"
+    new = added(out)
+    assert code == 0 and status(mem, a) == "active", out
+    assert f"Replace {a} with {new}?" in out
+    assert UV_RULE in head(capsys)
+
+
+def test_a_bare_typed_replace_with_the_owners_new_words_replaces_in_one_step(
+    mem, capsys, monkeypatch
+):
+    a = added(owner_add(capsys, UV_RULE))
+    words = "Use pip for Python scripts."
+    prompt(capsys, monkeypatch, f"Replace {a}. {words}")
+    out = agent_add(capsys, monkeypatch, words, "--supersedes", a)
+    assert status(mem, a) == "superseded", out
     page = head(capsys)
-    assert "Use pip for Python." in page and UV_RULE not in page
+    assert words in page and UV_RULE not in page
+
+
+def test_a_bare_typed_replace_approves_no_change(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    prompt(capsys, monkeypatch, f"Replace {a}.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", b, "--reason", "x"
+    )
+    assert code == 1, out
+    assert status(mem, a) == "active"
+
+
+def test_end_approves_expired_with_superseded_by(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    prompt(capsys, monkeypatch, f"End {a}.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "expired", "--superseded-by", b, "--reason", "x"
+    )
+    assert code == 0, out
+
+
+def test_a_typed_replace_with_another_new_approves_nothing(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    c = added(owner_add(capsys, "Sign every commit."))
+    prompt(capsys, monkeypatch, f"Replace {a} with {c}.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", b, "--reason", "x"
+    )
+    assert code == 1, out
+    assert status(mem, a) == "active"
+
+
+LONG_RULE = "Before each release, " + ", ".join(
+    f"check part {n} of the release list" for n in range(1, 9)
+)
+
+
+def test_the_change_refusal_shows_the_new_words_in_full(mem, capsys, monkeypatch):
+    assert 250 < len(LONG_RULE) < 400
+    a = added(owner_add(capsys, UV_RULE))
+    _, out = as_agent(monkeypatch, capsys, "add", LONG_RULE, "--kind", "rule", "--area", "y")
+    b = added(out)
+    prompt(capsys, monkeypatch, "Fix the lint.")
+    code, out = agent_change(
+        capsys, monkeypatch, a, "--status", "superseded", "--superseded-by", b, "--reason", "x"
+    )
+    assert code == 1, out
+    assert f"The new rule {b} says: {LONG_RULE}." in out and "…" not in out
+
+
+def test_the_replace_ask_of_add_shows_a_long_rule_in_full(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    _, out = as_agent(monkeypatch, capsys, "add", LONG_RULE, "--kind", "rule", "--area", "x",
+                      "--supersedes", a)  # fmt: skip
+    new = added(out)
+    assert status(mem, a) == "active", out
+    assert f"The new rule {new} says: {LONG_RULE}. Replace {a} with {new}?" in out
+    assert "…" not in out
 
 
 @pytest.mark.parametrize(
