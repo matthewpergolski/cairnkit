@@ -728,13 +728,37 @@ _REQUEST = r"(?:please |(?:can|could) you(?: please)? )"
 _TAIL = r"(?P<tail>(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
 TAIL_WORDS = 12
 _TAIL_TEXT = "keep stay retain unless until if except without wait cancel kidding joke"
-_TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split()))
+# A reason or a next sentence with one of these words defers the action or takes it back.
+_DEFERS = frozenset(map(stem, ["yet", "later", "tomorrow", "maybe", "perhaps", "mind"]))
+_TAIL_KEEPS = frozenset(map(stem, _TAIL_TEXT.split())) | _DEFERS
+# These words also tell of the past ("we moved to pip before the release"), so they defer only
+# as the first word: "End ID, after the release." "End ID, or is it still needed?"
+_TAIL_OPENS = frozenset(
+    map(stem, ["after", "before", "once", "when", "or", "hold", "scratch", "undo", "revert"])
+)
+# A reason of only these words and a negation is a bare no: "End ID, but not yet." "End ID, no."
+_BARE_NO = frozenset([NOT, *map(stem, ["but", "actually", "do", "it", "now", "yet", "today"])])
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 SHOWN_CHARS = 120
 
 
 def _keys(text: str) -> set[str]:
     return {key for key, _ in tokens(text)}
+
+
+def _defers(text: str) -> bool:
+    """Does a reason, or the next sentence, defer the action or take it back?"""
+    words = re.findall(r"[a-z']+", text.lower())
+    if words[:1] in (["because"], ["since"], ["as"]):
+        words = words[1:]
+    while words[:1] in (["but"], ["actually"]):
+        words = words[1:]
+    return bool(_keys(text) & _DEFERS) or (bool(words) and stem(words[0]) in _TAIL_OPENS)
+
+
+def _bare_no(tail: str) -> bool:
+    keys = _keys(tail)
+    return NOT in keys and keys <= _BARE_NO
 
 
 def _slots(form: str, literal: bool) -> str:
@@ -769,6 +793,8 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
         tail = slots.get("tail") or ""
         head = text[: found.start("tail")] if tail else text
         if _keys(head) & _KEEPS or len(tail.split()) > TAIL_WORDS or _keys(tail) & _TAIL_KEEPS:
+            continue
+        if tail and (_defers(tail) or _bare_no(tail)):
             continue
         typed_path = slots.get("path")
         same_path = path is None or (typed_path and posixpath.normpath(typed_path) == path)
@@ -821,7 +847,9 @@ def names_ids(
     ID"), keeps the fact, and so does a later sentence without that id and with a word of
     _TAKES_BACK ("End ID. Wait, I meant ID2."), also in a later prompt. Only a sentence whose
     take-back words are all of _KEEP_ONLY, and that names another id or a word of _ELSEWHERE
-    ("Keep the rest."), leaves the approval. A pick never approves.
+    ("Keep the rest."), leaves the approval. The sentence right after the approving one, in the
+    same message, also takes it back when it defers (`_defers`: "End ID. Maybe later."). A pick
+    never approves.
     """
     items = _session_evidence(memory)
     if isinstance(items, Verdict):
@@ -833,16 +861,18 @@ def names_ids(
         for item in items:  # oldest first
             if item.kind not in ("prompt", "approval"):
                 continue
+            just = False  # the sentence before, in this message, approved
             for sentence in sentences(item.text):
                 keys = {key for key, _ in tokens(sentence)}
                 named = re.findall(ID, sentence.lower())
                 if fact_id not in named:
                     back = keys & _TAKES_BACK
                     elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
-                    if approved and back and not elsewhere:
+                    if approved and ((back and not elsewhere) or (just and _defers(sentence))):
                         newest, approved = "keep", False
+                    just = False
                     continue
-                approved = asks(status, sentence, fact_id, item.kind, path, new)
+                approved = just = asks(status, sentence, fact_id, item.kind, path, new)
                 newest = item.kind if approved else "keep"
                 if approved:  # the owner's words, for owner_words: the whole ask, or the sentence
                     words = Match(item.kind, item.text if item.kind == "approval" else sentence)

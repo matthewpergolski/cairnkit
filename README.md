@@ -908,9 +908,11 @@ fact that holds a real secret is the agent's to purge without a question; a plai
 words. `memory tidy --apply` goes through the same gate. The transcript must
 hold the owner's words, as for a `told` claim (see "An agent's `told` claim needs the owner's
 words"). `--reason` is the agent's text and does not count. The sentence with the id must have
-no word such as not, never, keep or unless before its reason, and its reason no word such as
-unless, until, if, keep or wait: "End ID, it no longer applies." ends the fact, and "End ID,
-unless CI is red." does not. A later sentence with such a word, or with wait,
+no word such as not, never, keep or unless before its reason, and its reason no condition,
+deferral or take-back, such as unless, until, if, keep, wait, later, maybe, never mind, a reason
+that opens with after, before, once, when or or, or a bare no: "End ID, it no longer applies."
+ends the fact, and "End ID, unless CI is red." and "End ID, but not yet." do not. The next
+sentence of the same message defers the same way: "End ID. Maybe later." ends nothing. A later sentence with such a word, or with wait,
 cancel, hold or scratch, takes the approval back, also in a later prompt: "End ID. Wait, don't."
 and "End ID. Wait, I meant ID2." end nothing. Only a later sentence whose take-back words are
 keep, stay or retain, and that names another id or a word such as rest, other or else, leaves the
