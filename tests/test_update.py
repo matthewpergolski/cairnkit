@@ -1025,8 +1025,10 @@ def test_pin_forms_share_one_clean_remote(raw, clean, pin):
     assert install_source._split_vcs(source.spec) == (source.spec, None)
     assert _pin(source) == pin
     # A label holds no user name or password.
-    shown = clean.replace("user:p?ss@", "***@").replace("user:p#ss@", "***@")
-    assert "user" not in source.label and "ss@" not in source.label
+    shown = clean
+    for secret in ("user:token@", "user:p?ss@", "user:p#ss@"):
+        shown = shown.replace(secret, "***@")
+    assert "user" not in source.label
     if pin:
         assert source.label == f"{shown} @ {pin} (git)"
     else:
