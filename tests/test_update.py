@@ -1024,7 +1024,9 @@ def test_pin_forms_share_one_clean_remote(raw, clean, pin):
     # No pin left on the remote. ?/# may remain only inside userinfo.
     assert install_source._split_vcs(source.spec) == (source.spec, None)
     assert _pin(source) == pin
-    shown = install_source.without_userinfo(clean)  # a label holds no user name or password
+    # A label holds no user name or password.
+    shown = clean.replace("user:p?ss@", "***@").replace("user:p#ss@", "***@")
+    assert "user" not in source.label and "ss@" not in source.label
     if pin:
         assert source.label == f"{shown} @ {pin} (git)"
     else:

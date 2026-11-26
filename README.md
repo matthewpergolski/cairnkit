@@ -942,10 +942,10 @@ and the instruction files that load.
 
 **Rules saved as yours.** Each stop lists the rules that an agent saved as the owner's in this
 session, once, each with "Not yours? Reply: end ID". When the rule sits beside a rule of yours
-that it may replace, the line says so, with the reply that replaces it. The list is a notice: it
-never stops the agent. Claude Code shows the list to the owner; on
-the other tools the agent relays it, in the stop's text or, when the stop has none, with the
-next prompt. A rule counts as shown only once that text went out.
+that it may replace, the line says so, with the reply that replaces it. Claude Code shows the list
+to the owner; on the other tools the agent relays it, in the stop's text or, when the stop has
+none, with the next prompt. The generic adapter has no other channel: the stop that shows the list
+exits 1, with the list in its text. A rule counts as shown only once that text went out.
 
 **The only deletion is `purge`**, for a secret or private data stored by
 mistake: `memory purge ID --reason secret --yes`. It removes every line for
