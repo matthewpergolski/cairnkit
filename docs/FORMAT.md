@@ -923,7 +923,8 @@ the memory folder.
 {"source": "git+https://github.com/matthewpergolski/cairnkit@v0.2.0", "commit": "<40 hex>", "version": "0.2.0", "installed_at": "2026-10-25T09:00:00+00:00"}
 ```
 
-When the update found a release tag, `source` is `git+<url>@<tag>`. When the
+It keeps the URL as given, also a user name or token in it, because `memory update`
+fetches with it. When the update found a release tag, `source` is `git+<url>@<tag>`. When the
 remote has no release tag, `source` is `git+<url>` with no tag. The record
 counts only when its source is the current source and its version is the
 running version. Parsing the record and parsing the current source give the
@@ -938,9 +939,10 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
 
 - `update-check.json`: the last update check (`checked`, `source`,
   `installed`, `newer`, `from`, `to`, and `failed` after a failure). It is
-  fresh for one day, or one hour after a failure.
+  fresh for one day, or one hour after a failure. In `source`, the user name
+  and password of a URL are replaced by `***`.
 - `update-notice.json`: the last update notice that a load showed. It holds
-  the notice to once per version pair.
+  the notice to once per version pair. It holds no user name or password.
 - `build-compare/<16 hex of the repo path>.json`: the last answer of the
   compare with another build of the same version (`key`: the repo, the memory
   folder, the recorded commit, the running commit and the guard patterns;

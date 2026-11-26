@@ -56,6 +56,20 @@ class Release:
     commit: str
 
 
+_USERINFO = re.compile(r"(?P<scheme>\b[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^/\s]*)@")
+
+
+def without_userinfo(text: str) -> str:
+    """Each URL in the text with its user name and password replaced by `***`. An ssh user with
+    no password stays, and so does the scp form `user@host:path`: neither holds a credential."""
+
+    def hide(found: re.Match[str]) -> str:
+        ssh = found["scheme"].lower().removeprefix("git+").startswith("ssh")
+        return found[0] if ssh and ":" not in found["user"] else f"{found['scheme']}***@"
+
+    return _USERINFO.sub(hide, text)
+
+
 def _git_key(spec: str) -> str:
     """Compare git remotes without a trailing ``.git`` spelling difference."""
     return spec[:-4] if spec.lower().endswith(".git") else spec
@@ -97,10 +111,15 @@ class Source:
         return hash((self.kind, self.editable, spec))
 
     @property
+    def shown(self) -> str:
+        """The spec with no user name or password: for each output and cache."""
+        return without_userinfo(self.spec)
+
+    @property
     def label(self) -> str:
         if self.pin:
-            return f"{self.spec} @ {self.pin} ({self.kind})"
-        return f"{self.spec} ({self.kind})"
+            return f"{self.shown} @ {self.pin} ({self.kind})"
+        return f"{self.shown} ({self.kind})"
 
 
 @dataclass(frozen=True)
@@ -836,7 +855,7 @@ def _cache_path() -> Path:
 def save_check(source: Source, version: str, commit: str | None, found: Latest, newer: bool):
     record = {
         "checked": stamp(now()),
-        "source": source.spec,
+        "source": source.shown,
         "installed": [version, commit],
         "found_commit": found.commit,
         "newer": newer,
@@ -856,7 +875,7 @@ def _cached(source: Source, version: str, commit: str | None) -> tuple[dict, boo
     """The cache for this install, and whether it is fresh. Never raises."""
     try:
         data = json.loads(_cache_path().read_text(encoding="utf-8"))
-        if data.get("source") != source.spec or data.get("installed") != [version, commit]:
+        if data.get("source") != source.shown or data.get("installed") != [version, commit]:
             return {}, False
         age = now() - parse_time(str(data["checked"]))
     except (OSError, ValueError, KeyError, TypeError):
@@ -871,7 +890,7 @@ def refresh(source: Source, version: str, commit: str | None, timeout: float) ->
     except SourceError:
         found = None
     if found is None or (source.kind == "folder" and found.version is None):
-        record = {"checked": stamp(now()), "source": source.spec, "failed": True}
+        record = {"checked": stamp(now()), "source": source.shown, "failed": True}
         record |= {"installed": [version, commit], "newer": False}
         _write_cache(record)
         return record
@@ -894,7 +913,7 @@ def update_line(background: bool = True) -> str | None:
                     {
                         **data,
                         "checked": stamp(now()),
-                        "source": source.spec,
+                        "source": source.shown,
                         "installed": [version, commit],
                         "failed": True,
                     }
@@ -904,7 +923,7 @@ def update_line(background: bool = True) -> str | None:
                 data = refresh(source, version, commit, 1.0 if source.kind == "folder" else 3.0)
         if data.get("newer"):
             return (
-                f"memory: a newer memory is at {source.spec} ({data['from']} -> {data['to']}). "
+                f"memory: a newer memory is at {source.shown} ({data['from']} -> {data['to']}). "
                 "Tell the owner. `memory update` installs it."
             )
     except Exception:

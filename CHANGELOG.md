@@ -216,6 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A user name or token in the install source URL no longer prints in the update notice,
+  `memory status`, `memory update`, its errors or the update cache files.
 - Each to-do that the answer line counts now follows it on its own `to do:` line, in the session
   start, `memory load`, `memory check` and `memory status`. `memory check` now compares the repo
   files with this build, as the session start does, so both count the same items. Before, a
