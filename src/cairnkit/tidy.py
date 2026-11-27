@@ -281,16 +281,19 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
             )
             for change in changes
         ]
-        waits = next(
-            ((a, c) for a, c in zip(approvals, changes, strict=True) if not a.passed), None
-        )
-        if waits is not None:
-            approval, change = waits
-            new = change.get("superseded_by")
-            note = pending_asks.save(
-                memory, list(approval.told), change["status"], change.get("reason", ""), new=new
-            )
-            print(f"skipped {pid}: {approval.refusal} {note}".rstrip())
+        waits = [(a, c) for a, c in zip(approvals, changes, strict=True) if not a.passed]
+        if waits:
+            notes = [
+                pending_asks.save(
+                    memory,
+                    list(a.told),
+                    c["status"],
+                    c.get("reason", ""),
+                    new=c.get("superseded_by"),
+                )
+                for a, c in waits
+            ]
+            print(f"skipped {pid}: {waits[0][0].refusal} {notes[0]}".rstrip())
             continue
         chosen.append(pid)
         for change, approval in zip(changes, approvals, strict=True):

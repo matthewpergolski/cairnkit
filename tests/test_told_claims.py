@@ -284,9 +284,14 @@ def test_a_structural_failure_prints_no_closing_question(mem, capsys, monkeypatc
 
 @pytest.mark.parametrize(
     "claim",
-    ["Why pin numpy? Because 2.x breaks the build.", "Shall I ask first? Always ask before a deploy."],
+    [
+        "Why pin numpy? Because 2.x breaks the build.",
+        "Shall I ask first? Always ask before a deploy.",
+    ],
 )
-def test_a_claim_that_no_closing_question_confirms_gets_no_question(mem, capsys, monkeypatch, claim):
+def test_a_claim_that_no_closing_question_confirms_gets_no_question(
+    mem, capsys, monkeypatch, claim
+):
     prompt(capsys, monkeypatch, "tidy the notes")
     note = told_note(agent_add(capsys, monkeypatch, claim))
     assert "end your message with this question" not in note, note

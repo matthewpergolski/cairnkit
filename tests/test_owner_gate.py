@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shlex
+import subprocess
+import sys
 import time
 
 import pytest
@@ -23,6 +26,7 @@ from test_told_claims import (  # noqa: F401
     changes_of,
     end,
     facts,
+    hook,
     loaded,
     owner_add,
     prompt,
@@ -154,6 +158,10 @@ def test_tidy_apply_ends_a_stated_duplicate_after_the_owners_yes(
     pid = line.split()[1]
     code, out = as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
     assert status(mem, a) == "active" and f"skipped {pid}" in out, out
+    assert "do not wait" in out, out
+    assert [(r["id"], r["status"], r["new"]) for r in pending(mem)] == [
+        (a, "superseded", "f-20261121-dddd")
+    ]
     ask = line.split('End your message with: "')[1].split('"')[0]
     assert ask.endswith(f"Replace {a} with f-20261121-dddd?")
     path = session_with_proposal(tmp_path, ask)
@@ -161,6 +169,7 @@ def test_tidy_apply_ends_a_stated_duplicate_after_the_owners_yes(
     code, out = as_agent(monkeypatch, capsys, "tidy", "--apply", pid)
     assert code == 0 and status(mem, a) == "superseded", out
     assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
+    assert pending(mem) == []
 
 
 def test_a_yes_to_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch, tmp_path):
@@ -904,7 +913,9 @@ def test_a_no_declines_the_pending_asks(mem, capsys, monkeypatch):
     assert "The owner declined this ask on" in out and "do not wait" not in out
 
 
-@pytest.mark.parametrize(("reply", "second"), [("1", "declined"), ("1 is fine. what is 2?", "open")])
+@pytest.mark.parametrize(
+    ("reply", "second"), [("1", "declined"), ("1 is fine. what is 2?", "open")]
+)
 def test_a_reply_that_leaves_an_ask_out_declines_it(mem, capsys, monkeypatch, reply, second):
     a, b = show_both(capsys, monkeypatch, mem)
     out = prompt(capsys, monkeypatch, reply)
@@ -979,6 +990,106 @@ def test_asks_json_drops_a_row_of_the_wrong_shape(mem, capsys, monkeypatch, fiel
     assert WAITS not in out and "Shall I save" not in out, out
 
 
+@pytest.mark.parametrize(("yes", "rows"), [(("--yes",), 1), ((), 0)])
+def test_a_refused_purge_waits_only_with_yes(mem, capsys, monkeypatch, yes, rows):
+    fid = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, "tidy the rules")
+    code, out = as_agent(monkeypatch, capsys, "purge", fid, "--reason", "x", *yes)
+    assert code == 1, out
+    assert [(r["id"], r["status"]) for r in pending(mem)] == [(fid, "purged")] * rows
+
+
+def test_the_save_past_the_cap_drops_the_oldest_and_says_so(mem, capsys, monkeypatch):
+    ids = [added(owner_add(capsys, f"Rule number {n} holds.")) for n in range(1, 22)]
+    out = refused_end(capsys, monkeypatch, *ids)
+    assert f"memory dropped the oldest pending ask: End {ids[0]}." in out, out
+    assert sorted(r["id"] for r in pending(mem)) == sorted(ids[1:])
+
+
+def later(monkeypatch, days):
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + days * 86400)
+
+
+def test_a_pending_ask_goes_after_fourteen_days(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    refused_end(capsys, monkeypatch, fid)
+    later(monkeypatch, 13)
+    assert shown_lines(prompt(capsys, monkeypatch, "hi", session="t"))
+    later(monkeypatch, 2)
+    assert shown_lines(prompt(capsys, monkeypatch, "hi", session="u")) == []
+    assert pending(mem) == []
+
+
+def test_a_no_holds_for_fourteen_days_from_the_no(mem, capsys, monkeypatch):
+    a, _ = show_both(capsys, monkeypatch, mem)
+    later(monkeypatch, 10)
+    prompt(capsys, monkeypatch, "no")
+    later(monkeypatch, 10)  # 20 days after the refusal, 10 after the no
+    assert "The owner declined this ask on" in refused_end(capsys, monkeypatch, a)
+    later(monkeypatch, 5)
+    assert "do not wait" in refused_end(capsys, monkeypatch, a)
+
+
+@pytest.mark.parametrize("agent", ["grok", "opencode"])
+def test_an_agent_that_drops_prompt_output_hears_the_asks_at_its_next_hook(
+    mem, capsys, monkeypatch, agent
+):
+    fid = added(owner_add(capsys, UV_RULE))
+    refused_end(capsys, monkeypatch, fid)
+    assert WAITS not in prompt(capsys, monkeypatch, "good morning", session="g", agent=agent)
+    tool = {"session_id": "g", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "ls"}, "tool_response": {"stdout": ""}}  # fmt: skip
+    out = hook(capsys, monkeypatch, "post-tool", tool, agent)
+    assert WAITS in out and f"End {fid}?" in out, out
+
+
+def test_cursor_counts_an_ask_as_shown_when_the_hook_adds_it(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    refused_end(capsys, monkeypatch, fid)
+    tool = {"session_id": "c", "hook_event_name": "postToolUse", "tool_name": "Shell",
+            "tool_input": {"command": "ls"}, "tool_output": ""}  # fmt: skip
+    prompt(capsys, monkeypatch, "good morning", session="c", agent="cursor")
+    assert WAITS in hook(capsys, monkeypatch, "post-tool", tool, "cursor")
+    prompt(capsys, monkeypatch, "and now?", session="c", agent="cursor")
+    assert WAITS not in hook(capsys, monkeypatch, "post-tool", tool, "cursor")
+
+
+def test_the_prune_of_old_session_files_keeps_the_pending_asks(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    refused_end(capsys, monkeypatch, fid)
+    asks = mem / ".sessions" / "asks.json"
+    old = time.time() - 30 * 86400
+    os.utime(asks, (old, old))
+    assert shown_lines(prompt(capsys, monkeypatch, "hi", session="t"))
+    assert asks.exists()
+
+
+SAVER = """
+import sys, time
+from cairnkit import pending_asks
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
+memory = Memory.open(find_project(), None)
+states = [memory.fact(fid) for fid in sys.argv[2:]]
+time.sleep(max(0.0, float(sys.argv[1]) - time.time()))
+for state in states:
+    pending_asks.save(memory, [state], "expired", "r")
+"""
+
+
+def test_two_sessions_that_save_at_once_keep_every_row(mem, repo, capsys, monkeypatch):
+    ids = [added(owner_add(capsys, f"Rule number {n} holds.")) for n in range(1, 13)]
+    env = {**os.environ, "CLAUDECODE": "1"}
+    start = str(time.time() + 3)  # both start their saves at the same moment
+    runs = [
+        subprocess.Popen([sys.executable, "-c", SAVER, start, *part], cwd=repo, env=env)
+        for part in (ids[::2], ids[1::2])
+    ]
+    assert [run.wait(timeout=60) for run in runs] == [0, 0]
+    assert sorted(r["id"] for r in pending(mem)) == sorted(ids)
+
+
 def test_a_pending_ask_of_an_ended_fact_goes_away(mem, capsys, monkeypatch):
     fid = added(owner_add(capsys, UV_RULE))
     refused_end(capsys, monkeypatch, fid)
@@ -987,13 +1098,34 @@ def test_a_pending_ask_of_an_ended_fact_goes_away(mem, capsys, monkeypatch):
     assert pending(mem) == []
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex", "grok"])
-def test_a_stop_with_pending_asks_does_not_block(mem, capsys, monkeypatch, agent):
+STATEMENT = "We decided to keep the old API, because our partners rely on it."
+
+
+def stop_after_a_refusal(mem, capsys, monkeypatch, agent, words):
+    """The stop of a session whose agent's change waits as a pending ask."""
+    start = {"session_id": "s", "hook_event_name": "SessionStart", "source": "startup"}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(start)))
+    assert main(["hook", "session-start", "--agent", agent]) == 0
     fid = added(owner_add(capsys, UV_RULE))
     refused_end(capsys, monkeypatch, fid)
-    payload = {"session_id": "s", "hook_event_name": "Stop", "stop_hook_active": True}
+    prompt(capsys, monkeypatch, words, agent=agent)
+    assert pending(mem)
+    payload = {"session_id": "s", "hook_event_name": "Stop", "stop_hook_active": False}
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     capsys.readouterr()
-    assert main(["hook", "stop", "--agent", agent]) in (0, 1)
-    out = capsys.readouterr().out
-    assert '"decision": "block"' not in out and pending(mem), out
+    assert main(["hook", "stop", "--agent", agent]) == 0
+    return fid, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex", "grok"])
+def test_a_stop_with_pending_asks_does_not_block(mem, capsys, monkeypatch, agent):
+    fid, out = stop_after_a_refusal(mem, capsys, monkeypatch, agent, "explain the retry loop")
+    assert f"End {fid}?" not in out and WAITS not in out, out
+    if agent != "grok":  # Grok hears the session's load at its first stop
+        assert '"decision": "block"' not in out, out
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_a_stop_with_pending_asks_still_blocks_for_a_statement(mem, capsys, monkeypatch, agent):
+    fid, out = stop_after_a_refusal(mem, capsys, monkeypatch, agent, STATEMENT)
+    assert '"decision": "block"' in out and f"End {fid}?" not in out, out
