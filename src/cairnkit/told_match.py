@@ -95,14 +95,14 @@ _ASK = re.compile(
 )
 _ASK_REST = re.compile(
     r"(?i)^\s*(?:go ahead and\s+)?(?:(?:save|store|add|record|keep|write|remember|make)\b"
-    r"(?:\s+(?:it|this|that|a|the|this|one))?(?:\s+(?:rule|note|memory|fact))?"
+    r"(?:\s+(?:it|this|that|a|the|one)){0,2}(?:\s+(?:rule|note|memory|fact))?"
     r"(?:\s+as a rule)?(?:\s+(?:that|saying|to say))?)?[\s,:]*"
 )
 # A save ask names what it saves: a memory noun, or the words to save after `:` or `that`.
 # "Shall I add a test?" and "Shall I keep the old branch?" are acts, not save asks.
 _SAVE_REST = re.compile(
     r"(?i)^\s*(?:go ahead and\s+)?(?:save|store|add|record|keep|write|remember|make)\b"
-    r"(?:\s+(?:it|this|that|a|the|one))?"
+    r"(?:\s+(?:it|this|that|a|the|one)){0,2}"
     r"(?:\s+(?:rule|note|memory|fact)\b|\s*:|\s+(?:that|saying|to say|as a rule)\b)"
 )
 _CLOSING_MARKS = "*_\"')\u2019\u201d"

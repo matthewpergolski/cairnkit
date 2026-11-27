@@ -133,9 +133,13 @@ def _change(memory: Memory, change: Callable[[list[dict]], object]) -> object:
     """Read, reconcile, change and write the rows under the lock, so parallel writers keep each
     row."""
     with locked(memory.dir / ".sessions" / LOCK, root=memory.dir):
-        found = rows(memory)
+        kept = _read(memory)
+        before = json.dumps(kept)
+        moment = time.time()
+        found = [row for row in kept if _live(memory, row, moment)]
         result = change(found)
-        write_state(memory, _path(memory), {"asks": found})
+        if json.dumps(found) != before:  # most turns change nothing, so they write nothing
+            write_state(memory, _path(memory), {"asks": found})
     return result
 
 
@@ -195,6 +199,15 @@ def line(memory: Memory, row: dict) -> str:
     return owner_evidence.owner_ask(
         memory, [state], row["status"], reason, path=row["path"], new=row["new"]
     )
+
+
+def _typed_hint(row: dict, reader: bool) -> str:
+    """For a tool whose transcript memory cannot read, a yes approves nothing, so the line names
+    the words that the owner can type instead."""
+    if reader:
+        return ""
+    typed = owner_evidence.typed_form(row["status"], [row["id"]], path=row["path"], new=row["new"])
+    return f' (reply "{typed}" to approve)'
 
 
 def command(row: dict) -> str:
@@ -287,6 +300,8 @@ def at_prompt(
         commands = [f"  {command(row)}" for row in approved]
         lines.append("\n".join([RUN.format(n=len(approved)), *commands]))
     if shown:
-        items = [f"{n}. {line(memory, row)}" for n, row in enumerate(shown, 1)]
+        items = [
+            f"{n}. {line(memory, row)}{_typed_hint(row, reader)}" for n, row in enumerate(shown, 1)
+        ]
         lines.append("\n".join([SHOW.format(n=len(shown)), *items]))
     return lines

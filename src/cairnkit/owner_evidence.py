@@ -325,7 +325,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
         return []  # a prompt from another transcript is no prompt of this session
     moment = time.time()
     parts = owner_parts(prompt)
-    own = _kept(memory, parts.typed, PROMPT_CHARS) if parts.typed else ""
+    own = _typed_words(memory, parts)
     turn = starts_a_turn(prompt)
     prompts = _list(old, "prompts")
     if own:
@@ -1136,12 +1136,6 @@ def _last_line_ask(text: str) -> str | None:
     return ask_span(lines[-1]) if lines else None
 
 
-def closing_ask(message: str) -> str | None:
-    """What a short yes approves: the ask of the message's last line, or else its closing
-    question."""
-    return _last_line_ask(message) or final_question(message)
-
-
 @dataclass(frozen=True)
 class Ask:
     """One ask of the agent that a reply can approve."""
@@ -1220,7 +1214,7 @@ def closing_asks(message: str) -> Block:
         asks = tuple(Ask(n, span, offers_choice(span)) for n, span in enumerate(spans, 1))
         lead_in = before.rstrip(" *_").endswith("?")
         return Block(asks, numbered=True, lead_in=lead_in)
-    single = closing_ask(message)
+    single = _last_line_ask(message) or final_question(message)
     return Block((Ask(1, single, offers_choice(single)),)) if single else Block()
 
 

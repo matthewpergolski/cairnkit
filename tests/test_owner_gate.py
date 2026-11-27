@@ -1050,7 +1050,8 @@ def test_cursor_counts_an_ask_as_shown_when_the_hook_adds_it(mem, capsys, monkey
     tool = {"session_id": "c", "hook_event_name": "postToolUse", "tool_name": "Shell",
             "tool_input": {"command": "ls"}, "tool_output": ""}  # fmt: skip
     prompt(capsys, monkeypatch, "good morning", session="c", agent="cursor")
-    assert WAITS in hook(capsys, monkeypatch, "post-tool", tool, "cursor")
+    out = json.loads(hook(capsys, monkeypatch, "post-tool", tool, "cursor"))["additional_context"]
+    assert WAITS in out and f'(reply "end {fid}" to approve)' in out, out
     prompt(capsys, monkeypatch, "and now?", session="c", agent="cursor")
     assert WAITS not in hook(capsys, monkeypatch, "post-tool", tool, "cursor")
 
@@ -1063,6 +1064,19 @@ def test_the_prune_of_old_session_files_keeps_the_pending_asks(mem, capsys, monk
     os.utime(asks, (old, old))
     assert shown_lines(prompt(capsys, monkeypatch, "hi", session="t"))
     assert asks.exists()
+
+
+def test_a_turn_that_changes_no_row_does_not_rewrite_the_file(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    refused_end(capsys, monkeypatch, fid)
+    [line] = shown_lines(prompt(capsys, monkeypatch, "what next"))
+    agent_says(f"1. {line}")
+    prompt(capsys, monkeypatch, "thanks")
+    asks = mem / ".sessions" / "asks.json"
+    before = asks.stat().st_mtime_ns
+    agent_says("The lint is fixed.")
+    assert shown_lines(prompt(capsys, monkeypatch, "go on")) == []
+    assert asks.stat().st_mtime_ns == before
 
 
 SAVER = """

@@ -2759,6 +2759,13 @@ def test_numbers_approve_only_their_items(mem, capsys, monkeypatch, tmp_path, re
     assert approved(capsys, monkeypatch) == expected
 
 
+def test_a_yes_to_make_it_a_rule_that_binds_the_rule(mem, capsys, monkeypatch, tmp_path):
+    ask = "Shall I make it a rule that we never merge on a Friday?"
+    reply_to(capsys, monkeypatch, tmp_path, ask, "yes")
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert APPROVED in out, out
+
+
 PLAIN_YESES = (
     "ok", "okay", "sure", "yeah", "yep", "yup", "please do", "go ahead", "ok, go ahead",
     "sounds good", "do it", "go for it", "ship it", "proceed", "agreed", "sure, go ahead",
