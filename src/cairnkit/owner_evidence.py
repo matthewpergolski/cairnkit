@@ -102,11 +102,14 @@ from cairnkit.told_match import (
     approves_recs,
     best_match,
     choice_evidence,
+    ends_in_question,
     final_question,
     is_approval,
     join_labels,
     only_approval,
+    opens_an_ask,
     recommended,
+    save_ask,
     sentences,
     stem,
     tokens,
@@ -175,6 +178,7 @@ VIA = {
 APPROVAL_ONLY = (
     'its words are only a reply such as "yes" or "ok", which says nothing to a later reader'
 )
+NO_COPY = "it is no copy of one sentence the owner said in this session"
 
 
 @dataclass(frozen=True)
@@ -182,6 +186,9 @@ class Verdict:
     bound: bool
     via: str  # a VIA value when bound, else why not
     match: Match | None = None  # what of the owner's evidence the claim copies
+    # One closing question can confirm the claim: the check read proven evidence, and the
+    # claim only does not copy it. A structural failure (no evidence, no transcript) is not.
+    askable: bool = False
 
 
 def evidence_path(memory: Memory, key: str) -> Path:
@@ -300,7 +307,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
         roots = transcripts.project_roots(memory)
         source = transcript if transcript in known else known[-1] if known else None
         message = last_agent_message(agent, source, prompt, roots) or ""
-        proposal = recommended(message) if recs else [final_question(message) or ""]
+        proposal = recommended(message) if recs else [closing_ask(message) or ""]
         text = _kept(memory, "\n".join(proposal), PROPOSAL_CHARS + 1)
         if len(text) > PROPOSAL_CHARS:
             # A cut sentence can lose its `unless ...`, so only whole sentences are kept.
@@ -666,7 +673,7 @@ def check_claim(memory: Memory, text: str) -> Verdict:
         return items
     found = best_match(text, items)
     if found is None:
-        return Verdict(False, "it is no copy of one sentence the owner said in this session")
+        return Verdict(False, NO_COPY, askable=True)
     return Verdict(True, VIA[found.kind], found)
 
 
@@ -817,7 +824,7 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
     path of a promotion and the new fact of a replacement must be the ones of the command."""
     action = ACTIONS[status]
     actions = [action, *([ACTIONS[action.also]] if action.also else [])]
-    text = " ".join(sentence.translate(_QUOTES).strip(" *_`").split())
+    text = _flat(sentence)
     if kind == "approval":
         forms = [rf"(?:shall i )?{_slots(a.ask, True)}" for a in actions]
     else:
@@ -846,6 +853,53 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
         if same_path and slots.get("new") == new:
             return True
     return False
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.translate(_QUOTES).strip(" *_`").split())
+
+
+def _is_action_ask(sentence: str) -> bool:
+    text = _flat(sentence)
+    return any(
+        re.fullmatch(rf"(?:shall i )?{_slots(action.ask, True)}", text, re.IGNORECASE)
+        for action in ACTIONS.values()
+    )
+
+
+def _tail(line: str, parts: list[str], first: int) -> str:
+    """The line from the sentence `parts[first]` to its end."""
+    at = len(line)
+    for part in reversed(parts[first:]):
+        at = line.rindex(part, 0, at)
+    return line[at:].strip()
+
+
+def ask_span(line: str) -> str | None:
+    """The ask in one line of agent text: the only text that a yes approves.
+
+    The last sentence must end in `?`. When it opens with an ask form (`Shall I`, `OK to`, ...)
+    or is an ask of ACTIONS (`End ID?`), it is the span. Else the span runs from an earlier save
+    ask (`Shall I save the rule: X. Y?`) to the end, when no sentence between them asks. The
+    sentences before the span are context, never approved."""
+    parts = sentences(line)
+    if not parts or not ends_in_question(parts[-1]):
+        return None
+    if opens_an_ask(parts[-1]) or _is_action_ask(parts[-1]):
+        return parts[-1]
+    for at in range(len(parts) - 2, -1, -1):
+        if ends_in_question(parts[at]):
+            return None
+        if save_ask(parts[at]):
+            return _tail(line, parts, at)
+    return None
+
+
+def closing_ask(message: str) -> str | None:
+    """What a short yes approves: the ask of the message's last line, or else its closing
+    question."""
+    lines = [line for line in message.splitlines() if line.strip()]
+    return (ask_span(lines[-1]) if lines else None) or final_question(message)
 
 
 def join_ids(ids: list[str]) -> str:
@@ -1009,7 +1063,6 @@ def gate(
         f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on the "
         f"owner's approval in this session, and {verdict.via}. Nothing was written. Ask the owner: "
         f"end your message with this exact text, with your reason in one sentence for REASON: "
-        f'"{ask}" After the owner\'s yes, run your command again. Or the owner types "{typed}". '
-        "Or the owner runs your command in their own shell."
+        f'"{ask}" After the owner\'s yes, run your command again. Or the owner types "{typed}".'
     )
     return Gate(tuple(told), verdict, refusal)

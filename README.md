@@ -546,7 +546,9 @@ writes, and only when the transcript holds the answer row `"question"="pick" not
 `y`, `yep`, `go ahead`, `do it`, `do that`, `approved`, `sounds good`, `ok do it`, `go with
 that`, or a few of them in a row such as `yes, go ahead` or `let's do it`), the question that
 ends the agent's message just before it, read from the transcript that the hook names. Only that
-closing question counts, so the claim must be in it. A message that ends in no question, or
+closing question counts, so the claim must be in it. On the message's last line, a save ask of
+more than one sentence counts whole: in "Done. Shall I save the rule: Never merge on a Friday.
+Tag each release?" the yes approves both sentences of the rule, and not "Done.". A message that ends in no question, or
 a tool step after it, gives no approval. `go with your rec(s)`, `go with your
 recommendation(s)`, `whatever is recommended` or `whatever you recommend(ed)` approves the
 agent's recommendation instead, not the closing question: each sentence in which the agent
@@ -608,7 +610,14 @@ with a digit, a mark such as `#` or a word of another script (`Approved: #42.`) 
 work, so it is matched as usual. The add output says to save the words
 of the proposal that the owner approved, with `--supersedes` and the new fact's id.
 Else the fact is written with `confirmed: false`, it loads as `told (via agent, not
-confirmed)` data, and the add output says so and how the owner confirms it. It also says that
+confirmed)` data, and the add output says so. When the check read the owner's evidence and the
+claim only does not copy it, the output ends with one closing question for the agent to ask,
+"Shall I save the rule: TEXT?" (for a fact, "Shall I save this: TEXT?"), and says to run the
+same add again with `--supersedes` and the new fact's id after the owner's yes. The question
+holds the whole claim on one line; a claim too long for one question (1200 characters) gets
+no question, and the output says to save it as shorter facts. When there is no evidence to
+read (no owner prompt of the session, a transcript that cannot be read), a yes cannot help, so
+the output gives no question. No output tells the owner to run a command. It also says that
 words the owner relays from someone else (another agent, a colleague) go in a second fact with
 `--basis seen`, as the agent's own context does.
 `memory add` finds its session by the session id in the agent's shell (Claude Code
@@ -933,8 +942,7 @@ retain, and that names another id or a word such as rest, other or else, leaves 
 ID. Keep the rest." ends the fact. To bring back a fact or make it lasting, keep agrees with the
 action: "Restore ID. Keep it." brings it back. The record names the agent as `author`, and the
 output names each changed fact with its text. Anything else refuses, and the refusal prints the
-exact text to ask, the words the owner can type, and that the owner can run the command from their
-own shell.
+exact text to ask and the words the owner can type in the chat.
 
 **What the guard stops.** It stops a confused agent and a naive injection. It does not stop a
 determined forger: any process of the user can write the session's evidence file, the transcript

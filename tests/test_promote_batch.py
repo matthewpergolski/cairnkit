@@ -179,7 +179,7 @@ def test_an_agent_cannot_end_the_owner_fact(mem, capsys, monkeypatch, end):
         assert code == 1 and f"a person stated {owner}," in out
         ask = {"expired": f"End {owner}?", "wrong": f"Mark {owner} wrong?"}[end]
         assert f'Your fact {owner} says: Deploys run on Fridays only. REASON. {ask}"' in out
-        assert "run your command again" in out and "own shell" in out
+        assert "run your command again" in out and "own shell" not in out
     assert status(mem, owner) == ("active", None) and status(mem, mine) == ("active", None)
 
 

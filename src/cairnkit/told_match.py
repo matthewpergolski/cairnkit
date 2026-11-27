@@ -98,6 +98,14 @@ _ASK_REST = re.compile(
     r"(?:\s+(?:it|this|that|a|the|this|one))?(?:\s+(?:rule|note|memory|fact))?"
     r"(?:\s+as a rule)?(?:\s+(?:that|saying|to say))?)?[\s,:]*"
 )
+# A save ask names what it saves: a memory noun, or the words to save after `:` or `that`.
+# "Shall I add a test?" and "Shall I keep the old branch?" are acts, not save asks.
+_SAVE_REST = re.compile(
+    r"(?i)^\s*(?:go ahead and\s+)?(?:save|store|add|record|keep|write|remember|make)\b"
+    r"(?:\s+(?:it|this|that|a|the|one))?"
+    r"(?:\s+(?:rule|note|memory|fact)\b|\s*:|\s+(?:that|saying|to say|as a rule)\b)"
+)
+_CLOSING_MARKS = "*_\"')\u2019\u201d"
 # How an agent recommends, before the recommendation: `I recommend keeping that order`. In "I
 # recommend against X" the words after the lead are no recommendation of X, so the lead stays.
 _RECOMMEND_LEAD = re.compile(
@@ -443,6 +451,21 @@ def only_approval(text: str) -> bool:
     return not _OTHER_MARK.search(rest) and bool(_NOTHING_RUN.fullmatch(_letters(rest)))
 
 
+def ends_in_question(sentence: str) -> bool:
+    return sentence.rstrip(_CLOSING_MARKS).endswith("?")
+
+
+def opens_an_ask(sentence: str) -> bool:
+    """The sentence opens with an ask form of the agent: `Shall I`, `Do you want me to`, ..."""
+    return bool(_ASK.match(sentence))
+
+
+def save_ask(sentence: str) -> bool:
+    """The sentence asks to save words: `Shall I save the rule: ...`, `Shall I remember that`."""
+    asking = _ASK.match(sentence)
+    return bool(asking) and bool(_SAVE_REST.match(sentence[asking.end() :]))
+
+
 def final_question(message: str) -> str | None:
     """The sentence that ends the agent's message, when it is a question, or None.
 
@@ -450,7 +473,7 @@ def final_question(message: str) -> str | None:
     """
     found = sentences(message)
     last = found[-1] if found else ""
-    return last if last.rstrip("*_\"')\u2019\u201d").endswith("?") else None
+    return last if ends_in_question(last) else None
 
 
 # The agent recommends in its own words: "I recommend ...", "we'd suggest ...", "my recs", or

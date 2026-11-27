@@ -215,6 +215,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A failed `told` check never asks the owner to run a command. The add output, the `memory
+  change` refusal, the note of a kept stated fact and the before-shell refusal no longer say
+  "Owner runs", "in their own shell" or "in their own terminal". When the check read the
+  owner's evidence and the claim only does not copy it, the add output ends with one closing
+  question for the agent ("Shall I save the rule: TEXT?", or "Shall I save this: TEXT?" for a
+  fact), and after the owner's yes the same add with `--supersedes ID` binds. The question holds
+  the whole claim; a claim longer than 1200 characters gets no question. With no evidence to
+  read (no owner prompt, a transcript that cannot be read), the output gives no question.
+- A yes to a save ask of more than one sentence on the last line of the agent's message
+  ("Shall I save the rule: Never merge on a Friday. Tag each release?") approves the whole ask.
+  Before, it approved only "Tag each release?". The sentences before the ask stay unapproved.
 - An agent hook file that a linked worktree's branch tracks is no longer written or removed in
   that worktree.
 - A user name or token in the install source URL no longer prints in the update notice,

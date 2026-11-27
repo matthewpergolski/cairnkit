@@ -2,7 +2,8 @@
 
 An agent's claim that the owner's words did not confirm, or a fact with less authority, must not
 end a fact that the owner stated. `memory add --supersedes` already keeps such a fact. Both say
-how to confirm: quote the owner's words in this turn, or the owner runs the command.
+how to confirm: quote the owner's words in this turn, or ask the owner the closing question that
+the add output gives.
 """
 
 from __future__ import annotations

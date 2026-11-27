@@ -294,8 +294,7 @@ def _why_kept(kept: dict, bare: bool) -> str:
 
 
 CONFIRM = (
-    "To confirm the new fact, quote the owner's words in this turn, or the owner runs the "
-    "command from their own shell."
+    "If the owner said the new fact, add it with --basis told in the turn where the owner said it."
 )
 
 
@@ -316,6 +315,8 @@ def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
 
 
 def _told_note(verdict: owner_evidence.Verdict, fact: dict) -> str:
+    """What the agent hears after a told add. A failed check never asks the owner to act: when
+    one closing question can confirm the claim, the note gives that question."""
     rule = fact["kind"] == "rule"
     if verdict.bound:
         force = " This rule loads as the owner's instruction." if rule else ""
@@ -331,11 +332,22 @@ def _told_note(verdict: owner_evidence.Verdict, fact: dict) -> str:
             f"{status} Save the question that the owner said yes to, in this turn: "
             f'memory add "PROPOSAL"{kind} --basis told --supersedes {fact["id"]}'
         )
-    return (
+    if not verdict.askable:
+        return status
+    relayed = (
         f"{status} Quote only the owner. Put relayed words (agent, colleague) and "
-        f"your context in a second fact (--basis seen --link related:{fact['id']}). "
-        "Owner runs: "
-        f'memory add "TEXT"{kind} --basis told'
+        f"your context in a second fact (--basis seen --link related:{fact['id']})."
+    )
+    lead = "Shall I save the rule:" if rule else "Shall I save this:"
+    question = f"{lead} {clean(mask(fact['text'])).rstrip(' .!?')}?"
+    if len(question) > owner_evidence.PROPOSAL_CHARS:
+        return (
+            f"{relayed} The claim is too long for one closing question. Save it as shorter "
+            "facts, and ask about each."
+        )
+    return (
+        f'{relayed} If the owner meant it, end your message with this question: "{question}" '
+        f"After the owner's yes, run the same add again with --supersedes {fact['id']}."
     )
 
 

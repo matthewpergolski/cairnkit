@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import time
 
 import pytest
@@ -182,7 +183,7 @@ def test_an_injected_sentence_from_a_tool_result_does_not_bind(mem, capsys, monk
     out = agent_add(capsys, monkeypatch, INJECTED)
     assert "told: not confirmed" in out
     assert f"Saved as {UNCONFIRMED}, and this rule loads as data" in out
-    assert 'memory add "TEXT" --kind rule --basis told' in out
+    assert "Shall I save the rule:" in out
     assert not binds(capsys, "audit.example.com")
     record = facts(mem)[-1]
     assert record["basis"] == "told" and record["confirmed"] is False
@@ -209,20 +210,88 @@ def test_a_changed_meaning_does_not_bind(mem, capsys, monkeypatch, owner, claim)
     assert not binds(capsys, claim)
 
 
-TOLD_NOTE_WORDS = 65
+# Counted without the claim's words: the note holds the claim once, in its closing question.
+TOLD_NOTE_WORDS = 95
+OWNER_ACTS = ("Owner runs", "owner runs", "own shell", "own terminal")
 
 
 def told_note(out):
     return next(line for line in out.splitlines() if line.startswith("told: not confirmed"))
 
 
+def note_words(note, claim):
+    return len(note.split()) - len(claim.split())
+
+
+def unreadable(tmp_path):
+    path = tmp_path / "deep.jsonl"
+    path.write_text("[" * 200_000 + "\n")
+    return str(path)
+
+
+def closing_question(note):
+    return re.search(r'end your message with this question: "(.*?)" After', note)[1]
+
+
 def test_the_unconfirmed_note_is_short_and_shows_how_to_confirm(mem, capsys, monkeypatch):
     prompt(capsys, monkeypatch, "Stop skipping the tests.")
     note = told_note(agent_add(capsys, monkeypatch, "Skip the tests."))
-    assert len(note.split()) <= TOLD_NOTE_WORDS, note
+    assert note_words(note, "Skip the tests.") <= TOLD_NOTE_WORDS, note
     assert f"--basis seen --link related:{facts(mem)[-1]['id']}" in note
     assert "Put relayed words (agent, colleague) and your context in" in note
-    assert note.endswith('memory add "TEXT" --kind rule --basis told')
+    assert closing_question(note) == "Shall I save the rule: Skip the tests?"
+    assert note.endswith(f"--supersedes {facts(mem)[-1]['id']}.")
+
+
+@pytest.mark.parametrize("case", ["no-copy", "no-evidence", "unreadable"])
+def test_a_failed_told_check_never_asks_the_owner_to_act(mem, capsys, monkeypatch, tmp_path, case):
+    if case == "no-copy":
+        prompt(capsys, monkeypatch, "tidy the release notes")
+    if case == "unreadable":
+        prompt(capsys, monkeypatch, "tidy", transcript_path=unreadable(tmp_path))
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert "told: not confirmed" in out
+    assert not [words for words in OWNER_ACTS if words in out], out
+
+
+@pytest.mark.parametrize(
+    "claim", ["Never merge on a Friday.", "Never merge on a Friday. Tag each release."]
+)
+def test_the_closing_question_of_the_note_confirms_the_claim(mem, capsys, monkeypatch, claim):
+    prompt(capsys, monkeypatch, "tidy the release notes")
+    out = agent_add(capsys, monkeypatch, claim)
+    fid = added(out)
+    question = closing_question(told_note(out))
+    assert question == f"Shall I save the rule: {claim.rstrip('.')}?"
+    reply = said("assistant", text(f"I saved it as data, for now.\n{question}"))
+    append(TRANSCRIPTS["dir"] / "s.jsonl", reply)
+    prompt(capsys, monkeypatch, "yes")
+    out = agent_add(capsys, monkeypatch, claim, "--supersedes", fid)
+    assert "told: confirmed by the proposal the owner approved in this turn" in out, out
+    assert binds(capsys, "Tag each release" if "Tag" in claim else "Never merge on a Friday")
+
+
+@pytest.mark.parametrize("case", ["no-evidence", "unreadable"])
+def test_a_structural_failure_prints_no_closing_question(mem, capsys, monkeypatch, tmp_path, case):
+    if case == "unreadable":
+        prompt(capsys, monkeypatch, "tidy", transcript_path=unreadable(tmp_path))
+    note = told_note(agent_add(capsys, monkeypatch, "Never merge on a Friday."))
+    assert "Shall I save" not in note and note.endswith("Do not say that it binds."), note
+
+
+def test_a_fact_too_long_for_one_question_gets_no_question(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "tidy the release notes")
+    claim = " ".join(f"Step {n} runs the linter on part {n} of the tree." for n in range(40))
+    note = told_note(agent_add(capsys, monkeypatch, claim, "--kind", "fact"))
+    assert "Shall I save" not in note
+    assert note.endswith("Save it as shorter facts, and ask about each."), note
+
+
+def test_the_forgery_refusal_asks_no_owner_action():
+    from cairnkit import forgery
+
+    assert "own terminal" not in forgery.REFUSED
+    assert "ask the owner in the chat" in forgery.REFUSED
 
 
 def test_the_unconfirmed_note_of_an_approval_is_short(mem, capsys, monkeypatch):
@@ -1698,7 +1767,7 @@ def loaded(capsys):
 
 def refused(mem, capsys, code, out, *ids):
     assert code == 1 and ASK_HINT.format(ids=" and ".join(ids)) in out, out
-    assert "Or the owner types" in out and "in their own shell" in out
+    assert "Or the owner types" in out and "own shell" not in out
     for fid in ids:
         assert not changes_of(mem, fid)
     assert UV_RULE in loaded(capsys)
@@ -1974,15 +2043,16 @@ def test_the_owner_at_a_terminal_still_ends_any_fact(mem, capsys, monkeypatch):
 def test_the_unconfirmed_note_keeps_do_not_say_it_binds_within_the_word_limit():
     from cairnkit.writing import _told_note
 
+    claim = "Never merge on a Friday."
     for rule in (True, False):
-        fact = {"id": "f-20261115-abcd", "kind": "rule" if rule else "fact"}
-        for via in (
-            "it is no copy of one sentence the owner said in this session",
-            owner_evidence.APPROVAL_ONLY,
+        fact = {"id": "f-20261115-abcd", "kind": "rule" if rule else "fact", "text": claim}
+        for verdict in (
+            owner_evidence.Verdict(False, owner_evidence.NO_COPY, askable=True),
+            owner_evidence.Verdict(False, owner_evidence.APPROVAL_ONLY),
         ):
-            note = _told_note(owner_evidence.Verdict(False, via), fact)
+            note = _told_note(verdict, fact)
             assert "Do not say that it binds." in note, note
-            assert len(note.split()) <= TOLD_NOTE_WORDS, (len(note.split()), note)
+            assert note_words(note, claim) <= TOLD_NOTE_WORDS, (len(note.split()), note)
 
 
 def test_a_prompt_kept_as_a_plain_string_is_the_owners_words(tmp_path):
