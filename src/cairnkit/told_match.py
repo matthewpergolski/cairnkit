@@ -150,8 +150,21 @@ def _run_of(phrases: frozenset[str], lead: str) -> re.Pattern[str]:
     return re.compile(rf"(?:please )?{part}(?: {part})*")
 
 
+# A reply to a numbered block of asks that approves each of them. Never REC_APPROVALS: "go with
+# your recs" approves only the sentences that recommend.
+ALL_APPROVALS = APPROVALS | frozenset(
+    {"i approve", "approve", "approve all", "all", "all of them", "yes to all", "ok to all",
+     "all good", "all ok", "lgtm", "looks good"}
+    | {f"{who} look {how}"
+       for who in ("they", "these", "all")
+       for how in ("good", "ok", "okay", "fine")}
+)  # fmt: skip
+NONE_REPLIES = frozenset(
+    {"no", "nope", "none", "no to all", "none of them", "skip all", "skip them"}
+)
 # `I'll do it` is the owner who takes the task, so it approves no question.
 _APPROVAL_RUN = _run_of(APPROVALS, r"let s |lets ")
+_ALL_RUN = _run_of(ALL_APPROVALS, r"let s |lets ")
 _NOTHING_RUN = _run_of(SAYS_NOTHING, r"i ll |i will |let s |lets ")
 # `I'll go with your recs` is no task that the owner takes.
 _REC_RUN = re.compile(
@@ -446,13 +459,56 @@ def _statements(prompt: str) -> list[str]:
 
 
 def is_approval(prompt: str) -> bool:
-    """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`. Questions of
-    the owner can stand beside it: "What is X? Otherwise, go ahead."
+    """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`, `yes to all`.
+    Questions of the owner can stand beside it: "What is X? Otherwise, go ahead."
 
     `ok thanks`, `correct`, `I'll do it`, `yes 2` and `yes, and also ...` approve no rule.
     """
     said = _statements(prompt)
-    return bool(said) and all(_APPROVAL_RUN.fullmatch(part) for part in said)
+    return bool(said) and all(_ALL_RUN.fullmatch(part) for part in said)
+
+
+Selection = tuple[str, tuple[int, ...]]  # ("all" | "some" | "all_but" | "none", item numbers)
+_NUM = r"#?\d+(?:\s*(?:-|\u2013|to)\s*#?\d+)?"
+_NUMS = rf"{_NUM}(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){_NUM})*"
+_SOME = re.compile(
+    r"(?:(?:yes|ok|okay|approve|approved|go with|go ahead with),?\s+)?(?:to\s+)?"
+    rf"(?P<nums>{_NUMS})(?:\s+(?:look|looks|are|is))?(?:\s+(?:good|ok|okay|fine|approved))?"
+)
+_ALL_BUT = re.compile(
+    r"(?:all|yes|approve all|yes to all|all good),?\s+(?:but|except)\s+(?:not\s+)?"
+    rf"(?P<nums>{_NUMS})"
+)
+_RANGE = re.compile(r"#?(\d+)(?:\s*(?:-|\u2013|to)\s*#?(\d+))?")
+# Past this, a number names no item: a range such as "1-1000" selects nothing.
+_MAX_NUMBER = 99
+
+
+def _numbers(nums: str) -> tuple[int, ...] | None:
+    found: list[int] = []
+    for low, high in _RANGE.findall(nums):
+        first, last = int(low), int(high or low)
+        if last < first:
+            return None
+        found += [last] if last > _MAX_NUMBER else list(range(first, last + 1))
+    return tuple(dict.fromkeys(found))
+
+
+def reply_selection(sentence: str) -> Selection | None:
+    """What one sentence of the owner's reply selects of a numbered block, in a closed grammar:
+    "yes to all", "2", "1-3 look ok", "all but 2", "no". Case and end marks do not count. Any
+    other sentence gives None."""
+    text = " ".join(sentence.strip().strip("*_\"'`").strip().rstrip(".!?").lower().split())
+    if not _OTHER_WORD.search(text):
+        if _ALL_RUN.fullmatch(_letters(text)):
+            return ("all", ())
+        if _letters(text) in NONE_REPLIES:
+            return ("none", ())
+        return None
+    for kind, pattern in (("all_but", _ALL_BUT), ("some", _SOME)):
+        if (found := pattern.fullmatch(text)) and (nums := _numbers(found["nums"])):
+            return (kind, nums)
+    return None
 
 
 def approves_recs(prompt: str) -> bool:
@@ -477,6 +533,8 @@ def only_approval(text: str) -> bool:
     rest = " ".join(_unframed(part) for part in parts)
     if not _LETTER_OR_DIGIT.search(rest):
         return True
+    if all(reply_selection(sentence) for sentence in sentences(rest)):
+        return True  # "3", "i approve", "1-3 look ok": the reply, not what it approved
     return not _OTHER_MARK.search(rest) and bool(_NOTHING_RUN.fullmatch(_letters(rest)))
 
 
@@ -487,6 +545,19 @@ def ends_in_question(sentence: str) -> bool:
 def opens_an_ask(sentence: str) -> bool:
     """The sentence opens with an ask form of the agent: `Shall I`, `Do you want me to`, ..."""
     return bool(_ASK.match(sentence))
+
+
+def asked_text(span: str) -> str:
+    """The words that an ask proposes, with its ask form gone: "Shall I save the rule: X?" is
+    "X"."""
+    return _asked(span.strip(" *_")).strip()
+
+
+def saves_a_rule(sentence: str) -> bool:
+    """A save ask that names a rule: `Shall I save the rule: ...`, `Shall I add a rule that`."""
+    asking = _ASK.match(sentence)
+    rest = _SAVE_REST.match(sentence[asking.end() :]) if asking else None
+    return bool(rest) and "rule" in rest[0].lower()
 
 
 def save_ask(sentence: str) -> bool:

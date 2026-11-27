@@ -762,7 +762,7 @@ def run(args) -> int:
         elif args.command == "search":
             return run_search(memory, " ".join(args.query), args.all, args.limit, args.strict)
     except (MemoryMissing, Refused) as exc:
-        return fail(str(exc))
+        return fail(str(exc), getattr(exc, "keep_lines", False))
     return 0
 
 

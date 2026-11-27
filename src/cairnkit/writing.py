@@ -71,6 +71,14 @@ MASK_COPY = (
 class Refused(Exception):
     """The input breaks a rule. Nothing was written."""
 
+    keep_lines = False
+
+
+class RefusedLines(Refused):
+    """A refusal whose lines print as they are: each next line is a command to copy."""
+
+    keep_lines = True
+
 
 def parse_link(value: str) -> dict:
     rel, sep, target = value.partition(":")
@@ -321,17 +329,11 @@ def _told_note(verdict: owner_evidence.Verdict, fact: dict) -> str:
     if verdict.bound:
         force = " This rule loads as the owner's instruction." if rule else ""
         return f"told: confirmed by {verdict.via}.{force}"
-    kind = " --kind rule" if rule else ""
     force = ", and this rule loads as data" if rule else ""
     status = (
         f"told: not confirmed, because {verdict.via}. Saved as {UNCONFIRMED}{force}. "
         "Do not say that it binds."
     )
-    if verdict.via == owner_evidence.APPROVAL_ONLY:
-        return (
-            f"{status} Save the question that the owner said yes to, in this turn: "
-            f'memory add "PROPOSAL"{kind} --basis told --supersedes {fact["id"]}'
-        )
     if not verdict.askable:
         return status
     relayed = (
@@ -386,7 +388,7 @@ def add_fact(memory: Memory, args) -> str | None:
         _inherit(args, masked_target, clean_copy)
     verdict = None if inherited else _told_check(memory, args)
     if verdict is not None and verdict.refusal:
-        raise Refused(verdict.refusal)
+        raise RefusedLines(verdict.refusal)
     # A basis that comes from an older fact keeps whether the owner's words confirmed it.
     unconfirmed = (verdict is not None and not verdict.bound) or (
         inherited and args.basis == "told" and not person_said(masked_target)
@@ -1038,8 +1040,9 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
     return dropped
 
 
-def fail(message: str) -> int:
-    print(f"error: {clean_path(message)}", file=sys.stderr)
+def fail(message: str, keep_lines: bool = False) -> int:
+    lines = message.split("\n") if keep_lines else [message]
+    print(f"error: {chr(10).join(map(clean_path, lines))}", file=sys.stderr)
     return 1
 
 

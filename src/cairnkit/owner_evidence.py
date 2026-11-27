@@ -11,7 +11,8 @@ state (see session.py), so the other hooks of a session do not read or write it.
      "prompts": [{"at", "text", "kind"?}],  # the newest PROMPTS_KEPT typed prompts, and the
                                            # newest PASTES_KEPT paste bodies ("kind": "pasted")
      "choices": [{"at", "kind", "text", "answer", "question"?, "cut"?}],  # this turn only
-     "approval": {"at", "text", "prompt", "recs"?} | null}  # what this turn's "yes" approved
+     "approval": {"at", "prompt", "items", "open", "recs"?} | null}  # what this turn's reply
+                                                               # approved
 
 A prompt keeps only what the owner typed (`signals.owner_parts`): a quoted line, a side agent's note
 and a quoted sentence are someone else's words. A paste body is kept apart, as a "pasted" row: it
@@ -25,12 +26,14 @@ them. The prompt hook writes it, and the hook after a tool adds the label that t
 an agent question; that pick ends the approval of the turn. `memory add` reads it (`check_claim`),
 and so does `memory change` when an agent ends a fact that a person stated (`names_ids`).
 
-The approval. When the owner's own words are a short yes (see `is_approval`; a question that
-asks for information can stand beside it), the prompt hook reads the agent's last message from
-the transcript of the session (`transcripts.locate`). Only the sentence that ends that message
-counts, and only when it is a question: that is what the "yes" answers. The rest of the message
-is often a report of what a tool or a page said, which the owner did not approve. A tool step
-after the message, or a message that ends in no question, gives no approval. A yes to the
+The approval. When the owner's own words are a reply (a short yes, see `is_approval`, or a
+selection such as "2" or "1-3 look ok", see `reply_selection`), the prompt hook reads the
+agent's last message from the transcript of the session (`transcripts.locate`). Only its asks
+count (`closing_asks`): each item of a numbered list of asks that ends the message, or else the
+ask that ends it. Each approved item is its ask span alone (`ask_span`), never the context
+before it: that is often a report of what a tool or a page said, which the owner did not
+approve. An item that offers a choice is kept as open: the reply approved no single meaning. A
+tool step after the message, or a message that ends in no ask, gives no approval. A yes to the
 recommendation ("go with your recs", `approves_recs`) approves only the sentences that recommend
 (`recommended`), not the closing question. The proof must find the whole proposal in one agent
 message.
@@ -96,6 +99,8 @@ from cairnkit.secretscan import mask
 from cairnkit.selection import clean, load_text, person_said, shell_word
 from cairnkit.session import state_path, write_state
 from cairnkit.signals import (
+    NOT_TYPED,
+    QUOTE_PAIR,
     OwnerParts,
     owner_parts,
     owner_typed,
@@ -109,6 +114,7 @@ from cairnkit.told_match import (
     Evidence,
     Match,
     approves_recs,
+    asked_text,
     best_match,
     choice_evidence,
     ends_in_question,
@@ -118,7 +124,9 @@ from cairnkit.told_match import (
     only_approval,
     opens_an_ask,
     recommended,
+    reply_selection,
     save_ask,
+    saves_a_rule,
     sentences,
     stem,
     tokens,
@@ -191,6 +199,7 @@ APPROVAL_ONLY = (
     'its words are only a reply such as "yes" or "ok", which says nothing to a later reader'
 )
 NO_COPY = "it is no copy of one sentence the owner said in this session"
+OPEN_CHOICE = "the reply approved an ask that offers a choice, and it picks no option"
 PASTED_RULE = (
     "the owner's words for it are only in text that the owner pasted, and a pasted rule could "
     "be anyone's words"
@@ -329,23 +338,17 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     else:
         typed = unquoted = _input_words(parts)
     said = _kept(memory, typed, PROMPT_CHARS) if typed else ""
+    # The vetoes read the owner's words with their quotes kept.
+    raw = NOT_TYPED.sub("\n", prompt).strip() if parts.typed else parts.own_input
     recs = bool(said) and approves_recs(typed) and approves_recs(unquoted)
-    if recs or (said and is_approval(typed) and is_approval(unquoted)):
+    beside = bool(parts.typed) and bool(NOT_TYPED.search(prompt))  # a paste or a quoted line
+    if recs or (said and not beside and _may_select(typed)):
         roots = transcripts.project_roots(memory)
         source = transcript if transcript in known else known[-1] if known else None
         message = last_agent_message(agent, source, prompt, roots) or ""
-        proposal = recommended(message) if recs else [closing_ask(message) or ""]
-        text = _kept(memory, "\n".join(proposal), PROPOSAL_CHARS + 1)
-        if len(text) > PROPOSAL_CHARS:
-            # A cut sentence can lose its `unless ...`, so only whole sentences are kept.
-            text = text[:PROPOSAL_CHARS].rpartition("\n")[0]
-        if text:
-            approval = {
-                "at": moment,
-                "text": text,
-                "prompt": said,
-                **({"recs": True} if recs else {}),
-            }
+        found = _recs(memory, message) if recs else _approved(memory, message, typed, raw)
+        if found:
+            approval = {"at": moment, "prompt": said, **found}
     data = {
         "root": str(memory.project.root),
         "agent": agent,
@@ -359,6 +362,37 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     if guess in known:
         data["built"] = guess
     write_state(memory, path, data)
+
+
+def _may_select(typed: str) -> bool:
+    return is_approval(typed) or any(map(reply_selection, sentences(typed)))
+
+
+def _recs(memory: Memory, message: str) -> dict | None:
+    """What a yes to the recommendations approves: the sentences that recommend."""
+    text = _kept(memory, "\n".join(recommended(message)), PROPOSAL_CHARS + 1)
+    if len(text) > PROPOSAL_CHARS:
+        # A cut sentence can lose its `unless ...`, so only whole sentences are kept.
+        text = text[:PROPOSAL_CHARS].rpartition("\n")[0]
+    items = [line for line in text.splitlines() if line.strip()]
+    return {"items": items, "open": [], "recs": True} if items else None
+
+
+def _approved(memory: Memory, message: str, typed: str, raw: str) -> dict | None:
+    """The ask spans that the owner's reply approves. A selected ask that offers a choice is
+    open: the reply approved no single meaning of it."""
+    block = closing_asks(message)
+    chosen = selected(block, typed, raw)
+    items: list[str] = []
+    opened: list[str] = []
+    for ask in block.asks:
+        if ask.n not in chosen:
+            continue
+        text = _kept(memory, ask.text, PROPOSAL_CHARS + 1)
+        if len(text) > PROPOSAL_CHARS:
+            return None  # a cut ask can lose its `unless ...`
+        (opened if ask.choice else items).append(text)
+    return {"items": items, "open": opened} if items or opened else None
 
 
 def _typed_words(memory: Memory, parts: OwnerParts) -> str:
@@ -714,20 +748,24 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
     rows = [(row, item) for row in _list(data, "prompts") if (item := said(row))]
     rows += [(row, _choice(row)) for row in _list(data, "choices") if held(row)]
     approval = data.get("approval")
-    if isinstance(approval, dict) and (
-        seen is None
-        or (
+    if isinstance(approval, dict):
+        items, opened = _strings(approval, "items"), _strings(approval, "open")
+        # The whole approval must be in one agent message: each ask that the reply answered.
+        shown = [_spaced(text) for text in items + opened]
+        proven = seen is None or (
             approval.get("prompt") in seen.owner | seen.own_input
-            and any(
-                all(line in text for line in str(approval.get("text")).splitlines())
-                for text in seen.agent
-            )
+            and any(all(item in _spaced(text) for item in shown) for text in seen.agent)
         )
-    ):
-        kind = "recs" if approval.get("recs") else "approval"
-        rows.append((approval, Evidence(kind, str(approval.get("text", "")))))
+        if shown and proven:
+            kind = "recs" if approval.get("recs") else "approval"
+            rows += [(approval, Evidence(kind, item)) for item in items]
+            rows += [(approval, Evidence("open", item)) for item in opened]
     rows.sort(key=lambda pair: at if isinstance(at := pair[0].get("at"), (int, float)) else 0.0)
     return [item for _, item in rows]
+
+
+def _spaced(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _choice(row: dict) -> Evidence:
@@ -757,17 +795,24 @@ def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
     A pasted text confirms a fact, never a rule: a page, an email or another agent's output can
     hold a planted rule, so a rule that only a paste holds needs one yes of the owner."""
     if only_approval(text):
-        return Verdict(False, APPROVAL_ONLY)
+        return Verdict(False, APPROVAL_ONLY, refusal=_reply_only(memory, text))
     found_items = _session_evidence(memory)
     if isinstance(found_items, Verdict):
         return found_items
-    items = [item for item in found_items if item.kind != "pasted"]
+    items = [item for item in found_items if item.kind not in ("pasted", "open")]
     found = best_match(text, items)
     if found is not None and _short_pick(found):
         typed = best_match(text, [item for item in items if item.kind != "choice"])
         if typed is None:
             return Verdict(False, SHORT_PICK, found, refusal=_short_pick_refusal(found))
         found = typed
+    if found is None and (span := _open_choice(text, found_items)):
+        refusal = (
+            f'the owner\'s reply approved "{clean(span)}", but it offers a choice and the reply '
+            "picks none. Nothing was written. Save your reading with --basis guess, and tell the "
+            "owner which option you took."
+        )
+        return Verdict(False, OPEN_CHOICE, refusal=refusal)
     if found is None:
         found = best_match(text, [item for item in found_items if item.kind == "pasted"])
         if found is not None and kind == "rule":
@@ -775,6 +820,44 @@ def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
     if found is None:
         return Verdict(False, NO_COPY, askable=True)
     return Verdict(True, VIA[found.kind], found)
+
+
+def _options(span: str) -> list[str]:
+    either = re.search(r"(?i)\beither\b(.*)\bor\b(.*)", span)
+    return [either[1], either[2]] if either else re.split(r",\s+or\s+", span)
+
+
+def _open_choice(text: str, items: list[Evidence]) -> str | None:
+    """The open ask that the claim copies, whole or one of its options, or None."""
+    for item in items:
+        options = [item.text, *_options(item.text)] if item.kind == "open" else []
+        if any(best_match(text, [Evidence("approval", option)]) for option in options):
+            return item.text
+    return None
+
+
+def _reply_only(memory: Memory, claim: str) -> str:
+    """The refusal of a claim that is only the owner's reply, with the adds of what it approved.
+    Only a save ask is offered as a fact; an act and a gate ask are never facts."""
+    found = _session_evidence(memory)
+    asks = [] if isinstance(found, Verdict) else [
+        item.text for item in found if item.kind == "approval" and save_ask(item.text)
+    ]  # fmt: skip
+    head = (
+        f'the told claim "{clean(claim)}" is only the owner\'s reply, so it says nothing to a '
+        "later reader. Nothing was written."
+    )
+    if not asks:
+        return (
+            f"{head} Save the words that the reply answers: the proposal the owner approved, or "
+            "the question with the option the owner picked."
+        )
+    adds = [
+        f"  memory add {shell_word(asked_text(span).rstrip(' .!?') + '.')}"
+        f"{' --kind rule' if saves_a_rule(span) else ''} --basis told"
+        for span in asks
+    ]
+    return "\n".join([f"{head} Save what the reply approved, one add for each:", *adds])
 
 
 def _short_pick(found: Match) -> bool:
@@ -1029,6 +1112,134 @@ def closing_ask(message: str) -> str | None:
     return _last_line_ask(message) or final_question(message)
 
 
+@dataclass(frozen=True)
+class Ask:
+    """One ask of the agent that a reply can approve."""
+
+    n: int  # its number in the block, from 1
+    text: str  # the ask span (`ask_span`): the only text that a yes approves
+    choice: bool  # it offers options, so a yes picks none of them
+
+
+@dataclass(frozen=True)
+class Block:
+    """The asks that end an agent message."""
+
+    asks: tuple[Ask, ...] = ()
+    numbered: bool = False  # a numbered list of asks: numbers in the reply select items
+    lead_in: bool = False  # the line before the list asks a question: it lists options
+
+
+MAX_ASKS = 9
+BLOCK_CLOSERS = frozenset({"which do you approve", "which of these do you approve", "which ones"})
+_ITEM = re.compile(r"(?:\*\*)?(\d+)[.)](?:\*\*)?\s+(\S.*)")
+_SUB_ITEM = re.compile(r"\s+(?:[-*+\u2022]|\d+[.)])\s")
+_CHOICE = re.compile(r"(?i),\s+or\s|\beither\b.*\bor\b")
+# A number in a sentence: `5`, `5.`, `#5`, `item 5`, `(5)`. `247` and `1.5` are no item 2 or 1.
+_ITEM_NUMBER = re.compile(r"(?<![\w.])#?(\d+)(?!\w)(?!\.\d)")
+
+
+def offers_choice(span: str) -> bool:
+    return bool(_CHOICE.search(span))
+
+
+def _block_lines(message: str) -> tuple[list[tuple[int, str]], str] | None:
+    """The numbered items that end the message, as (number, text), and the line before them. A
+    continuation line joins its item; a sub-item makes it no block."""
+    lines = message.splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if lines and " ".join(lines[-1].lower().split()).strip(" *_").rstrip("?:") in BLOCK_CLOSERS:
+        lines.pop()
+    run: list[str] = []
+    while lines:
+        line = lines[-1]
+        if line.strip() and not line[0].isspace() and not _ITEM.fullmatch(line.rstrip()):
+            break
+        if line.strip() and line[0].isspace() and _SUB_ITEM.match(line):
+            return None
+        run.insert(0, lines.pop())
+    items: list[tuple[int, str]] = []
+    head = list(lines)  # the lines before the first item
+    for line in run:
+        if (item := _ITEM.fullmatch(line.rstrip())) and not line[0].isspace():
+            items.append((int(item[1]), item[2]))
+        elif line.strip() and items:
+            items[-1] = (items[-1][0], f"{items[-1][1]} {line.strip()}")
+        elif not items:
+            head.append(line)
+    before = next((line for line in reversed(head) if line.strip()), "")
+    return (items, before) if items else None
+
+
+def closing_asks(message: str) -> Block:
+    """The asks that a reply to the message can approve.
+
+    A numbered list at the end of the message, numbered from 1, where each item has an ask span
+    (`ask_span`), is a block: a reply can approve each item. One closing line of BLOCK_CLOSERS may
+    follow it. A list with an item that asks nothing (a report line, an option) is no block, and
+    then only the closing ask counts, as one item."""
+    found = _block_lines(message)
+    if found:
+        items, before = found
+        spans = [ask_span(text) for _, text in items]
+        numbers = [n for n, _ in items]
+        if numbers == list(range(1, len(items) + 1)) and len(items) <= MAX_ASKS and all(spans):
+            asks = tuple(Ask(n, span, offers_choice(span)) for n, span in enumerate(spans, 1))
+            lead_in = before.rstrip(" *_").endswith("?")
+            return Block(asks, numbered=True, lead_in=lead_in)
+    single = closing_ask(message)
+    return Block((Ask(1, single, offers_choice(single)),)) if single else Block()
+
+
+def _numbers_in(sentence: str, count: int) -> set[int]:
+    return {n for n in map(int, _ITEM_NUMBER.findall(sentence)) if 1 <= n <= count}
+
+
+def selected(block: Block, typed: str, raw: str) -> set[int]:
+    """The numbers of the asks that the owner's reply approves.
+
+    `typed` is the owner's words with quoted sentences gone, `raw` the same words with them
+    kept. An all-word reply ("yes", "yes to all") approves every ask, unless the line before the
+    block asks a question (a list of options). A selection ("2", "1-3 look ok", "all but 2")
+    approves its asks; its numbers must all be in the block. Then the vetoes: an item number in
+    another sentence, a quote of an ask's words, or a take-back word in another sentence."""
+    count = len(block.asks)
+    plain = sentences(typed)
+    picks = [(sentence, reply_selection(sentence)) for sentence in plain]
+    numbered = [pick for _, pick in picks if pick and pick[0] in ("some", "all_but")]
+    if numbered:
+        if not block.numbered:
+            return set()  # numbers need a block
+        chosen: set[int] = set()
+        for kind, nums in numbered:
+            if any(n < 1 or n > count for n in nums):
+                return set()
+            chosen |= set(nums) if kind == "some" else set(range(1, count + 1)) - set(nums)
+        others = [sentence for sentence, pick in picks if not pick or pick[0] in ("all", "none")]
+    elif is_approval(typed) and not block.lead_in:
+        chosen = set(range(1, count + 1))
+        others = [sentence for sentence in plain if ends_in_question(sentence)]
+    else:
+        return set()
+    for sentence in sentences(raw) if block.numbered else []:
+        pick = reply_selection(sentence)
+        if not pick or pick[0] in ("all", "none"):
+            chosen -= _numbers_in(sentence, count)
+    for quote in QUOTE_PAIR.finditer(raw):
+        words = _keys(quote[0][1:-1])
+        for ask in block.asks:
+            if len(words) >= 2 and words <= _keys(ask.text):
+                chosen.discard(ask.n)
+    for sentence in others:
+        if _keys(sentence) & _TAKES_BACK:
+            named = _numbers_in(sentence, count) if block.numbered else set()
+            if not named:
+                return set()
+            chosen -= named
+    return chosen
+
+
 def join_ids(ids: list[str]) -> str:
     return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
 
@@ -1097,13 +1308,16 @@ def names_ids(
                 keys = {key for key, _ in tokens(sentence)}
                 named = re.findall(ID, sentence.lower())
                 if fact_id not in named:
-                    back = keys & (
-                        _TAKES_BACK - _KEEP_ONLY if status in _KEEP_AGREES else _TAKES_BACK
-                    )
-                    elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
-                    defers = just and not named and _defers(sentence, next_sentence=True)
-                    if approved and ((back and not elsewhere) or defers):
-                        newest, approved = "keep", False
+                    # Take-back words count only in the owner's own sentences, never in an ask
+                    # of the agent: one ask of a block keeps no other ask's fact.
+                    if item.kind == "prompt":
+                        back = keys & (
+                            _TAKES_BACK - _KEEP_ONLY if status in _KEEP_AGREES else _TAKES_BACK
+                        )
+                        elsewhere = back <= _KEEP_ONLY and (named or keys & _ELSEWHERE)
+                        defers = just and not named and _defers(sentence, next_sentence=True)
+                        if approved and ((back and not elsewhere) or defers):
+                            newest, approved = "keep", False
                     just = False
                     continue
                 approved = just = asks(status, sentence, fact_id, item.kind, path, new)

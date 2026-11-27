@@ -620,13 +620,32 @@ yes count after the yes. Claude Code also runs the prompt hook, in the middle of
 task notification, the note of a side agent and a `memory check` line. Such a prompt, and a
 prompt that is only a paste of other text, has no owner words, so it does not end the turn; a
 notification adds no evidence. A paste of the owner's own input starts a turn.
+One reply can answer a numbered list of asks that ends the agent's message. Each item must be
+an ask (`1. Shall I save the rule: ...?`, or an ask that memory printed, such as `End ID?`),
+else the list is no block and only the closing ask counts. A yes (`yes`, `yes to all`, `i
+approve`, `all good`, `lgtm`, `they look good`) approves each item, unless the line before the
+list asks a question: then the list offers options, and only a number picks one. Numbers pick
+items: `2`, `#2`, `1-3 look ok`, `1 and 3`, `yes to 1, 2`, `all but 2`, `all except 2`. A number
+outside the list approves nothing. Other sentences may stand beside a selection, with three
+vetoes: a sentence that names an item number leaves that item out ("Change 2 to use pnpm."); a
+quote of an item's words leaves it out (`what do you mean by "rename the cache dir"?`); a
+sentence with a take-back word (wait, hold, not, keep, ...) cancels the whole reply, or only the
+items that it names ("not sure about 2"). Each item approves only its ask, never the fact words
+or the reason before it, and the take-back words of one item never keep the fact of another:
+take-back words count only in sentences that the owner typed. An item that offers a choice (`,
+or ...?`, or `either ... or`) stays open: a claim that copies it or one of its options writes
+nothing, and the agent saves its reading with `--basis guess` and tells the owner which option it
+took. Numbers need a list: `2` to a single closing question approves nothing.
 A claim whose words are only a reply that says nothing (`yes`, `Owner said: go ahead`,
 `ok`, `sure`, `lgtm`, `ship it`, `proceed`, `correct`, `thanks`, `I'll go with your rec`), or
 that has no letter and no digit (an emoji such as `👍` or `✅ 👍`), confirms nothing, because it tells a later reader nothing. This list is wider than the
 short yes above: a word on it that is no yes costs only one refused empty claim. A claim
 with a digit, a mark such as `#` or a word of another script (`Approved: #42.`) names its
-work, so it is matched as usual. The add output says to save the words
-of the proposal that the owner approved, with `--supersedes` and the new fact's id.
+work, so it is matched as usual. So does a claim of only a selection (`3`, `1-3 look ok`, `i
+approve`). Such an add from an agent writes nothing and exits 1. When the reply approved save
+asks ("Shall I save the rule: ...?", "Shall I save this: ...?"), the error lists one ready `memory
+add` for each, with `--kind rule` only when the ask says rule; an act ("Shall I push the
+branch?") and a gate ask are never offered as a fact.
 Else the fact is written with `confirmed: false`, it loads as `told (via agent, not
 confirmed)` data, and the add output says so. When the check read the owner's evidence and the
 claim only does not copy it, the output ends with one closing question for the agent to ask,

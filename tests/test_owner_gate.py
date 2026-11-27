@@ -404,11 +404,14 @@ def test_the_replace_ask_of_add_shows_a_long_rule_in_full(mem, capsys, monkeypat
         "My recs:\n- Promote {a} to RULES.md?",
     ],
 )
-def test_go_with_your_recs_ends_no_stated_rule(mem, repo, capsys, monkeypatch, tmp_path, message):
+@pytest.mark.parametrize("reply", ["go with your recs", "yes"])
+def test_go_with_your_recs_ends_no_stated_rule(
+    mem, repo, capsys, monkeypatch, tmp_path, message, reply
+):
     a = added(owner_add(capsys, UV_RULE))
     (repo / "RULES.md").write_text("x\n")
     path = session_with_proposal(tmp_path, message.format(a=a))
-    prompt(capsys, monkeypatch, "go with your recs", transcript_path=path)
+    prompt(capsys, monkeypatch, reply, transcript_path=path)
     argv = ("--status", "promoted", "--held-by", "RULES.md") if "Promote" in message else (
         "--status", "expired")  # fmt: skip
     code, out = agent_change(capsys, monkeypatch, a, *argv, "--reason", "x")

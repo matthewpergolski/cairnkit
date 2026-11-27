@@ -215,6 +215,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- One owner reply can answer a numbered list of asks that ends the agent's message. "yes" or "yes
+  to all" approves each item, and numbers pick items ("2", "1-3 look ok", "all but 2"). Each item
+  must be an ask ("1. Shall I save the rule: ...?", or "End ID?"), else only the closing ask
+  counts. A number in another sentence, a quote of an item's words, or a take-back word leaves
+  items out. Each item approves only its ask, never the fact words or the reason before it, and
+  one item's "never" no longer keeps another item's fact. Before, a yes to "1. End A? 2. End B?"
+  ended only B. An item that offers a choice stays open: a claim of it writes nothing, and the
+  agent saves its reading with `--basis guess`. The agent instructions say how to ask several
+  things at once. The stored approval now holds `items` and `open`, not `text`, so an approval in
+  flight from before the upgrade is lost; it lived for one turn.
+- A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
+  now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
+  session. The error lists one ready `memory add` for each save ask that the reply approved.
 - A failed `told` check never asks the owner to run a command. The add output, the `memory
   change` refusal, the note of a kept stated fact and the before-shell refusal no longer say
   "Owner runs", "in their own shell" or "in their own terminal". When the check read the
