@@ -24,12 +24,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
 from cairnkit import owner_evidence, plainfile
 from cairnkit.memory import Memory
+from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
 from cairnkit.selection import clean, shell_word
 from cairnkit.session import write_state
@@ -64,14 +66,21 @@ def _key(row: dict) -> tuple:
     return tuple(row[name] for name in KEY)
 
 
+def _is_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(ID, value) is not None
+
+
 def _valid(row: object) -> bool:
+    """A row of the right shape. Each field that an ask shows must keep the ask one sentence:
+    the ids are ids, and the path is one word (`askable_path`)."""
     if not isinstance(row, dict):
         return False
-    texts = [row.get(name) for name in ("path", "new")]
+    path, new = row.get("path"), row.get("new")
     return (
-        isinstance(row.get("id"), str)
+        _is_id(row.get("id"))
         and row.get("status") in owner_evidence.ACTIONS
-        and all(value is None or isinstance(value, str) for value in texts)
+        and (path is None or (isinstance(path, str) and owner_evidence.askable_path(path)))
+        and (new is None or _is_id(new))
         and isinstance(row.get("reason"), str)
         and isinstance(row.get("at"), (int, float))
         and row.get("state") in ("open", "declined")
@@ -133,7 +142,9 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
             row = next((row for row in found if _key(row) == key), None)
             if row is None:
                 row = dict(zip(KEY, key, strict=True))
-                found.append({**row, "reason": reason, "at": moment, "state": "open", "shown": []})
+                row.update(reason=reason, at=moment, state="open", shown=[])
+                if _valid(row):
+                    found.append(row)
             elif row["state"] == "declined":
                 row["reason"] = reason  # the time of the no stays, so its ASK_DAYS run from it
                 declined.append(row)
@@ -250,7 +261,10 @@ def at_prompt(
             elif _declines(reply, n) or _keeps(row, typed):
                 row.update(state="declined", at=moment)
         for row in found:
-            if row["state"] == "open" and key not in row["shown"] and row not in approved:
+            if row["state"] != "open" or key in row["shown"] or row in approved:
+                continue
+            # The only text of a shown line that a yes can approve is the row's own ask.
+            if owner_evidence.ask_span(line(memory, row)) == ask(row):
                 shown.append(row)
                 if not reader:  # no transcript to read: the hook's text is the showing
                     row["shown"].append(key)

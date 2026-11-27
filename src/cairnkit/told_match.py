@@ -393,11 +393,21 @@ def _matches(
 _QUESTION_THEN_LABEL = re.compile(r"(?:[?.!]\s+|:\s+|\s+-\s+|\s*\u2014\s*)(?P<label>\S.*)")
 
 
+def asked_sentence(question: str) -> str | None:
+    """The sentence of a dialog's question that the owner answered: its last one, when it ends
+    in `?`. The sentences before it are the agent's context, which the owner did not answer."""
+    lines = [line for line in question.splitlines() if line.strip()]
+    found = sentences(lines[-1]) if lines else []
+    return found[-1] if found and ends_in_question(found[-1]) else None
+
+
 def _with_question(text: str, item: Evidence) -> Match | None:
     """A claim of the dialog's question, then the label that the owner picked. The question part
-    is the dialog's question with only case, spaces and end marks changed; the label part matches
-    the label by the rules of `_matches`."""
-    question = _plain(item.question)
+    is the question's last sentence (`asked_sentence`) with only case, spaces and end marks
+    changed; the label part matches the label by the rules of `_matches`. The agent's context
+    before that sentence is never part of a claim."""
+    asked = asked_sentence(item.question)
+    question = _plain(asked or "")
     flat = " ".join(text.split())
     if not question or not flat.lower().startswith(question):
         return None
@@ -408,7 +418,7 @@ def _with_question(text: str, item: Evidence) -> Match | None:
     found = _matches(claim, units(Evidence(item.kind, item.text)))
     if found is None:
         return None
-    words = f"{item.question.strip()} {' '.join(dict.fromkeys(found))}"
+    words = f"{asked} {' '.join(dict.fromkeys(found))}"
     return Match(item.kind, words, item, asked=True)
 
 

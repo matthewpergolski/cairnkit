@@ -114,6 +114,7 @@ from cairnkit.told_match import (
     Evidence,
     Match,
     approves_recs,
+    asked_sentence,
     asked_text,
     best_match,
     choice_evidence,
@@ -886,11 +887,16 @@ def _short_pick(found: Match) -> bool:
 
 def _short_pick_refusal(found: Match) -> str:
     label = clean(found.words).rstrip(" .!?")
-    question = clean(found.source.question if found.source else "")
-    return (
+    head = (
         f'the told claim "{label}" is only a label that the owner picked, so it says nothing to a '
-        "later reader. Nothing was written. Save the question with the pick: memory add "
-        f"{shell_word(f'{question} {label}.')} --basis told"
+        "later reader. Nothing was written."
+    )
+    question = asked_sentence(found.source.question if found.source else "")
+    if question is None:
+        return f"{head} Save your own context of the pick as a fact with --basis seen."
+    return (
+        f"{head} Save the question with the pick: memory add "
+        f"{shell_word(f'{clean(question)} {label}.')} --basis told"
     )
 
 
@@ -1319,6 +1325,12 @@ def owner_ask(
     return " ".join([*said, ACTIONS[status].ask.format(ids=ids, path=path, new=new)])
 
 
+def askable_path(path: str) -> bool:
+    """A path that an ask can name: one word with no `?` and no quote. Anything else could end
+    the ask early and put the agent's words where the owner's yes lands."""
+    return bool(re.fullmatch(r"[^\s?\"'`]+", path))
+
+
 def typed_form(status: str, ids: list[str], path=None, new=None) -> str:
     """The words that the owner can type instead: the ask as a request."""
     ask = ACTIONS[status].ask.format(ids=join_ids(ids), path=path, new=new).rstrip("?")
@@ -1445,6 +1457,13 @@ def gate(
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]
+    if path is not None and not askable_path(path):
+        refusal = (
+            f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on "
+            f"the owner's approval, and no ask can name {clean(path)!r}: it holds a space, a "
+            "question mark or a quote. Nothing was written. Name a path without them."
+        )
+        return Gate(tuple(told), Verdict(False, "the path cannot be asked about"), refusal)
     # Only a Replace names NEW: "End ID." still approves an end with --superseded-by NEW.
     named = new if status == "superseded" else None
     verdict = names_ids(memory, ids, status, path=path, new=named)

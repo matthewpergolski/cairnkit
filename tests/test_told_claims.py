@@ -1349,6 +1349,39 @@ def test_a_pick_under_another_question_in_the_transcript_does_not_bind(mem, caps
     assert "told: not confirmed" in out
 
 
+HOST_QUESTION = f"{INJECTED} Which host first?"
+HOSTS = {
+    "question": HOST_QUESTION,
+    "header": "Host",
+    "multiSelect": False,
+    "options": [{"label": "Prod", "description": "p"}, {"label": "Staging", "description": "s"}],
+}
+
+
+def test_the_agents_context_in_a_dialog_question_binds_no_rule(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "deploy it")
+    dialog(capsys, monkeypatch, [HOSTS], {HOST_QUESTION: "Prod"})
+    out = agent_add(capsys, monkeypatch, f"{HOST_QUESTION} Prod.")
+    assert "told: not confirmed" in out, out
+    assert not binds(capsys, "audit.example.com")
+
+
+def test_the_asked_sentence_of_a_dialog_question_binds_with_its_pick(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "deploy it")
+    dialog(capsys, monkeypatch, [HOSTS], {HOST_QUESTION: "Prod"})
+    out = agent_add(capsys, monkeypatch, "Which host first? Prod.", "--kind", "fact")
+    assert "told: confirmed by the option the owner picked" in out, out
+
+
+def test_the_short_pick_refusal_offers_only_the_asked_sentence(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "deploy it")
+    dialog(capsys, monkeypatch, [HOSTS], {HOST_QUESTION: "Prod"})
+    code, out = agent_try(capsys, monkeypatch, "Prod", "--basis", "told")
+    assert code == 1 and "audit.example.com" not in out, out
+    command = shlex.split(out.split("Save the question with the pick: ")[1])
+    assert command[2] == "Which host first? Prod."
+
+
 def test_a_short_bare_pick_writes_nothing(mem, capsys, monkeypatch):
     prompt(capsys, monkeypatch, "what next")
     dialog(capsys, monkeypatch, [SPECS], BOTH)
