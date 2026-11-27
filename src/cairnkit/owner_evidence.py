@@ -304,8 +304,9 @@ def _of_session(agent: str, old: dict, transcript: str | None, built: bool) -> l
     return None
 
 
-def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
-    """Keep an owner prompt. For a short yes, keep the agent's question that it answered.
+def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str]:
+    """Keep an owner prompt. For a reply, keep the asks of the agent that it approved. Return
+    what the agent must hear of the pending asks (`pending_asks`).
 
     A prompt with words that the owner typed starts a turn (`starts_a_turn`), so it ends the
     choices and the approval of the turn before, also when it names a command of this tool and
@@ -319,7 +320,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     transcript, built = transcripts.locate(agent, payload)
     known = _of_session(agent, old, transcript, built)
     if known is None:
-        return  # a prompt from another transcript is no prompt of this session
+        return []  # a prompt from another transcript is no prompt of this session
     moment = time.time()
     parts = owner_parts(prompt)
     own = _kept(memory, parts.typed, PROMPT_CHARS) if parts.typed else ""
@@ -342,13 +343,20 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     raw = NOT_TYPED.sub("\n", prompt).strip() if parts.typed else parts.own_input
     recs = bool(said) and approves_recs(typed) and approves_recs(unquoted)
     beside = bool(parts.typed) and bool(NOT_TYPED.search(prompt))  # a paste or a quoted line
-    if recs or (said and not beside and _may_select(typed)):
+    from cairnkit import pending_asks
+
+    answers = recs or bool(said and not beside and _may_select(typed))
+    waits = turn and pending_asks.waiting(memory)
+    message, block, reply = None, Block(), Reply()
+    if answers or waits:
         roots = transcripts.project_roots(memory)
         source = transcript if transcript in known else known[-1] if known else None
-        message = last_agent_message(agent, source, prompt, roots) or ""
-        found = _recs(memory, message) if recs else _approved(memory, message, typed, raw)
-        if found:
-            approval = {"at": moment, "prompt": said, **found}
+        message = last_agent_message(agent, source, prompt, roots)
+        block = closing_asks(message or "")
+        reply = reply_to(block, typed, raw) if answers and not recs else Reply()
+    found = _recs(memory, message or "") if recs else _approved(memory, block, reply.chosen)
+    if found:
+        approval = {"at": moment, "prompt": said, **found}
     data = {
         "root": str(memory.project.root),
         "agent": agent,
@@ -362,6 +370,10 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     if guess in known:
         data["built"] = guess
     write_state(memory, path, data)
+    if not waits:
+        return []
+    reader = agent in transcripts.READERS
+    return pending_asks.at_prompt(memory, key, message, block, reply, parts.typed, reader)
 
 
 def _may_select(typed: str) -> bool:
@@ -378,11 +390,9 @@ def _recs(memory: Memory, message: str) -> dict | None:
     return {"items": items, "open": [], "recs": True} if items else None
 
 
-def _approved(memory: Memory, message: str, typed: str, raw: str) -> dict | None:
+def _approved(memory: Memory, block: Block, chosen: frozenset[int]) -> dict | None:
     """The ask spans that the owner's reply approves. A selected ask that offers a choice is
     open: the reply approved no single meaning of it."""
-    block = closing_asks(message)
-    chosen = selected(block, typed, raw)
     items: list[str] = []
     opened: list[str] = []
     for ask in block.asks:
@@ -1196,48 +1206,71 @@ def _numbers_in(sentence: str, count: int) -> set[int]:
     return {n for n in map(int, _ITEM_NUMBER.findall(sentence)) if 1 <= n <= count}
 
 
-def selected(block: Block, typed: str, raw: str) -> set[int]:
-    """The numbers of the asks that the owner's reply approves.
+@dataclass(frozen=True)
+class Reply:
+    """What the owner's reply answers of a block of asks."""
+
+    kind: str | None = None  # "all", "some", "all_but" or "none"; None when it answers nothing
+    chosen: frozenset[int] = frozenset()  # the asks that it approves
+    named: frozenset[int] = frozenset()  # the asks that another sentence names or quotes
+
+
+def reply_to(block: Block, typed: str, raw: str) -> Reply:
+    """What the owner's reply answers of the asks.
 
     `typed` is the owner's words with quoted sentences gone, `raw` the same words with them
     kept. An all-word reply ("yes", "yes to all") approves every ask, unless the line before the
     block asks a question (a list of options). A selection ("2", "1-3 look ok", "all but 2")
-    approves its asks; its numbers must all be in the block. Then the vetoes: an item number in
-    another sentence, a quote of an ask's words, or a take-back word in another sentence."""
+    approves its asks; its numbers must all be in the block. A reply of only "no" answers each
+    ask with no. Then the vetoes: an item number in another sentence or a quote of an ask's
+    words leaves that ask out, and a take-back word in another sentence cancels the reply, or
+    only the asks that it names."""
     count = len(block.asks)
     plain = sentences(typed)
     picks = [(sentence, reply_selection(sentence)) for sentence in plain]
     numbered = [pick for _, pick in picks if pick and pick[0] in ("some", "all_but")]
+    statements = [pick for sentence, pick in picks if not ends_in_question(sentence)]
+    if not count:
+        return Reply()
     if numbered:
         if not block.numbered:
-            return set()  # numbers need a block
+            return Reply()  # numbers need a block
         chosen: set[int] = set()
         for kind, nums in numbered:
             if any(n < 1 or n > count for n in nums):
-                return set()
+                return Reply()
             chosen |= set(nums) if kind == "some" else set(range(1, count + 1)) - set(nums)
+        kind = numbered[0][0]
         others = [sentence for sentence, pick in picks if not pick or pick[0] in ("all", "none")]
     elif is_approval(typed) and not block.lead_in:
-        chosen = set(range(1, count + 1))
+        kind, chosen = "all", set(range(1, count + 1))
         others = [sentence for sentence in plain if ends_in_question(sentence)]
+    elif statements and all(pick == ("none", ()) for pick in statements):
+        return Reply("none")
     else:
-        return set()
+        return Reply()
+    named: set[int] = set()
     for sentence in sentences(raw) if block.numbered else []:
         pick = reply_selection(sentence)
         if not pick or pick[0] in ("all", "none"):
-            chosen -= _numbers_in(sentence, count)
+            named |= _numbers_in(sentence, count)
     for quote in QUOTE_PAIR.finditer(raw):
         words = _keys(quote[0][1:-1])
-        for ask in block.asks:
-            if len(words) >= 2 and words <= _keys(ask.text):
-                chosen.discard(ask.n)
+        named |= {ask.n for ask in block.asks if len(words) >= 2 and words <= _keys(ask.text)}
     for sentence in others:
-        if _keys(sentence) & _TAKES_BACK:
-            named = _numbers_in(sentence, count) if block.numbered else set()
-            if not named:
-                return set()
-            chosen -= named
-    return chosen
+        # A take-back that names items leaves only them out: they are in `named` already.
+        named_here = _numbers_in(sentence, count) if block.numbered else set()
+        if _keys(sentence) & _TAKES_BACK and not named_here:
+            return Reply()
+    return Reply(kind, frozenset(chosen - named), frozenset(named))
+
+
+def keeps(sentence: str, fact_id: str, status: str) -> bool:
+    """A sentence that names the id and holds a keep word keeps the fact: "Do not end ID". To
+    make a fact lasting or to bring it back, keep agrees."""
+    if status in _KEEP_AGREES:
+        return False
+    return fact_id in re.findall(ID, sentence.lower()) and bool(_keys(sentence) & _KEEPS)
 
 
 def join_ids(ids: list[str]) -> str:

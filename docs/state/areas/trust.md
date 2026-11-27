@@ -8,6 +8,7 @@ parent: architecture
 sources:
   - src/cairnkit/envsecrets.py
   - src/cairnkit/owner_evidence.py
+  - src/cairnkit/pending_asks.py
   - src/cairnkit/secretscan.py
   - src/cairnkit/told_match.py
   - src/cairnkit/transcripts.py
@@ -20,6 +21,7 @@ diagramLinks: {}
 |---|---|
 | `envsecrets` | core |
 | `owner_evidence` | hooks, load, facts, rules, setup, core |
+| `pending_asks` | hooks, load, setup, core |
 | `secretscan` | none |
 | `told_match` | none |
 | `transcripts` | hooks, core |

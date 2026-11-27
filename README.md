@@ -981,6 +981,25 @@ action: "Restore ID. Keep it." brings it back. The record names the agent as `au
 output names each changed fact with its text. Anything else refuses, and the refusal prints the
 exact text to ask and the words the owner can type in the chat.
 
+**An ask that needs the owner waits; it never blocks.** When the gate is the only reason that an
+agent's `memory change`, `keep`, `purge --yes`, `add --supersedes` or `tidy --apply` refuses,
+memory keeps the ask in `.sessions/asks.json` and the refusal says: go on with your other work and
+do not wait. The file holds only the fact id, the status, the path or new id, the agent's
+reason and the time: no ask text and no command. At the owner's next message, in any session of
+this project, the prompt hook adds each waiting ask that this session's agent did not show yet,
+built from the fact as it is then, with the reason cleaned, for the agent to put in the numbered
+list that ends its reply. An ask counts as shown once an agent message of that session holds its
+last sentence (`End ID?`); for Cursor, which has no transcript to read, once the hook adds it.
+The owner's reply to that list answers the asks (see the reply rules above): the hook prints the
+ready command of each approved ask, each word quoted for the shell, and the ask goes once the
+change passes. A "no", a selection that leaves an ask out and names it nowhere, or a typed
+sentence such as "do not end ID" declines it, and a later refusal of the same change says that
+the owner declined it. A question about an ask ("what is 2?") keeps it open. An ask goes when its
+fact is gone or no longer needs the owner (for example, the owner ended it at a terminal), and
+after 14 days. At most 20 asks wait; the refusal names the oldest one that a new ask pushes out.
+Only the last sentence of a shown ask can be approved, so neither the fact words nor the stored
+reason ever approve anything. A stop never waits for an ask.
+
 **What the guard stops.** It stops a confused agent and a naive injection. It does not stop a
 determined forger: any process of the user can write the session's evidence file, the transcript
 and the instruction files that load.

@@ -13,7 +13,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from cairnkit import followups, landed, owner_evidence, plainfile
+from cairnkit import followups, landed, owner_evidence, pending_asks, plainfile
 from cairnkit.autotidy import SNIPPET, outranks, print_unknown
 from cairnkit.clock import now, stamp
 from cairnkit.memory import Memory
@@ -281,9 +281,16 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
             )
             for change in changes
         ]
-        waits = next((approval for approval in approvals if not approval.passed), None)
+        waits = next(
+            ((a, c) for a, c in zip(approvals, changes, strict=True) if not a.passed), None
+        )
         if waits is not None:
-            print(f"skipped {pid}: {waits.refusal}")
+            approval, change = waits
+            new = change.get("superseded_by")
+            note = pending_asks.save(
+                memory, list(approval.told), change["status"], change.get("reason", ""), new=new
+            )
+            print(f"skipped {pid}: {approval.refusal} {note}".rstrip())
             continue
         chosen.append(pid)
         for change, approval in zip(changes, approvals, strict=True):

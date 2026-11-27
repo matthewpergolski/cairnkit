@@ -62,6 +62,7 @@ sources:
   - src/cairnkit/native.py
   - src/cairnkit/owner_evidence.py
   - src/cairnkit/paths.py
+  - src/cairnkit/pending_asks.py
   - src/cairnkit/plainfile.py
   - src/cairnkit/presets.py
   - src/cairnkit/progress.py

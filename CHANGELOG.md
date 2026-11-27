@@ -215,6 +215,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An ask that needs the owner now waits and never blocks. When the owner gate is the only reason
+  that an agent's change, keep, purge, `add --supersedes` or `tidy --apply` refuses, memory keeps
+  the ask in `.sessions/asks.json`, and the refusal tells the agent to go on with its other work.
+  At the owner's next message, in any session, the prompt hook shows each waiting ask that the
+  session's agent did not show yet, for the numbered list that ends the agent's reply. The owner's
+  reply answers them: the hook prints the ready command of each approved ask, and "no" or a reply
+  that leaves an ask out declines it. A declined ask does not come back; an ask goes after 14
+  days, and when its fact no longer needs the owner. The file holds no ask text and no command,
+  and only the last sentence of a shown ask can be approved.
 - One owner reply can answer a numbered list of asks that ends the agent's message. "yes" or "yes
   to all" approves each item, and numbers pick items ("2", "1-3 look ok", "all but 2"). Each item
   must be an ask ("1. Shall I save the rule: ...?", or "End ID?"), else only the closing ask

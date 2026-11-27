@@ -10,7 +10,7 @@ import stat
 import sys
 from pathlib import Path, PurePosixPath
 
-from cairnkit import deadline, followups, owner_evidence, plainfile
+from cairnkit import deadline, followups, owner_evidence, pending_asks, plainfile
 from cairnkit.autotidy import outranks
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
@@ -571,6 +571,7 @@ def add_fact(memory: Memory, args) -> str | None:
         )
     if target and supersedes:
         note_change(memory, target, f"replaced by {fact['id']}")
+        pending_asks.passed(memory, [target["id"]], "superseded")
     if not data_rule and not claimed and fact["basis"] == DEFAULT_BASIS:
         print(
             f"note: saved with basis {DEFAULT_BASIS}, the default. Add --basis seen if you "
@@ -604,7 +605,7 @@ def add_fact(memory: Memory, args) -> str | None:
             f"{kept['id']} stays active. To replace it, end your message with this "
             f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
             f"memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
-            '--reason "..."'
+            f'--reason "..."{_pending_replace(memory, args, kept, fact)}'
         )
     elif kept:
         print(
@@ -641,6 +642,14 @@ def add_fact(memory: Memory, args) -> str | None:
             f'--reason "..."'
         )
     return fact["id"]
+
+
+def _pending_replace(memory: Memory, args, kept: dict, fact: dict) -> str:
+    """The Replace ask of `add --supersedes` waits as a pending ask, with the new id."""
+    if args.supersedes != kept["id"]:
+        return ""
+    note = pending_asks.save(memory, [kept], "superseded", args.reason or "", new=fact["id"])
+    return f". {note}" if note else ""
 
 
 def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
@@ -681,13 +690,18 @@ def change_fact(memory: Memory, args) -> None:
         _check_secrets(memory, args.reason, args.enforced_by, names=(args.held_by,))
         _check_not_itself(args, ids)
         path = _held_by_path(memory, args, ids) if args.held_by else None
-        approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
-        told = approval.told
-        approved = told  # each fact whose change the owner approved, for `author`
+        # Each gate is held until every other check passed: a change that waits only for the
+        # owner is kept as a pending ask.
+        gates = [(args.status, path, args.superseded_by)]
         if args.enforced_by:
-            approved += _owner_gate(memory, states, "enforced", args.enforced_by).told
+            gates.append(("enforced", args.enforced_by, None))
         elif args.no_enforced_by:
-            approved += _owner_gate(memory, states, "advisory").told
+            gates.append(("advisory", None, None))
+        decided = [(owner_evidence.gate(memory, states, *gate), gate) for gate in gates]
+        approval = decided[0][0]
+        told = approval.told if approval.passed else ()
+        # each fact whose change the owner approved, for `author`
+        approved = [state for gate, _ in decided if gate.passed for state in gate.told]
         new = _need_fact(memory, args.superseded_by) if args.superseded_by else None
         # The owner approved NEW in place of a stated fact, so NEW must bind.
         copy = None
@@ -700,6 +714,10 @@ def change_fact(memory: Memory, args) -> None:
             records.append({**change, "superseded_by": copy["id"]} if copy else change)
         if copy:
             records.append(_copied(new, copy, at, writer))
+        where = ""
+        waits = next(((gate, how) for gate, how in decided if not gate.passed), None)
+        if waits:
+            raise Refused(_waiting(memory, waits[0], *waits[1], args.reason or ""))
     except Refused as exc:
         if len(ids) == 1:
             raise
@@ -707,6 +725,8 @@ def change_fact(memory: Memory, args) -> None:
         raise Refused(f"{where}{text}. No fact changed.") from None
     append_records(memory.writer_file(writer), records, root=memory.dir)
     _refresh_followups(memory)
+    for gate, (status, _, _) in decided:
+        pending_asks.passed(memory, [state["id"] for state in gate.told], status)
     for state in states:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for fact_id in ids:
@@ -740,12 +760,19 @@ def _check_not_itself(args, ids: list[str]) -> None:
             )
 
 
-def _owner_gate(memory: Memory, states: list[dict], status, path=None, new=None):
+def _waiting(memory: Memory, gate, status, path, new, reason: str) -> str:
+    """The refusal of a gate, with what becomes of the change: it waits as a pending ask."""
+    note = pending_asks.save(memory, list(gate.told), status, reason, path=path, new=new)
+    return f"{gate.refusal} {note}".rstrip()
+
+
+def _owner_gate(memory: Memory, states: list[dict], status, reason: str, save: bool = True):
     """The owner gate (owner_evidence.gate), or nothing is written. --reason is the agent's
-    text, so it approves nothing."""
-    approval = owner_evidence.gate(memory, states, status, path, new)
+    text, so it approves nothing. With `save`, a refused change waits as a pending ask."""
+    approval = owner_evidence.gate(memory, states, status)
     if not approval.passed:
-        raise Refused(approval.refusal)
+        why = _waiting(memory, approval, status, None, None, reason) if save else approval.refusal
+        raise Refused(why)
     return approval
 
 
@@ -931,7 +958,7 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
     if state.get("scope", "long") == "long":
         raise Refused(f"{fact_id} is already long-term")
     _check_secrets(memory, reason)
-    _owner_gate(memory, [state], "lasting")  # keep changes when a stated rule ends
+    _owner_gate(memory, [state], "lasting", reason or "")  # when a stated rule ends
     change = {
         "type": "change",
         "id": fact_id,
@@ -941,6 +968,7 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
         "writer": writer_name(memory.project.root),
     }
     append_records(memory.writer_file(change["writer"]), [_validated(change)], root=memory.dir)
+    pending_asks.passed(memory, [fact_id], "lasting")
 
 
 _ID_IN_LINE = re.compile(r'"id"\s*:\s*"([^"]+)"')
@@ -1025,7 +1053,8 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
         raise Refused(_line_route(f"this torn line of {fact_id}", fact_id))
     state = memory.states.get(fact_id)
     if state:
-        _owner_gate(memory, [state], "purged")
+        # The command of a pending purge holds --yes, so only a purge with it waits.
+        _owner_gate(memory, [state], "purged", reason, save=yes)
     if not yes:
         raise Refused(
             f"purge removes {fact_id} for good and cannot be undone. "
