@@ -361,13 +361,15 @@ def owner_parts(text: str) -> OwnerParts:
 
 def starts_a_turn(text: str) -> bool:
     """True when the owner typed words in the prompt, also words that the veto of `owner_typed`
-    drops, such as a command of this tool, or pasted their own input. A prompt that a tool wrote
-    (TOOL_PROMPT) or one with no typed words (another paste, a side agent's note with no reply)
-    does not start a turn."""
+    drops, such as a command of this tool, or pasted their own input with nothing beside it. A
+    prompt that a tool wrote (TOOL_PROMPT) or one with no typed words (another paste, such as a
+    shell log that starts with the same glyph, or a side agent's note with no reply) does not
+    start a turn."""
     rest = NOT_TYPED.sub("\n", text)
     if not TOOL_PROMPT.match(rest) and without_quoted_sentences(rest).strip():
         return True
-    return bool(owner_parts(text).own_input)
+    parts = owner_parts(text)
+    return bool(parts.own_input) and parts.input_alone
 
 
 def is_correction(prompt: str) -> bool:
