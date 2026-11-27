@@ -2698,6 +2698,61 @@ def test_numbers_approve_only_their_items(mem, capsys, monkeypatch, tmp_path, re
     assert approved(capsys, monkeypatch) == expected
 
 
+PLAIN_YESES = (
+    "ok", "okay", "sure", "yeah", "yep", "yup", "please do", "go ahead", "ok, go ahead",
+    "sounds good", "do it", "go for it", "ship it", "proceed", "agreed", "sure, go ahead",
+    "yeah, do it", "ok sounds good", "yes please",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("reply", PLAIN_YESES)
+def test_a_plain_yes_confirms_the_closing_question(mem, capsys, monkeypatch, tmp_path, reply):
+    ask = "Shall I save the rule: never merge on a Friday?"
+    reply_to(capsys, monkeypatch, tmp_path, ask, reply)
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert APPROVED in out, out
+
+
+@pytest.mark.parametrize("reply", ["ok", "sure", "please do"])
+def test_a_plain_yes_approves_a_gate_ask(mem, capsys, monkeypatch, tmp_path, reply):
+    fid = added(owner_add(capsys, UV_RULE))
+    reply_to(capsys, monkeypatch, tmp_path, f"It is stale. End {fid}?", reply)
+    assert end(capsys, monkeypatch, fid)[0] == 0
+
+
+@pytest.mark.parametrize("reply", ["ok", "sure", "ok, go ahead"])
+def test_a_plain_yes_approves_every_item_of_a_block(mem, capsys, monkeypatch, tmp_path, reply):
+    reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
+    assert approved(capsys, monkeypatch) == [True, True, True]
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("ok but not 2", [True, False, True]),
+        ("sure, except 3", [True, True, False]),
+        ("skip 2, rest ok", [True, False, True]),
+        ("only 1 and 3", [True, False, True]),
+        ("just 2", [False, True, False]),
+        ("2 only", [False, True, False]),
+        ("1 3", [True, False, True]),
+        ("1-2 yes", [True, True, False]),
+        ("1 and 3 please", [True, False, True]),
+    ],
+)
+def test_plain_words_around_numbers_approve_their_items(
+    mem, capsys, monkeypatch, tmp_path, reply, expected
+):
+    reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
+    assert approved(capsys, monkeypatch) == expected
+
+
+@pytest.mark.parametrize("reply", ["ok thanks", "sure, whatever", "fix 2", "skip 2"])
+def test_other_words_beside_a_yes_word_approve_nothing(mem, capsys, monkeypatch, tmp_path, reply):
+    reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
+    assert approved(capsys, monkeypatch) == [False, False, False]
+
+
 @pytest.mark.parametrize("reply", ["4", "2-4", "all but 7"])
 def test_a_number_outside_the_block_approves_nothing(mem, capsys, monkeypatch, tmp_path, reply):
     reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
@@ -2859,7 +2914,7 @@ def test_a_reply_only_told_claim_writes_nothing(mem, capsys, monkeypatch, tmp_pa
     assert code == 1 and len(facts(mem)) == before, out
     assert "is only the owner's reply, so it says nothing to a later reader" in out
     adds = [shlex.split(line) for line in out.splitlines() if line.startswith("  memory add ")]
-    if reply in ("3", "ok"):
+    if reply == "3":
         assert not adds and "Save the words that the reply answers" in out, out
         return
     assert adds == [

@@ -287,7 +287,9 @@ def test_no_word_but_a_negation_stems_to_not(word):
     "prompt",
     ["yes", "Yes.", "y", "yep", "go ahead", "Do it", "do that", "approved", "sounds good",
      "ok, do it", "yes please", "yes, go ahead", "let's go ahead", "Yes!",
-     "sounds good, go with that", "What does option 2 mean? Otherwise, go ahead."],
+     "sounds good, go with that", "What does option 2 mean? Otherwise, go ahead.", "ok",
+     "okay", "sure", "yeah", "yup", "please do", "ok, go ahead", "sure, go ahead",
+     "ok sounds good", "go for it", "ship it", "proceed", "agreed", "lgtm"],
 )  # fmt: skip
 def test_a_short_yes_is_an_approval(prompt):
     assert is_approval(prompt)
@@ -459,7 +461,6 @@ def test_a_sentence_ends_before_the_marks_that_close_bold():
         "Yes, and also delete the logs",
         "yes but only for tests",
         "yes?" + " x",
-        "lgtm",
         "Fix the parser",
         "go with your rec, but skip the docs",
         "go with your rec",

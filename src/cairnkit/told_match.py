@@ -120,9 +120,12 @@ _QUESTION = re.compile(
 # A hypothetical states no rule. A plain condition does: "If you touch the schema, update
 # FORMAT.md" is a rule, and `if` is a strict word, so a claim that drops the condition fails.
 _CONDITION = re.compile(r"(?i)^(?:what if|suppose|imagine)\b")
+# How owners say yes. A plain "ok" or "sure" is a yes: the closing question is the only way to
+# confirm, so a narrow list makes the owner answer the same question again and again.
 APPROVALS = frozenset(
-    {"yes", "y", "yep", "go ahead", "do it", "do that", "approved", "sounds good", "ok do it",
-     "go with that", "go with it"}
+    {"yes", "y", "yep", "yup", "yeah", "ok", "okay", "sure", "go ahead", "do it", "do that",
+     "approved", "sounds good", "go with that", "go with it", "please do", "go for it",
+     "ship it", "proceed", "agreed"}
 )  # fmt: skip
 # These approve the agent's recommendation, not its closing question: that question is often not
 # the recommendation. So they bind only the sentences that recommend (`recommended`), never the
@@ -469,15 +472,21 @@ def is_approval(prompt: str) -> bool:
 
 
 Selection = tuple[str, tuple[int, ...]]  # ("all" | "some" | "all_but" | "none", item numbers)
-_NUM = r"#?\d+(?:\s*(?:-|\u2013|to)\s*#?\d+)?"
-_NUMS = rf"{_NUM}(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*){_NUM})*"
+_NUM = r"#?[1-9]\d*(?:\s*(?:-|\u2013|to)\s*#?[1-9]\d*)?"
+_NUMS = rf"{_NUM}(?:(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*)|\s+){_NUM})*"
+_GOOD = r"(?:good|ok|okay|fine|approved|yes)"
 _SOME = re.compile(
-    r"(?:(?:yes|ok|okay|approve|approved|go with|go ahead with),?\s+)?(?:to\s+)?"
-    rf"(?P<nums>{_NUMS})(?:\s+(?:look|looks|are|is))?(?:\s+(?:good|ok|okay|fine|approved))?"
+    r"(?:(?P<lead>[a-z ,']+?),?\s+(?:to\s+)?)?"
+    rf"(?P<nums>{_NUMS})(?:\s+only)?(?:\s+(?:look|looks|are|is))?(?:,?\s+{_GOOD})?(?:,?\s+please)?"
 )
+# Besides an all-word run, these words may lead the numbers of a pick: "go with 2", "just 2".
+_PICK_LEADS = frozenset({"go with", "go ahead with", "only", "just"})
+# The lead of "all but 2" is any all-word run: "ok but not 2", "sure, go ahead except 3".
 _ALL_BUT = re.compile(
-    r"(?:all|yes|approve all|yes to all|all good),?\s+(?:but|except)\s+(?:not\s+)?"
+    r"(?P<lead>[a-z ,']+?),?\s+(?:but|except)\s+(?:not\s+|skip\s+|without\s+)?"
     rf"(?P<nums>{_NUMS})"
+    rf"|(?:skip|not|except|without)\s+(?P<rest_nums>{_NUMS}),?\s+(?:the\s+)?(?:rest|others)"
+    rf"(?:\s+(?:look|looks|are|is))?\s+{_GOOD}"
 )
 _RANGE = re.compile(r"#?(\d+)(?:\s*(?:-|\u2013|to)\s*#?(\d+))?")
 # Past this, a number names no item: a range such as "1-1000" selects nothing.
@@ -506,9 +515,20 @@ def reply_selection(sentence: str) -> Selection | None:
             return ("none", ())
         return None
     for kind, pattern in (("all_but", _ALL_BUT), ("some", _SOME)):
-        if (found := pattern.fullmatch(text)) and (nums := _numbers(found["nums"])):
+        found = pattern.fullmatch(text)
+        if not found or not _approving_lead(found.groupdict().get("lead"), kind):
+            continue
+        if nums := _numbers(found["nums"] or found.groupdict().get("rest_nums") or ""):
             return (kind, nums)
     return None
+
+
+def _approving_lead(lead: str | None, kind: str) -> bool:
+    """The words before the numbers say yes: "ok but not 2", "yes to 2", "go with 2"."""
+    if lead is None:
+        return True
+    words = _letters(lead)
+    return bool(_ALL_RUN.fullmatch(words)) or (kind == "some" and words in _PICK_LEADS)
 
 
 def approves_recs(prompt: str) -> bool:
