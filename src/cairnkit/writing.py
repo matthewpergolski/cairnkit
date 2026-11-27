@@ -570,7 +570,6 @@ def add_fact(memory: Memory, args) -> str | None:
         )
     if target and supersedes:
         note_change(memory, target, f"replaced by {fact['id']}")
-        pending_asks.passed(memory, [target["id"]], "superseded")
     if not data_rule and not claimed and fact["basis"] == DEFAULT_BASIS:
         print(
             f"note: saved with basis {DEFAULT_BASIS}, the default. Add --basis seen if you "
@@ -724,8 +723,6 @@ def change_fact(memory: Memory, args) -> None:
         raise Refused(f"{where}{text}. No fact changed.") from None
     append_records(memory.writer_file(writer), records, root=memory.dir)
     _refresh_followups(memory)
-    for gate, (status, _, _) in decided:
-        pending_asks.passed(memory, [state["id"] for state in gate.told], status)
     for state in states:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for fact_id in ids:
@@ -967,7 +964,6 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
         "writer": writer_name(memory.project.root),
     }
     append_records(memory.writer_file(change["writer"]), [_validated(change)], root=memory.dir)
-    pending_asks.passed(memory, [fact_id], "lasting")
 
 
 _ID_IN_LINE = re.compile(r'"id"\s*:\s*"([^"]+)"')

@@ -32,7 +32,10 @@ from test_told_claims import (  # noqa: F401
     transcripts,
 )
 
+from cairnkit import pending_asks
 from cairnkit.cli import main
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
 
 OTHER = "Never force push to main."
 
@@ -745,8 +748,8 @@ APPROVED_RUN = "memory: the owner approved"
 
 
 def pending(mem):
-    path = mem / ".sessions" / "asks.json"
-    return json.loads(path.read_text())["asks"] if path.exists() else []
+    """The rows of asks.json that still wait: each read drops a row whose change is made."""
+    return pending_asks.rows(Memory.open(find_project(), None))
 
 
 def refused_end(capsys, monkeypatch, *ids, reason="It is stale."):
@@ -797,6 +800,51 @@ def test_a_two_id_change_saves_one_row_for_each_id(mem, capsys, monkeypatch):
     assert end(capsys, monkeypatch, a)[0] == 0
     [row] = pending(mem)
     assert row["id"] == b and row["state"] == "open"
+
+
+def test_a_yes_to_the_refusals_own_two_id_ask_shows_no_row_again(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, UV_RULE))
+    b = added(owner_add(capsys, OTHER))
+    out = refused_end(capsys, monkeypatch, a, b)
+    ask = out.split('REASON: "')[1].split('" After')[0].replace("REASON", "Both are stale")
+    assert ask.endswith(f"End {a} and {b}?"), ask
+    agent_says(ask)
+    out = prompt(capsys, monkeypatch, "yes")
+    assert WAITS not in out, out
+    assert end(capsys, monkeypatch, a, b)[0] == 0
+    assert pending(mem) == []
+
+
+def test_a_row_goes_when_the_owner_enforces_the_rule_at_a_terminal(mem, capsys, monkeypatch):
+    a = ref_rule(capsys)
+    prompt(capsys, monkeypatch, "tidy the rules")
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", "ci:lint", "--reason", "x")
+    assert code == 1 and pending(mem), out
+    assert main(["change", a, "--enforced-by", "ci:lint", "--reason", "owner"]) == 0
+    assert shown_lines(prompt(capsys, monkeypatch, "what next", session="t")) == []
+    assert pending(mem) == []
+
+
+def test_a_row_goes_when_the_owner_makes_the_rule_advisory_at_a_terminal(
+    mem, repo, capsys, monkeypatch
+):
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_uv.py").write_text("")
+    a = ref_rule(capsys, "--enforced-by", "test:tests/test_uv.py")
+    prompt(capsys, monkeypatch, "tidy the rules")
+    code, out = agent_change(capsys, monkeypatch, a, "--no-enforced-by", "--reason", "x")
+    assert code == 1 and pending(mem), out
+    assert main(["change", a, "--no-enforced-by", "--reason", "owner"]) == 0
+    assert shown_lines(prompt(capsys, monkeypatch, "what next", session="t")) == []
+
+
+def test_a_row_goes_when_the_owner_keeps_the_rule_at_a_terminal(mem, capsys, monkeypatch):
+    a = short_owner_rule(capsys, monkeypatch)
+    prompt(capsys, monkeypatch, "tidy the rules")
+    code, out = as_agent(monkeypatch, capsys, "keep", a, "--reason", "it still applies")
+    assert code == 1 and pending(mem), out
+    assert main(["keep", a]) == 0
+    assert shown_lines(prompt(capsys, monkeypatch, "what next", session="t")) == []
 
 
 def test_add_supersedes_saves_the_replace_ask_with_the_new_id(mem, capsys, monkeypatch):

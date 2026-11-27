@@ -9,9 +9,9 @@ One row for each key (id, status, path, new). A row holds no ask text and no com
 built when they show, from the fact as it is then (`owner_ask`), with the reason cleaned and
 each command word quoted. Only the ask that ends a row (`End ID?`) can be approved, so no stored
 text is ever approved. A gate refusal of an agent writes a row (`save`) only when the gate is
-the only reason; a gated write that passes removes it (`passed`). Each read reconciles: a row
-whose fact is gone or no longer needs the owner, whose new fact is not active, or that is older
-than ASK_DAYS goes. A declined row stays declined until it is that old, so the ask does not
+the only reason. Each read reconciles with the facts, whoever changed them: a row goes when its
+fact is gone or no longer needs the owner, when its change is already made (`_made`), when its
+new fact is not active, or when it is older than ASK_DAYS. A declined row stays declined until it is that old, so the ask does not
 come back after the owner's no.
 
 The prompt hook (`at_prompt`), at an owner prompt that starts a turn, marks a row as shown in
@@ -97,10 +97,26 @@ def _read(memory: Memory) -> list[dict]:
     return [row for row in rows if _valid(row)] if isinstance(rows, list) else []
 
 
+# A change that leaves the fact active is made when the fact shows it. The other changes move
+# the fact out of active, so `needs_owner` is False once they are made.
+_MADE = {
+    "lasting": lambda state, row: state.get("scope", "long") == "long",
+    "enforced": lambda state, row: state.get("enforced_by") == row["path"],
+    "advisory": lambda state, row: not state.get("enforced_by"),
+}
+
+
+def _made(state: dict, row: dict) -> bool:
+    done = _MADE.get(row["status"])
+    return bool(done and done(state, row))
+
+
 def _live(memory: Memory, row: dict, moment: float) -> bool:
     state = memory.fact(row["id"])
     if state is None or not owner_evidence.needs_owner(memory, state, row["status"]):
         return False  # for example, the owner ended the fact at a terminal
+    if _made(state, row):
+        return False
     new = memory.fact(row["new"]) if row["status"] == "superseded" and row["new"] else None
     if row["status"] == "superseded" and row["new"] and (not new or new["status"] != "active"):
         return False
@@ -171,18 +187,6 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
     return WAIT
 
 
-def passed(memory: Memory, ids: list[str], status: str | None) -> None:
-    """A gated write passed: its rows are done."""
-    if not ids or not _path(memory).exists():
-        return
-
-    def change(found: list[dict]) -> None:
-        found[:] = [row for row in found if not (row["id"] in ids and row["status"] == status)]
-
-    with contextlib.suppress(OSError):
-        _change(memory, change)
-
-
 def line(memory: Memory, row: dict) -> str:
     """The ask as the owner sees it, built from the fact as it is now."""
     state = memory.fact(row["id"]) or {"id": row["id"]}
@@ -216,8 +220,12 @@ def waiting(memory: Memory) -> bool:
     return _path(memory).exists() and bool(_read(memory))
 
 
-def _flat(text: str) -> str:
-    return " ".join(text.strip(" *_`").split()).lower()
+def _asks_for(row: dict, sentence: str) -> bool:
+    """The agent's sentence is the ask of the row, alone or joined with other ids ("End A and
+    B?"), as the gate reads an approval."""
+    return owner_evidence.asks(
+        row["status"], sentence, row["id"], "approval", row["path"], row["new"]
+    )
 
 
 def _keeps(row: dict, typed: str) -> bool:
@@ -246,16 +254,16 @@ def at_prompt(
     if not waiting(memory):
         return []
 
+    said = sentences(message or "")
+
     def change(found: list[dict]) -> tuple[list[dict], list[dict]]:
-        numbers = {_flat(item.text): item.n for item in block.asks}
         approved, shown, moment = [], [], time.time()
         for row in found:
             if row["state"] != "open":
                 continue
-            sentence = ask(row)
-            if message and sentence.lower() in message.lower() and key not in row["shown"]:
+            if any(_asks_for(row, sentence) for sentence in said) and key not in row["shown"]:
                 row["shown"].append(key)
-            n = numbers.get(_flat(sentence))
+            n = next((item.n for item in block.asks if _asks_for(row, item.text)), None)
             if n is not None and n in reply.chosen:
                 approved.append(row)
             elif _declines(reply, n) or _keeps(row, typed):
