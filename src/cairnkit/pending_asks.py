@@ -11,8 +11,8 @@ each command word quoted. Only the ask that ends a row (`End ID?`) can be approv
 text is ever approved. A gate refusal of an agent writes a row (`save`) only when the gate is
 the only reason. Each read reconciles with the facts, whoever changed them: a row goes when its
 fact is gone or no longer needs the owner, when its change is already made (`_made`), when its
-new fact is not active, or when it is older than ASK_DAYS. A declined row stays declined until it is that old, so the ask does not
-come back after the owner's no.
+new fact is not active, or when it is older than ASK_DAYS. A declined row keeps the time of the
+no, so the ask does not come back for ASK_DAYS after the owner's no.
 
 The prompt hook (`at_prompt`), at an owner prompt that starts a turn, marks a row as shown in
 the session when the agent's message held its ask, answers the rows that the owner's reply to

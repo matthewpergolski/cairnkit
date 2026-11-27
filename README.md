@@ -116,7 +116,7 @@ complete. Remove a row in the change that fixes it.
 | Each agent gets the same result | Cursor adds no text at a prompt. News waits for its next `Shell`, `Write` or `Delete` tool result. The load after a compaction waits for that result or its next stop. This comes from its public docs. No real Cursor run tested it. |
 | Each agent gets the same result | A subagent gets a load at its start on Claude Code and Codex. The hook is also written for Grok Build, but nobody tested it. These stay unwired, so a subagent misses the memory unless its brief says to run `memory load`: Cursor, because its docs let `subagentStart` only allow or deny; Pi, because it has no built-in subagents; OpenCode, because its docs name child sessions and no plugin event for them. |
 | Each agent gets the same result | The prompt that names new native memory notes reads only Claude Code's store. OpenCode has no per-prompt news. It hears news after a `bash` tool. |
-| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked, or the closing question the owner approved in that session; for Claude Code, Codex, Grok Build, OpenCode and Pi the session's transcript must hold that evidence. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
+| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked (with the last sentence of its question), or an ask the owner approved in that session; for Claude Code, Codex, Grok Build, OpenCode and Pi the session's transcript must hold that evidence. Text that the owner pastes confirms a plain fact, so text that someone planted in the paste confirms a fact too; a rule from a paste needs one yes. A paste of the owner's own input (`❯ yes`) can approve an ask. A yes to a numbered list of asks approves each item, also an item that injected text put in the agent's message, up to 9 items. A change that waits for the owner's yes shows in each session of the memory until the owner answers it, for at most 14 days. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
 | Capture | A fact that the agent never writes is lost. A stop can make the agent answer, and it cannot make the agent write: "nothing is worth a fact" ends the check. This is an accepted risk in [the test record](docs/forgetting-tests.md#accepted-risks). Pi in print mode has no later turn, so its check waits for the next run of that session. A Grok Build stop may not reach the model: its hook docs call `Stop` passive and no real run has tested it. So the check also waits for its next tool result. A session that ends first never hears it. |
 | Capture | The check for what the owner stated reads English words in a prompt: Claude Code, Codex, Cursor, Pi and OpenCode. On a labelled set of 182 ordinary prompts and 60 statements, it gave 2 false fires and 1 miss. One author wrote the set. Grok Build and the generic adapter give no prompt, so they get only the check for changed work, once in a session. A statement after 600 characters of a prompt is not read. |
 | Hands-off | A stop that carries no event can still block once, to give the load to Grok Build when no tool ran, or to Cursor after a compaction when no tool ran. These tools have no other way to add it. The generic adapter has only stop, so its news also arrives there. A health warning blocks like a health error, once, because `--strict` fails on it. A secret warning about a file that the session did not write does not block. The file time says which file the session wrote, so a file copied with its old time counts as old. A secret in a stored fact blocks once, also an old one, because a new shape can catch it. |
@@ -545,14 +545,17 @@ a pick count as typed words, read from the tool result, never from the tool inpu
 writes, and only when the transcript holds the answer row `"question"="pick" notes: ...`; a
 claim can hold the dialog's question before the label, as `Q? LABEL.`, `Q: LABEL`, `Q - LABEL`
 or `Q — LABEL`, with only case, spaces and end marks of the question changed, and the transcript
-must then hold the pair `"QUESTION"="LABEL"`; a label of fewer than four words, such as `Both
+must then hold the pair `"QUESTION"="LABEL"`; only the last sentence of the question, when it ends
+in `?`, can stand before the label, because the sentences before it are the agent's context; a label of fewer than four words, such as `Both
 specs`, says nothing alone, so a claim of only that label writes nothing and the add prints the
 command with the question and the label; a typed prompt of the same words still binds; a `Yes`
 or `Approved` to a dialog question that is a save ask, such as `Shall I save the rule: never
 merge on a Friday?`, approves that ask as a typed yes does, so the claim is the rule; a pick
 never ends a fact), and, when the prompt is a short yes (`yes`,
-`y`, `yep`, `go ahead`, `do it`, `do that`, `approved`, `sounds good`, `ok do it`, `go with
-that`, or a few of them in a row such as `yes, go ahead` or `let's do it`), the question that
+`y`, `yep`, `yup`, `yeah`, `ok`, `okay`, `sure`, `go ahead`, `do it`, `do that`, `approved`,
+`sounds good`, `please do`, `go for it`, `ship it`, `proceed`, `agreed`, `go with that`, the
+words that approve a list of asks, such as `i approve`, `all good`, `lgtm` or `looks good`, or a
+few of them in a row such as `ok, go ahead` or `let's do it`), the question that
 ends the agent's message just before it, read from the transcript that the hook names. Only that
 closing question counts, so the claim must be in it. On the message's last line, a save ask of
 more than one sentence counts whole: in "Done. Shall I save the rule: Never merge on a Friday.
@@ -569,7 +572,7 @@ which, who, where or when (not `what about`, `how about`, `why not` or `what if`
 fact id and no word such as not, only or before. The approval must be in the words that the owner
 typed (a quoted `> yes` approves nothing), and the transcript must hold the whole proposal in one
 agent message. A pick in an agent question later in the turn ends the approval. `ok thanks`,
-`correct`, `yes, and also ...`, `I'll do it` (the owner takes the task), any other question or
+`sure, whatever`, `correct`, `yes, and also ...`, `I'll do it` (the owner takes the task), any other question or
 sentence beside the yes (`Can you leave out the stash rule? Go with your recs.`, `If not, go
 ahead`), and a yes with a digit or a word of another script (`yes 2`) approve nothing. Only the words that the owner typed count, for a `told` claim and for the end of a
 fact that a person stated. A fenced block, a paste that Claude Code wraps in
@@ -619,14 +622,17 @@ newest sentence by the time that the owner gave it decides, so words typed in a 
 yes count after the yes. Claude Code also runs the prompt hook, in the middle of a turn, for a
 task notification, the note of a side agent and a `memory check` line. Such a prompt, and a
 prompt that is only a paste of other text, has no owner words, so it does not end the turn; a
-notification adds no evidence. A paste of the owner's own input starts a turn.
+notification adds no evidence. A paste of the owner's own input starts a turn when nothing
+stands beside it, so a pasted shell log that starts with `❯ ` does not.
 One reply can answer a numbered list of asks that ends the agent's message. Each item must be
 an ask (`1. Shall I save the rule: ...?`, or an ask that memory printed, such as `End ID?`),
-else the list is no block and only the closing ask counts. A yes (`yes`, `yes to all`, `i
-approve`, `all good`, `lgtm`, `they look good`) approves each item, unless the line before the
-list asks a question: then the list offers options, and only a number picks one. Numbers pick
-items: `2`, `#2`, `1-3 look ok`, `1 and 3`, `yes to 1, 2`, `all but 2`, `all except 2`. A number
-outside the list approves nothing. Other sentences may stand beside a selection, with three
+else the list is no block, and a yes approves nothing. A yes (`yes`, `ok`, `sure`, `yes to all`,
+`i approve`, `all good`, `lgtm`, `they look good`) approves each item, unless the line before
+the list asks a question: then the list offers options, and only a number picks one. Numbers
+pick items: `2`, `#2`, `1-3 look ok`, `1 and 3`, `1 3`, `only 1 and 3`, `2 only`, `yes to 1, 2`,
+`all but 2`, `all except 2`, `ok but not 2`, `skip 2, rest ok`. A number outside the list
+approves nothing, and so does a number with a leading zero (`0018` names work). A numbered line
+that the owner writes (`1. fix the flaky test`) is the owner's own list, never a pick. Other sentences may stand beside a selection, with three
 vetoes: a sentence that names an item number leaves that item out ("Change 2 to use pnpm."); a
 quote of an item's words leaves it out (`what do you mean by "rename the cache dir"?`); a
 sentence with a take-back word (wait, hold, not, keep, ...) cancels the whole reply, or only the

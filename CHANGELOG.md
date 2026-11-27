@@ -221,19 +221,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   At the owner's next message, in any session, the prompt hook shows each waiting ask that the
   session's agent did not show yet, for the numbered list that ends the agent's reply. The owner's
   reply answers them: the hook prints the ready command of each approved ask, and "no" or a reply
-  that leaves an ask out declines it. A declined ask does not come back; an ask goes after 14
-  days, and when its fact no longer needs the owner. The file holds no ask text and no command,
-  and only the last sentence of a shown ask can be approved.
+  that leaves an ask out declines it. A declined ask stays declined for 14 days from the no;
+  after that, a new refusal asks again. An ask goes after 14 days, when its fact no longer needs
+  the owner, and when its change is made, also by the owner at a terminal. The file holds no ask
+  text and no command, a row with a field of another shape (an id that is no id, a path with a
+  space, a `?` or a quote) is dropped, and only the last sentence of a shown ask can be approved.
+  An agent cannot promote a stated fact to a path with a space, a `?` or a quote, because no ask
+  can name it.
 - One owner reply can answer a numbered list of asks that ends the agent's message. "yes" or "yes
-  to all" approves each item, and numbers pick items ("2", "1-3 look ok", "all but 2"). Each item
-  must be an ask ("1. Shall I save the rule: ...?", or "End ID?"), else only the closing ask
-  counts. A number in another sentence, a quote of an item's words, or a take-back word leaves
+  to all" approves each item, and numbers pick items ("2", "1-3 look ok", "all but 2", "ok but
+  not 2", "only 1 and 3"). Each item must be an ask ("1. Shall I save the rule: ...?", or "End
+  ID?"); a numbered list that ends the message with an item that asks nothing approves nothing.
+  A numbered line that the owner writes ("1. fix the flaky test") is the owner's own list, never
+  a pick. A number in another sentence, a quote of an item's words, or a take-back word leaves
   items out. Each item approves only its ask, never the fact words or the reason before it, and
   one item's "never" no longer keeps another item's fact. Before, a yes to "1. End A? 2. End B?"
   ended only B. An item that offers a choice stays open: a claim of it writes nothing, and the
   agent saves its reading with `--basis guess`. The agent instructions say how to ask several
   things at once. The stored approval now holds `items` and `open`, not `text`, so an approval in
   flight from before the upgrade is lost; it lived for one turn.
+- A plain yes now approves the closing question: "ok", "okay", "sure", "yeah", "yup", "please
+  do", "go for it", "ship it", "proceed", "agreed", and runs such as "ok, go ahead". Before, only
+  a few words such as "yes" and "go ahead" approved, so an owner who said "ok" got the same
+  question again.
 - A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
   now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
   session. The error lists one ready `memory add` for each save ask that the reply approved.
@@ -243,18 +253,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owner's evidence and the claim only does not copy it, the add output ends with one closing
   question for the agent ("Shall I save the rule: TEXT?", or "Shall I save this: TEXT?" for a
   fact), and after the owner's yes the same add with `--supersedes ID` binds. The question holds
-  the whole claim; a claim longer than 1200 characters gets no question. With no evidence to
+  the whole claim; a claim longer than 1200 characters, or one that no yes to one question can
+  confirm (a claim with a question in it), gets no question. With no evidence to
   read (no owner prompt, a transcript that cannot be read), the output gives no question.
 - A message that is only a paste now counts. A paste confirms a plain fact ("told: confirmed by
   text the owner pasted in this session"), and an agent can end such a fact, because a paste can
   hold someone else's words. A rule that only a paste holds loads as data, and the add output
   gives the closing question; after the owner's yes, the same add binds. A paste of the owner's
-  own input (`❯ ` on its first line, the glyph of Claude Code's input box) starts a turn and can
-  answer a closing question, but binds no rule and ends no fact. The agent lines after the input
+  own input (`❯ ` on its first line, the glyph of Claude Code's input box) that stands alone
+  starts a turn and can answer a closing question, but binds no rule and ends no fact. A pasted
+  shell log that starts with the same glyph keeps the turn open. The agent lines after the input
   in that paste, and any other text beside it, make it approve nothing. The newest 4 pastes are
   kept apart from the 12 typed prompts.
 - A pick in an agent question binds with its question. The claim "Which specs should I write
   next? Both specs." now binds, and the transcript must hold the pair `"QUESTION"="Both specs"`.
+  Only the last sentence of the question, when it ends in `?`, can stand before the label: the
+  agent's context before it never binds.
   A claim of only a label of fewer than four words, such as "Both specs", says nothing to a later
   reader, so `memory add` writes nothing, exits 1 and prints the command with the question and
   the label. A typed prompt of the same words still binds. A `Yes` to a dialog question that is
