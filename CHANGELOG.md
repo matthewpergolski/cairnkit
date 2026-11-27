@@ -223,6 +223,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fact), and after the owner's yes the same add with `--supersedes ID` binds. The question holds
   the whole claim; a claim longer than 1200 characters gets no question. With no evidence to
   read (no owner prompt, a transcript that cannot be read), the output gives no question.
+- A message that is only a paste now counts. A paste confirms a plain fact ("told: confirmed by
+  text the owner pasted in this session"), and an agent can end such a fact, because a paste can
+  hold someone else's words. A rule that only a paste holds loads as data, and the add output
+  gives the closing question; after the owner's yes, the same add binds. A paste of the owner's
+  own input (`❯ ` on its first line, the glyph of Claude Code's input box) starts a turn and can
+  answer a closing question, but binds no rule and ends no fact. The agent lines after the input
+  in that paste, and any other text beside it, make it approve nothing. The newest 4 pastes are
+  kept apart from the 12 typed prompts.
 - A pick in an agent question binds with its question. The claim "Which specs should I write
   next? Both specs." now binds, and the transcript must hold the pair `"QUESTION"="Both specs"`.
   A claim of only a label of fewer than four words, such as "Both specs", says nothing to a later

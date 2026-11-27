@@ -8,20 +8,22 @@ state (see session.py), so the other hooks of a session do not read or write it.
      "ids": [the session ids that the hooks saw, newest last],
      "transcripts": [the transcript paths of the session, at most TRANSCRIPTS_KEPT, newest last],
      "built": the one of them that the hook built because no payload named it, or absent,
-     "prompts": [{"at", "text"}],                # the newest PROMPTS_KEPT owner prompts
-     "choices": [{"at", "kind", "text", "answer"}],  # answers to agent questions, this turn only
+     "prompts": [{"at", "text", "kind"?}],  # the newest PROMPTS_KEPT typed prompts, and the
+                                           # newest PASTES_KEPT paste bodies ("kind": "pasted")
+     "choices": [{"at", "kind", "text", "answer", "question"?, "cut"?}],  # this turn only
      "approval": {"at", "text", "prompt", "recs"?} | null}  # what this turn's "yes" approved
 
-A prompt keeps only what the owner typed (`signals.owner_typed`): a paste, a quoted line, a
-side agent's note and a quoted sentence are someone else's words. A free answer to an agent
-question and a note on a pick are cleaned the same way. The proof cleans the transcript's
-prompts the same way. Each text is masked as a whole, then cut. A prompt with words that the
-owner typed starts a turn, so it clears the choices and the approval of the turn before, also
-when its words are kept as no evidence because they name a command of this tool; a prompt
-with none leaves them. The prompt hook writes it, and the hook after a tool adds the label
-that the owner picked in an agent question; that pick ends the approval of the turn. `memory
-add` reads it (`check_claim`), and so does `memory change` when an agent ends a fact that a
-person stated (`names_ids`).
+A prompt keeps only what the owner typed (`signals.owner_parts`): a quoted line, a side agent's note
+and a quoted sentence are someone else's words. A paste body is kept apart, as a "pasted" row: it
+confirms a fact, never a rule, and never ends a fact. A paste of the owner's own input (its first
+line starts with Claude Code's input glyph) only answers a closing question. A free answer to an
+agent question and a note on a pick are cleaned the same way. The proof cleans the transcript's
+prompts the same way. Each text is masked as a whole, then cut. A prompt with words that the owner
+typed starts a turn, so it clears the choices and the approval of the turn before, also when its
+words are kept as no evidence because they name a command of this tool; a prompt with none leaves
+them. The prompt hook writes it, and the hook after a tool adds the label that the owner picked in
+an agent question; that pick ends the approval of the turn. `memory add` reads it (`check_claim`),
+and so does `memory change` when an agent ends a fact that a person stated (`names_ids`).
 
 The approval. When the owner's own words are a short yes (see `is_approval`; a question that
 asks for information can stand beside it), the prompt hook reads the agent's last message from
@@ -93,7 +95,13 @@ from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import mask
 from cairnkit.selection import clean, load_text, person_said, shell_word
 from cairnkit.session import state_path, write_state
-from cairnkit.signals import owner_typed, starts_a_turn, without_quoted_sentences
+from cairnkit.signals import (
+    OwnerParts,
+    owner_parts,
+    owner_typed,
+    starts_a_turn,
+    without_quoted_sentences,
+)
 from cairnkit.skills import running_tool
 from cairnkit.told_match import (
     APPROVALS,
@@ -128,6 +136,8 @@ from cairnkit.transcripts import (
 
 PROMPTS_KEPT = 12
 PROMPT_CHARS = 1500
+# Pastes are kept apart from typed prompts, so a run of pastes pushes out no typed prompt.
+PASTES_KEPT = 4
 CHOICES_KEPT = 8
 CHOICE_CHARS = 1000
 PROPOSAL_CHARS = 1200
@@ -170,6 +180,7 @@ RESPONDED = "The user responded: "
 AWAY = ("the user may be away from keyboard", "Before going idle the user had selected: ")
 VIA = {
     "prompt": "words the owner typed in this session",
+    "pasted": "text the owner pasted in this session",
     "choice": "the option the owner picked in this turn",
     "approval": "the proposal the owner approved in this turn",
     "recs": "the proposal the owner approved in this turn (a yes to the recommendations)",
@@ -180,6 +191,10 @@ APPROVAL_ONLY = (
     'its words are only a reply such as "yes" or "ok", which says nothing to a later reader'
 )
 NO_COPY = "it is no copy of one sentence the owner said in this session"
+PASTED_RULE = (
+    "the owner's words for it are only in text that the owner pasted, and a pasted rule could "
+    "be anyone's words"
+)
 # A label this short says nothing alone ("Both specs"), so it binds only with its question.
 SHORT_LABEL_WORDS = 4
 SHORT_PICK = "its words are only a short label that the owner picked, without its question"
@@ -297,18 +312,25 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     if known is None:
         return  # a prompt from another transcript is no prompt of this session
     moment = time.time()
-    own = _own_words(memory, prompt)
+    parts = owner_parts(prompt)
+    own = _kept(memory, parts.typed, PROMPT_CHARS) if parts.typed else ""
     turn = starts_a_turn(prompt)
     prompts = _list(old, "prompts")
     if own:
         prompts.append({"at": moment, "text": own})
+    prompts += [{"at": moment, "text": row, "kind": "pasted"} for row in _pasted(memory, parts)]
     approval = None
     # Both the owner's own words and the prompt with only its quoted sentences gone must
     # approve: a quoted "> yes" approves nothing, and a paste or a quoted line beside a yes
     # vetoes it. The quoted sentences go from both, so a question about a quote still stands.
-    typed, unquoted = owner_typed(prompt), without_quoted_sentences(prompt)
-    recs = bool(own) and approves_recs(typed) and approves_recs(unquoted)
-    if recs or (own and is_approval(typed) and is_approval(unquoted)):
+    # With no typed words, a paste of the owner's own input answers when it stands alone.
+    if parts.typed:
+        typed, unquoted = parts.typed, without_quoted_sentences(prompt)
+    else:
+        typed = unquoted = _input_words(parts)
+    said = _kept(memory, typed, PROMPT_CHARS) if typed else ""
+    recs = bool(said) and approves_recs(typed) and approves_recs(unquoted)
+    if recs or (said and is_approval(typed) and is_approval(unquoted)):
         roots = transcripts.project_roots(memory)
         source = transcript if transcript in known else known[-1] if known else None
         message = last_agent_message(agent, source, prompt, roots) or ""
@@ -321,7 +343,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
             approval = {
                 "at": moment,
                 "text": text,
-                "prompt": own,
+                "prompt": said,
                 **({"recs": True} if recs else {}),
             }
     data = {
@@ -329,7 +351,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
         "agent": agent,
         "ids": _ids(old, key, agent),
         "transcripts": known,
-        "prompts": prompts[-PROMPTS_KEPT:],
+        "prompts": _trimmed(prompts),
         "choices": [] if turn else _list(old, "choices"),
         "approval": approval if turn else old.get("approval"),
     }
@@ -339,10 +361,39 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> None:
     write_state(memory, path, data)
 
 
-def _own_words(memory: Memory, prompt: str) -> str:
+def _typed_words(memory: Memory, parts: OwnerParts) -> str:
     """The prompt as it is kept: only what the owner typed, masked, cut."""
-    own = owner_typed(prompt)
-    return _kept(memory, own, PROMPT_CHARS) if own else ""
+    return _kept(memory, parts.typed, PROMPT_CHARS) if parts.typed else ""
+
+
+def _input_words(parts: OwnerParts) -> str:
+    """The owner's own input in a paste, as an answer: only when nothing stands beside it, and
+    with its quoted sentences gone."""
+    return without_quoted_sentences(parts.own_input).strip() if parts.input_alone else ""
+
+
+_STOP = re.compile(r"[.!?](?=\s)|\n")
+
+
+def _pasted(memory: Memory, parts: OwnerParts) -> list[str]:
+    """Each paste body as it is kept: masked, then cut at a whole sentence."""
+    rows = []
+    for body in parts.pasted:
+        text = mask(body, memory.env)
+        if len(text) > PROMPT_CHARS:
+            stops = [stop.end() for stop in _STOP.finditer(text, 0, PROMPT_CHARS)]
+            text = text[: stops[-1]] if stops else ""
+        if text.strip():
+            rows.append(text.strip())
+    return rows
+
+
+def _trimmed(prompts: list[dict]) -> list[dict]:
+    """The newest PROMPTS_KEPT typed prompts and the newest PASTES_KEPT pastes, in order."""
+    typed = [row for row in prompts if row.get("kind") != "pasted"][-PROMPTS_KEPT:]
+    pasted = [row for row in prompts if row.get("kind") == "pasted"][-PASTES_KEPT:]
+    kept = {id(row) for row in typed + pasted}
+    return [row for row in prompts if id(row) in kept]
 
 
 def _holder(value: object, depth: int = 3) -> dict | None:
@@ -600,6 +651,8 @@ class Seen:
     owner: frozenset[str]  # owner prompts
     agent: tuple[str, ...]  # agent messages
     tool: tuple[str, ...]  # the results of agent questions
+    pasted: frozenset[str] = frozenset()  # the paste bodies of owner prompts
+    own_input: frozenset[str] = frozenset()  # the owner's own input in a paste, as an answer
 
 
 def transcript_seen(memory: Memory, data: dict) -> Seen | None:
@@ -615,8 +668,9 @@ def transcript_seen(memory: Memory, data: dict) -> Seen | None:
         return None
     texts = {role: [text for r, texts in turns if r == role for text in texts] for role in
              ("owner", "agent", "tool")}  # fmt: skip
+    parts = [owner_parts(text) for text in texts["owner"]]
     return Seen(
-        frozenset(_own_words(memory, text) for text in texts["owner"]),
+        frozenset(_typed_words(memory, part) for part in parts),
         tuple(
             mask(text, memory.env) for text in texts["agent"][:PROOF_AGENT_TEXTS]
         ),  # newest first
@@ -624,6 +678,10 @@ def transcript_seen(memory: Memory, data: dict) -> Seen | None:
             mask(text, memory.env)
             for text in texts["tool"]
             if any(mark in text for mark in ANSWER_MARKS)
+        ),
+        frozenset(row for part in parts for row in _pasted(memory, part)),
+        frozenset(
+            _kept(memory, words, PROMPT_CHARS) for part in parts if (words := _input_words(part))
         ),
     )
 
@@ -647,17 +705,19 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
             forms[0] = f'"{question}"{forms[0]}'
         return bool(answer) and any(form in text for text in seen.tool for form in forms)
 
-    rows = [
-        (row, Evidence("prompt", str(row.get("text", ""))))
-        for row in _list(data, "prompts")
-        if seen is None or str(row.get("text", "")) in seen.owner
-    ]
+    def said(row: dict) -> Evidence | None:
+        text = str(row.get("text", ""))
+        pasted = row.get("kind") == "pasted"
+        proven = seen is None or text in (seen.pasted if pasted else seen.owner)
+        return Evidence("pasted" if pasted else "prompt", text) if proven else None
+
+    rows = [(row, item) for row in _list(data, "prompts") if (item := said(row))]
     rows += [(row, _choice(row)) for row in _list(data, "choices") if held(row)]
     approval = data.get("approval")
     if isinstance(approval, dict) and (
         seen is None
         or (
-            approval.get("prompt") in seen.owner
+            approval.get("prompt") in seen.owner | seen.own_input
             and any(
                 all(line in text for line in str(approval.get("text")).splitlines())
                 for text in seen.agent
@@ -691,19 +751,27 @@ def _session_evidence(memory: Memory) -> list[Evidence] | Verdict:
     return evidence(data, seen)
 
 
-def check_claim(memory: Memory, text: str) -> Verdict:
-    """Does a `told` claim of an agent match the owner's evidence of its session?"""
+def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
+    """Does a `told` claim of an agent match the owner's evidence of its session?
+
+    A pasted text confirms a fact, never a rule: a page, an email or another agent's output can
+    hold a planted rule, so a rule that only a paste holds needs one yes of the owner."""
     if only_approval(text):
         return Verdict(False, APPROVAL_ONLY)
-    items = _session_evidence(memory)
-    if isinstance(items, Verdict):
-        return items
+    found_items = _session_evidence(memory)
+    if isinstance(found_items, Verdict):
+        return found_items
+    items = [item for item in found_items if item.kind != "pasted"]
     found = best_match(text, items)
     if found is not None and _short_pick(found):
         typed = best_match(text, [item for item in items if item.kind != "choice"])
         if typed is None:
             return Verdict(False, SHORT_PICK, found, refusal=_short_pick_refusal(found))
         found = typed
+    if found is None:
+        found = best_match(text, [item for item in found_items if item.kind == "pasted"])
+        if found is not None and kind == "rule":
+            return Verdict(False, PASTED_RULE, askable=True)
     if found is None:
         return Verdict(False, NO_COPY, askable=True)
     return Verdict(True, VIA[found.kind], found)
@@ -1078,6 +1146,9 @@ def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     make it so (`shaped`)."""
     if status not in ACTIONS or not person_said(state):
         return False
+    words = state.get("owner_words")
+    if isinstance(words, dict) and words.get("via") == "pasted":
+        return False  # a paste could hold anyone's words, so the agent may end the fact
     if status == "purged":
         return not memory.shaped(state.get("id"))
     if status == "active":  # a promoted fact comes back freely, and an active one needs nothing

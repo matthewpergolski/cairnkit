@@ -306,10 +306,10 @@ def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
     """
     if args.basis != "told" or not running_tool() or getattr(args, "author", None):
         return None
-    verdict = owner_evidence.check_claim(memory, args.text)
+    verdict = owner_evidence.check_claim(memory, args.text, args.kind)
     summary = getattr(args, "summary", None)
     shown = isinstance(summary, str) and summary.strip() and args.kind != "rule"
-    if verdict.bound and shown and not owner_evidence.check_claim(memory, summary).bound:
+    if verdict.bound and shown and not owner_evidence.check_claim(memory, summary, args.kind).bound:
         return owner_evidence.Verdict(False, "its --summary is no copy of the owner's words")
     return verdict
 

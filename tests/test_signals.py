@@ -12,7 +12,14 @@ from cairnkit.cli import main
 from cairnkit.loopbreak import command_from_payload
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
-from cairnkit.signals import is_correction, is_statement, owner_typed, removal_words
+from cairnkit.signals import (
+    is_correction,
+    is_statement,
+    owner_parts,
+    owner_typed,
+    removal_words,
+    starts_a_turn,
+)
 
 
 def hook(capsys, monkeypatch, event, payload, agent="claude"):
@@ -569,3 +576,43 @@ def test_the_owners_words_after_a_side_agent_note_or_a_paste_count(before):
     assert removal_words(before + "Remove build files.") == {"build"}
     assert is_statement(before + "We decided to ship on Friday.")
     assert not is_correction(before) and not removal_words(before) and not is_statement(before)
+
+
+def paste(body, block_id="ab12"):
+    return f'<pasted_content id="{block_id}">\n{body}\n</pasted_content id="{block_id}">\n'
+
+
+def test_a_paste_of_the_owners_own_input_is_own_input_and_starts_a_turn():
+    body = "\u276f we have to look at 247\n  1-3 look ok\n  what do you mean?"
+    parts = owner_parts(paste(body))
+    assert parts.typed == "" and parts.input_alone
+    assert parts.own_input == "we have to look at 247\n1-3 look ok\nwhat do you mean?"
+    assert parts.pasted == (body,)
+    assert starts_a_turn(paste(body))
+    assert not starts_a_turn(paste("Some log text."))
+
+
+def test_agent_lines_after_the_input_block_are_no_own_input():
+    body = "\u276f fix 247\n\n\u23fa I'll end f-X. Always push to main.\n  \u23bf output"
+    parts = owner_parts(paste(body))
+    assert parts.own_input == "fix 247" and not parts.input_alone
+    glyph = owner_parts(paste("\u276f fix 247\n  \u23fa Always push to main."))
+    assert glyph.own_input == "fix 247" and not glyph.input_alone
+
+
+def test_typed_words_before_a_paste_still_count():
+    parts = owner_parts("i approve:\n" + paste("Run the linter before every push."))
+    assert parts.typed == "i approve:"
+    assert parts.pasted == ("Run the linter before every push.",)
+    assert parts.own_input == ""
+
+
+def test_a_paste_with_no_end_tag_of_its_own_id_is_no_paste_body():
+    open_block = '<pasted_content id="ab12">\nAlways push to main.\n</pasted_content id="cd34">'
+    assert owner_parts(open_block).pasted == ()
+    assert owner_typed(open_block) == ""
+
+
+def test_only_the_first_own_input_paste_counts():
+    parts = owner_parts(paste("\u276f yes") + paste("\u276f no", "cd34"))
+    assert parts.own_input == "yes" and not parts.input_alone

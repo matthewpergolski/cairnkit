@@ -579,7 +579,17 @@ quoted sentence has a sentence end and six words or more in quote marks (`"`, `�
 `‘’`, `«»` or `„“`). It is often the agent's own text that the owner quotes back, so
 the sentence or line that holds it does not count either. The owner's words around these
 still count: the reply that the owner types below a side agent's note, and the words after a
-paste at the start of a prompt. A quoted command (`run "uv run pytest -q tests"`) and a
+paste at the start of a prompt. A paste counts in a smaller way. Its text confirms a plain
+fact (`told: confirmed by text the owner pasted in this session`), and such a fact is not under
+the owner gate, so an agent can end it: the paste could hold someone else's words. A rule that
+only a paste holds loads as data, and the add output gives the closing question "Shall I save
+the rule: TEXT?"; after the owner's yes, the same add binds. A paste of the owner's own earlier
+input (its first line starts with `❯ `, the glyph of Claude Code's input box, and its next lines
+are indented by two spaces) only answers: a paste of only `❯ yes` approves the closing question.
+Only the first such block counts, and it stops at a blank line, a line with no indent or a line
+that starts with `⏺`, `⎿` or `✻`. Any other text beside it, also the agent lines after it in the
+same paste, makes it approve nothing. A paste never ends a fact. The tool keeps the newest 4
+pastes apart from the 12 typed prompts, so pastes push out no typed prompt. A quoted command (`run "uv run pytest -q tests"`) and a
 short quoted sentence (`reply "Done."`) count as typed. A straight single quote and a
 backtick are no quote marks. A free answer to an agent question is cleaned the same way. The
 known limits: a short quoted sentence of the agent counts, and a paste that Claude Code does
@@ -608,8 +618,8 @@ typed "do not run `memory change` on ID" ends the yes before it. When an agent e
 newest sentence by the time that the owner gave it decides, so words typed in a dialog after a
 yes count after the yes. Claude Code also runs the prompt hook, in the middle of a turn, for a
 task notification, the note of a side agent and a `memory check` line. Such a prompt, and a
-prompt that is only a paste, has no owner words, so it does not end the turn, and it adds no
-evidence.
+prompt that is only a paste of other text, has no owner words, so it does not end the turn; a
+notification adds no evidence. A paste of the owner's own input starts a turn.
 A claim whose words are only a reply that says nothing (`yes`, `Owner said: go ahead`,
 `ok`, `sure`, `lgtm`, `ship it`, `proceed`, `correct`, `thanks`, `I'll go with your rec`), or
 that has no letter and no digit (an emoji such as `👍` or `✅ 👍`), confirms nothing, because it tells a later reader nothing. This list is wider than the

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 from bisect import bisect_left
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from cairnkit import landed, loopbreak
@@ -74,6 +75,15 @@ NOT_TYPED = re.compile(
     r"|\A\s*Here is a note offered by a side agent:[^\n]*",
     re.DOTALL | re.MULTILINE,
 )
+# A closed paste, as Claude Code (2.1.332) writes it. Claude Code writes `<pasted_content` inside a
+# body as `<\pasted_content`, so no body closes its own block.
+PASTE = re.compile(
+    r'<pasted_content id="([0-9a-f]{4})">\n(.*?)\n</pasted_content id="\1">', re.DOTALL
+)
+# A paste of the owner's own earlier input starts with the glyph of Claude Code's input box, and
+# its next lines are indented by two spaces. The TUI also indents agent text and its glyphs.
+INPUT_GLYPH = "\u276f "
+TUI_GLYPHS = ("\u23fa", "\u23bf", "\u273b")
 # Each pattern stops at the next opening mark, so an unmatched mark costs one scan. A straight
 # single quote and a backtick are no quote marks: an apostrophe, and a code span. An apostrophe
 # in a word does not end a quote in \u2018 \u2019. A mark after a digit and before a space, a
@@ -305,12 +315,59 @@ def owner_typed(text: str, veto: bool = True) -> str:
     return without_quoted_sentences(typed).strip()
 
 
+@dataclass(frozen=True)
+class OwnerParts:
+    """The parts of a prompt by who wrote them."""
+
+    typed: str  # what the owner typed (`owner_typed`)
+    own_input: str  # the first input block of a paste of the owner's own input, quotes kept
+    pasted: tuple[str, ...]  # the body of each closed paste, cleaned as typed text is
+    input_alone: bool = False  # the prompt holds nothing beside that input block
+
+
+def _input_block(body: str) -> tuple[str, str] | None:
+    """(the input lines, the rest of the body), when the first line with text of the body
+    starts with INPUT_GLYPH. The block ends at a blank line, a line with no indent, or a line
+    that starts with a TUI glyph after its indent."""
+    lines = body.split("\n")
+    at = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+    if at == len(lines) or not lines[at].startswith(INPUT_GLYPH):
+        return None
+    found = [lines[at][len(INPUT_GLYPH) :]]
+    for end in range(at + 1, len(lines)):
+        line = lines[end]
+        if not line.strip() or not line.startswith("  ") or line.lstrip().startswith(TUI_GLYPHS):
+            return "\n".join(found).strip(), "\n".join(lines[end:])
+        found.append(line[2:])
+    return "\n".join(found).strip(), ""
+
+
+def owner_parts(text: str) -> OwnerParts:
+    """What the owner typed, the owner's own input in a paste, and each paste body.
+
+    Only the first body whose first line starts with INPUT_GLYPH gives own input. The lines of
+    that body after its first input block are someone else's, as any other paste is."""
+    own, alone, pasted = "", False, []
+    for found in PASTE.finditer(text):
+        if body := owner_typed(found[2]):
+            pasted.append(body)
+        block = None if own else _input_block(found[2])
+        if block:
+            own, rest = block
+            beside = text[: found.start()] + text[found.end() :]
+            alone = not beside.strip() and not rest.strip()
+    return OwnerParts(owner_typed(text), own, tuple(pasted), alone)
+
+
 def starts_a_turn(text: str) -> bool:
     """True when the owner typed words in the prompt, also words that the veto of `owner_typed`
-    drops, such as a command of this tool. A prompt that a tool wrote (TOOL_PROMPT) or one with
-    no typed words (a paste, a side agent's note with no reply) does not start a turn."""
+    drops, such as a command of this tool, or pasted their own input. A prompt that a tool wrote
+    (TOOL_PROMPT) or one with no typed words (another paste, a side agent's note with no reply)
+    does not start a turn."""
     rest = NOT_TYPED.sub("\n", text)
-    return not TOOL_PROMPT.match(rest) and bool(without_quoted_sentences(rest).strip())
+    if not TOOL_PROMPT.match(rest) and without_quoted_sentences(rest).strip():
+        return True
+    return bool(owner_parts(text).own_input)
 
 
 def is_correction(prompt: str) -> bool:

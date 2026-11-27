@@ -15,6 +15,7 @@ from cairnkit.state import effective_status
 
 OWNER_WORDS = {
     "prompt": "you said",
+    "pasted": "you pasted",
     "choice": "you picked",
     "approval": "you approved",
     "recs": "you approved",
