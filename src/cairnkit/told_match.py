@@ -678,15 +678,21 @@ def sentences(text: str) -> list[str]:
 
 # A line that opens with a number marker and has words after it is an item of a list that the
 # owner writes: "1. fix the flaky test" is the owner's task, not a pick of item 1.
-_NUMBERED_LINE = re.compile(r"\s*(?:\*\*)?\d+[.)](?:\*\*)?\s+\S")
+_NUMBERED_LINE = re.compile(r"\s*(?:\*\*)?(\d+)[.):](?:\*\*)?\s+(\S.*)")
 
 
 def reply_sentences(text: str) -> list[str]:
     """The sentences of the owner's reply, read line by line. A numbered line is one sentence,
-    so its number is never a selection."""
+    so its number is never a selection, except for a line that only says yes to its item:
+    "1. yes" or "2: ok" answers item 1 or 2 of the agent's numbered asks, as "1" or "2" does."""
     found: list[str] = []
     for line in text.splitlines():
-        found += [line.strip()] if _NUMBERED_LINE.match(line) else sentences(line)
+        if numbered := _NUMBERED_LINE.match(line):
+            says = numbered[2].strip().strip("*_").rstrip(".!")
+            yes = not _OTHER_WORD.search(says) and _APPROVAL_RUN.fullmatch(_letters(says))
+            found.append(numbered[1] if yes else line.strip())
+        else:
+            found += sentences(line)
     return found
 
 

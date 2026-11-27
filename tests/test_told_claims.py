@@ -2856,8 +2856,7 @@ OWNER_LISTS = (
     "Here is the plan for today:\n1. fix the flaky test\n2. bump the version",
     "Not now. First do these:\n1. fix the flaky test\n2. bump the version",
     "1. fix the flaky test",
-    "2. yes",
-    "1) yes\n2) yes",
+    "1. yes, and fix the flaky test",
 )
 
 
@@ -2869,6 +2868,22 @@ def test_an_owners_own_numbered_list_approves_no_ask(mem, capsys, monkeypatch, t
     out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
     code, end_out = end(capsys, monkeypatch, fid)
     assert "told: not confirmed" in out and code == 1, (out, end_out)
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("1. yes\n2. yes\n3. yes", [True, True, True]),
+        ("1) ok\n3) sure", [True, False, True]),
+        ("1. yes\n2. no\n3. ok", [True, False, True]),
+        ("2: yes", [False, True, False]),
+    ],
+)
+def test_a_numbered_line_that_only_says_yes_answers_its_item(
+    mem, capsys, monkeypatch, tmp_path, reply, expected
+):
+    reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
+    assert approved(capsys, monkeypatch) == expected
 
 
 def test_an_owners_numbered_list_of_ends_is_the_owners_words(mem, capsys, monkeypatch):

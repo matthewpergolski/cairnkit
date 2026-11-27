@@ -233,7 +233,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not 2", "only 1 and 3"). Each item must be an ask ("1. Shall I save the rule: ...?", or "End
   ID?"); a numbered list that ends the message with an item that asks nothing approves nothing.
   A numbered line that the owner writes ("1. fix the flaky test") is the owner's own list, never
-  a pick. A number in another sentence, a quote of an item's words, or a take-back word leaves
+  a pick, but a line that only says yes ("1. yes", "3) ok") answers its item. A number in another sentence, a quote of an item's words, or a take-back word leaves
   items out. Each item approves only its ask, never the fact words or the reason before it, and
   one item's "never" no longer keeps another item's fact. Before, a yes to "1. End A? 2. End B?"
   ended only B. An item that offers a choice stays open: a claim of it writes nothing, and the

@@ -632,7 +632,9 @@ the list asks a question: then the list offers options, and only a number picks 
 pick items: `2`, `#2`, `1-3 look ok`, `1 and 3`, `1 3`, `only 1 and 3`, `2 only`, `yes to 1, 2`,
 `all but 2`, `all except 2`, `ok but not 2`, `skip 2, rest ok`. A number outside the list
 approves nothing, and so does a number with a leading zero (`0018` names work). A numbered line
-that the owner writes (`1. fix the flaky test`) is the owner's own list, never a pick. Other sentences may stand beside a selection, with three
+that the owner writes (`1. fix the flaky test`) is the owner's own list, never a pick, but a
+numbered line that only says yes (`1. yes`, `3) ok`) answers its item, and `2. no` leaves item 2
+out. Other sentences may stand beside a selection, with three
 vetoes: a sentence that names an item number leaves that item out ("Change 2 to use pnpm."); a
 quote of an item's words leaves it out (`what do you mean by "rename the cache dir"?`); a
 sentence with a take-back word (wait, hold, not, keep, ...) cancels the whole reply, or only the
