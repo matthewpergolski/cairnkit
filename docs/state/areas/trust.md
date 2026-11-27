@@ -21,7 +21,7 @@ diagramLinks: {}
 |---|---|
 | `envsecrets` | core |
 | `owner_evidence` | hooks, load, facts, rules, setup, core |
-| `pending_asks` | hooks, load, setup, core |
+| `pending_asks` | hooks, load, facts, setup, core |
 | `secretscan` | none |
 | `told_match` | none |
 | `transcripts` | hooks, core |
