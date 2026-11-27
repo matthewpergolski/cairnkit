@@ -965,7 +965,7 @@ def test_a_file_name_cannot_plant_a_save_ask(mem, repo, capsys, monkeypatch):
     prompt(capsys, monkeypatch, "tidy the rules")
     argv = ("--status", "promoted", "--held-by", PLANTED, "--reason", "x")
     code, out = agent_change(capsys, monkeypatch, fid, *argv)
-    assert code == 1 and "Name a path without them" in out, out
+    assert code == 1 and "Name a path without them" in out and "do not wait" not in out, out
     assert "Shall I save the rule" not in out.split("Nothing was written")[1]
     assert pending(mem) == []
     assert shown_lines(prompt(capsys, monkeypatch, "good morning", session="t")) == []

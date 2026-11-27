@@ -154,17 +154,21 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
     if not running_tool() or not states:
         return ""
     new = new if status == "superseded" else None
+    moment = time.time()
+    fresh = [
+        {**dict(zip(KEY, (state["id"], status, path, new), strict=True)),
+         "reason": reason, "at": moment, "state": "open", "shown": []}
+        for state in states
+    ]  # fmt: skip
+    if not all(map(_valid, fresh)):
+        return ""  # no ask could show this change
 
     def change(found: list[dict]) -> tuple[list[dict], list[dict]]:
-        moment, declined = time.time(), []
-        for state in states:
-            key = (state["id"], status, path, new)
-            row = next((row for row in found if _key(row) == key), None)
+        declined = []
+        for new_row in fresh:
+            row = next((row for row in found if _key(row) == _key(new_row)), None)
             if row is None:
-                row = dict(zip(KEY, key, strict=True))
-                row.update(reason=reason, at=moment, state="open", shown=[])
-                if _valid(row):
-                    found.append(row)
+                found.append(new_row)
             elif row["state"] == "declined":
                 row["reason"] = reason  # the time of the no stays, so its ASK_DAYS run from it
                 declined.append(row)
