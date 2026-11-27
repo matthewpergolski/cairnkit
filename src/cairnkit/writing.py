@@ -385,6 +385,8 @@ def add_fact(memory: Memory, args) -> str | None:
     if masked_target:
         _inherit(args, masked_target, clean_copy)
     verdict = None if inherited else _told_check(memory, args)
+    if verdict is not None and verdict.refusal:
+        raise Refused(verdict.refusal)
     # A basis that comes from an older fact keeps whether the owner's words confirmed it.
     unconfirmed = (verdict is not None and not verdict.bound) or (
         inherited and args.basis == "told" and not person_said(masked_target)

@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 
 # The share of the owner's unit that a run of the claim must hold. One word in five may go, for
@@ -185,12 +185,15 @@ class Evidence:
 
     kind: str  # "prompt", "choice", "approval", or "recs" for a yes to the recommendations
     text: str
+    question: str = ""  # for a choice: the question of the dialog that the owner answered
 
 
 @dataclass(frozen=True)
 class Match:
     kind: str
     words: str  # the owner's units that the claim copies
+    source: Evidence | None = field(default=None, compare=False, repr=False)
+    asked: bool = False  # the claim holds the dialog's question before the label
 
 
 def stem(word: str) -> str:
@@ -292,7 +295,7 @@ def units(evidence: Evidence) -> list[tuple[str, tuple[Token, ...]]]:
     before every commit" too, but "push to main, but never on Fridays" keeps its clause."""
     found = []
     for raw in _UNIT_END.split(evidence.text):
-        part = _asked(raw) if evidence.kind in ("approval", "recs") else raw
+        part = _asked(raw) if evidence.kind in ("approval", "recs", "choice") else raw
         if evidence.kind == "prompt" and not states_a_rule(_unframed(part)):
             continue
         if evidence.kind == "prompt" and _ONE_OFF.match(part) and not _STANDING.search(part):
@@ -370,6 +373,29 @@ def _matches(
     return done[-1] if claim else None
 
 
+# How a claim joins the dialog's question to the label: `Q? LABEL.`, `Q: LABEL`, `Q - LABEL`.
+_QUESTION_THEN_LABEL = re.compile(r"(?:[?.!]\s+|:\s+|\s+-\s+|\s*\u2014\s*)(?P<label>\S.*)")
+
+
+def _with_question(text: str, item: Evidence) -> Match | None:
+    """A claim of the dialog's question, then the label that the owner picked. The question part
+    is the dialog's question with only case, spaces and end marks changed; the label part matches
+    the label by the rules of `_matches`."""
+    question = _plain(item.question)
+    flat = " ".join(text.split())
+    if not question or not flat.lower().startswith(question):
+        return None
+    rest = _QUESTION_THEN_LABEL.fullmatch(flat[len(question) :])
+    if not rest:
+        return None
+    claim = [tokens(part) for part in _claim_parts(rest["label"])]
+    found = _matches(claim, units(Evidence(item.kind, item.text)))
+    if found is None:
+        return None
+    words = f"{item.question.strip()} {' '.join(dict.fromkeys(found))}"
+    return Match(item.kind, words, item, asked=True)
+
+
 def best_match(text: str, evidence: list[Evidence]) -> Match | None:
     """The first piece of evidence that the claim copies, or None.
 
@@ -377,7 +403,8 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
     with a rule and a question binds when it is the owner's whole prompt, such as "ok let's make
     these optimizations. how?": the same words in the same order. Only case, spaces and the marks
     at the end can differ, so no question of the owner can move to a rule of another sentence.
-    The question stays in the fact, so a reader sees it.
+    The question stays in the fact, so a reader sees it. A claim of a dialog's question and the
+    label that the owner picked matches that pick (`_with_question`).
     """
     parts = _claim_parts(text)
     rules = [states_a_rule(part) for part in parts]
@@ -385,8 +412,10 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
         return whole
     claim = [tokens(part) for part in parts]
     for item in evidence:
+        if item.question and (found := _with_question(text, item)):
+            return found
         if (found := _matches(claim, units(item))) is not None:
-            return Match(item.kind, " ".join(dict.fromkeys(found)))
+            return Match(item.kind, " ".join(dict.fromkeys(found)), item)
     return None
 
 

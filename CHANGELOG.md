@@ -223,6 +223,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fact), and after the owner's yes the same add with `--supersedes ID` binds. The question holds
   the whole claim; a claim longer than 1200 characters gets no question. With no evidence to
   read (no owner prompt, a transcript that cannot be read), the output gives no question.
+- A pick in an agent question binds with its question. The claim "Which specs should I write
+  next? Both specs." now binds, and the transcript must hold the pair `"QUESTION"="Both specs"`.
+  A claim of only a label of fewer than four words, such as "Both specs", says nothing to a later
+  reader, so `memory add` writes nothing, exits 1 and prints the command with the question and
+  the label. A typed prompt of the same words still binds. A `Yes` to a dialog question that is
+  a save ask ("Shall I save the rule: never merge on a Friday?") approves the rule, so the agent
+  saves "Never merge on a Friday." and not "Yes". A pick still ends no fact.
 - A yes to a save ask of more than one sentence on the last line of the agent's message
   ("Shall I save the rule: Never merge on a Friday. Tag each release?") approves the whole ask.
   Before, it approved only "Tag each release?". The sentences before the ask stay unapproved.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import shlex
 import time
 
 import pytest
@@ -1173,6 +1174,142 @@ def test_each_pick_of_a_claude_code_dialog_binds(mem, capsys, monkeypatch):
         assert binds(capsys, label)
     agent_add(capsys, monkeypatch, "Cherry-pick the fixes to main")
     assert not binds(capsys, "Cherry-pick the fixes to main")
+
+
+SPECS = {
+    "question": "Which specs should I write next?",
+    "header": "Specs",
+    "multiSelect": False,
+    "options": [
+        {"label": "Both specs", "description": "a and b"},
+        {"label": "Only the told spec", "description": "a"},
+    ],
+}
+BOTH = {SPECS["question"]: "Both specs"}
+
+
+def agent_try(capsys, monkeypatch, *argv, session="s"):
+    """`memory add ARGV` in a Claude Code agent's shell, with its exit code."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    capsys.readouterr()
+    code = main(["add", *argv])
+    captured = capsys.readouterr()
+    monkeypatch.delenv("CLAUDECODE")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    return code, captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Which specs should I write next? Both specs.",
+        "which specs should I write next: both specs",
+        "Which specs should I write next - Both specs",
+        "Which specs should I write next \u2014 Both specs.",
+    ],
+)
+def test_a_pick_binds_with_its_question(mem, capsys, monkeypatch, claim):
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [SPECS], BOTH)
+    out = agent_add(capsys, monkeypatch, claim)
+    assert "told: confirmed by the option the owner picked in this turn." in out, out
+    assert binds(capsys, claim.rstrip("."))
+
+
+def test_a_pick_with_another_question_does_not_bind(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [SPECS], BOTH)
+    out = agent_add(capsys, monkeypatch, "Which specs should I delete? Both specs.")
+    assert "told: not confirmed" in out
+    assert not binds(capsys, "Which specs should I delete")
+
+
+def test_a_pick_under_another_question_in_the_transcript_does_not_bind(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "what next")
+    text_of = answered({"Which specs should I delete?": "Both specs"})
+    dialog(capsys, monkeypatch, [SPECS], BOTH, text=text_of)
+    out = agent_add(capsys, monkeypatch, "Which specs should I write next? Both specs.")
+    assert "told: not confirmed" in out
+
+
+def test_a_short_bare_pick_writes_nothing(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [SPECS], BOTH)
+    before = len(facts(mem))
+    code, out = agent_try(capsys, monkeypatch, "Both specs", "--basis", "told")
+    assert code == 1 and len(facts(mem)) == before, out
+    assert 'the told claim "Both specs" is only a label that the owner picked' in out
+    command = shlex.split(out.split("Save the question with the pick: ")[1])
+    assert command[:2] == ["memory", "add"] and command[3:] == ["--basis", "told"]
+    assert command[2] == "Which specs should I write next? Both specs."
+    code, out = agent_try(capsys, monkeypatch, *command[2:])
+    assert code == 0 and "told: confirmed by the option the owner picked" in out, out
+
+
+def test_a_short_label_that_the_owner_typed_still_binds(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "Both specs")
+    dialog(capsys, monkeypatch, [SPECS], BOTH)
+    out = agent_add(capsys, monkeypatch, "Both specs")
+    assert "told: confirmed by words the owner typed in this session" in out, out
+
+
+def test_a_long_label_binds_alone(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [SPECS], {SPECS["question"]: "Only the told spec"})
+    out = agent_add(capsys, monkeypatch, "Only the told spec")
+    assert "told: confirmed by the option the owner picked in this turn" in out, out
+
+
+def test_a_pick_whose_question_holds_a_quote_still_binds(mem, capsys, monkeypatch):
+    quoted = {**SPECS, "question": 'Which "spec" should I write next?'}
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [quoted], {quoted["question"]: "Both specs"})
+    out = agent_add(capsys, monkeypatch, 'Which "spec" should I write next? Both specs.')
+    assert "told: confirmed by the option the owner picked in this turn" in out, out
+
+
+def yes_no(question):
+    options = [{"label": "Yes", "description": "do it"}, {"label": "No", "description": "no"}]
+    return {"question": question, "header": "Ask", "multiSelect": False, "options": options}
+
+
+def test_a_dialog_yes_to_a_save_ask_binds_the_rule(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    save = yes_no("Shall I save the rule: never merge on a Friday?")
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [save], {save["question"]: "Yes"})
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert "told: confirmed by the option the owner picked in this turn" in out, out
+    assert binds(capsys, "Never merge on a Friday.")
+    ask = yes_no(f"End {fid}?")
+    prompt(capsys, monkeypatch, "and the uv rule")
+    dialog(capsys, monkeypatch, [ask], {ask["question"]: "Yes"})
+    code, out = end(capsys, monkeypatch, fid)
+    assert code == 1 and not changes_of(mem, fid), out
+
+
+FOLLOW_UP = "Write the told spec before the batch spec."
+
+
+@pytest.mark.parametrize("shape", ["answered", "follow-up"])
+def test_the_pick_text_of_2_1_332_binds(mem, capsys, monkeypatch, shape):
+    pair = f'"{SPECS["question"]}"="Both specs"'
+    content = (
+        f"Your questions have been answered: {pair}. You can now continue with these answers "
+        "in mind."
+        if shape == "answered"
+        else f'The user stopped the dialog. So far they answered: {pair}. They also wrote: "'
+        f'{FOLLOW_UP}".'
+    )
+    more = {"response": FOLLOW_UP} if shape == "follow-up" else {}
+    prompt(capsys, monkeypatch, "what next")
+    dialog(capsys, monkeypatch, [SPECS], BOTH, text=content, **more)
+    out = agent_add(capsys, monkeypatch, "Which specs should I write next? Both specs.")
+    assert "told: confirmed by the option the owner picked in this turn" in out, out
+    if shape == "follow-up":
+        out = agent_add(capsys, monkeypatch, FOLLOW_UP)
+        assert "told: confirmed by words the owner typed in this session" in out, out
 
 
 @pytest.mark.parametrize(

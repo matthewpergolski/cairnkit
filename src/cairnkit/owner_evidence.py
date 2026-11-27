@@ -91,11 +91,12 @@ from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import mask
-from cairnkit.selection import clean, load_text, person_said
+from cairnkit.selection import clean, load_text, person_said, shell_word
 from cairnkit.session import state_path, write_state
 from cairnkit.signals import owner_typed, starts_a_turn, without_quoted_sentences
 from cairnkit.skills import running_tool
 from cairnkit.told_match import (
+    APPROVALS,
     NOT,
     Evidence,
     Match,
@@ -179,6 +180,9 @@ APPROVAL_ONLY = (
     'its words are only a reply such as "yes" or "ok", which says nothing to a later reader'
 )
 NO_COPY = "it is no copy of one sentence the owner said in this session"
+# A label this short says nothing alone ("Both specs"), so it binds only with its question.
+SHORT_LABEL_WORDS = 4
+SHORT_PICK = "its words are only a short label that the owner picked, without its question"
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,7 @@ class Verdict:
     # One closing question can confirm the claim: the check read proven evidence, and the
     # claim only does not copy it. A structural failure (no evidence, no transcript) is not.
     askable: bool = False
+    refusal: str = ""  # when set, `memory add` writes nothing and prints this
 
 
 def evidence_path(memory: Memory, key: str) -> Path:
@@ -446,6 +451,8 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
         evidence = choice_evidence(labels, reply) if reply != NOTES_ONLY else None
         if evidence and evidence.kind == "prompt":
             evidence = Evidence("prompt", owner_typed(evidence.text, veto=False))
+        elif evidence:
+            evidence = _picked(evidence.text, question)
         if evidence and evidence.text:
             found.append((evidence, reply))
         typed_note = note.get("notes") if isinstance(note, dict) else None
@@ -469,12 +476,30 @@ def note_answer(memory: Memory, key: str, payload: dict) -> None:
             "kind": item.kind,
             "text": _kept(memory, item.text, CHOICE_CHARS),
             "answer": _kept(memory, reply, CHOICE_CHARS),
+            **_question_fields(memory, item.question),
         }
         for item, reply in found
     ]
     data["choices"] = choices[-CHOICES_KEPT:]
     data["approval"] = None  # a yes approves only the proposal just before it
     write_state(memory, path, data)
+
+
+def _picked(label: str, question: str) -> Evidence:
+    """A pick with its question. A "Yes" to a save ask in the question approves that ask, as a
+    typed yes to a closing question does, so the claim is the rule and not "Yes"."""
+    span = _last_line_ask(question) if label.strip().lower().rstrip(".!") in APPROVALS else None
+    if span and save_ask(span) and len(span) <= CHOICE_CHARS:
+        return Evidence("choice", span, question)
+    return Evidence("choice", label, question)
+
+
+def _question_fields(memory: Memory, question: str) -> dict:
+    if not question:
+        return {}
+    masked = mask(question, memory.env)
+    cut = {"cut": True} if len(masked) > CHOICE_CHARS else {}
+    return {"question": masked[:CHOICE_CHARS], **cut}
 
 
 def _last_reply(turns, prompt: str) -> str | None:
@@ -615,6 +640,11 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
             whole = re.compile(re.escape(answer) + NOTE_ROW_END)
             return bool(answer) and any(whole.search(text) for text in seen.tool)
         forms = [form.format(answer) for form in ANSWER_FORMS]
+        question = str(row.get("question") or "")
+        # The pair binds the pick to its question. A question with a quote, or a cut one, cannot
+        # be found as a pair, so it keeps the proof of the label alone.
+        if row.get("kind") == "choice" and question and '"' not in question and not row.get("cut"):
+            forms[0] = f'"{question}"{forms[0]}'
         return bool(answer) and any(form in text for text in seen.tool for form in forms)
 
     rows = [
@@ -622,16 +652,7 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
         for row in _list(data, "prompts")
         if seen is None or str(row.get("text", "")) in seen.owner
     ]
-    rows += [
-        (
-            row,
-            Evidence(
-                "choice" if row.get("kind") == "choice" else "prompt", str(row.get("text", ""))
-            ),
-        )
-        for row in _list(data, "choices")
-        if held(row)
-    ]
+    rows += [(row, _choice(row)) for row in _list(data, "choices") if held(row)]
     approval = data.get("approval")
     if isinstance(approval, dict) and (
         seen is None
@@ -647,6 +668,12 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
         rows.append((approval, Evidence(kind, str(approval.get("text", "")))))
     rows.sort(key=lambda pair: at if isinstance(at := pair[0].get("at"), (int, float)) else 0.0)
     return [item for _, item in rows]
+
+
+def _choice(row: dict) -> Evidence:
+    if row.get("kind") != "choice":
+        return Evidence("prompt", str(row.get("text", "")))
+    return Evidence("choice", str(row.get("text", "")), str(row.get("question") or ""))
 
 
 def _session_evidence(memory: Memory) -> list[Evidence] | Verdict:
@@ -672,9 +699,37 @@ def check_claim(memory: Memory, text: str) -> Verdict:
     if isinstance(items, Verdict):
         return items
     found = best_match(text, items)
+    if found is not None and _short_pick(found):
+        typed = best_match(text, [item for item in items if item.kind != "choice"])
+        if typed is None:
+            return Verdict(False, SHORT_PICK, found, refusal=_short_pick_refusal(found))
+        found = typed
     if found is None:
         return Verdict(False, NO_COPY, askable=True)
     return Verdict(True, VIA[found.kind], found)
+
+
+def _short_pick(found: Match) -> bool:
+    """The claim is only a short label of a pick, with no question: it says nothing alone."""
+    source = found.source
+    return (
+        source is not None
+        and source.kind == "choice"
+        and bool(source.question)
+        and not found.asked
+        and _last_line_ask(source.text) is None  # a "Yes" to a save ask is the ask, no label
+        and len(found.words.split()) < SHORT_LABEL_WORDS
+    )
+
+
+def _short_pick_refusal(found: Match) -> str:
+    label = clean(found.words).rstrip(" .!?")
+    question = clean(found.source.question if found.source else "")
+    return (
+        f'the told claim "{label}" is only a label that the owner picked, so it says nothing to a '
+        "later reader. Nothing was written. Save the question with the pick: memory add "
+        f"{shell_word(f'{question} {label}.')} --basis told"
+    )
 
 
 # A sentence with one of these words keeps the fact, or makes its end wait for something.
@@ -895,11 +950,15 @@ def ask_span(line: str) -> str | None:
     return None
 
 
+def _last_line_ask(text: str) -> str | None:
+    lines = [line for line in text.splitlines() if line.strip()]
+    return ask_span(lines[-1]) if lines else None
+
+
 def closing_ask(message: str) -> str | None:
     """What a short yes approves: the ask of the message's last line, or else its closing
     question."""
-    lines = [line for line in message.splitlines() if line.strip()]
-    return (ask_span(lines[-1]) if lines else None) or final_question(message)
+    return _last_line_ask(message) or final_question(message)
 
 
 def join_ids(ids: list[str]) -> str:
