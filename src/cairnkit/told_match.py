@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 
 # The share of the owner's unit that a run of the claim must hold. One word in five may go, for
@@ -95,9 +95,17 @@ _ASK = re.compile(
 )
 _ASK_REST = re.compile(
     r"(?i)^\s*(?:go ahead and\s+)?(?:(?:save|store|add|record|keep|write|remember|make)\b"
-    r"(?:\s+(?:it|this|that|a|the|this|one))?(?:\s+(?:rule|note|memory|fact))?"
+    r"(?:\s+(?:it|this|that|a|the|one)){0,2}(?:\s+(?:rule|note|memory|fact))?"
     r"(?:\s+as a rule)?(?:\s+(?:that|saying|to say))?)?[\s,:]*"
 )
+# A save ask names what it saves: a memory noun, or the words to save after `:` or `that`.
+# "Shall I add a test?" and "Shall I keep the old branch?" are acts, not save asks.
+_SAVE_REST = re.compile(
+    r"(?i)^\s*(?:go ahead and\s+)?(?:save|store|add|record|keep|write|remember|make)\b"
+    r"(?:\s+(?:it|this|that|a|the|one)){0,2}"
+    r"(?:\s+(?:rule|note|memory|fact)\b|\s*:|\s+(?:that|saying|to say|as a rule)\b)"
+)
+_CLOSING_MARKS = "*_\"')\u2019\u201d"
 # How an agent recommends, before the recommendation: `I recommend keeping that order`. In "I
 # recommend against X" the words after the lead are no recommendation of X, so the lead stays.
 _RECOMMEND_LEAD = re.compile(
@@ -112,9 +120,12 @@ _QUESTION = re.compile(
 # A hypothetical states no rule. A plain condition does: "If you touch the schema, update
 # FORMAT.md" is a rule, and `if` is a strict word, so a claim that drops the condition fails.
 _CONDITION = re.compile(r"(?i)^(?:what if|suppose|imagine)\b")
+# How owners say yes. A plain "ok" or "sure" is a yes: the closing question is the only way to
+# confirm, so a narrow list makes the owner answer the same question again and again.
 APPROVALS = frozenset(
-    {"yes", "y", "yep", "go ahead", "do it", "do that", "approved", "sounds good", "ok do it",
-     "go with that", "go with it"}
+    {"yes", "y", "yep", "yup", "yeah", "ok", "okay", "sure", "go ahead", "do it", "do that",
+     "approved", "sounds good", "go with that", "go with it", "please do", "go for it",
+     "ship it", "proceed", "agreed"}
 )  # fmt: skip
 # These approve the agent's recommendation, not its closing question: that question is often not
 # the recommendation. So they bind only the sentences that recommend (`recommended`), never the
@@ -142,8 +153,21 @@ def _run_of(phrases: frozenset[str], lead: str) -> re.Pattern[str]:
     return re.compile(rf"(?:please )?{part}(?: {part})*")
 
 
+# A reply to a numbered block of asks that approves each of them. Never REC_APPROVALS: "go with
+# your recs" approves only the sentences that recommend.
+ALL_APPROVALS = APPROVALS | frozenset(
+    {"i approve", "approve", "approve all", "all", "all of them", "yes to all", "ok to all",
+     "all good", "all ok", "lgtm", "looks good"}
+    | {f"{who} look {how}"
+       for who in ("they", "these", "all")
+       for how in ("good", "ok", "okay", "fine")}
+)  # fmt: skip
+NONE_REPLIES = frozenset(
+    {"no", "nope", "none", "no to all", "none of them", "skip all", "skip them"}
+)
 # `I'll do it` is the owner who takes the task, so it approves no question.
 _APPROVAL_RUN = _run_of(APPROVALS, r"let s |lets ")
+_ALL_RUN = _run_of(ALL_APPROVALS, r"let s |lets ")
 _NOTHING_RUN = _run_of(SAYS_NOTHING, r"i ll |i will |let s |lets ")
 # `I'll go with your recs` is no task that the owner takes.
 _REC_RUN = re.compile(
@@ -177,12 +201,15 @@ class Evidence:
 
     kind: str  # "prompt", "choice", "approval", or "recs" for a yes to the recommendations
     text: str
+    question: str = ""  # for a choice: the question of the dialog that the owner answered
 
 
 @dataclass(frozen=True)
 class Match:
     kind: str
     words: str  # the owner's units that the claim copies
+    source: Evidence | None = field(default=None, compare=False, repr=False)
+    asked: bool = False  # the claim holds the dialog's question before the label
 
 
 def stem(word: str) -> str:
@@ -284,7 +311,7 @@ def units(evidence: Evidence) -> list[tuple[str, tuple[Token, ...]]]:
     before every commit" too, but "push to main, but never on Fridays" keeps its clause."""
     found = []
     for raw in _UNIT_END.split(evidence.text):
-        part = _asked(raw) if evidence.kind in ("approval", "recs") else raw
+        part = _asked(raw) if evidence.kind in ("approval", "recs", "choice") else raw
         if evidence.kind == "prompt" and not states_a_rule(_unframed(part)):
             continue
         if evidence.kind == "prompt" and _ONE_OFF.match(part) and not _STANDING.search(part):
@@ -362,6 +389,39 @@ def _matches(
     return done[-1] if claim else None
 
 
+# How a claim joins the dialog's question to the label: `Q? LABEL.`, `Q: LABEL`, `Q - LABEL`.
+_QUESTION_THEN_LABEL = re.compile(r"(?:[?.!]\s+|:\s+|\s+-\s+|\s*\u2014\s*)(?P<label>\S.*)")
+
+
+def asked_sentence(question: str) -> str | None:
+    """The sentence of a dialog's question that the owner answered: its last one, when it ends
+    in `?`. The sentences before it are the agent's context, which the owner did not answer."""
+    lines = [line for line in question.splitlines() if line.strip()]
+    found = sentences(lines[-1]) if lines else []
+    return found[-1] if found and ends_in_question(found[-1]) else None
+
+
+def _with_question(text: str, item: Evidence) -> Match | None:
+    """A claim of the dialog's question, then the label that the owner picked. The question part
+    is the question's last sentence (`asked_sentence`) with only case, spaces and end marks
+    changed; the label part matches the label by the rules of `_matches`. The agent's context
+    before that sentence is never part of a claim."""
+    asked = asked_sentence(item.question)
+    question = _plain(asked or "")
+    flat = " ".join(text.split())
+    if not question or not flat.lower().startswith(question):
+        return None
+    rest = _QUESTION_THEN_LABEL.fullmatch(flat[len(question) :])
+    if not rest:
+        return None
+    claim = [tokens(part) for part in _claim_parts(rest["label"])]
+    found = _matches(claim, units(Evidence(item.kind, item.text)))
+    if found is None:
+        return None
+    words = f"{asked} {' '.join(dict.fromkeys(found))}"
+    return Match(item.kind, words, item, asked=True)
+
+
 def best_match(text: str, evidence: list[Evidence]) -> Match | None:
     """The first piece of evidence that the claim copies, or None.
 
@@ -369,7 +429,8 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
     with a rule and a question binds when it is the owner's whole prompt, such as "ok let's make
     these optimizations. how?": the same words in the same order. Only case, spaces and the marks
     at the end can differ, so no question of the owner can move to a rule of another sentence.
-    The question stays in the fact, so a reader sees it.
+    The question stays in the fact, so a reader sees it. A claim of a dialog's question and the
+    label that the owner picked matches that pick (`_with_question`).
     """
     parts = _claim_parts(text)
     rules = [states_a_rule(part) for part in parts]
@@ -377,8 +438,10 @@ def best_match(text: str, evidence: list[Evidence]) -> Match | None:
         return whole
     claim = [tokens(part) for part in parts]
     for item in evidence:
+        if item.question and (found := _with_question(text, item)):
+            return found
         if (found := _matches(claim, units(item))) is not None:
-            return Match(item.kind, " ".join(dict.fromkeys(found)))
+            return Match(item.kind, " ".join(dict.fromkeys(found)), item)
     return None
 
 
@@ -397,7 +460,7 @@ def _statements(prompt: str) -> list[str]:
     """The letters of each sentence of the prompt that is no question, or [] when a statement
     holds a word that is no a-z word, or when a question asks for more than information."""
     found = []
-    for sentence in sentences(prompt):
+    for sentence in reply_sentences(prompt):
         if sentence.rstrip("*_\"')\u2019\u201d").endswith("?"):
             if not _info_question(sentence):
                 return []
@@ -409,13 +472,73 @@ def _statements(prompt: str) -> list[str]:
 
 
 def is_approval(prompt: str) -> bool:
-    """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`. Questions of
-    the owner can stand beside it: "What is X? Otherwise, go ahead."
+    """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`, `yes to all`.
+    Questions of the owner can stand beside it: "What is X? Otherwise, go ahead."
 
     `ok thanks`, `correct`, `I'll do it`, `yes 2` and `yes, and also ...` approve no rule.
     """
     said = _statements(prompt)
-    return bool(said) and all(_APPROVAL_RUN.fullmatch(part) for part in said)
+    return bool(said) and all(_ALL_RUN.fullmatch(part) for part in said)
+
+
+Selection = tuple[str, tuple[int, ...]]  # ("all" | "some" | "all_but" | "none", item numbers)
+_NUM = r"#?[1-9]\d*(?:\s*(?:-|\u2013|to)\s*#?[1-9]\d*)?"
+_NUMS = rf"{_NUM}(?:(?:\s*(?:,\s*(?:and\s+|&\s*)?|and\s+|&\s*)|\s+){_NUM})*"
+_GOOD = r"(?:good|ok|okay|fine|approved|yes)"
+_SOME = re.compile(
+    r"(?:(?P<lead>[a-z ,']+?),?\s+(?:to\s+)?)?"
+    rf"(?P<nums>{_NUMS})(?:\s+only)?(?:\s+(?:look|looks|are|is))?(?:,?\s+{_GOOD})?(?:,?\s+please)?"
+)
+# Besides an all-word run, these words may lead the numbers of a pick: "go with 2", "just 2".
+_PICK_LEADS = frozenset({"go with", "go ahead with", "only", "just"})
+# The lead of "all but 2" is any all-word run: "ok but not 2", "sure, go ahead except 3".
+_ALL_BUT = re.compile(
+    r"(?P<lead>[a-z ,']+?),?\s+(?:but|except)\s+(?:not\s+|skip\s+|without\s+)?"
+    rf"(?P<nums>{_NUMS})"
+    rf"|(?:skip|not|except|without)\s+(?P<rest_nums>{_NUMS}),?\s+(?:the\s+)?(?:rest|others)"
+    rf"(?:\s+(?:look|looks|are|is))?\s+{_GOOD}"
+)
+_RANGE = re.compile(r"#?(\d+)(?:\s*(?:-|\u2013|to)\s*#?(\d+))?")
+# Past this, a number names no item: a range such as "1-1000" selects nothing.
+_MAX_NUMBER = 99
+
+
+def _numbers(nums: str) -> tuple[int, ...] | None:
+    found: list[int] = []
+    for low, high in _RANGE.findall(nums):
+        first, last = int(low), int(high or low)
+        if last < first:
+            return None
+        found += [last] if last > _MAX_NUMBER else list(range(first, last + 1))
+    return tuple(dict.fromkeys(found))
+
+
+def reply_selection(sentence: str) -> Selection | None:
+    """What one sentence of the owner's reply selects of a numbered block, in a closed grammar:
+    "yes to all", "2", "1-3 look ok", "all but 2", "no". Case and end marks do not count. Any
+    other sentence gives None."""
+    text = " ".join(sentence.strip().strip("*_\"'`").strip().rstrip(".!?").lower().split())
+    if not _OTHER_WORD.search(text):
+        if _ALL_RUN.fullmatch(_letters(text)):
+            return ("all", ())
+        if _letters(text) in NONE_REPLIES:
+            return ("none", ())
+        return None
+    for kind, pattern in (("all_but", _ALL_BUT), ("some", _SOME)):
+        found = pattern.fullmatch(text)
+        if not found or not _approving_lead(found.groupdict().get("lead"), kind):
+            continue
+        if nums := _numbers(found["nums"] or found.groupdict().get("rest_nums") or ""):
+            return (kind, nums)
+    return None
+
+
+def _approving_lead(lead: str | None, kind: str) -> bool:
+    """The words before the numbers say yes: "ok but not 2", "yes to 2", "go with 2"."""
+    if lead is None:
+        return True
+    words = _letters(lead)
+    return bool(_ALL_RUN.fullmatch(words)) or (kind == "some" and words in _PICK_LEADS)
 
 
 def approves_recs(prompt: str) -> bool:
@@ -440,7 +563,37 @@ def only_approval(text: str) -> bool:
     rest = " ".join(_unframed(part) for part in parts)
     if not _LETTER_OR_DIGIT.search(rest):
         return True
+    if all(reply_selection(sentence) for sentence in sentences(rest)):
+        return True  # "3", "i approve", "1-3 look ok": the reply, not what it approved
     return not _OTHER_MARK.search(rest) and bool(_NOTHING_RUN.fullmatch(_letters(rest)))
+
+
+def ends_in_question(sentence: str) -> bool:
+    return sentence.rstrip(_CLOSING_MARKS).endswith("?")
+
+
+def opens_an_ask(sentence: str) -> bool:
+    """The sentence opens with an ask form of the agent: `Shall I`, `Do you want me to`, ..."""
+    return bool(_ASK.match(sentence))
+
+
+def asked_text(span: str) -> str:
+    """The words that an ask proposes, with its ask form gone: "Shall I save the rule: X?" is
+    "X"."""
+    return _asked(span.strip(" *_")).strip()
+
+
+def saves_a_rule(sentence: str) -> bool:
+    """A save ask that names a rule: `Shall I save the rule: ...`, `Shall I add a rule that`."""
+    asking = _ASK.match(sentence)
+    rest = _SAVE_REST.match(sentence[asking.end() :]) if asking else None
+    return bool(rest) and "rule" in rest[0].lower()
+
+
+def save_ask(sentence: str) -> bool:
+    """The sentence asks to save words: `Shall I save the rule: ...`, `Shall I remember that`."""
+    asking = _ASK.match(sentence)
+    return bool(asking) and bool(_SAVE_REST.match(sentence[asking.end() :]))
 
 
 def final_question(message: str) -> str | None:
@@ -450,7 +603,7 @@ def final_question(message: str) -> str | None:
     """
     found = sentences(message)
     last = found[-1] if found else ""
-    return last if last.rstrip("*_\"')\u2019\u201d").endswith("?") else None
+    return last if ends_in_question(last) else None
 
 
 # The agent recommends in its own words: "I recommend ...", "we'd suggest ...", "my recs", or
@@ -521,6 +674,26 @@ def recommended(message: str) -> list[str]:
 def sentences(text: str) -> list[str]:
     """The sentences of a text: it splits at `.`, `!` or `?` before a space, and at line breaks."""
     return [part.strip() for part in _SENTENCE_END.split(text.strip()) if part.strip()]
+
+
+# A line that opens with a number marker and has words after it is an item of a list that the
+# owner writes: "1. fix the flaky test" is the owner's task, not a pick of item 1.
+_NUMBERED_LINE = re.compile(r"\s*(?:\*\*)?(\d+)[.):](?:\*\*)?\s+(\S.*)")
+
+
+def reply_sentences(text: str) -> list[str]:
+    """The sentences of the owner's reply, read line by line. A numbered line is one sentence,
+    so its number is never a selection, except for a line that only says yes to its item:
+    "1. yes" or "2: ok" answers item 1 or 2 of the agent's numbered asks, as "1" or "2" does."""
+    found: list[str] = []
+    for line in text.splitlines():
+        if numbered := _NUMBERED_LINE.match(line):
+            says = numbered[2].strip().strip("*_").rstrip(".!")
+            yes = not _OTHER_WORD.search(says) and _APPROVAL_RUN.fullmatch(_letters(says))
+            found.append(numbered[1] if yes else line.strip())
+        else:
+            found += sentences(line)
+    return found
 
 
 def join_labels(labels: list[str]) -> str:

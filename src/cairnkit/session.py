@@ -393,6 +393,8 @@ def _prune(memdir: Path, folder: Path) -> None:
     old_files = [(p, KEEP_DAYS * 86400) for p in plainfile.files_in(memdir, folder, "*.json")]
     old_files += [(p, STALE_TEMP) for p in plainfile.files_in(memdir, folder, ".state-*.tmp")]
     for old, age in old_files:
+        if old.name == "asks.json":
+            continue  # the pending asks of the memory, kept by their own days (pending_asks)
         try:
             if old.stat().st_mtime < now_s - age:
                 old.unlink()

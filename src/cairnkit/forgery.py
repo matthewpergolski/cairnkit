@@ -56,10 +56,10 @@ _BARE_SESSIONS = re.compile(r"^(?:\./)?\.sessions/")
 _TO_LAST = frozenset({"cp", "mv", "install", "ln", "rsync"})
 _TO_EACH = frozenset({"tee", "touch", "truncate", "rm", "unlink"})
 REFUSED = (
-    "memory: this call did not run. It would {what}. Only the owner's own terminal and the agent "
+    "memory: this call did not run. It would {what}. Only the owner at a terminal and the agent "
     "tool's hooks may do that, because it decides what counts as the owner's words. Run `memory` "
     "as it is, in this shell, with no change to its environment. If the owner wants a rule to "
-    "bind, they say it in the chat, or they run `memory add` in their own terminal."
+    "bind, ask the owner in the chat, and save it after the owner's yes."
 )
 
 

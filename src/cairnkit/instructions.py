@@ -60,9 +60,14 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   A rule that an agent writes loads as data, unless the owner stated it and you add `--basis told`.
   A rule the owner stated: `memory add "TEXT" --kind rule --basis told`, in the turn where the
   owner typed it, picked an option whose label states it, or said yes to your closing question
-  that states it. Word option labels and that question as the rule. A told fact holds the
-  owner's words alone; save your own context in a second fact with --basis seen. The add output
-  says if the claim is confirmed. If not, tell the owner, and do not say that it binds.
+  that states it. Word option labels and that question as the rule. To ask several things at
+  once, end your message with a numbered list, one ask per line, each opening with "Shall I"
+  and ending in "?" ("1. Shall I save the rule: ...?"), or the exact ask that memory printed
+  ("End ID?"). For a choice, put both options in one ask: "Shall I narrow it, or keep 14 px?".
+  The owner can answer "yes", "1-3" or "all but 2". Save each approved item's words, never the
+  reply. A told fact holds the owner's words alone; save your own context in a second fact
+  with --basis seen. The add output says if the claim is confirmed. If not, tell the owner, and
+  do not say that it binds.
 - **Board.** `memory board` shows the owner what you and your helpers work on, what waits and
   what is done. Keep it true with `memory card`: `add "TITLE" [--start | --backlog]`,
   `start ID`, `block ID --on owner|card ID|helper ID|check CMD|other --why "..."`,

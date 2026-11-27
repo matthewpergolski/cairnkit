@@ -895,10 +895,13 @@ def prompt(project: Project, flag: str | None, agent: str, payload: dict) -> int
         key = session_key(payload)
         with contextlib.suppress(Exception):
             live.note_working(memory, key)
+        asks: list[str] = []
         with contextlib.suppress(Exception):
-            owner_evidence.note_prompt(memory, key, agent, payload)
+            asks = owner_evidence.note_prompt(memory, key, agent, payload)
         signals.note_prompt(memory, key, str(payload.get("prompt") or ""))
-        lines = [] if agent in DROPS_PROMPT_OUTPUT else _quiet_lines(memory, key)
+        if asks and agent in DROPS_PROMPT_OUTPUT:
+            hold_heard(memory, key, "\n\n".join(asks))
+        lines = [] if agent in DROPS_PROMPT_OUTPUT else [*asks, *_quiet_lines(memory, key)]
     if lines:
         print("\n\n".join(lines))
     return 0

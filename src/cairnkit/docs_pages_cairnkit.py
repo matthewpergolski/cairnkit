@@ -90,7 +90,10 @@ AREAS = (
     ("tidy", ("tidy", "autotidy", "followups", "landed", "repair", "legacy")),
     ("board", ("board", "cards")),
     ("rules", ("rules", "rules_target", "presets", "detect", "enforcement", "instruction*")),
-    ("trust", ("secretscan", "envsecrets", "owner_evidence", "told_match", "transcripts")),
+    (
+        "trust",
+        ("secretscan", "envsecrets", "owner_evidence", "pending_asks", "told_match", "transcripts"),
+    ),
     (
         "setup",
         (

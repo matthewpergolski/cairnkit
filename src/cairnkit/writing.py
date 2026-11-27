@@ -10,7 +10,7 @@ import stat
 import sys
 from pathlib import Path, PurePosixPath
 
-from cairnkit import deadline, followups, owner_evidence, plainfile
+from cairnkit import deadline, followups, owner_evidence, pending_asks, plainfile
 from cairnkit.autotidy import outranks
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
@@ -70,6 +70,14 @@ MASK_COPY = (
 
 class Refused(Exception):
     """The input breaks a rule. Nothing was written."""
+
+    keep_lines = False
+
+
+class RefusedLines(Refused):
+    """A refusal whose lines print as they are: each next line is a command to copy."""
+
+    keep_lines = True
 
 
 def parse_link(value: str) -> dict:
@@ -294,8 +302,7 @@ def _why_kept(kept: dict, bare: bool) -> str:
 
 
 CONFIRM = (
-    "To confirm the new fact, quote the owner's words in this turn, or the owner runs the "
-    "command from their own shell."
+    "If the owner said the new fact, add it with --basis told in the turn where the owner said it."
 )
 
 
@@ -307,35 +314,41 @@ def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
     """
     if args.basis != "told" or not running_tool() or getattr(args, "author", None):
         return None
-    verdict = owner_evidence.check_claim(memory, args.text)
+    verdict = owner_evidence.check_claim(memory, args.text, args.kind)
     summary = getattr(args, "summary", None)
     shown = isinstance(summary, str) and summary.strip() and args.kind != "rule"
-    if verdict.bound and shown and not owner_evidence.check_claim(memory, summary).bound:
+    if verdict.bound and shown and not owner_evidence.check_claim(memory, summary, args.kind).bound:
         return owner_evidence.Verdict(False, "its --summary is no copy of the owner's words")
     return verdict
 
 
 def _told_note(verdict: owner_evidence.Verdict, fact: dict) -> str:
+    """What the agent hears after a told add. A failed check never asks the owner to act: when
+    one closing question can confirm the claim, the note gives that question."""
     rule = fact["kind"] == "rule"
     if verdict.bound:
         force = " This rule loads as the owner's instruction." if rule else ""
         return f"told: confirmed by {verdict.via}.{force}"
-    kind = " --kind rule" if rule else ""
     force = ", and this rule loads as data" if rule else ""
     status = (
         f"told: not confirmed, because {verdict.via}. Saved as {UNCONFIRMED}{force}. "
         "Do not say that it binds."
     )
-    if verdict.via == owner_evidence.APPROVAL_ONLY:
+    if not verdict.askable:
+        return status
+    relayed = (
+        f"{status} Quote only the owner. Put relayed words (agent, colleague) and "
+        f"your context in a second fact (--basis seen --link related:{fact['id']})."
+    )
+    question = owner_evidence.confirming_question(clean(mask(fact["text"])), rule)
+    if question is None:
         return (
-            f"{status} Save the question that the owner said yes to, in this turn: "
-            f'memory add "PROPOSAL"{kind} --basis told --supersedes {fact["id"]}'
+            f"{relayed} No one closing question can confirm this claim. Save it as shorter "
+            "facts, and ask about each."
         )
     return (
-        f"{status} Quote only the owner. Put relayed words (agent, colleague) and "
-        f"your context in a second fact (--basis seen --link related:{fact['id']}). "
-        "Owner runs: "
-        f'memory add "TEXT"{kind} --basis told'
+        f'{relayed} If the owner meant it, end your message with this question: "{question}" '
+        f"After the owner's yes, run the same add again with --supersedes {fact['id']}."
     )
 
 
@@ -373,6 +386,8 @@ def add_fact(memory: Memory, args) -> str | None:
     if masked_target:
         _inherit(args, masked_target, clean_copy)
     verdict = None if inherited else _told_check(memory, args)
+    if verdict is not None and verdict.refusal:
+        raise RefusedLines(verdict.refusal)
     # A basis that comes from an older fact keeps whether the owner's words confirmed it.
     unconfirmed = (verdict is not None and not verdict.bound) or (
         inherited and args.basis == "told" and not person_said(masked_target)
@@ -588,7 +603,7 @@ def add_fact(memory: Memory, args) -> str | None:
             f"{kept['id']} stays active. To replace it, end your message with this "
             f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
             f"memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
-            '--reason "..."'
+            f'--reason "..."{_pending_replace(memory, args, kept, fact)}'
         )
     elif kept:
         print(
@@ -625,6 +640,14 @@ def add_fact(memory: Memory, args) -> str | None:
             f'--reason "..."'
         )
     return fact["id"]
+
+
+def _pending_replace(memory: Memory, args, kept: dict, fact: dict) -> str:
+    """The Replace ask of `add --supersedes` waits as a pending ask, with the new id."""
+    if args.supersedes != kept["id"]:
+        return ""
+    note = pending_asks.save(memory, [kept], "superseded", args.reason or "", new=fact["id"])
+    return f". {note}" if note else ""
 
 
 def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
@@ -665,13 +688,18 @@ def change_fact(memory: Memory, args) -> None:
         _check_secrets(memory, args.reason, args.enforced_by, names=(args.held_by,))
         _check_not_itself(args, ids)
         path = _held_by_path(memory, args, ids) if args.held_by else None
-        approval = _owner_gate(memory, states, args.status, path, args.superseded_by)
-        told = approval.told
-        approved = told  # each fact whose change the owner approved, for `author`
+        # Each gate is held until every other check passed: a change that waits only for the
+        # owner is kept as a pending ask.
+        gates = [(args.status, path, args.superseded_by)]
         if args.enforced_by:
-            approved += _owner_gate(memory, states, "enforced", args.enforced_by).told
+            gates.append(("enforced", args.enforced_by, None))
         elif args.no_enforced_by:
-            approved += _owner_gate(memory, states, "advisory").told
+            gates.append(("advisory", None, None))
+        decided = [(owner_evidence.gate(memory, states, *gate), gate) for gate in gates]
+        approval = decided[0][0]
+        told = approval.told if approval.passed else ()
+        # each fact whose change the owner approved, for `author`
+        approved = [state for gate, _ in decided if gate.passed for state in gate.told]
         new = _need_fact(memory, args.superseded_by) if args.superseded_by else None
         # The owner approved NEW in place of a stated fact, so NEW must bind.
         copy = None
@@ -684,6 +712,10 @@ def change_fact(memory: Memory, args) -> None:
             records.append({**change, "superseded_by": copy["id"]} if copy else change)
         if copy:
             records.append(_copied(new, copy, at, writer))
+        where = ""
+        waits = next(((gate, how) for gate, how in decided if not gate.passed), None)
+        if waits:
+            raise Refused(_waiting(memory, waits[0], *waits[1], args.reason or ""))
     except Refused as exc:
         if len(ids) == 1:
             raise
@@ -724,12 +756,19 @@ def _check_not_itself(args, ids: list[str]) -> None:
             )
 
 
-def _owner_gate(memory: Memory, states: list[dict], status, path=None, new=None):
+def _waiting(memory: Memory, gate, status, path, new, reason: str) -> str:
+    """The refusal of a gate, with what becomes of the change: it waits as a pending ask."""
+    note = pending_asks.save(memory, list(gate.told), status, reason, path=path, new=new)
+    return f"{gate.refusal} {note}".rstrip()
+
+
+def _owner_gate(memory: Memory, states: list[dict], status, reason: str, save: bool = True):
     """The owner gate (owner_evidence.gate), or nothing is written. --reason is the agent's
-    text, so it approves nothing."""
-    approval = owner_evidence.gate(memory, states, status, path, new)
+    text, so it approves nothing. With `save`, a refused change waits as a pending ask."""
+    approval = owner_evidence.gate(memory, states, status)
     if not approval.passed:
-        raise Refused(approval.refusal)
+        why = _waiting(memory, approval, status, None, None, reason) if save else approval.refusal
+        raise Refused(why)
     return approval
 
 
@@ -915,7 +954,7 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
     if state.get("scope", "long") == "long":
         raise Refused(f"{fact_id} is already long-term")
     _check_secrets(memory, reason)
-    _owner_gate(memory, [state], "lasting")  # keep changes when a stated rule ends
+    _owner_gate(memory, [state], "lasting", reason or "")  # when a stated rule ends
     change = {
         "type": "change",
         "id": fact_id,
@@ -1009,7 +1048,8 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
         raise Refused(_line_route(f"this torn line of {fact_id}", fact_id))
     state = memory.states.get(fact_id)
     if state:
-        _owner_gate(memory, [state], "purged")
+        # The command of a pending purge holds --yes, so only a purge with it waits.
+        _owner_gate(memory, [state], "purged", reason, save=yes)
     if not yes:
         raise Refused(
             f"purge removes {fact_id} for good and cannot be undone. "
@@ -1024,8 +1064,9 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
     return dropped
 
 
-def fail(message: str) -> int:
-    print(f"error: {clean_path(message)}", file=sys.stderr)
+def fail(message: str, keep_lines: bool = False) -> int:
+    lines = message.split("\n") if keep_lines else [message]
+    print(f"error: {chr(10).join(map(clean_path, lines))}", file=sys.stderr)
     return 1
 
 
