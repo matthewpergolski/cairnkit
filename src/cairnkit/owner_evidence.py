@@ -125,6 +125,7 @@ from cairnkit.told_match import (
     opens_an_ask,
     recommended,
     reply_selection,
+    reply_sentences,
     save_ask,
     saves_a_rule,
     sentences,
@@ -377,7 +378,7 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
 
 
 def _may_select(typed: str) -> bool:
-    return is_approval(typed) or any(map(reply_selection, sentences(typed)))
+    return is_approval(typed) or any(map(reply_selection, reply_sentences(typed)))
 
 
 def _recs(memory: Memory, message: str) -> dict | None:
@@ -1097,8 +1098,11 @@ def ask_span(line: str) -> str | None:
     The last sentence must end in `?`. When it opens with an ask form (`Shall I`, `OK to`, ...)
     or is an ask of ACTIONS (`End ID?`), it is the span. Else the span runs from an earlier save
     ask (`Shall I save the rule: X. Y?`) to the end, when no sentence between them asks. The
-    sentences before the span are context, never approved."""
+    sentences before the span are context, never approved. A note in brackets after the ask,
+    such as "(recommended)", is no part of it."""
     parts = sentences(line)
+    if len(parts) > 1 and re.fullmatch(r"\([^()]*\)[*_]*", parts[-1]):
+        line = line[: line.rindex(parts.pop())]
     if not parts or not ends_in_question(parts[-1]):
         return None
     if opens_an_ask(parts[-1]) or _is_action_ask(parts[-1]):
@@ -1109,6 +1113,16 @@ def ask_span(line: str) -> str | None:
         if save_ask(parts[at]):
             return _tail(line, parts, at)
     return None
+
+
+def confirming_question(claim: str, rule: bool) -> str | None:
+    """The closing question whose yes confirms the claim, or None when no one question can: the
+    claim is too long, or the question does not read back as one ask of the claim."""
+    lead = "Shall I save the rule:" if rule else "Shall I save this:"
+    question = f"{lead} {claim.rstrip(' .!?')}?"
+    if len(question) > PROPOSAL_CHARS or ask_span(question) != question:
+        return None
+    return question if best_match(claim, [Evidence("approval", question)]) else None
 
 
 def _last_line_ask(text: str) -> str | None:
@@ -1188,16 +1202,18 @@ def closing_asks(message: str) -> Block:
     A numbered list at the end of the message, numbered from 1, where each item has an ask span
     (`ask_span`), is a block: a reply can approve each item. One closing line of BLOCK_CLOSERS may
     follow it. A list with an item that asks nothing (a report line, an option) is no block, and
-    then only the closing ask counts, as one item."""
+    approves nothing: a yes to it could mean any of its items. With no numbered list at the end,
+    only the closing ask counts, as one item."""
     found = _block_lines(message)
     if found:
         items, before = found
         spans = [ask_span(text) for _, text in items]
         numbers = [n for n, _ in items]
-        if numbers == list(range(1, len(items) + 1)) and len(items) <= MAX_ASKS and all(spans):
-            asks = tuple(Ask(n, span, offers_choice(span)) for n, span in enumerate(spans, 1))
-            lead_in = before.rstrip(" *_").endswith("?")
-            return Block(asks, numbered=True, lead_in=lead_in)
+        if numbers != list(range(1, len(items) + 1)) or len(items) > MAX_ASKS or not all(spans):
+            return Block()
+        asks = tuple(Ask(n, span, offers_choice(span)) for n, span in enumerate(spans, 1))
+        lead_in = before.rstrip(" *_").endswith("?")
+        return Block(asks, numbered=True, lead_in=lead_in)
     single = closing_ask(message)
     return Block((Ask(1, single, offers_choice(single)),)) if single else Block()
 
@@ -1226,7 +1242,7 @@ def reply_to(block: Block, typed: str, raw: str) -> Reply:
     words leaves that ask out, and a take-back word in another sentence cancels the reply, or
     only the asks that it names."""
     count = len(block.asks)
-    plain = sentences(typed)
+    plain = reply_sentences(typed)
     picks = [(sentence, reply_selection(sentence)) for sentence in plain]
     numbered = [pick for _, pick in picks if pick and pick[0] in ("some", "all_but")]
     statements = [pick for sentence, pick in picks if not ends_in_question(sentence)]
@@ -1250,7 +1266,7 @@ def reply_to(block: Block, typed: str, raw: str) -> Reply:
     else:
         return Reply()
     named: set[int] = set()
-    for sentence in sentences(raw) if block.numbered else []:
+    for sentence in reply_sentences(raw) if block.numbered else []:
         pick = reply_selection(sentence)
         if not pick or pick[0] in ("all", "none"):
             named |= _numbers_in(sentence, count)

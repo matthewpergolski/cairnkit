@@ -340,11 +340,10 @@ def _told_note(verdict: owner_evidence.Verdict, fact: dict) -> str:
         f"{status} Quote only the owner. Put relayed words (agent, colleague) and "
         f"your context in a second fact (--basis seen --link related:{fact['id']})."
     )
-    lead = "Shall I save the rule:" if rule else "Shall I save this:"
-    question = f"{lead} {clean(mask(fact['text'])).rstrip(' .!?')}?"
-    if len(question) > owner_evidence.PROPOSAL_CHARS:
+    question = owner_evidence.confirming_question(clean(mask(fact["text"])), rule)
+    if question is None:
         return (
-            f"{relayed} The claim is too long for one closing question. Save it as shorter "
+            f"{relayed} No one closing question can confirm this claim. Save it as shorter "
             "facts, and ask about each."
         )
     return (

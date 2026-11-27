@@ -855,7 +855,7 @@ def test_a_no_declines_the_pending_asks(mem, capsys, monkeypatch):
     assert "The owner declined this ask on" in out and "do not wait" not in out
 
 
-@pytest.mark.parametrize(("reply", "second"), [("1", "declined"), ("1. what is 2?", "open")])
+@pytest.mark.parametrize(("reply", "second"), [("1", "declined"), ("1 is fine. what is 2?", "open")])
 def test_a_reply_that_leaves_an_ask_out_declines_it(mem, capsys, monkeypatch, reply, second):
     a, b = show_both(capsys, monkeypatch, mem)
     out = prompt(capsys, monkeypatch, reply)

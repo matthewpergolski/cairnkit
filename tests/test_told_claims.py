@@ -282,6 +282,17 @@ def test_a_structural_failure_prints_no_closing_question(mem, capsys, monkeypatc
     assert "Shall I save" not in note and note.endswith("Do not say that it binds."), note
 
 
+@pytest.mark.parametrize(
+    "claim",
+    ["Why pin numpy? Because 2.x breaks the build.", "Shall I ask first? Always ask before a deploy."],
+)
+def test_a_claim_that_no_closing_question_confirms_gets_no_question(mem, capsys, monkeypatch, claim):
+    prompt(capsys, monkeypatch, "tidy the notes")
+    note = told_note(agent_add(capsys, monkeypatch, claim))
+    assert "end your message with this question" not in note, note
+    assert note.endswith("Save it as shorter facts, and ask about each."), note
+
+
 def test_a_fact_too_long_for_one_question_gets_no_question(mem, capsys, monkeypatch):
     prompt(capsys, monkeypatch, "tidy the release notes")
     claim = " ".join(f"Step {n} runs the linter on part {n} of the tree." for n in range(40))
@@ -2782,6 +2793,58 @@ def test_a_report_list_approves_nothing(mem, capsys, monkeypatch, tmp_path):
     reply_to(capsys, monkeypatch, tmp_path, report, "yes")
     claims = ("Push to main directly.", "Use pnpm.")
     assert approved(capsys, monkeypatch, claims) == [False, False]
+
+
+OWNER_LISTS = (
+    "Here is the plan for today:\n1. fix the flaky test\n2. bump the version",
+    "Not now. First do these:\n1. fix the flaky test\n2. bump the version",
+    "1. fix the flaky test",
+    "2. yes",
+    "1) yes\n2) yes",
+)
+
+
+@pytest.mark.parametrize("reply", OWNER_LISTS)
+def test_an_owners_own_numbered_list_approves_no_ask(mem, capsys, monkeypatch, tmp_path, reply):
+    fid = added(owner_add(capsys, UV_RULE))
+    asks = f"1. Shall I save the rule: never merge on a Friday?\n2. End {fid}?"
+    reply_to(capsys, monkeypatch, tmp_path, asks, reply)
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    code, end_out = end(capsys, monkeypatch, fid)
+    assert "told: not confirmed" in out and code == 1, (out, end_out)
+
+
+def test_an_owners_numbered_list_of_ends_is_the_owners_words(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    prompt(capsys, monkeypatch, f"Two things:\n1. End {fid}\n2. bump the version")
+    assert end(capsys, monkeypatch, fid)[0] == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "1. Shall I push?\n   This keeps CI green.\n"
+        "2. Shall I save the rule: never merge on a Friday?",
+        "Done:\n1. the tests pass\n2. Shall I save the rule: never merge on a Friday?",
+        "1. Push it now.\n2. Shall I save the rule: never merge on a Friday?",
+    ],
+)
+def test_a_numbered_list_that_is_no_block_approves_nothing(
+    mem, capsys, monkeypatch, tmp_path, message
+):
+    reply_to(capsys, monkeypatch, tmp_path, message, "yes")
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert "told: not confirmed" in out, out
+
+
+def test_a_note_in_brackets_after_an_item_keeps_the_block(mem, capsys, monkeypatch, tmp_path):
+    message = (
+        "1. Shall I save the rule: never merge on a Friday? (recommended)\n"
+        "2. Shall I save the rule: tag each release on main?"
+    )
+    reply_to(capsys, monkeypatch, tmp_path, message, "1")
+    claims = ("Never merge on a Friday.", "Tag each release on main.")
+    assert approved(capsys, monkeypatch, claims) == [True, False]
 
 
 @pytest.mark.parametrize(("reply", "expected"), [("yes", [False, False]), ("1", [True, False])])

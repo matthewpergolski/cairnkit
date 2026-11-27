@@ -450,7 +450,7 @@ def _statements(prompt: str) -> list[str]:
     """The letters of each sentence of the prompt that is no question, or [] when a statement
     holds a word that is no a-z word, or when a question asks for more than information."""
     found = []
-    for sentence in sentences(prompt):
+    for sentence in reply_sentences(prompt):
         if sentence.rstrip("*_\"')\u2019\u201d").endswith("?"):
             if not _info_question(sentence):
                 return []
@@ -664,6 +664,20 @@ def recommended(message: str) -> list[str]:
 def sentences(text: str) -> list[str]:
     """The sentences of a text: it splits at `.`, `!` or `?` before a space, and at line breaks."""
     return [part.strip() for part in _SENTENCE_END.split(text.strip()) if part.strip()]
+
+
+# A line that opens with a number marker and has words after it is an item of a list that the
+# owner writes: "1. fix the flaky test" is the owner's task, not a pick of item 1.
+_NUMBERED_LINE = re.compile(r"\s*(?:\*\*)?\d+[.)](?:\*\*)?\s+\S")
+
+
+def reply_sentences(text: str) -> list[str]:
+    """The sentences of the owner's reply, read line by line. A numbered line is one sentence,
+    so its number is never a selection."""
+    found: list[str] = []
+    for line in text.splitlines():
+        found += [line.strip()] if _NUMBERED_LINE.match(line) else sentences(line)
+    return found
 
 
 def join_labels(labels: list[str]) -> str:
