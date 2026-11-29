@@ -215,6 +215,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `memory docs` in a project other than cairnkit now gives each component page `kind: service`.
+  Before, it wrote `kind: module`, which Nessa Docs does not know, so the Nessa reader refused
+  the pages and then the whole atlas. Run `memory docs --force` once to rewrite the pages; until
+  then, `memory docs --check` names them.
 - An ask that needs the owner now waits and never blocks. When the owner gate is the only reason
   that an agent's change, keep, purge, `add --supersedes` or `tidy --apply` refuses, memory keeps
   the ask in `.sessions/asks.json`, and the refusal tells the agent to go on with its other work.
