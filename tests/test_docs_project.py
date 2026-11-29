@@ -9,6 +9,7 @@ from conftest import plant_cairnkit
 
 from cairnkit.cli import main
 from cairnkit.docs_inventory import ProjectKind, detect_project_kind
+from cairnkit.docs_story_page import KINDS
 
 
 def state_dir(repo: Path) -> Path:
@@ -162,7 +163,7 @@ def test_docs_generic_docsearch_page_follows_imports(mem: Path, repo: Path):
     assert "```mermaid" in root
 
     page = (state_dir(repo) / "components" / "src-docsearch.md").read_text(encoding="utf-8")
-    assert "kind: module" in page
+    assert "kind: service" in page
     assert "sourceRevision:" not in page
     assert "Python package. Source root `src`. Import name `docsearch`." in page
     assert '["ingest.py"]' in page and '["chunking.py"]' in page
@@ -254,3 +255,19 @@ def test_docs_still_refuses_without_init_for_a_generic_tree(repo: Path, capsys, 
     assert code == 1
     assert "memory init" in capsys.readouterr().err
     assert not state_dir(repo).exists()
+
+
+@pytest.mark.parametrize("plant", [plant_docsearch, plant_cairnkit])
+def test_every_atlas_page_has_a_kind_that_nessa_reads(mem: Path, repo: Path, plant):
+    plant(repo)
+    assert main(["docs", "--force"]) == 0
+    kinds = {
+        page.relative_to(state_dir(repo)).as_posix(): line.removeprefix("kind: ")
+        for page in state_dir(repo).rglob("*.md")
+        for line in page.read_text(encoding="utf-8").splitlines()
+        if line.startswith("kind: ")
+    }
+    assert kinds, "the atlas has pages"
+    assert {path: kind for path, kind in kinds.items() if kind not in KINDS} == {}, (
+        "Nessa Docs refuses a page whose kind it does not know, and then the whole atlas"
+    )
