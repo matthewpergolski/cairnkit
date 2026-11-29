@@ -33,6 +33,13 @@ def test_the_instructions_and_session_rules_name_the_promote_step(capsys):
     assert promote in " ".join(RULES_SHORT.split())
 
 
+def test_the_instructions_say_a_to_do_is_no_ask_and_how_to_ask_a_decision(capsys):
+    assert main(["instructions"]) == 0
+    words = " ".join(capsys.readouterr().out.split())
+    assert "A to-do for the owner" in words and "is no ask and saves nothing" in words
+    assert 'Ask a decision as "Shall I <your recommended default>?"' in words
+
+
 def test_init_does_not_write_instructions_by_default(repo):
     assert main(["init"]) == 0
     assert not (repo / "AGENTS.md").exists()

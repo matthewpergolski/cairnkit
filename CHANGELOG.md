@@ -251,6 +251,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   yes. Before, only a few words such as "yes" and "go ahead" approved, so an owner who said "ok"
   got the same question again; and for a short time an "ok" to a bare closing question saved
   its rule as the owner's.
+- The agent instructions now say that a to-do for the owner ("rotate the token", "check on your
+  iPhone") is no ask and saves nothing, and that a decision is asked as "Shall I <recommended
+  default>?" with the other way after it in brackets. Before, they said to put both options in
+  one ask, and a yes to such an ask picks no option.
 - A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
   now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
   session. The error lists one ready `memory add` for each save ask that the reply approved.

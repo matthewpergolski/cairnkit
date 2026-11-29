@@ -648,7 +648,10 @@ or the reason before it, and the take-back words of one item never keep the fact
 take-back words count only in sentences that the owner typed. An item that offers a choice (`,
 or ...?`, or `either ... or`) stays open: a claim that copies it or one of its options writes
 nothing, and the agent saves its reading with `--basis guess` and tells the owner which option it
-took. Numbers need a list: `2` to a single closing question approves nothing.
+took. Numbers need a list: `2` to a single closing question approves nothing. So the agent
+instructions say to ask a decision as "Shall I <recommended default>?", with the other way
+after it in brackets ("Shall I narrow the sidebar? (Or I leave it at 14 px.)"): a yes then
+approves the default. A to-do for the owner ("rotate the token") is no ask and saves nothing.
 A claim whose words are only a reply that says nothing (`yes`, `Owner said: go ahead`,
 `ok`, `sure`, `lgtm`, `ship it`, `proceed`, `correct`, `thanks`, `I'll go with your rec`), or
 that has no letter and no digit (an emoji such as `👍` or `✅ 👍`), confirms nothing, because it tells a later reader nothing. This list is wider than the

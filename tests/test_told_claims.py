@@ -2825,6 +2825,19 @@ def test_a_strict_yes_to_a_bare_question_binds_it(
     assert binds(capsys, "Never merge on a Friday")
 
 
+@pytest.mark.parametrize("reply", ["ok", "sure"])
+def test_the_decision_ask_of_the_instructions_binds_on_a_loose_yes(
+    mem, capsys, monkeypatch, tmp_path, reply
+):
+    capsys.readouterr()
+    assert main(["instructions"]) == 0
+    words = " ".join(capsys.readouterr().out.split())
+    example = re.search(r'"(Shall I [^"<]*\? \([^)]*\))"', words)[1]
+    reply_to(capsys, monkeypatch, tmp_path, f"Both work.\n{example}", reply)
+    assert APPROVED in agent_add(capsys, monkeypatch, "Narrow the sidebar.", "--kind", "fact")
+    assert APPROVED not in agent_add(capsys, monkeypatch, "Leave it at 14 px.", "--kind", "fact")
+
+
 @pytest.mark.parametrize(
     "reply", ["ok, but keep the old rule", "sure. wait.", "ok. hold on.", "fine. not yet."]
 )
