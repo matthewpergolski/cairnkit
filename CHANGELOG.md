@@ -240,10 +240,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent saves its reading with `--basis guess`. The agent instructions say how to ask several
   things at once. The stored approval now holds `items` and `open`, not `text`, so an approval in
   flight from before the upgrade is lost; it lived for one turn.
-- A plain yes now approves the closing question: "ok", "okay", "sure", "yeah", "yup", "please
-  do", "go for it", "ship it", "proceed", "agreed", and runs such as "ok, go ahead". Before, only
-  a few words such as "yes" and "go ahead" approved, so an owner who said "ok" got the same
-  question again.
+- A plain yes now approves the closing question, in two tiers. A strict yes ("yes", "yep",
+  "yup", "do it", "approved", "i approve", "yes to all", "go for it", "ship it", "proceed",
+  "agreed", or a run with one of them such as "yes please") approves any closing question. A
+  loose yes ("ok", "okay", "sure", "yeah", "go ahead", "please do", "sounds good", "fine",
+  "lgtm", "all good", or a run of only these such as "ok, go ahead") can also mean "I read it",
+  so it approves only a real ask: "Shall I ...?" and the other ask forms, an ask that memory
+  printed ("End ID?"), a save ask, or a numbered list of asks. A bare closing question that
+  states a rule ("Never merge on a Friday?", "Is that the rule: X?") binds only on a strict
+  yes. Before, only a few words such as "yes" and "go ahead" approved, so an owner who said "ok"
+  got the same question again; and for a short time an "ok" to a bare closing question saved
+  its rule as the owner's.
+- The agent instructions now say that a to-do for the owner ("rotate the token", "check on your
+  iPhone") is no ask and saves nothing, and that a decision is asked as "Shall I <recommended
+  default>?" with the other way after it in brackets. Before, they said to put both options in
+  one ask, and a yes to such an ask picks no option.
+- A reply that picks numbers ("1-3 look ok", "2") or says yes to a numbered list with no asks
+  (statements, to-dos or either/or choices) still approves nothing, and now a `told` add in that
+  turn that is not confirmed says why, in one line for the agent: save the reading with `--basis
+  seen --supersedes ID`, or end the next list with "Shall I ...?" asks. The line asks nothing of
+  the owner, and it shows only in the turn of that reply. The stored approval can hold
+  `"unasked": true` with no items.
 - A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
   now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
   session. The error lists one ready `memory add` for each save ask that the reply approved.

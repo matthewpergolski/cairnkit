@@ -322,9 +322,22 @@ def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
     return verdict
 
 
+UNASKED = (
+    "memory: the owner's reply picked from a numbered list that held no asks, so it approved "
+    "nothing. Save your reading with --basis seen --supersedes {id}, or end your next list with "
+    '"Shall I ...?" asks.'
+)
+
+
 def _told_note(verdict: owner_evidence.Verdict, fact: dict) -> str:
     """What the agent hears after a told add. A failed check never asks the owner to act: when
-    one closing question can confirm the claim, the note gives that question."""
+    one closing question can confirm the claim, the note gives that question. After a reply to a
+    numbered list that held no asks, one more line says so (UNASKED)."""
+    note = _note(verdict, fact)
+    return f"{note}\n{UNASKED.format(id=fact['id'])}" if verdict.unasked else note
+
+
+def _note(verdict: owner_evidence.Verdict, fact: dict) -> str:
     rule = fact["kind"] == "rule"
     if verdict.bound:
         force = " This rule loads as the owner's instruction." if rule else ""

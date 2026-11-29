@@ -63,7 +63,9 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   that states it. Word option labels and that question as the rule. To ask several things at
   once, end your message with a numbered list, one ask per line, each opening with "Shall I"
   and ending in "?" ("1. Shall I save the rule: ...?"), or the exact ask that memory printed
-  ("End ID?"). For a choice, put both options in one ask: "Shall I narrow it, or keep 14 px?".
+  ("End ID?"). Ask a decision as "Shall I <your recommended default>?", with the other way after
+  it in brackets: "Shall I narrow the sidebar? (Or I leave it at 14 px.)". A to-do for the
+  owner ("rotate the token", "check on your iPhone") is no ask and saves nothing.
   The owner can answer "yes", "1-3" or "all but 2". Save each approved item's words, never the
   reply. A told fact holds the owner's words alone; save your own context in a second fact
   with --basis seen. The add output says if the claim is confirmed. If not, tell the owner, and
