@@ -3089,6 +3089,54 @@ def test_a_list_of_plain_questions_is_no_block(mem, capsys, monkeypatch, tmp_pat
     assert "told: not confirmed" in out and "Shall I save the rule:" in out, out
 
 
+UNASKED_LISTS = (
+    "Where the specs stand.\n"
+    "1. Each spec gets one Opus review before the build.\n"
+    "2. Narrow the sidebar, or keep it at 14 px.\n"
+    "3. Rotate the token and check on your iPhone.",
+    "Next steps:\n1. Either use pnpm or stay on npm.\n2. Each spec gets one Opus review before "
+    "the build?\n3. The builder runs only targeted tests.",
+)
+UNASKED_CUE = "the owner's reply picked from a numbered list that held no asks"
+
+
+@pytest.mark.parametrize("reply", ["1-3 look ok", "2", "ok", "yes", "all but 2"])
+@pytest.mark.parametrize("message", UNASKED_LISTS)
+def test_a_reply_to_a_list_of_no_asks_binds_nothing_and_says_so_once(
+    mem, capsys, monkeypatch, tmp_path, message, reply
+):
+    reply_to(capsys, monkeypatch, tmp_path, message, reply)
+    out = agent_add(capsys, monkeypatch, "Each spec gets one Opus review before the build.")
+    fid = added(out)
+    assert "told: not confirmed" in out and UNASKED_CUE in out, out
+    assert f"--basis seen --supersedes {fid}" in out and '"Shall I ...?" asks' in out, out
+    assert not [words for words in OWNER_ACTS if words in out], out
+    claim = "Each spec gets one Opus review before the build."
+    assert note_words(told_note(out), claim) <= TOLD_NOTE_WORDS, out
+    assert not binds(capsys, "Each spec gets one Opus review")
+    code, out = agent_try(
+        capsys, monkeypatch, "Each spec gets one Opus review before the build.",
+        "--kind", "rule", "--basis", "seen", "--supersedes", fid,
+    )  # fmt: skip
+    assert code == 0 and UNASKED_CUE not in out, out
+    assert [f["status"] for f in facts(mem) if f["id"] == fid][-1] == "superseded"
+
+
+@pytest.mark.parametrize(("message", "reply"), [(BLOCK, "1-3 look ok"), (UNASKED_LISTS[0], "no")])
+def test_a_list_of_asks_or_a_no_gives_no_cue(mem, capsys, monkeypatch, tmp_path, message, reply):
+    reply_to(capsys, monkeypatch, tmp_path, message, reply)
+    out = agent_add(capsys, monkeypatch, "Each spec gets one Opus review before the build.")
+    assert "told: not confirmed" in out and UNASKED_CUE not in out, out
+
+
+def test_the_cue_lasts_one_turn(mem, capsys, monkeypatch, tmp_path):
+    path = session_with_proposal(tmp_path, UNASKED_LISTS[0])
+    prompt(capsys, monkeypatch, "1-3 look ok", transcript_path=path)
+    prompt(capsys, monkeypatch, "now fix the lint", transcript_path=path)
+    out = agent_add(capsys, monkeypatch, "Each spec gets one Opus review before the build.")
+    assert "told: not confirmed" in out and UNASKED_CUE not in out, out
+
+
 SAVE_BLOCK = (
     "1. Shall I save the rule: never merge on a Friday?\n"
     "2. Shall I save this: the staging host moved to eu-west-2?\n"

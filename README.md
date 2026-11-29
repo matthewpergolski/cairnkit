@@ -652,6 +652,10 @@ took. Numbers need a list: `2` to a single closing question approves nothing. So
 instructions say to ask a decision as "Shall I <recommended default>?", with the other way
 after it in brackets ("Shall I narrow the sidebar? (Or I leave it at 14 px.)"): a yes then
 approves the default. A to-do for the owner ("rotate the token") is no ask and saves nothing.
+When the owner's reply picked numbers (`1-3 look ok`, `2`) or said yes to a numbered list that
+is no block (its items are statements, to-dos or either/or choices), a `told` add in that turn
+that is not confirmed prints one more line for the agent: the list held no asks, so save the
+reading with `--basis seen --supersedes ID`, or end the next list with "Shall I ...?" asks.
 A claim whose words are only a reply that says nothing (`yes`, `Owner said: go ahead`,
 `ok`, `sure`, `lgtm`, `ship it`, `proceed`, `correct`, `thanks`, `I'll go with your rec`), or
 that has no letter and no digit (an emoji such as `👍` or `✅ 👍`), confirms nothing, because it tells a later reader nothing. This list is wider than the

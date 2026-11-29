@@ -255,6 +255,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   iPhone") is no ask and saves nothing, and that a decision is asked as "Shall I <recommended
   default>?" with the other way after it in brackets. Before, they said to put both options in
   one ask, and a yes to such an ask picks no option.
+- A reply that picks numbers ("1-3 look ok", "2") or says yes to a numbered list with no asks
+  (statements, to-dos or either/or choices) still approves nothing, and now a `told` add in that
+  turn that is not confirmed says why, in one line for the agent: save the reading with `--basis
+  seen --supersedes ID`, or end the next list with "Shall I ...?" asks. The line asks nothing of
+  the owner, and it shows only in the turn of that reply. The stored approval can hold
+  `"unasked": true` with no items.
 - A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
   now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
   session. The error lists one ready `memory add` for each save ask that the reply approved.

@@ -11,8 +11,9 @@ state (see session.py), so the other hooks of a session do not read or write it.
      "prompts": [{"at", "text", "kind"?}],  # the newest PROMPTS_KEPT typed prompts, and the
                                            # newest PASTES_KEPT paste bodies ("kind": "pasted")
      "choices": [{"at", "kind", "text", "answer", "question"?, "cut"?}],  # this turn only
-     "approval": {"at", "prompt", "items", "open", "recs"?} | null}  # what this turn's reply
-                                                               # approved
+     "approval": {"at", "prompt", "items", "open", "recs"?, "unasked"?} | null}  # what this
+                                         # turn's reply approved; "unasked": it picked from a
+                                         # numbered list that held no asks, and approved nothing
 
 A prompt keeps only what the owner typed (`signals.owner_parts`): a quoted line, a side agent's note
 and a quoted sentence are someone else's words. A paste body is kept apart, as a "pasted" row: it
@@ -220,6 +221,8 @@ class Verdict:
     # claim only does not copy it. A structural failure (no evidence, no transcript) is not.
     askable: bool = False
     refusal: str = ""  # when set, `memory add` writes nothing and prints this
+    # This turn's reply picked from, or said yes to, a numbered list that held no asks.
+    unasked: bool = False
 
 
 def evidence_path(memory: Memory, key: str) -> Path:
@@ -357,6 +360,8 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
         block = closing_asks(message or "")
         reply = reply_to(block, typed, raw) if answers and not recs else Reply()
     found = _recs(memory, message or "") if recs else _approved(memory, block, reply.chosen)
+    if not found and answers and not recs and _unasked_list(message or "") and _picks(typed):
+        found = {"items": [], "open": [], "unasked": True}
     if found:
         approval = {"at": moment, "prompt": said, **found}
     data = {
@@ -380,6 +385,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
 
 def _may_select(typed: str) -> bool:
     return is_approval(typed) or any(map(reply_selection, reply_sentences(typed)))
+
+
+def _picks(typed: str) -> bool:
+    """A yes, or numbers that pick items: "1-3 look ok", "2". Not a plain "no"."""
+    found = map(reply_selection, reply_sentences(typed))
+    return is_approval(typed) or any(pick and pick[0] != "none" for pick in found)
 
 
 def _recs(memory: Memory, message: str) -> dict | None:
@@ -772,6 +783,8 @@ def evidence(data: dict, seen: Seen | None = None) -> list[Evidence]:
             kind = "recs" if approval.get("recs") else "approval"
             rows += [(approval, Evidence(kind, item)) for item in items]
             rows += [(approval, Evidence("open", item)) for item in opened]
+        elif approval.get("unasked") and proven:
+            rows.append((approval, Evidence("unasked", str(approval.get("prompt")))))
     rows.sort(key=lambda pair: at if isinstance(at := pair[0].get("at"), (int, float)) else 0.0)
     return [item for _, item in rows]
 
@@ -811,7 +824,7 @@ def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
     found_items = _session_evidence(memory)
     if isinstance(found_items, Verdict):
         return found_items
-    items = [item for item in found_items if item.kind not in ("pasted", "open")]
+    items = [item for item in found_items if item.kind not in ("pasted", "open", "unasked")]
     found = best_match(text, items)
     if found is not None and _short_pick(found):
         typed = best_match(text, [item for item in items if item.kind != "choice"])
@@ -830,7 +843,8 @@ def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
         if found is not None and kind == "rule":
             return Verdict(False, PASTED_RULE, askable=True)
     if found is None:
-        return Verdict(False, NO_COPY, askable=True)
+        unasked = any(item.kind == "unasked" for item in found_items)
+        return Verdict(False, NO_COPY, askable=True, unasked=unasked)
     return Verdict(True, VIA[found.kind], found)
 
 
@@ -1222,6 +1236,13 @@ def closing_asks(message: str) -> Block:
     span = _last_line_ask(message)
     single = span or final_question(message)
     return Block((Ask(1, single, offers_choice(single), bool(span)),)) if single else Block()
+
+
+def _unasked_list(message: str) -> bool:
+    """The message ends in a numbered list with an item that asks nothing: a statement, a to-do
+    or an either/or choice. A yes or a pick of numbers to it approves nothing."""
+    found = _block_lines(message)
+    return bool(found) and not all(ask_span(text) for _, text in found[0])
 
 
 def _numbers_in(sentence: str, count: int) -> set[int]:
