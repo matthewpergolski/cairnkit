@@ -446,7 +446,7 @@ def _component_page(
         state_path=f"components/{page_ids[comp.path]}.md",
         id=page_ids[comp.path],
         title=name,
-        kind="module",
+        kind="service",
         status="implemented",
         summary=summary,
         parent=root_id,
