@@ -178,7 +178,7 @@ def test_a_nested_django_backend_gets_a_page_per_app(mem: Path, repo: Path):
 
     shop = page(repo, "components/backend-shop.md")
     meta = front(shop)
-    assert meta["kind"] == "module"
+    assert meta["kind"] == "service"
     assert meta["parent"] == "shop"
     assert meta["summary"] == "Sell items to guests."
     assert "Django app" in shop
