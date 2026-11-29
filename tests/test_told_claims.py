@@ -2766,14 +2766,22 @@ def test_a_yes_to_make_it_a_rule_that_binds_the_rule(mem, capsys, monkeypatch, t
     assert APPROVED in out, out
 
 
-PLAIN_YESES = (
-    "ok", "okay", "sure", "yeah", "yep", "yup", "please do", "go ahead", "ok, go ahead",
-    "sounds good", "do it", "go for it", "ship it", "proceed", "agreed", "sure, go ahead",
-    "yeah, do it", "ok sounds good", "yes please",
+# Everyday words that can also mean "I read it": they approve only a real ask.
+LOOSE_YESES = (
+    "ok", "okay", "sure", "yeah", "go ahead", "please do", "sounds good", "fine", "lgtm",
+    "all good", "ok, go ahead", "sure, go ahead", "ok sounds good",
 )  # fmt: skip
+STRICT_YESES = (
+    "yes", "yep", "yup", "yes please", "do it", "i approve", "approved", "yes to all",
+    "go for it", "ship it", "proceed", "agreed", "yeah, do it",
+)  # fmt: skip
+BARE_QUESTIONS = (
+    "Never merge on a Friday?",
+    "The tests pass. Is that the rule: never merge on a Friday?",
+)
 
 
-@pytest.mark.parametrize("reply", PLAIN_YESES)
+@pytest.mark.parametrize("reply", LOOSE_YESES + STRICT_YESES)
 def test_a_plain_yes_confirms_the_closing_question(mem, capsys, monkeypatch, tmp_path, reply):
     ask = "Shall I save the rule: never merge on a Friday?"
     reply_to(capsys, monkeypatch, tmp_path, ask, reply)
@@ -2781,17 +2789,51 @@ def test_a_plain_yes_confirms_the_closing_question(mem, capsys, monkeypatch, tmp
     assert APPROVED in out, out
 
 
-@pytest.mark.parametrize("reply", ["ok", "sure", "please do"])
+@pytest.mark.parametrize("reply", LOOSE_YESES)
 def test_a_plain_yes_approves_a_gate_ask(mem, capsys, monkeypatch, tmp_path, reply):
     fid = added(owner_add(capsys, UV_RULE))
     reply_to(capsys, monkeypatch, tmp_path, f"It is stale. End {fid}?", reply)
     assert end(capsys, monkeypatch, fid)[0] == 0
 
 
-@pytest.mark.parametrize("reply", ["ok", "sure", "ok, go ahead"])
+@pytest.mark.parametrize("reply", LOOSE_YESES)
 def test_a_plain_yes_approves_every_item_of_a_block(mem, capsys, monkeypatch, tmp_path, reply):
     reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
     assert approved(capsys, monkeypatch) == [True, True, True]
+
+
+@pytest.mark.parametrize("message", BARE_QUESTIONS)
+@pytest.mark.parametrize("reply", LOOSE_YESES)
+def test_a_loose_yes_to_a_bare_question_binds_nothing(
+    mem, capsys, monkeypatch, tmp_path, reply, message
+):
+    """An "ok" can mean "I read it", so a closing question with no ask form saves no rule."""
+    reply_to(capsys, monkeypatch, tmp_path, message, reply)
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert "told: not confirmed" in out, out
+    assert not binds(capsys, "Never merge on a Friday")
+
+
+@pytest.mark.parametrize("message", BARE_QUESTIONS)
+@pytest.mark.parametrize("reply", STRICT_YESES)
+def test_a_strict_yes_to_a_bare_question_binds_it(
+    mem, capsys, monkeypatch, tmp_path, reply, message
+):
+    reply_to(capsys, monkeypatch, tmp_path, message, reply)
+    out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
+    assert APPROVED in out, out
+    assert binds(capsys, "Never merge on a Friday")
+
+
+@pytest.mark.parametrize(
+    "reply", ["ok, but keep the old rule", "sure. wait.", "ok. hold on.", "fine. not yet."]
+)
+def test_a_take_back_beside_a_loose_yes_still_vetoes(mem, capsys, monkeypatch, tmp_path, reply):
+    reply_to(capsys, monkeypatch, tmp_path, BLOCK, reply)
+    assert approved(capsys, monkeypatch) == [False, False, False]
+    fid = added(owner_add(capsys, UV_RULE))
+    reply_to(capsys, monkeypatch, tmp_path, f"It is stale. End {fid}?", reply)
+    assert end(capsys, monkeypatch, fid)[0] == 1
 
 
 @pytest.mark.parametrize(

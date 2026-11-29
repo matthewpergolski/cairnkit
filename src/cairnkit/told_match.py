@@ -120,13 +120,19 @@ _QUESTION = re.compile(
 # A hypothetical states no rule. A plain condition does: "If you touch the schema, update
 # FORMAT.md" is a rule, and `if` is a strict word, so a claim that drops the condition fails.
 _CONDITION = re.compile(r"(?i)^(?:what if|suppose|imagine)\b")
-# How owners say yes. A plain "ok" or "sure" is a yes: the closing question is the only way to
-# confirm, so a narrow list makes the owner answer the same question again and again.
-APPROVALS = frozenset(
-    {"yes", "y", "yep", "yup", "yeah", "ok", "okay", "sure", "go ahead", "do it", "do that",
-     "approved", "sounds good", "go with that", "go with it", "please do", "go for it",
-     "ship it", "proceed", "agreed"}
+# How owners say yes, in two tiers. A strict yes is an explicit approval: it approves any closing
+# question, also a bare one that only states a rule ("Never merge on a Friday?").
+STRICT_APPROVALS = frozenset(
+    {"yes", "y", "yep", "yup", "do it", "do that", "approved", "go with that", "go with it",
+     "go for it", "ship it", "proceed", "agreed"}
 )  # fmt: skip
+# A loose yes is an everyday word that can also mean "I read it". It approves only a real ask: an
+# ask form ("Shall I ...?"), an ask of the tool ("End ID?"), a save ask, or a block of them. So an
+# "ok" to a report that ends in a bare question saves no rule as the owner's.
+LOOSE_APPROVALS = frozenset(
+    {"yeah", "ok", "okay", "sure", "go ahead", "sounds good", "please do", "fine"}
+)  # fmt: skip
+APPROVALS = STRICT_APPROVALS | LOOSE_APPROVALS
 # These approve the agent's recommendation, not its closing question: that question is often not
 # the recommendation. So they bind only the sentences that recommend (`recommended`), never the
 # closing question.
@@ -136,14 +142,6 @@ REC_APPROVALS = frozenset(
      for what in ("rec", "recs", "recommendation", "recommendations")}
     | {"whatever is recommended", "whatever you recommend", "whatever you recommended"}
 )  # fmt: skip
-# A claim of only these words tells a later reader nothing, so it confirms nothing. The list is
-# wider than APPROVALS: a word here that is no yes costs one refused empty claim, but a word in
-# APPROVALS makes the closing question of the agent bind.
-SAYS_NOTHING = APPROVALS | REC_APPROVALS | {
-    "ok", "okay", "k", "sure", "yeah", "yup", "lgtm", "ship it", "go for it", "please do",
-    "do", "proceed", "agreed", "correct", "right", "fine", "great", "perfect", "cool", "done",
-    "thanks", "thank you", "ty",
-}  # fmt: skip
 
 
 def _run_of(phrases: frozenset[str], lead: str) -> re.Pattern[str]:
@@ -153,25 +151,33 @@ def _run_of(phrases: frozenset[str], lead: str) -> re.Pattern[str]:
     return re.compile(rf"(?:please )?{part}(?: {part})*")
 
 
-# A reply to a numbered block of asks that approves each of them. Never REC_APPROVALS: "go with
-# your recs" approves only the sentences that recommend.
-ALL_APPROVALS = APPROVALS | frozenset(
-    {"i approve", "approve", "approve all", "all", "all of them", "yes to all", "ok to all",
-     "all good", "all ok", "lgtm", "looks good"}
+# A reply to a numbered block of asks that approves each of them, in the same two tiers. Never
+# REC_APPROVALS: "go with your recs" approves only the sentences that recommend.
+STRICT_ALL = STRICT_APPROVALS | {"i approve", "approve", "approve all", "yes to all"}
+LOOSE_ALL = LOOSE_APPROVALS | frozenset(
+    {"all", "all of them", "ok to all", "all good", "all ok", "lgtm", "looks good"}
     | {f"{who} look {how}"
        for who in ("they", "these", "all")
        for how in ("good", "ok", "okay", "fine")}
 )  # fmt: skip
+ALL_APPROVALS = STRICT_ALL | LOOSE_ALL
+# A claim of only these words tells a later reader nothing, so it confirms nothing. The list is
+# wider than ALL_APPROVALS: a word here that is no yes costs one refused empty claim, but a word
+# in ALL_APPROVALS makes the closing question of the agent bind.
+SAYS_NOTHING = ALL_APPROVALS | REC_APPROVALS | {
+    "k", "do", "correct", "right", "great", "perfect", "cool", "done", "thanks", "thank you", "ty",
+}  # fmt: skip
 NONE_REPLIES = frozenset(
     {"no", "nope", "none", "no to all", "none of them", "skip all", "skip them"}
 )
 # `I'll do it` is the owner who takes the task, so it approves no question.
 _APPROVAL_RUN = _run_of(APPROVALS, r"let s |lets ")
 _ALL_RUN = _run_of(ALL_APPROVALS, r"let s |lets ")
+_LOOSE_RUN = _run_of(LOOSE_ALL, r"let s |lets ")
 _NOTHING_RUN = _run_of(SAYS_NOTHING, r"i ll |i will |let s |lets ")
 # `I'll go with your recs` is no task that the owner takes.
 _REC_RUN = re.compile(
-    rf"(?:(?:ok|okay|sure|fine|{_APPROVAL_RUN.pattern}) )?"
+    rf"(?:{_APPROVAL_RUN.pattern} )?"
     rf"{_run_of(REC_APPROVALS, r'i ll |i will |let s |lets ').pattern}"
 )
 # An approval after a question of the owner: "What is X? Otherwise, go ahead." `If not, go
@@ -471,14 +477,17 @@ def _statements(prompt: str) -> list[str]:
     return found
 
 
-def is_approval(prompt: str) -> bool:
+def is_approval(prompt: str, strict: bool = False) -> bool:
     """True for a prompt that is only a short yes: `yes`, `go ahead`, `ok, do it`, `yes to all`.
-    Questions of the owner can stand beside it: "What is X? Otherwise, go ahead."
+    Questions of the owner can stand beside it: "What is X? Otherwise, go ahead." With `strict`,
+    a word of it must be a strict yes (STRICT_ALL): `ok` and `sure, go ahead` are loose.
 
     `ok thanks`, `correct`, `I'll do it`, `yes 2` and `yes, and also ...` approve no rule.
     """
     said = _statements(prompt)
-    return bool(said) and all(_ALL_RUN.fullmatch(part) for part in said)
+    if not said or not all(_ALL_RUN.fullmatch(part) for part in said):
+        return False
+    return not strict or not all(_LOOSE_RUN.fullmatch(part) for part in said)
 
 
 Selection = tuple[str, tuple[int, ...]]  # ("all" | "some" | "all_but" | "none", item numbers)

@@ -551,13 +551,18 @@ specs`, says nothing alone, so a claim of only that label writes nothing and the
 command with the question and the label; a typed prompt of the same words still binds; a `Yes`
 or `Approved` to a dialog question that is a save ask, such as `Shall I save the rule: never
 merge on a Friday?`, approves that ask as a typed yes does, so the claim is the rule; a pick
-never ends a fact), and, when the prompt is a short yes (`yes`,
-`y`, `yep`, `yup`, `yeah`, `ok`, `okay`, `sure`, `go ahead`, `do it`, `do that`, `approved`,
-`sounds good`, `please do`, `go for it`, `ship it`, `proceed`, `agreed`, `go with that`, the
-words that approve a list of asks, such as `i approve`, `all good`, `lgtm` or `looks good`, or a
-few of them in a row such as `ok, go ahead` or `let's do it`), the question that
+never ends a fact), and, when the prompt is a short yes, the question that
 ends the agent's message just before it, read from the transcript that the hook names. Only that
-closing question counts, so the claim must be in it. On the message's last line, a save ask of
+closing question counts, so the claim must be in it. A short yes has two tiers. A strict yes is
+an explicit approval: `yes`, `y`, `yep`, `yup`, `do it`, `do that`, `approved`, `go with that`,
+`go for it`, `ship it`, `proceed`, `agreed`, `i approve`, `yes to all`, or a run with one of
+them, such as `yes please` or `yeah, do it`. A loose yes is an everyday word that can also mean
+"I read it": `ok`, `okay`, `sure`, `yeah`, `go ahead`, `please do`, `sounds good`, `fine`,
+`lgtm`, `all good`, `looks good`, or a run of only these, such as `ok, go ahead`. A loose yes
+approves only a real ask: a question that opens with an ask form (`Shall I`, `Should I`, `Can
+I`, `Do you want me to`, `OK to`, ...), an ask that memory printed (`End ID?`), a save ask, or a
+numbered list of asks. A bare closing question that states a rule with no ask form ("Never
+merge on a Friday?", "Is that the rule: X?") binds only on a strict yes. On the message's last line, a save ask of
 more than one sentence counts whole: in "Done. Shall I save the rule: Never merge on a Friday.
 Tag each release?" the yes approves both sentences of the rule, and not "Done.". A message that ends in no question, or
 a tool step after it, gives no approval. `go with your rec(s)`, `go with your
@@ -626,8 +631,8 @@ notification adds no evidence. A paste of the owner's own input starts a turn wh
 stands beside it, so a pasted shell log that starts with `❯ ` does not.
 One reply can answer a numbered list of asks that ends the agent's message. Each item must be
 an ask (`1. Shall I save the rule: ...?`, or an ask that memory printed, such as `End ID?`),
-else the list is no block, and a yes approves nothing. A yes (`yes`, `ok`, `sure`, `yes to all`,
-`i approve`, `all good`, `lgtm`, `they look good`) approves each item, unless the line before
+else the list is no block, and a yes approves nothing. A yes of either tier (`yes`, `ok`,
+`sure`, `yes to all`, `i approve`, `all good`, `lgtm`, `they look good`) approves each item, unless the line before
 the list asks a question: then the list offers options, and only a number picks one. Numbers
 pick items: `2`, `#2`, `1-3 look ok`, `1 and 3`, `1 3`, `only 1 and 3`, `2 only`, `yes to 1, 2`,
 `all but 2`, `all except 2`, `ok but not 2`, `skip 2, rest ok`. A number outside the list
@@ -952,8 +957,8 @@ question as the last sentence ("Your rule ID says: Use uv for Python. The projec
 ID wrong?"), the owner says yes, and the agent runs the change in that turn. Or the owner types the
 request: "end ID", "remove ID from memory", "mark ID wrong", "ID is stale", "promote ID to FILE",
 "replace ID with NEW", "purge ID", "bring back ID", "restore ID", "ID still applies", "make ID
-lasting", "mark ID enforced by REF", "make ID advisory", with "yes", "ok", "go ahead and", "please"
-or "can you" in front, and a reason of at most 12 words after a comma, "because" or "since", or not.
+lasting", "mark ID enforced by REF", "make ID advisory", with a short yes of either tier ("yes",
+"ok", "go ahead and"), "please" or "can you" in front, and a reason of at most 12 words after a comma, "because" or "since", or not.
 Nothing else counts: "ID is correct, thanks." and a yes to "Did you drop the tests in ID?" end
 nothing, and a yes to the agent's recommendations ends no fact. A promotion needs the same FILE as
 `--held-by`. A replacement always needs the owner's yes to "Replace ID with NEW?", or the typed

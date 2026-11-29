@@ -973,7 +973,9 @@ ACTIONS = {
 # A typed form may open with a yes or as a request, and may end in a short reason that names no
 # fact. The keep words count only before the reason ("End ID, it no longer applies." ends ID);
 # in the reason only a condition or a take-back keeps the fact ("End ID, unless CI is red.").
-_YES = r"(?:(?:yes|yep|ok|okay|sure|go ahead)(?:,| and)? )?"
+# The yes may be loose: the owner typed the action itself.
+_YES_WORDS = "|".join(sorted(map(re.escape, APPROVALS), key=len, reverse=True))
+_YES = rf"(?:(?:{_YES_WORDS})(?:,| and)? )?"
 _REQUEST = r"(?:please |(?:can|could) you(?: please)? )"
 _TAIL = r"(?P<tail>(?:,|:|;| because| since| as) [^?]*?)?(?:,? please)?"
 TAIL_WORDS = 12
@@ -1143,6 +1145,8 @@ class Ask:
     n: int  # its number in the block, from 1
     text: str  # the ask span (`ask_span`): the only text that a yes approves
     choice: bool  # it offers options, so a yes picks none of them
+    # It has an ask span. A bare closing question has none, so only a strict yes approves it.
+    real: bool = True
 
 
 @dataclass(frozen=True)
@@ -1203,7 +1207,8 @@ def closing_asks(message: str) -> Block:
     (`ask_span`), is a block: a reply can approve each item. One closing line of BLOCK_CLOSERS may
     follow it. A list with an item that asks nothing (a report line, an option) is no block, and
     approves nothing: a yes to it could mean any of its items. With no numbered list at the end,
-    only the closing ask counts, as one item."""
+    only the closing ask counts, as one item: the ask span of the last line, or else the bare
+    question that ends the message, which is no real ask."""
     found = _block_lines(message)
     if found:
         items, before = found
@@ -1214,8 +1219,9 @@ def closing_asks(message: str) -> Block:
         asks = tuple(Ask(n, span, offers_choice(span)) for n, span in enumerate(spans, 1))
         lead_in = before.rstrip(" *_").endswith("?")
         return Block(asks, numbered=True, lead_in=lead_in)
-    single = _last_line_ask(message) or final_question(message)
-    return Block((Ask(1, single, offers_choice(single)),)) if single else Block()
+    span = _last_line_ask(message)
+    single = span or final_question(message)
+    return Block((Ask(1, single, offers_choice(single), bool(span)),)) if single else Block()
 
 
 def _numbers_in(sentence: str, count: int) -> set[int]:
@@ -1236,7 +1242,8 @@ def reply_to(block: Block, typed: str, raw: str) -> Reply:
 
     `typed` is the owner's words with quoted sentences gone, `raw` the same words with them
     kept. An all-word reply ("yes", "yes to all") approves every ask, unless the line before the
-    block asks a question (a list of options). A selection ("2", "1-3 look ok", "all but 2")
+    block asks a question (a list of options); a loose one ("ok", "sure") approves only a real
+    ask, never a bare closing question (`Ask.real`). A selection ("2", "1-3 look ok", "all but 2")
     approves its asks; its numbers must all be in the block. A reply of only "no" answers each
     ask with no. Then the vetoes: an item number in another sentence or a quote of an ask's
     words leaves that ask out, and a take-back word in another sentence cancels the reply, or
@@ -1259,7 +1266,10 @@ def reply_to(block: Block, typed: str, raw: str) -> Reply:
         kind = numbered[0][0]
         others = [sentence for sentence, pick in picks if not pick or pick[0] in ("all", "none")]
     elif is_approval(typed) and not block.lead_in:
-        kind, chosen = "all", set(range(1, count + 1))
+        strict = is_approval(typed, strict=True)
+        kind, chosen = "all", {ask.n for ask in block.asks if ask.real or strict}
+        if not chosen:
+            return Reply()
         others = [sentence for sentence in plain if ends_in_question(sentence)]
     elif statements and all(pick == ("none", ()) for pick in statements):
         return Reply("none")
