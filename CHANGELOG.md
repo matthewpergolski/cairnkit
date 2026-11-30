@@ -606,6 +606,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With no signal about the work, `memory load` keeps one place for each area, and a trap holds it.
 - A trap in a changed area ranks higher. Uncommitted changes and each part of a changed path are
   signals, and a fact that names a changed file ranks higher.
+- CI runs the tests in 4 shards for each OS and Python, because one macOS job passed the time
+  limit. `VERIFY_SHARD=K/N scripts/verify.sh` runs shard K of N, and shard 1 also runs ruff and
+  `memory docs --check`. The required `test (OS, python X)` checks keep their names and pass
+  only when all shards pass.
 
 ### Fixed
 
