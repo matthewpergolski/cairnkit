@@ -6,9 +6,36 @@ import shlex
 import subprocess
 import sys
 import uuid
+import zlib
 from pathlib import Path
 
 import pytest
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        default="1/1",
+        metavar="K/N",
+        help="run only shard K of N, so slow CI runners can split the suite",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    try:
+        k, n = (int(part) for part in config.getoption("shard").split("/"))
+    except ValueError:
+        raise pytest.UsageError("--shard takes K/N, for example 2/4") from None
+    if not 1 <= k <= n:
+        raise pytest.UsageError(f"--shard {k}/{n}: K must be from 1 to N")
+    # Hash the test id, not its position: every shard then agrees on the split
+    # even when two runs collect the tests in a different order.
+    keep, drop = [], []
+    for item in items:
+        (keep if zlib.crc32(item.nodeid.encode()) % n == k - 1 else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 def git(cwd: Path, *args: str) -> str:
