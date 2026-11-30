@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -32,6 +34,36 @@ def test_ci_runs_e2e_on_linux():
     assert "ubuntu-latest" in text
     # e2e must appear in a job/step that names ubuntu (not only via the matrix).
     assert "e2e" in text.lower()
+
+
+def test_ci_shards_cover_one_to_n():
+    """A shard left out of the CI list would skip its tests without a failure."""
+    found = re.search(r"^\s*shard: \[(.*)\]$", CI.read_text(), re.M)
+    assert found, "ci.yml has no shard list"
+    shards = [part.strip().strip('"') for part in found.group(1).split(",")]
+    n = len(shards)
+    assert shards == [f"{k}/{n}" for k in range(1, n + 1)]
+
+
+def _collected(*args: str) -> list[str]:
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # 5: a shard can be empty for a small file.
+    assert result.returncode in (0, 5), result.stdout + result.stderr
+    return [line for line in result.stdout.splitlines() if "::" in line]
+
+
+def test_shards_run_each_test_exactly_once():
+    target = "tests/test_detect.py"
+    every = _collected(target)
+    shards = [_collected(target, f"--shard={k}/3") for k in (1, 2, 3)]
+    assert len(every) > 10
+    assert sorted(test for shard in shards for test in shard) == sorted(every)
 
 
 def test_verify_and_e2e_scripts_exist_and_are_executable():

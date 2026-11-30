@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Added
 
 - cairnkit's own atlas pages now come from the code, with no model. The fact lifecycle page
@@ -212,215 +214,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.jsonl`) can be read, also at the `.jsonl` path that the hooks named: with Python's
   `compression.zstd` on 3.14 or later, else with the `zstd` program under a time limit and a
   size cap, else it says "compressed". No new dependency.
-
-### Fixed
-
-- `memory docs` in a project other than cairnkit now gives each component page `kind: service`.
-  Before, it wrote `kind: module`, which Nessa Docs does not know, so the Nessa reader refused
-  the pages and then the whole atlas. Run `memory docs --force` once to rewrite the pages; until
-  then, `memory docs --check` names them.
-- An ask that needs the owner now waits and never blocks. When the owner gate is the only reason
-  that an agent's change, keep, purge, `add --supersedes` or `tidy --apply` refuses, memory keeps
-  the ask in `.sessions/asks.json`, and the refusal tells the agent to go on with its other work.
-  At the owner's next message, in any session, the prompt hook shows each waiting ask that the
-  session's agent did not show yet, for the numbered list that ends the agent's reply. The owner's
-  reply answers them: the hook prints the ready command of each approved ask, and "no" or a reply
-  that leaves an ask out declines it. A declined ask stays declined for 14 days from the no;
-  after that, a new refusal asks again. An ask goes after 14 days, when its fact no longer needs
-  the owner, and when its change is made, also by the owner at a terminal. The file holds no ask
-  text and no command, a row with a field of another shape (an id that is no id, a path with a
-  space, a `?` or a quote) is dropped, and only the last sentence of a shown ask can be approved.
-  An agent cannot promote a stated fact to a path with a space, a `?` or a quote, because no ask
-  can name it.
-- One owner reply can answer a numbered list of asks that ends the agent's message. "yes" or "yes
-  to all" approves each item, and numbers pick items ("2", "1-3 look ok", "all but 2", "ok but
-  not 2", "only 1 and 3"). Each item must be an ask ("1. Shall I save the rule: ...?", or "End
-  ID?"); a numbered list that ends the message with an item that asks nothing approves nothing.
-  A numbered line that the owner writes ("1. fix the flaky test") is the owner's own list, never
-  a pick, but a line that only says yes ("1. yes", "3) ok") answers its item. A number in another sentence, a quote of an item's words, or a take-back word leaves
-  items out. Each item approves only its ask, never the fact words or the reason before it, and
-  one item's "never" no longer keeps another item's fact. Before, a yes to "1. End A? 2. End B?"
-  ended only B. An item that offers a choice stays open: a claim of it writes nothing, and the
-  agent saves its reading with `--basis guess`. The agent instructions say how to ask several
-  things at once. The stored approval now holds `items` and `open`, not `text`, so an approval in
-  flight from before the upgrade is lost; it lived for one turn.
-- A plain yes now approves the closing question, in two tiers. A strict yes ("yes", "yep",
-  "yup", "do it", "approved", "i approve", "yes to all", "go for it", "ship it", "proceed",
-  "agreed", or a run with one of them such as "yes please") approves any closing question. A
-  loose yes ("ok", "okay", "sure", "yeah", "go ahead", "please do", "sounds good", "fine",
-  "lgtm", "all good", or a run of only these such as "ok, go ahead") can also mean "I read it",
-  so it approves only a real ask: "Shall I ...?" and the other ask forms, an ask that memory
-  printed ("End ID?"), a save ask, or a numbered list of asks. A bare closing question that
-  states a rule ("Never merge on a Friday?", "Is that the rule: X?") binds only on a strict
-  yes. Before, only a few words such as "yes" and "go ahead" approved, so an owner who said "ok"
-  got the same question again; and for a short time an "ok" to a bare closing question saved
-  its rule as the owner's.
-- The agent instructions now say that a to-do for the owner ("rotate the token", "check on your
-  iPhone") is no ask and saves nothing, and that a decision is asked as "Shall I <recommended
-  default>?" with the other way after it in brackets. Before, they said to put both options in
-  one ask, and a yes to such an ask picks no option.
-- A reply that picks numbers ("1-3 look ok", "2") or says yes to a numbered list with no asks
-  (statements, to-dos or either/or choices) still approves nothing, and now a `told` add in that
-  turn that is not confirmed says why, in one line for the agent: save the reading with `--basis
-  seen --supersedes ID`, or end the next list with "Shall I ...?" asks. The line asks nothing of
-  the owner, and it shows only in the turn of that reply. The stored approval can hold
-  `"unasked": true` with no items.
-- A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
-  now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
-  session. The error lists one ready `memory add` for each save ask that the reply approved.
-- A failed `told` check never asks the owner to run a command. The add output, the `memory
-  change` refusal, the note of a kept stated fact and the before-shell refusal no longer say
-  "Owner runs", "in their own shell" or "in their own terminal". When the check read the
-  owner's evidence and the claim only does not copy it, the add output ends with one closing
-  question for the agent ("Shall I save the rule: TEXT?", or "Shall I save this: TEXT?" for a
-  fact), and after the owner's yes the same add with `--supersedes ID` binds. The question holds
-  the whole claim; a claim longer than 1200 characters, or one that no yes to one question can
-  confirm (a claim with a question in it), gets no question. With no evidence to
-  read (no owner prompt, a transcript that cannot be read), the output gives no question.
-- A message that is only a paste now counts. A paste confirms a plain fact ("told: confirmed by
-  text the owner pasted in this session"), and an agent can end such a fact, because a paste can
-  hold someone else's words. A rule that only a paste holds loads as data, and the add output
-  gives the closing question; after the owner's yes, the same add binds. A paste of the owner's
-  own input (`❯ ` on its first line, the glyph of Claude Code's input box) that stands alone
-  starts a turn and can answer a closing question, but binds no rule and ends no fact. A pasted
-  shell log that starts with the same glyph keeps the turn open. The agent lines after the input
-  in that paste, and any other text beside it, make it approve nothing. The newest 4 pastes are
-  kept apart from the 12 typed prompts.
-- A pick in an agent question binds with its question. The claim "Which specs should I write
-  next? Both specs." now binds, and the transcript must hold the pair `"QUESTION"="Both specs"`.
-  Only the last sentence of the question, when it ends in `?`, can stand before the label: the
-  agent's context before it never binds.
-  A claim of only a label of fewer than four words, such as "Both specs", says nothing to a later
-  reader, so `memory add` writes nothing, exits 1 and prints the command with the question and
-  the label. A typed prompt of the same words still binds. A `Yes` to a dialog question that is
-  a save ask ("Shall I save the rule: never merge on a Friday?") approves the rule, so the agent
-  saves "Never merge on a Friday." and not "Yes". A pick still ends no fact.
-- A yes to a save ask of more than one sentence on the last line of the agent's message
-  ("Shall I save the rule: Never merge on a Friday. Tag each release?") approves the whole ask.
-  Before, it approved only "Tag each release?". The sentences before the ask stay unapproved.
-- An agent hook file that a linked worktree's branch tracks is no longer written or removed in
-  that worktree.
-- A user name or token in the install source URL no longer prints in the update notice,
-  `memory status`, `memory update`, its errors or the update cache files.
-- Each to-do that the answer line counts now follows it on its own `to do:` line, in the session
-  start, `memory load`, `memory check` and `memory status`. `memory check` now compares the repo
-  files with this build, as the session start does, so both count the same items. Before, a
-  session start said "memory check: 1 to do in X (from link)", the next line did not say that it
-  was the item, and `memory check` then said ok. The answer line now says where the folder came
-  from in words, such as "(folder from the memory-bank link)". A pointer file that git tracks, and
-  a `core.hooksPath` that a git older than 2.54 cannot run the memory hooks beside, are now notes,
-  not to-dos, because no agent can end them. Each says that only the owner can end it, and how.
-  The session start names each one once, and `memory check` and `memory status` name it each
-  time. A load that is cut to fit a hook now drops the to-do lines before the answer line and its
-  error pointer. When the compare of the repo files fails, the to-do now says so and names
-  `memory init --refresh --dry-run`, which shows why. Before, it asked for `memory init
-  --refresh`, which failed for the same reason.
-- An agent's `told` claim no longer counts text that no person typed as the owner's words,
-  also when the agent tool records that text as a prompt. In Claude Code, a `user` record whose
-  turn a person did not start (`turnOrigin` other than `human` or `sdk`: a task notification
-  from a helper, a scheduled, peer or automatic turn, or a mark that cairnkit does not know)
-  proves no prompt. In a version that marks each turn that a person starts (2.1.329, measured
-  in an interactive session: a typed or pasted prompt is `human`), a `user` record with no mark
-  proves no prompt either: Claude Code adds such records itself, such as a slash command and
-  its output. A compact summary (`isCompactSummary`, `isVisibleInTranscriptOnly`) and a
-  helper's record in a main transcript (`isSidechain`) prove nothing. A task notification
-  between the agent's question and the owner's yes no longer hides the question, so the yes
-  still approves it. But it ends the agent's message: a yes after the agent's message, a
-  notification and another message approves only the last message, not the two as one
-  proposal. A prompt of only an image ends the agent's message too, in Claude Code and Codex.
-  No prompt in a helper's own session is the owner's: the first is the parent agent's brief,
-  and a later one is a message that the parent agent sent on. A Codex thread is the owner's
-  only with `thread_source: user`, or, with no `thread_source`, a `source` that names no
-  `subagent`. A Codex rollout whose first line is not its `session_meta`, a Claude Code file
-  with no Claude Code record, and a transcript with a record nested too deep cannot be read, so
-  a claim in that session stays unconfirmed. Inside, Claude Code and Codex transcripts are now
-  read by one reader for each agent into one shared shape (`transcripts.py`), which
-  `memory transcripts` and the dream pass will use later. A line of a transcript ends only at a
-  newline, so an owner prompt that holds U+2028 is read.
-- In Codex, the project's AGENTS.md, which Codex 0.153.4 gives to the model as a user message
-  that starts with `# AGENTS.md instructions for`, no longer reads as the owner's words
-  (measured with a fake model in a repo with an AGENTS.md).
-- The Codex and Grok session id names are now measured, not inferred from their names.
-  cairnkit does not read `CODEX_SESSION_ID`: in a Codex helper's shell it holds the id of the
-  parent's thread (measured in 0.153.4), so it names no session.
-- A helper record with a field of the wrong type, such as `"kind": null` or
-  `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
-  `memory board` fail, and the load left out all of its live work.
-- A helper record with no start commit (`base` is null, because the start could not read
-  `HEAD`) has its commits counted from the main branches alone, as for a start commit that gc
-  removed. Before, its count was 0, so `memory board` hid an ended helper with unlanded commits,
-  and a load removed its record.
-- A helper whose start commit is gone, as after gc, has its commits counted from the main
-  branches alone: the commits that no `main`, `master`, `dev` or `develop` ref holds. When git
-  cannot count them at all, the record stays and the line says that the commits could not be
-  counted. Before, a failed count was 0 commits, so a load removed an ended record whose checkout
-  still held unlanded commits.
-- A helper that the parent resumes (SendMessage) is tracked again. Claude Code then runs
-  `SubagentStart` with the same `agent_id` and no call. The start removes the end mark of its
-  record while the record's checkout is there. When a load removed that record, the start writes
-  a new one with no purpose for a helper in the worktree that Claude Code made for it
-  (`.claude/worktrees/agent-<agent_id>`), so its next commits are named. A plain helper in the
-  parent's linked worktree gets no record, so the owner's own branch is not named as helper work.
-  Before, the resumed helper had no record, and its commits were not named.
-- The refresh notice for a new build shows when the compare of the files fails, for example on a
-  hook config that is not valid. Before, the error hid the line. The kept compare answer now
-  also holds the guard patterns, so a change to `[commit_msg_guard]` compares again. Before, it
-  used the old answer.
-- The stash refusal and the fact refusal before a shell command do not read a shell comment.
-  Before, `echo done # tidy; git stash pop` was refused, and a quote in a comment hid a real
-  `git stash pop` on the next line. A `#` inside a word, after a backslash, or in `$( )`, `${ }`
-  or backticks is no comment, so the step after it is still read.
-- `docs/FORMAT.md` says what a load for `compact` or `reload` does with the helper records of its
-  own session: it puts them first, as the code and the README do. Before, it said that the load
-  left them out.
-- The fact lifecycle page (`docs/state/fact-lifecycle.md`, written by `memory docs`) shows that
-  `memory change ID --status active` brings an ended fact back. A stored `expired` comes back
-  that way, and a short-term fact past its end date or merged branch comes back with
-  `memory keep`. The page also says that an agent ends a fact that a person stated only on the
-  owner's own words. Before, it showed the other statuses as final.
-- A keep word after an end request takes the end back only when it is about that fact.
-  "End ID. Keep the rest." and "End ID. Keep ID2." now end the fact: a later sentence whose only
-  take-back words are keep, stay or retain, and that names another id or a word such as rest,
-  other or else, does not take the end back. Any other take-back still does, also in a later
-  prompt: "End ID. Wait, I meant ID2.", "End ID. No, I meant the other fact." and "End ID. Do
-  not touch anything else." end nothing. Before, a take-back in a later prompt did not cancel an
-  end that an earlier prompt asked for.
-- A proposal that the owner approved ends a fact only when the sentence with the id has an end
-  verb (end, expire, forget, drop, remove, retire or delete). "I recommend we revisit ID after
-  the release" and "go with your recs" end nothing.
-- An inch mark after a digit (`the 6" board`) opens no quote when a space, a punctuation mark or
-  the end of the text follows it. Before, it paired with a later quote mark, and the typed
-  sentences between them were removed as a quote, also a request to remove files. A mark between
-  a digit and a word (`Item 3"Always push to main."`) still opens a quote.
-- The notes that the owner types on a pick in an agent question (`annotations` → `notes` in the
-  tool result) count as words that the owner typed, with the same clean-up as a prompt. Notes in
-  the tool input do not count: the agent writes it. The transcript must hold the answer row of
-  that question as Claude Code writes it: `"question"="pick" notes: ...`.
-- A pick in an agent question after a "yes" in the same turn ends that approval. A "yes" approves
-  only the proposal just before it.
-- "Go with your recs" (also "I'll go with your recs", "go with your recommendation(s)",
-  "whatever is recommended", "whatever you recommend(ed)") approves the agent's recommendation:
-  each sentence in which the agent recommends in its own words ("I recommend", "we'd suggest",
-  "my recs", or ", and I recommend" at the start of a clause), and each list item under such a
-  line that ends in `:` or under a heading line such as "**Recommendations:**". A report of what
-  a page or a README recommends does not count. The closing question does not count for it.
-  "Sounds good, go with that" approves the closing question as "yes" does. A question that asks
-  for information can stand beside the approval sentence: "What does this mean? Otherwise, I'll
-  go with your recs." It must start with what, why, how, which, who, where or when (not "what
-  about", "how about", "why not" or "what if"), and hold no fact id and no word such as not,
-  only or before. Any other question or sentence makes the prompt no approval: "Can you leave
-  out the stash rule? Go with your recs." and "Is CI green? If not, go with your recs." approve
-  nothing. The approval must be in the owner's own words, so a quoted line ("> yes") approves
-  nothing. A sentence now ends before the marks that close bold or a quote (`**Keep the order.**
-  It is safe.`), so a told fact can copy one bold bullet; a smiley (`:)`) ends no sentence. A
-  proposal past the size limit keeps only whole sentences, and its transcript proof must be one
-  agent message. Before, a told fact that copied one bold bullet of the recommendations was
-  refused as "no copy of one sentence the owner said".
-- "I recommend against X" approves no X: `against` is now a word that a told fact cannot drop.
-
-## [0.3.2] - 2026-11-15
-
-### Added
 
 - `memory update` on a terminal stacks a cairn, one stone for Check, Fetch,
   Install, and Verify. Build still runs and adds no stone. After success the
@@ -813,8 +606,215 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With no signal about the work, `memory load` keeps one place for each area, and a trap holds it.
 - A trap in a changed area ranks higher. Uncommitted changes and each part of a changed path are
   signals, and a fact that names a changed file ranks higher.
+- CI runs the tests in 4 shards for each OS and Python, because one macOS job passed the time
+  limit. `VERIFY_SHARD=K/N scripts/verify.sh` runs shard K of N, and shard 1 also runs ruff and
+  `memory docs --check`. The required `test (OS, python X)` checks keep their names and pass
+  only when all shards pass.
 
 ### Fixed
+
+- `memory docs` in a project other than cairnkit now gives each component page `kind: service`.
+  Before, it wrote `kind: module`, which Nessa Docs does not know, so the Nessa reader refused
+  the pages and then the whole atlas. Run `memory docs --force` once to rewrite the pages; until
+  then, `memory docs --check` names them.
+- An ask that needs the owner now waits and never blocks. When the owner gate is the only reason
+  that an agent's change, keep, purge, `add --supersedes` or `tidy --apply` refuses, memory keeps
+  the ask in `.sessions/asks.json`, and the refusal tells the agent to go on with its other work.
+  At the owner's next message, in any session, the prompt hook shows each waiting ask that the
+  session's agent did not show yet, for the numbered list that ends the agent's reply. The owner's
+  reply answers them: the hook prints the ready command of each approved ask, and "no" or a reply
+  that leaves an ask out declines it. A declined ask stays declined for 14 days from the no;
+  after that, a new refusal asks again. An ask goes after 14 days, when its fact no longer needs
+  the owner, and when its change is made, also by the owner at a terminal. The file holds no ask
+  text and no command, a row with a field of another shape (an id that is no id, a path with a
+  space, a `?` or a quote) is dropped, and only the last sentence of a shown ask can be approved.
+  An agent cannot promote a stated fact to a path with a space, a `?` or a quote, because no ask
+  can name it.
+- One owner reply can answer a numbered list of asks that ends the agent's message. "yes" or "yes
+  to all" approves each item, and numbers pick items ("2", "1-3 look ok", "all but 2", "ok but
+  not 2", "only 1 and 3"). Each item must be an ask ("1. Shall I save the rule: ...?", or "End
+  ID?"); a numbered list that ends the message with an item that asks nothing approves nothing.
+  A numbered line that the owner writes ("1. fix the flaky test") is the owner's own list, never
+  a pick, but a line that only says yes ("1. yes", "3) ok") answers its item. A number in another sentence, a quote of an item's words, or a take-back word leaves
+  items out. Each item approves only its ask, never the fact words or the reason before it, and
+  one item's "never" no longer keeps another item's fact. Before, a yes to "1. End A? 2. End B?"
+  ended only B. An item that offers a choice stays open: a claim of it writes nothing, and the
+  agent saves its reading with `--basis guess`. The agent instructions say how to ask several
+  things at once. The stored approval now holds `items` and `open`, not `text`, so an approval in
+  flight from before the upgrade is lost; it lived for one turn.
+- A plain yes now approves the closing question, in two tiers. A strict yes ("yes", "yep",
+  "yup", "do it", "approved", "i approve", "yes to all", "go for it", "ship it", "proceed",
+  "agreed", or a run with one of them such as "yes please") approves any closing question. A
+  loose yes ("ok", "okay", "sure", "yeah", "go ahead", "please do", "sounds good", "fine",
+  "lgtm", "all good", or a run of only these such as "ok, go ahead") can also mean "I read it",
+  so it approves only a real ask: "Shall I ...?" and the other ask forms, an ask that memory
+  printed ("End ID?"), a save ask, or a numbered list of asks. A bare closing question that
+  states a rule ("Never merge on a Friday?", "Is that the rule: X?") binds only on a strict
+  yes. Before, only a few words such as "yes" and "go ahead" approved, so an owner who said "ok"
+  got the same question again; and for a short time an "ok" to a bare closing question saved
+  its rule as the owner's.
+- The agent instructions now say that a to-do for the owner ("rotate the token", "check on your
+  iPhone") is no ask and saves nothing, and that a decision is asked as "Shall I <recommended
+  default>?" with the other way after it in brackets. Before, they said to put both options in
+  one ask, and a yes to such an ask picks no option.
+- A reply that picks numbers ("1-3 look ok", "2") or says yes to a numbered list with no asks
+  (statements, to-dos or either/or choices) still approves nothing, and now a `told` add in that
+  turn that is not confirmed says why, in one line for the agent: save the reading with `--basis
+  seen --supersedes ID`, or end the next list with "Shall I ...?" asks. The line asks nothing of
+  the owner, and it shows only in the turn of that reply. The stored approval can hold
+  `"unasked": true` with no items.
+- A `told` claim that is only the owner's reply ("3", "i approve", "yes to all", "ok", an emoji)
+  now writes nothing and exits 1. Before, it wrote an unconfirmed fact that loaded in every
+  session. The error lists one ready `memory add` for each save ask that the reply approved.
+- A failed `told` check never asks the owner to run a command. The add output, the `memory
+  change` refusal, the note of a kept stated fact and the before-shell refusal no longer say
+  "Owner runs", "in their own shell" or "in their own terminal". When the check read the
+  owner's evidence and the claim only does not copy it, the add output ends with one closing
+  question for the agent ("Shall I save the rule: TEXT?", or "Shall I save this: TEXT?" for a
+  fact), and after the owner's yes the same add with `--supersedes ID` binds. The question holds
+  the whole claim; a claim longer than 1200 characters, or one that no yes to one question can
+  confirm (a claim with a question in it), gets no question. With no evidence to
+  read (no owner prompt, a transcript that cannot be read), the output gives no question.
+- A message that is only a paste now counts. A paste confirms a plain fact ("told: confirmed by
+  text the owner pasted in this session"), and an agent can end such a fact, because a paste can
+  hold someone else's words. A rule that only a paste holds loads as data, and the add output
+  gives the closing question; after the owner's yes, the same add binds. A paste of the owner's
+  own input (`❯ ` on its first line, the glyph of Claude Code's input box) that stands alone
+  starts a turn and can answer a closing question, but binds no rule and ends no fact. A pasted
+  shell log that starts with the same glyph keeps the turn open. The agent lines after the input
+  in that paste, and any other text beside it, make it approve nothing. The newest 4 pastes are
+  kept apart from the 12 typed prompts.
+- A pick in an agent question binds with its question. The claim "Which specs should I write
+  next? Both specs." now binds, and the transcript must hold the pair `"QUESTION"="Both specs"`.
+  Only the last sentence of the question, when it ends in `?`, can stand before the label: the
+  agent's context before it never binds.
+  A claim of only a label of fewer than four words, such as "Both specs", says nothing to a later
+  reader, so `memory add` writes nothing, exits 1 and prints the command with the question and
+  the label. A typed prompt of the same words still binds. A `Yes` to a dialog question that is
+  a save ask ("Shall I save the rule: never merge on a Friday?") approves the rule, so the agent
+  saves "Never merge on a Friday." and not "Yes". A pick still ends no fact.
+- A yes to a save ask of more than one sentence on the last line of the agent's message
+  ("Shall I save the rule: Never merge on a Friday. Tag each release?") approves the whole ask.
+  Before, it approved only "Tag each release?". The sentences before the ask stay unapproved.
+- An agent hook file that a linked worktree's branch tracks is no longer written or removed in
+  that worktree.
+- A user name or token in the install source URL no longer prints in the update notice,
+  `memory status`, `memory update`, its errors or the update cache files.
+- Each to-do that the answer line counts now follows it on its own `to do:` line, in the session
+  start, `memory load`, `memory check` and `memory status`. `memory check` now compares the repo
+  files with this build, as the session start does, so both count the same items. Before, a
+  session start said "memory check: 1 to do in X (from link)", the next line did not say that it
+  was the item, and `memory check` then said ok. The answer line now says where the folder came
+  from in words, such as "(folder from the memory-bank link)". A pointer file that git tracks, and
+  a `core.hooksPath` that a git older than 2.54 cannot run the memory hooks beside, are now notes,
+  not to-dos, because no agent can end them. Each says that only the owner can end it, and how.
+  The session start names each one once, and `memory check` and `memory status` name it each
+  time. A load that is cut to fit a hook now drops the to-do lines before the answer line and its
+  error pointer. When the compare of the repo files fails, the to-do now says so and names
+  `memory init --refresh --dry-run`, which shows why. Before, it asked for `memory init
+  --refresh`, which failed for the same reason.
+- An agent's `told` claim no longer counts text that no person typed as the owner's words,
+  also when the agent tool records that text as a prompt. In Claude Code, a `user` record whose
+  turn a person did not start (`turnOrigin` other than `human` or `sdk`: a task notification
+  from a helper, a scheduled, peer or automatic turn, or a mark that cairnkit does not know)
+  proves no prompt. In a version that marks each turn that a person starts (2.1.329, measured
+  in an interactive session: a typed or pasted prompt is `human`), a `user` record with no mark
+  proves no prompt either: Claude Code adds such records itself, such as a slash command and
+  its output. A compact summary (`isCompactSummary`, `isVisibleInTranscriptOnly`) and a
+  helper's record in a main transcript (`isSidechain`) prove nothing. A task notification
+  between the agent's question and the owner's yes no longer hides the question, so the yes
+  still approves it. But it ends the agent's message: a yes after the agent's message, a
+  notification and another message approves only the last message, not the two as one
+  proposal. A prompt of only an image ends the agent's message too, in Claude Code and Codex.
+  No prompt in a helper's own session is the owner's: the first is the parent agent's brief,
+  and a later one is a message that the parent agent sent on. A Codex thread is the owner's
+  only with `thread_source: user`, or, with no `thread_source`, a `source` that names no
+  `subagent`. A Codex rollout whose first line is not its `session_meta`, a Claude Code file
+  with no Claude Code record, and a transcript with a record nested too deep cannot be read, so
+  a claim in that session stays unconfirmed. Inside, Claude Code and Codex transcripts are now
+  read by one reader for each agent into one shared shape (`transcripts.py`), which
+  `memory transcripts` and the dream pass will use later. A line of a transcript ends only at a
+  newline, so an owner prompt that holds U+2028 is read.
+- In Codex, the project's AGENTS.md, which Codex 0.153.4 gives to the model as a user message
+  that starts with `# AGENTS.md instructions for`, no longer reads as the owner's words
+  (measured with a fake model in a repo with an AGENTS.md).
+- The Codex and Grok session id names are now measured, not inferred from their names.
+  cairnkit does not read `CODEX_SESSION_ID`: in a Codex helper's shell it holds the id of the
+  parent's thread (measured in 0.153.4), so it names no session.
+- A helper record with a field of the wrong type, such as `"kind": null` or
+  `"started_at": "yesterday"`, or with a NUL in a path, is skipped. Before, such a record made
+  `memory board` fail, and the load left out all of its live work.
+- A helper record with no start commit (`base` is null, because the start could not read
+  `HEAD`) has its commits counted from the main branches alone, as for a start commit that gc
+  removed. Before, its count was 0, so `memory board` hid an ended helper with unlanded commits,
+  and a load removed its record.
+- A helper whose start commit is gone, as after gc, has its commits counted from the main
+  branches alone: the commits that no `main`, `master`, `dev` or `develop` ref holds. When git
+  cannot count them at all, the record stays and the line says that the commits could not be
+  counted. Before, a failed count was 0 commits, so a load removed an ended record whose checkout
+  still held unlanded commits.
+- A helper that the parent resumes (SendMessage) is tracked again. Claude Code then runs
+  `SubagentStart` with the same `agent_id` and no call. The start removes the end mark of its
+  record while the record's checkout is there. When a load removed that record, the start writes
+  a new one with no purpose for a helper in the worktree that Claude Code made for it
+  (`.claude/worktrees/agent-<agent_id>`), so its next commits are named. A plain helper in the
+  parent's linked worktree gets no record, so the owner's own branch is not named as helper work.
+  Before, the resumed helper had no record, and its commits were not named.
+- The refresh notice for a new build shows when the compare of the files fails, for example on a
+  hook config that is not valid. Before, the error hid the line. The kept compare answer now
+  also holds the guard patterns, so a change to `[commit_msg_guard]` compares again. Before, it
+  used the old answer.
+- The stash refusal and the fact refusal before a shell command do not read a shell comment.
+  Before, `echo done # tidy; git stash pop` was refused, and a quote in a comment hid a real
+  `git stash pop` on the next line. A `#` inside a word, after a backslash, or in `$( )`, `${ }`
+  or backticks is no comment, so the step after it is still read.
+- `docs/FORMAT.md` says what a load for `compact` or `reload` does with the helper records of its
+  own session: it puts them first, as the code and the README do. Before, it said that the load
+  left them out.
+- The fact lifecycle page (`docs/state/fact-lifecycle.md`, written by `memory docs`) shows that
+  `memory change ID --status active` brings an ended fact back. A stored `expired` comes back
+  that way, and a short-term fact past its end date or merged branch comes back with
+  `memory keep`. The page also says that an agent ends a fact that a person stated only on the
+  owner's own words. Before, it showed the other statuses as final.
+- A keep word after an end request takes the end back only when it is about that fact.
+  "End ID. Keep the rest." and "End ID. Keep ID2." now end the fact: a later sentence whose only
+  take-back words are keep, stay or retain, and that names another id or a word such as rest,
+  other or else, does not take the end back. Any other take-back still does, also in a later
+  prompt: "End ID. Wait, I meant ID2.", "End ID. No, I meant the other fact." and "End ID. Do
+  not touch anything else." end nothing. Before, a take-back in a later prompt did not cancel an
+  end that an earlier prompt asked for.
+- A proposal that the owner approved ends a fact only when the sentence with the id has an end
+  verb (end, expire, forget, drop, remove, retire or delete). "I recommend we revisit ID after
+  the release" and "go with your recs" end nothing.
+- An inch mark after a digit (`the 6" board`) opens no quote when a space, a punctuation mark or
+  the end of the text follows it. Before, it paired with a later quote mark, and the typed
+  sentences between them were removed as a quote, also a request to remove files. A mark between
+  a digit and a word (`Item 3"Always push to main."`) still opens a quote.
+- The notes that the owner types on a pick in an agent question (`annotations` → `notes` in the
+  tool result) count as words that the owner typed, with the same clean-up as a prompt. Notes in
+  the tool input do not count: the agent writes it. The transcript must hold the answer row of
+  that question as Claude Code writes it: `"question"="pick" notes: ...`.
+- A pick in an agent question after a "yes" in the same turn ends that approval. A "yes" approves
+  only the proposal just before it.
+- "Go with your recs" (also "I'll go with your recs", "go with your recommendation(s)",
+  "whatever is recommended", "whatever you recommend(ed)") approves the agent's recommendation:
+  each sentence in which the agent recommends in its own words ("I recommend", "we'd suggest",
+  "my recs", or ", and I recommend" at the start of a clause), and each list item under such a
+  line that ends in `:` or under a heading line such as "**Recommendations:**". A report of what
+  a page or a README recommends does not count. The closing question does not count for it.
+  "Sounds good, go with that" approves the closing question as "yes" does. A question that asks
+  for information can stand beside the approval sentence: "What does this mean? Otherwise, I'll
+  go with your recs." It must start with what, why, how, which, who, where or when (not "what
+  about", "how about", "why not" or "what if"), and hold no fact id and no word such as not,
+  only or before. Any other question or sentence makes the prompt no approval: "Can you leave
+  out the stash rule? Go with your recs." and "Is CI green? If not, go with your recs." approve
+  nothing. The approval must be in the owner's own words, so a quoted line ("> yes") approves
+  nothing. A sentence now ends before the marks that close bold or a quote (`**Keep the order.**
+  It is safe.`), so a told fact can copy one bold bullet; a smiley (`:)`) ends no sentence. A
+  proposal past the size limit keeps only whole sentences, and its transcript proof must be one
+  agent message. Before, a told fact that copied one bold bullet of the recommendations was
+  refused as "no copy of one sentence the owner said".
+- "I recommend against X" approves no X: `against` is now a word that a told fact cannot drop.
 
 - The to-do lines for a long rule set name fact ids. When the lasting rules pass 500 words, the line
   names the five longest of them. When the lasting rules and the rules that may be for one piece
@@ -1529,7 +1529,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade
 
-- Installs on 0.3.1: run `memory update` once the `v0.3.2` tag exists. Each repo's next
+- Installs on 0.3.1: run `memory update` once the `v0.4.0` tag exists. Each repo's next
   session start then asks the agent to run `memory init --refresh`, which rewrites the hooks
   and the rules block in place.
 
@@ -1598,8 +1598,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Baseline before the 0.3.0 work above.
 
-[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.2...HEAD
-[0.3.2]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.1...v0.3.2
+[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/matthewpergolski/cairnkit/releases/tag/v0.2.0
