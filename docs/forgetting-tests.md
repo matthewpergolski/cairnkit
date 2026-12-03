@@ -131,15 +131,27 @@ before, with its standard error.
 | Vacation, busy day, long session | | | 0 |
 | Wrong trap shown (lower is better) | .90 | .90 | 0 |
 | Wrong fact shown (lower is better) | .12 | .45 | +.337 (.009) |
+| Wrong fact, contradicted (lower is better) | .119 | .458 | +.339 |
+| Wrong fact, file gone (lower is better) | .117 | .220 | +.103 |
+
+An agent that always refines (p=1.0) pays the cost too:
+
+| Wrong fact shown (lower is better) | Before | After |
+|---|---:|---:|
+| Silent | .209 | .525 |
+| Contradicted | .194 | .273 |
+| File gone | .203 | .280 |
 
 In the replay the busy-area gain comes from the trap: with no signal it loads in each load (.80
 before). The plain old fact of that scenario still loses, because the trap holds the one place.
 In the real-agent scenario the area has no trap, so the old fact holds the place.
 
-**The cost is explicit.** A wrong fact that nobody ends now loads as a wrong trap did. A load does
+**The cost is explicit.** A wrong fact that nobody ends now loads more often. A wrong plain fact
+loads in about .45 of loads (.12 before). A wrong trap loads in about .90, as before. A load does
 not know the prompt, and an old true fact and an old wrong fact look the same to it. Any rule that
-shows the one shows the other. An agent can correct a wrong fact that it sees. The owner has not
-accepted this cost yet, so it is not in the list of accepted risks below.
+shows the one shows the other. An agent can correct a wrong fact that it sees. The agent team
+accepted this cost on 2026-12-03, under the owner's grant to decide changes that make memory
+better for agents. The owner can reverse it. It is not in the list of accepted risks below.
 
 ## Results: other costs
 
@@ -295,6 +307,9 @@ The owner accepted these for `dev`:
    that must always load uses `--pinned`.
 3. A fact that the agent never writes is lost. A pointer that holds only history is not built
    until real-agent tests show how often this happens.
+
+Risk 2 was narrowed on 2026-12-03 by the fix above: the case "its area already shows a newer
+trap" no longer happens.
 
 ## Run it
 

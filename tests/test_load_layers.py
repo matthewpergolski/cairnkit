@@ -243,6 +243,36 @@ def test_the_newest_facts_still_load_beside_an_old_fact_in_a_busy_area(mem, caps
     assert len(shown_api) > 1
 
 
+def test_the_oldest_trap_of_a_busy_area_holds_its_place_with_no_signal(mem, capsys, monkeypatch):
+    monkeypatch.setenv("MEMORY_NOW", NOW)
+    oldest = make_fact(
+        "f-20260523-0001",
+        "The partner API refuses a retry without the header X-Partner-Idem-Key.",
+        kind="trap",
+        area="api",
+        learned_at="2026-05-23T12:00:00+00:00",
+    )
+    newer_trap = make_fact(
+        "f-20260601-0002",
+        "The partner API drops a batch of more than 50 rows without an error.",
+        kind="trap",
+        area="api",
+        learned_at="2026-06-01T12:00:00+00:00",
+    )
+    plain = [
+        make_fact(
+            f"f-202610{1 + i % 19:02d}-{i:04x}",
+            f"The worker job number {i} needs {100 + i} retries in a cold start; see ticket {i}.",
+            area="api" if i < 40 else ("docs", "infra", "mail")[i % 3],
+            learned_at=f"2026-10-{1 + i % 19:02d}T12:00:00+00:00",
+        )
+        for i in range(70)
+    ]
+    write_facts(mem, [oldest, newer_trap, *plain])
+    out = load(capsys)
+    assert oldest["text"] in out
+
+
 def test_a_changed_file_that_matches_no_fact_is_not_a_signal():
     other = make_fact(
         "f-20200101-0001",

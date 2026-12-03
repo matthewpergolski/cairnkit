@@ -42,7 +42,9 @@ does not write either one to a tracked file.
    word budget. A fact about the work in progress ranks higher, and a newer fact
    ranks before an older one. With no signal about the work, one third of the
    budget keeps one place for each area. The oldest fact of the area holds that
-   place, so newer facts cannot crowd it out, and a trap holds it first. A fact that
+   place, so a busy area cannot crowd it out. It can still miss the load when there
+   are many areas (the places run out, and they go in rank order, newest first) or when
+   the area has a trap (the trap holds the place). A fact that
    does not fit is not forgotten. It stays searchable, and it comes back when its
    area is in use.
 3. **Refine.** The agent replaces, ends, links or pins a fact when it learns more.
