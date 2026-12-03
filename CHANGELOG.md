@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The story brief asks for a card on the Mermaid fence (`card=lifecycle` or `card=map`) and tells
+  how to tag states with Nessa's roles. No reader draws them yet: the `--open` view shows no role
+  colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.
+
 ### Changed
 
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
@@ -21,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A literal `setattr(row, "field", ...)` or `update(**{"field": ...})` is now a write. It can move
   a saved route story (Moved, and a Gap until the story cites it) and can make a field group a
   subject that a stop asks for. A write through a variable moves no story.
+- `memory docs save` now refuses a Mermaid block whose `card=` Nessa does not know, or whose card
+  does not fit the chart. A story that saved before can fail on its card when someone saves it
+  again. Remove the card or fix it. `save` notes a class that is no state role. The note does not
+  stop the save.
 
 ### Fixed
 

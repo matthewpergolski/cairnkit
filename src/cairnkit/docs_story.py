@@ -32,7 +32,14 @@ from cairnkit.docs_shape import (
     StateGroup,
     Verb,
 )
-from cairnkit.docs_story_page import PageError, StoryPage, check, read_page, valid_name
+from cairnkit.docs_story_page import (
+    PageError,
+    StoryPage,
+    check,
+    read_page,
+    role_notes,
+    valid_name,
+)
 from cairnkit.docs_subjects import Kind, Need, NeedKind, Subject, ranked, short_name, subjects
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import Project
@@ -646,6 +653,7 @@ def change_summary(state: Moved) -> tuple[list[str], int]:
 def brief(ws: Workspace, subject: Subject, name: str) -> list[str]:
     path = story_path(ws.memdir, name)
     flow = subject.kind is Kind.FLOW
+    card = "map" if flow else "lifecycle"
     save = f"memory docs save {name}" + ("" if name == subject.id else f" --subject {subject.id}")
     lines = [
         f"Write the story of this {subject.kind} in plain words, for a person who reads no code.",
@@ -669,6 +677,12 @@ def brief(ws: Workspace, subject: Subject, name: str) -> list[str]:
         + ", then one Mermaid block that starts with "
         + ("`flowchart TD`" if flow else "`stateDiagram-v2`")
         + ", then one heading for each part that needs more words.",
+        f"Open the Mermaid block with this line, so that Nessa draws it as a {card} card:",
+        f"  ```mermaid card={card}",
+        f"You can tag each {'step' if flow else 'state'} with one role, as "
+        + ("`class Saved done`" if flow else "`class Waiting waiting`")
+        + ": start, working, waiting, done, refused, uncertain or ended. Tag only what the code "
+        "makes true: `done` means the outcome is final in the code you read.",
         "Words: Simplified Technical English. Short sentences, one idea each, active voice. "
         "Name each state and step as a person sees it, not as the code names it. No long dash.",
         "Cite each write site and each outcome with a `Code:` line (Code: `host_email.ask`; an "
@@ -763,6 +777,8 @@ def run_save(project: Project, path: str | None, name: str, subject: str | None)
     except PageError as exc:
         page, problems = None, [str(exc)]
     if page is not None:
+        for note in role_notes(page):
+            print(f"note: {clean(note)}", file=sys.stderr)
         problems = check(page, name=name, kind=found.kind.value, root=ws.root, known=ws.known)
         problems += [
             f"not cited: {need.kind.value} `{short_name(need.name)}`{_at(need.source)}. Cite it "
