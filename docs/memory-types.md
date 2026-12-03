@@ -90,9 +90,11 @@ The rank is the sum of seven parts. `memory load --explain` prints each one.
 
 The work is the set of uncommitted changes and the diff of the branch against the
 default branch. When that set is empty, the load has no signal. Then one third of the
-budget keeps one place for each area, best area first. A trap holds the place when
-the area has one. With a signal, the rank alone decides.
-[The test record](forgetting-tests.md#results-one-place-for-each-area) gives the
+budget keeps one place for each area. The oldest fact of the area holds the place,
+so the newer facts of a busy area do not crowd it out. It can still miss the load when
+there are many areas (the places run out, and they go in rank order, newest first) or
+when the area has a trap (the trap holds the place). With a signal, the rank alone decides.
+[The test record](forgetting-tests.md#results-the-oldest-fact-holds-the-place) gives the
 numbers and the cost. A trap that must always load uses `--pinned`.
 
 ## Enforced and advisory rules
