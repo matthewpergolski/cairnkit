@@ -365,16 +365,31 @@ def _note(verdict: owner_evidence.Verdict, fact: dict) -> str:
     )
 
 
+def _adds_nothing(old: dict, args, summary, ends: dict, links: list, files: list) -> bool:
+    """The repeat changes nothing of the old fact: no other area, pin, summary, end, tag, file
+    or link. The default area is no area given."""
+    return (
+        args.area in ("general", old.get("area"))
+        and (not args.pinned or bool(old.get("pinned")))
+        and summary in (None, old.get("summary"))
+        and all(old.get(key) == ends.get(key) for key in ("expires_at", "until_branch_merged"))
+        and set(args.tag or []) <= set(old.get("tags") or [])
+        and set(files) <= set(old.get("files") or [])
+        and all(link in (old.get("links") or []) for link in links)
+    )
+
+
 def add_fact(memory: Memory, args) -> str | None:
     """Write a fact and return its id. Never refuses a fact for being similar.
 
-    A repeat supersedes the old fact. For a rule or a pinned fact it writes nothing and returns
-    None. Inside the write lock the memory is read again, so parallel adds of one text leave one
-    active fact. A near repeat is written with a `similar_to` link, and the output says how to
-    supersede the old fact. A fact that a person stated (basis `told`) is never superseded by a
-    fact with another basis. The new fact is written beside it, linked. The same text as a retired
-    fact is written with a link and a note. The same text as a data rule lifts it, when the new
-    fact would bind.
+    A repeat supersedes the old fact. For a rule, a pinned fact, or a fact that a person stated
+    when the repeat adds nothing to it (`_adds_nothing`), it writes nothing and returns None, so
+    an agent's repeat never takes the place of the owner's fact. Inside the write lock the
+    memory is read again, so parallel adds of one text leave one active fact. A near repeat is
+    written with a `similar_to` link, and the output says how to supersede the old fact. A fact
+    that a person stated (basis `told`) is never superseded by a fact with another basis. The new
+    fact is written beside it, linked. The same text as a retired fact is written with a link and
+    a note. The same text as a data rule lifts it, when the new fact would bind.
 
     What git adds is read before the lock, because a slow git must not hold the lock.
     """
@@ -467,7 +482,8 @@ def add_fact(memory: Memory, args) -> str | None:
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
             lifts = data_rule and owner_rule({"author": running_tool(), **mine})
-            if (old.get("kind") == "rule" or old.get("pinned")) and not lifts:
+            same = person_said(old) and _adds_nothing(old, args, summary, ends, links, files)
+            if (old.get("kind") == "rule" or old.get("pinned") or same) and not lifts:
                 hint = f" {DATA_RULE}" if data_rule else ""
                 if data_rule and verdict and not verdict.bound:
                     hint = f" The told claim is not confirmed, because {verdict.via}.{hint}"

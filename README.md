@@ -506,7 +506,10 @@ its default is `guess`, the weakest claim. `--source` is optional, and its defau
 `session:` and today's date. `memory add` looks for
 an active fact of the same kind and scope that has the same text. Only whitespace and a
 final `.`, `,`, `;` or `:` may differ. Such a repeat supersedes the old fact. A repeat of a
-rule or a pinned fact writes nothing and says so. Parallel adds of one text leave one active
+rule or a pinned fact writes nothing and says so. So does a repeat of a fact that a person
+stated (a confirmed `told` fact) when it adds no area, pin, summary, end, tag, file or link
+(with no `--area` it adds none): an agent's copy never takes the place of the owner's fact. A
+repeat that adds one of them supersedes the stated fact as before. Parallel adds of one text leave one active
 fact. A near repeat (75 percent of the words, with a plural and a stop word ignored) is written
 with a `similar_to` link, and the output names the similar fact and the command that replaces
 it. Both stay active and the pair goes to the agent task, because any change can make a
