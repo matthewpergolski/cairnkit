@@ -304,7 +304,7 @@ def bound_rules(rules: list[dict], one_time: Collection[str] = ()) -> tuple[list
 
 
 # With no signal about the work, this share of the budget keeps one place for each area. Newer
-# facts would crowd out an old fact in a quiet area. See docs/forgetting-tests.md.
+# facts would crowd out an old fact, also in a busy area. See docs/forgetting-tests.md.
 AREA_SHARE = 1 / 3
 # The newest facts that a person stated come next, before the area places. A new statement has no
 # lookups yet, so its score loses to older facts that searches keep warm, and a session lost the
@@ -313,12 +313,20 @@ RECENT_TOLD = 5
 
 
 def _area_places(ranked: list[dict]) -> list[dict]:
-    """The best fact of each area, best area first. A trap holds the place if the area has one."""
+    """One fact for each area, in rank order. A trap holds the place if the area has one.
+
+    The place goes to the oldest fact, because recency ranks the newest facts of an area first.
+    In a busy area they fill the budget, and the oldest fact is the first that they crowd out.
+    """
     best: dict[str, dict] = {}
+
+    def holds(state: dict) -> tuple[bool, str, str]:
+        return state.get("kind") != "trap", state.get("learned_at") or "", state["id"]
+
     for state in ranked:
         area = str(state.get("area") or "general")
         held = best.get(area)
-        if held is None or (state.get("kind") == "trap" and held.get("kind") != "trap"):
+        if held is None or holds(state) < holds(held):
             best[area] = state
     order = {state["id"]: i for i, state in enumerate(ranked)}
     return sorted(best.values(), key=lambda s: order[s["id"]])
