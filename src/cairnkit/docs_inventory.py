@@ -595,7 +595,8 @@ def _scripts(root: Path, paths: set[str], files: list[str], drafts: dict[str, _D
             language=Language.SCRIPT,
             root=home,
             component=_component(path, base),
-            summary=js.leading_comment(text),
+            summary=js.leading_comment(text)
+            or js.export_comment(text, posixpath.splitext(posixpath.basename(path))[0]),
             imports={hit for hit in imports if hit and hit != path},
         )
     entries = [
