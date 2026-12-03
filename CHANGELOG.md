@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- With no signal about the work, an old fact in a busy area loads again. The place that each area
+  keeps in the load went to its newest fact, which loaded anyway, so newer facts in the same area
+  crowded out an old fact each time. The place now goes to the oldest fact of the area, and a trap
+  still holds it first. The cost: a wrong fact that nobody ends loads more often, as a wrong trap
+  already did. See [the test record](docs/forgetting-tests.md#results-the-oldest-fact-holds-the-place).
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

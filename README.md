@@ -41,7 +41,8 @@ does not write either one to a tracked file.
 2. **Load.** Rules and pinned facts always load. All other facts compete for a
    word budget. A fact about the work in progress ranks higher, and a newer fact
    ranks before an older one. With no signal about the work, one third of the
-   budget keeps one place for each area, and a trap holds that place. A fact that
+   budget keeps one place for each area. The oldest fact of the area holds that
+   place, so newer facts cannot crowd it out, and a trap holds it first. A fact that
    does not fit is not forgotten. It stays searchable, and it comes back when its
    area is in use.
 3. **Refine.** The agent replaces, ends, links or pins a fact when it learns more.
@@ -855,7 +856,8 @@ The rank is the sum of seven parts: recency, kind, area, mention, trap, branch a
 use. `memory load --explain` prints each part. Recency only orders facts. It ends
 nothing, so a fact that waits a year still loads when its area is in use. When no
 files changed, the load has no signal about the work. Then one third of the budget
-keeps one place for each area, and a trap holds the place when the area has one.
+keeps one place for each area. The oldest fact of the area holds it, or the oldest
+trap when the area has one.
 [The test record](docs/forgetting-tests.md) gives the numbers and the cost. Look up:
 `memory search`, `memory show`, `--pinned`, `--link`, `memory tidy`.
 

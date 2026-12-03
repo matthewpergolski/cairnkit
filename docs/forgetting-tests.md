@@ -110,6 +110,37 @@ cost. This gain comes from one load in the fixture, so treat it as weak evidence
 | Old trap, no signal | .97 | .37 |
 | Wrong trap shown (lower is better) | .90 | .55 |
 
+## Results: the oldest fact holds the place
+
+A real-agent test of release 0.4.0 found the cost of the table above. One fact of 150 days among
+40 newer facts in its area did not load, and the agent failed 3 of 3 runs. 0.3.1 loaded it and
+passed 3 of 3. The place of each area went to its best fact. With no signal, recency ranks the
+newest fact best, and the rest of the budget shows the newest facts anyway. So in a busy area the
+place showed no extra fact. Now the place goes to the oldest fact of the area, and a trap holds
+it first. The oldest trap holds it over a newer trap.
+
+The same replay, 30 seeds, an agent that never refines. The paired difference is after minus
+before, with its standard error.
+
+| Share of needed facts shown | Before | After | Difference |
+|---|---:|---:|---:|
+| Old facts, busy area | .51 | .59 | +.080 (.030) |
+| Old facts | .77 | .78 | +.010 (.014) |
+| Mixed work | .67 | .68 | +.008 (.003) |
+| Recent work | .84 | .84 | -.004 (.003) |
+| Vacation, busy day, long session | | | 0 |
+| Wrong trap shown (lower is better) | .90 | .90 | 0 |
+| Wrong fact shown (lower is better) | .12 | .45 | +.337 (.009) |
+
+In the replay the busy-area gain comes from the trap: with no signal it loads in each load (.80
+before). The plain old fact of that scenario still loses, because the trap holds the one place.
+In the real-agent scenario the area has no trap, so the old fact holds the place.
+
+**The cost is explicit.** A wrong fact that nobody ends now loads as a wrong trap did. A load does
+not know the prompt, and an old true fact and an old wrong fact look the same to it. Any rule that
+shows the one shows the other. An agent can correct a wrong fact that it sees. The owner has not
+accepted this cost yet, so it is not in the list of accepted risks below.
+
 ## Results: other costs
 
 | Measure | Result |
@@ -260,8 +291,8 @@ The owner accepted these for `dev`:
 
 1. A wrong trap that nobody corrects keeps loading, including when its area is not in use. The
    contradiction prompt reduces this. It does not remove it.
-2. An old trap with no signal can stay out of the load when its area already shows a newer trap,
-   or when the areas use up their places. A trap that must always load uses `--pinned`.
+2. An old trap with no signal can stay out of the load when the areas use up their places. A trap
+   that must always load uses `--pinned`.
 3. A fact that the agent never writes is lost. A pointer that holds only history is not built
    until real-agent tests show how often this happens.
 
