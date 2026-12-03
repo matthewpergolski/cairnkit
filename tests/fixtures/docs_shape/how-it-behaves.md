@@ -69,7 +69,7 @@ Each command runs with `manage.py NAME`, by a person or by a scheduler.
 
 ## What can change a thing
 
-Each row is a group of model fields that may hold a state: a field with choices, a true-or-false field, or a date or text field that can be empty. A field joins a shorter field of the same model when its name starts with that name and one statement sets both. Changed by lists each function that sets one of them with a literal field name, on a row whose model the code shows: `self` in a model's method, a name bound to a model, or `Model.objects`. A write through a variable, such as `setattr` or `update(**fields)`, is not seen.
+Each row is a group of model fields that may hold a state: a field with choices, a true-or-false field, or a date or text field that can be empty. A field joins a shorter field of the same model when its name starts with that name and one statement sets both. Changed by lists each function that sets one of them with a literal field name, on a row whose model the code shows: `self` in a model's method, a name bound to a model, or `Model.objects`. It also reads `setattr` with a literal name and `update(**{...})` with literal keys. For a write through any other variable, the row names each module that writes the model through a variable and holds the field name as a string. That module may not write this field.
 
 ### `Guest` in `backend/party/models.py`
 

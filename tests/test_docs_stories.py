@@ -357,6 +357,21 @@ def test_a_new_writer_moves_the_story_and_names_it(party: Path, repo: Path, caps
     assert "+ party.cleanup.forget writes party.models.Party(reply_to=None)" in out
 
 
+def test_a_variable_write_moves_no_story(party: Path, repo: Path):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    write(
+        repo / "backend" / "party" / "bulk.py",
+        'from .models import Party\n\nFIELDS = ("reply_to",)\n\n\n'
+        "def wipe(changed: dict) -> None:\n    Party.objects.filter(pk=1).update(**changed)\n",
+    )
+    assert isinstance(workspace(repo, party).freshness("address"), Current)
+    assert main(["docs", "--force"]) == 0
+    page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
+    row = next(line for line in page.splitlines() if line.startswith("| `reply_to"))
+    assert row.endswith("maybe through a variable: `backend/party/bulk.py` |")
+
+
 def test_a_deep_change_moves_a_flow(party: Path, repo: Path):
     story(party, "guest-reply", FLOW)
     assert save("guest-reply", "post-api-reply") == 0

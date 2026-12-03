@@ -660,3 +660,199 @@ def test_a_backslash_before_a_pipe_in_a_choice_stays_on_the_page(mem: Path, repo
     assert main(["docs"]) == 0
     page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
     assert "`d\\\\|e`" in page
+
+
+EV_MODELS = """\
+from django.db import models
+
+
+class Event(models.Model):
+    MEALS = (("dinner", "Dinner"), ("none", "None"))
+    meal = models.CharField(max_length=10, choices=MEALS, default="dinner")
+    mail_day = models.DateTimeField(null=True)
+    closed = models.BooleanField(default=False)
+    paused = models.BooleanField(default=False)
+    hidden = models.BooleanField(default=False)
+
+
+class SiteMail(models.Model):
+    mail_day = models.DateTimeField(null=True)
+"""
+
+EV_PLAIN = """\
+from .models import Event
+
+FLAGS = ("closed", "paused")
+
+
+def close(event: Event) -> None:
+    setattr(event, "closed", True)
+
+
+def stop(event: Event) -> None:
+    for name in FLAGS:
+        setattr(event, name, False)
+
+
+def hide(event: Event) -> None:
+    Event.objects.filter(pk=event.pk).update(**{"hidden": True})
+
+
+def host_practice(event: Event) -> None:
+    event.meal = "none"
+"""
+
+EV_PARAMETER = """\
+from .models import Event
+
+AUDITED = ("closed", "paused")
+
+
+def apply(event: Event, name: str, value: object) -> None:
+    setattr(event, name, value)
+    for name in AUDITED:
+        print(getattr(event, name))
+"""
+
+EV_LIMITS = """\
+from dataclasses import dataclass
+
+from .models import Event, SiteMail
+
+
+@dataclass(frozen=True)
+class Limit:
+    site_wide: bool
+    start: str
+
+
+LIMITS = (Limit(True, "mail_day"), Limit(False, "mail_day"))
+
+
+def count(event: Event, changed: dict) -> None:
+    Event.objects.filter(pk=event.pk).update(**changed)
+    SiteMail.objects.filter(pk=1).update(**changed)
+"""
+
+EV_RECORD = """\
+from .models import Event
+
+
+def _checked(form: dict) -> dict:
+    new = {}
+    new["meal"] = form["meal"]
+    return new
+
+
+def change(event: Event, form: dict) -> None:
+    now = Event.objects.get(pk=event.pk)
+    for field, value in _checked(form).items():
+        setattr(now, field, value)
+"""
+
+
+def plant_ev(repo: Path, **modules: str) -> None:
+    write(repo / "pyproject.toml", '[project]\nname = "ev"\n')
+    backend = repo / "backend"
+    write(backend / "manage.py", "import os\n")
+    write(backend / "config" / "__init__.py", "")
+    write(backend / "config" / "settings.py", 'ROOT_URLCONF = "config.urls"\n')
+    write(backend / "ev" / "__init__.py", "")
+    write(backend / "ev" / "models.py", EV_MODELS)
+    for name, text in modules.items():
+        write(backend / "ev" / f"{name}.py", text)
+
+
+def writes_in(repo: Path, path: str) -> set[tuple[str, tuple[tuple[str, str], ...]]]:
+    found = [w for w in shape(repo) if isinstance(w, Write) and w.source.path == path]
+    return {(w.function, w.fields) for w in found}
+
+
+def changed_by(repo: Path) -> dict[tuple[str, str], str]:
+    """The Changed by cell of each row of the behavior page, by (model, group)."""
+    assert main(["docs", "--force"]) == 0
+    page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
+    found, model = {}, ""
+    for line in page.splitlines():
+        if line.startswith("### "):
+            model = line.split("`")[1]
+        elif line.startswith("| `"):
+            cells = [cell.strip() for cell in line.strip("|").split(" | ")]
+            found[(model, cells[0].strip("`"))] = cells[2]
+    return found
+
+
+def test_setattr_with_a_literal_name_is_a_write(repo: Path):
+    plant_ev(repo, plain=EV_PLAIN)
+    assert ("ev.plain.close", (("closed", "True"),)) in writes_in(repo, "backend/ev/plain.py")
+
+
+def test_update_with_a_literal_dict_splat_is_a_write(repo: Path):
+    plant_ev(repo, plain=EV_PLAIN)
+    assert ("ev.plain.hide", (("hidden", "True"),)) in writes_in(repo, "backend/ev/plain.py")
+
+
+def test_a_setattr_over_a_loop_or_a_parameter_is_no_certain_write(repo: Path):
+    plant_ev(repo, plain=EV_PLAIN, fp=EV_PARAMETER)
+    assert writes_in(repo, "backend/ev/fp.py") == set()
+    assert "ev.plain.stop" not in {f for f, _ in writes_in(repo, "backend/ev/plain.py")}
+    rows = changed_by(repo)
+    assert rows[("Event", "paused")] == (
+        "No literal write. `backend/ev/fp.py`, `backend/ev/plain.py` write the model through a "
+        "variable and name this field as a string."
+    )
+    assert rows[("Event", "closed")] == (
+        "`plain.close` sets `closed = True` (`backend/ev/plain.py`); "
+        "maybe through a variable: `backend/ev/fp.py`"
+    )
+
+
+def test_a_write_through_a_variable_names_the_module(repo: Path):
+    plant_ev(repo, limits=EV_LIMITS)
+    rows = changed_by(repo)
+    said = (
+        "No literal write. `backend/ev/limits.py` writes the model through a variable and "
+        "names this field as a string."
+    )
+    assert rows[("Event", "mail_day")] == said
+    assert rows[("SiteMail", "mail_day")] == said
+
+
+def test_a_dict_built_elsewhere_names_the_module_beside_the_literal_writer(repo: Path):
+    plant_ev(repo, plain=EV_PLAIN, record=EV_RECORD)
+    assert changed_by(repo)[("Event", "meal")] == (
+        "`plain.host_practice` sets `meal = 'none'` (`backend/ev/plain.py`); "
+        "maybe through a variable: `backend/ev/record.py`"
+    )
+
+
+def test_a_setattr_on_a_row_of_unknown_model_names_nothing(repo: Path):
+    unknown = (
+        "def mark(rows: dict, key: str, name: str) -> None:\n"
+        "    row = rows[key]\n"
+        '    setattr(row, name, "paused")\n'
+    )
+    plant_ev(repo, unknown=unknown)
+    assert changed_by(repo)[("Event", "paused")] == "No write with a literal field name found."
+
+
+def test_a_module_that_only_reads_the_field_name_is_not_named(repo: Path):
+    reader = (
+        "from .models import Event\n\n\n"
+        "def show(event: Event) -> dict:\n"
+        '    return {"paused": event.paused}\n'
+    )
+    plant_ev(repo, reader=reader)
+    assert changed_by(repo)[("Event", "paused")] == "No write with a literal field name found."
+
+
+def test_a_module_that_defines_setattr_gives_no_write(repo: Path):
+    # A guard: it passes before and after `setattr` is read.
+    shadow = (
+        "from .models import Event\n\n\n"
+        "def setattr(row, name, value):\n    pass\n\n\n"
+        "def keep(event: Event) -> None:\n"
+        '    setattr(event, "paused", True)\n'
+    )
+    plant_ev(repo, shadow=shadow)
+    assert writes_in(repo, "backend/ev/shadow.py") == set()

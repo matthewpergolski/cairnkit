@@ -13,9 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.
 - The atlas pages change once: the intro of `how-it-behaves.md` now says that the page reads no
-  frontend state, and a script component with a comment above its export (`// WayBack shows ...`
-  above `export function WayBack` in `WayBack.tsx`) takes that comment as its summary.
+  frontend state and how it reads a write through a variable, the rows of fields that the code
+  writes through a variable name each module that may write them ("maybe through a variable"),
+  and a script component with a comment above its export (`// WayBack shows ...` above
+  `export function WayBack` in `WayBack.tsx`) takes that comment as its summary.
   `memory docs --check` fails until someone runs `memory docs --force` with this version.
+- A literal `setattr(row, "field", ...)` or `update(**{"field": ...})` is now a write. It can move
+  a saved route story (Moved, and a Gap until the story cites it) and can make a field group a
+  subject that a stop asks for. A write through a variable moves no story.
 
 ### Fixed
 
