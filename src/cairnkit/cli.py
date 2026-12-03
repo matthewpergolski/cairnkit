@@ -607,7 +607,7 @@ def run(args) -> int:
             return fail("--check cannot be combined with --dry-run or --force")
         if args.check:
             return run_docs_check(project)
-        return run_docs(project, args.path, args.dry_run, args.force)
+        return run_docs(project, args.dry_run, args.force)
     if args.command == "instructions":
         if args.write_instructions:
             return write_instructions(

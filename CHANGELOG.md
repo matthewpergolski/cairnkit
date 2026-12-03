@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
+  `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
+  `story`, `save` and `forget` still need `memory init`.
+
 ### Fixed
 
 - With no signal about the work, an old fact in a busy area loads again. The place that each area
