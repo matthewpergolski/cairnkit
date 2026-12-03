@@ -117,13 +117,13 @@ from cairnkit.told_match import (
     approves_recs,
     asked_sentence,
     asked_text,
+    bare_answer,
     best_match,
     choice_evidence,
     ends_in_question,
     final_question,
     is_approval,
     join_labels,
-    only_approval,
     opens_an_ask,
     recommended,
     reply_selection,
@@ -819,7 +819,7 @@ def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
 
     A pasted text confirms a fact, never a rule: a page, an email or another agent's output can
     hold a planted rule, so a rule that only a paste holds needs one yes of the owner."""
-    if only_approval(text):
+    if bare_answer(text):
         return Verdict(False, APPROVAL_ONLY, refusal=_reply_only(memory, text))
     found_items = _session_evidence(memory)
     if isinstance(found_items, Verdict):
@@ -876,7 +876,8 @@ def _reply_only(memory: Memory, claim: str) -> str:
     if not asks:
         return (
             f"{head} Save the words that the reply answers: the proposal the owner approved, or "
-            "the question with the option the owner picked."
+            "the question with the option the owner picked. With neither in this session, save "
+            "your reading with --basis seen, and quote the owner's reply in it."
         )
     adds = [
         f"  memory add {shell_word(asked_text(span).rstrip(' .!?') + '.')}"

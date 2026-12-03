@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A bare answer is no longer a `told` fact. An agent's `told` add of only an answer to its own
+  question (`Yes, every one`, `both`, `option B`, `go with A`, `the first one`) bound as the
+  owner's words, also with `--link`, and loaded alone with no meaning. Now it writes nothing and
+  exits 1, as `3` and `i approve` did, and the refusal tells the agent to save its reading with
+  `--basis seen` and quote the reply. `#42` and `0018` still name work. An old `told` fact of only
+  such an answer stays out of the load; `memory show` and `memory search` still find it.
+
 - With no signal about the work, an old fact in a busy area loads again. The place that each area
   keeps in the load went to its newest fact, which loaded anyway, so newer facts in the same area
   crowded out an old fact each time. The place now goes to the oldest fact of the area, and a trap

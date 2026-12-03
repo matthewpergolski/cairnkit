@@ -7,6 +7,7 @@ import pytest
 from cairnkit.told_match import (
     Evidence,
     approves_recs,
+    bare_answer,
     best_match,
     choice_evidence,
     final_question,
@@ -497,6 +498,7 @@ def test_a_claim_of_only_a_reply_says_nothing(claim):
 )  # fmt: skip
 def test_a_claim_that_names_work_says_something(claim):
     assert not only_approval(claim)
+    assert not bare_answer(claim)
 
 
 def test_the_final_question_is_the_last_sentence():

@@ -68,8 +68,9 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   owner ("rotate the token", "check on your iPhone") is no ask and saves nothing.
   The owner can answer "yes", "1-3" or "all but 2". Save each approved item's words, never the
   reply. A told fact holds the owner's words alone; save your own context in a second fact
-  with --basis seen. The add output says if the claim is confirmed. If not, tell the owner, and
-  do not say that it binds.
+  with --basis seen. A reply such as "3" or "both" is no told fact: save your reading of it with
+  --basis seen, and quote the reply in it. The add output says if the claim is confirmed. If
+  not, tell the owner, and do not say that it binds.
 - **Board.** `memory board` shows the owner what you and your helpers work on, what waits and
   what is done. Keep it true with `memory card`: `add "TITLE" [--start | --backlog]`,
   `start ID`, `block ID --on owner|card ID|helper ID|check CMD|other --why "..."`,

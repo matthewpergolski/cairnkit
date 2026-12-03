@@ -664,8 +664,14 @@ A claim whose words are only a reply that says nothing (`yes`, `Owner said: go a
 that has no letter and no digit (an emoji such as `👍` or `✅ 👍`), confirms nothing, because it tells a later reader nothing. This list is wider than the
 short yes above: a word on it that is no yes costs only one refused empty claim. A claim
 with a digit, a mark such as `#` or a word of another script (`Approved: #42.`) names its
-work, so it is matched as usual. So does a claim of only a selection (`3`, `1-3 look ok`, `i
-approve`). Such an add from an agent writes nothing and exits 1. When the reply approved save
+work, so it is matched as usual. A claim of only a selection (`3`, `1-3 look ok`, `i
+approve`) or of only an answer (numbers, single letters and words such as `every`, `one`,
+`both`, `option`, `first`, `the`: `Yes, every one`, `option B`, `go with A`) confirms nothing
+either, also with `--link`: what it answers is the agent's reading, so save that reading with
+`--basis seen` and quote the reply in it. `#42` and a number with a leading zero (`0018`) name
+work, so they are no answer. Such an add from an agent writes nothing and exits 1. A `told`
+fact of only such an answer, from before this check or typed at a terminal, stays out of the
+load; `memory search` and `memory show` still find it. When the reply approved save
 asks ("Shall I save the rule: ...?", "Shall I save this: ...?"), the error lists one ready `memory
 add` for each, with `--kind rule` only when the ask says rule; an act ("Shall I push the
 branch?") and a gate ask are never offered as a fact.
