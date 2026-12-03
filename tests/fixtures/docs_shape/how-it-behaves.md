@@ -18,7 +18,7 @@ diagramLinks: {}
 
 # How it behaves
 
-What the code shows, read by `memory docs` with no model. It says what can happen and what can change a thing. It does not say in what order, or under which conditions: read the code of each handler for that. It does not read Celery tasks, Django signals or django-fsm transitions yet.
+What the code shows, read by `memory docs` with no model. It says what can happen and what can change a thing. It does not say in what order, or under which conditions: read the code of each handler for that. It does not read Celery tasks, Django signals or django-fsm transitions yet. It reads no frontend state, such as React state or a reducer: from TypeScript and JavaScript files it reads only the API paths that they write as a literal.
 
 5 API routes (require_user 2, a_host 1, nobody 1, 1 more gate 1), 1 schedule, 1 command, 2 models.
 

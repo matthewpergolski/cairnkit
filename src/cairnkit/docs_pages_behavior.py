@@ -331,7 +331,9 @@ def behavior_page(items: Shape, root_id: str, names: Names | None = None) -> Pag
         "What the code shows, read by `memory docs` with no model. It says what can happen and "
         "what can change a thing. It does not say in what order, or under which conditions: "
         "read the code of each handler for that. It does not read Celery tasks, Django "
-        "signals or django-fsm transitions yet."
+        "signals or django-fsm transitions yet. It reads no frontend state, such as React "
+        "state or a reducer: from TypeScript and JavaScript files it reads only the API paths "
+        "that they write as a literal."
     )
     summary = shape_line(items, names)
     body = "\n\n".join(

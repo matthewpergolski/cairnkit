@@ -359,6 +359,7 @@ def test_the_behavior_page_matches_the_golden_page(mem: Path, repo: Path):
     plant(repo)
     assert main(["docs"]) == 0
     page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
+    assert "reads no frontend state" in page and "that they write as a literal" in page
     assert page == GOLDEN.read_text(encoding="utf-8")
 
 

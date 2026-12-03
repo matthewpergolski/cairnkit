@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.
+- The atlas pages change once: the intro of `how-it-behaves.md` now says that the page reads no
+  frontend state. `memory docs --check` fails until someone runs `memory docs --force` with this
+  version.
 
 ### Fixed
 
