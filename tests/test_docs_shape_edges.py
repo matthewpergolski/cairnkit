@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from test_docs_shape import plant, shape, write
 
 from cairnkit.cli import main
@@ -856,3 +857,17 @@ def test_a_module_that_defines_setattr_gives_no_write(repo: Path):
     )
     plant_ev(repo, shadow=shadow)
     assert writes_in(repo, "backend/ev/shadow.py") == set()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '    fix = lambda event: setattr(event, "paused", True)\n',
+        '    [setattr(event, "paused", True) for event in others]\n',
+    ],
+    ids=["lambda", "comprehension"],
+)
+def test_a_setattr_on_a_name_bound_inside_the_call_is_no_certain_write(repo: Path, body: str):
+    inner = "from .models import Event\n\n\ndef go(event: Event, others) -> None:\n" + body
+    plant_ev(repo, inner=inner)
+    assert writes_in(repo, "backend/ev/inner.py") == set()

@@ -453,6 +453,23 @@ def _bound_names(fn: ast.AST, nodes: list[ast.AST]) -> set[str]:
     return found
 
 
+def _bound_inside(nodes: list[ast.AST]) -> dict[int, set[str]]:
+    """For each call inside a lambda or a comprehension, the names that they bind around it."""
+    found: dict[int, set[str]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Lambda):
+            names = _bound_names(node, [])
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            targets = [part for gen in node.generators for part in ast.walk(gen.target)]
+            names = {part.id for part in targets if isinstance(part, ast.Name)}
+        else:
+            continue
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Call):
+                found.setdefault(id(inner), set()).update(names)
+    return found
+
+
 def _own_nodes(fn: ast.AST) -> Iterator[ast.AST]:
     """Each node in a function's body, but not in a function or class defined inside it."""
     stack = list(getattr(fn, "body", []))
@@ -1071,6 +1088,7 @@ class _Writes:
         # The names the function being read binds; a call through one is not a project
         # function or a model class, whatever the module defines with that name.
         self.local: set[str] = set()
+        self.inside: dict[int, set[str]] = {}  # a call -> the names bound around it
 
     def model(self, expr: ast.expr | None) -> str | None:
         """The model that a class name names, such as `Ticket` or `models.Ticket`."""
@@ -1218,6 +1236,7 @@ class _Writes:
             if not any(self._may_write(node) for node in nodes):
                 continue
             self.local = _bound_names(fn, nodes)
+            self.inside = _bound_inside(nodes)
             env = self.bindings(fn, nodes, cls, {})
             if env:
                 env = self.bindings(fn, nodes, cls, env)
@@ -1269,7 +1288,8 @@ class _Writes:
         if "setattr" in self.local or "setattr" in self.mod.binds or self.mod.defines("setattr"):
             return []  # the project's own `setattr`, which may not write
         row = node.args[0] if len(node.args) == 3 and not node.keywords else None
-        model = env.get(row.id) if isinstance(row, ast.Name) else None
+        free = isinstance(row, ast.Name) and row.id not in self.inside.get(id(node), ())
+        model = env.get(row.id) if free else None
         if model is None:
             return []
         name = node.args[1]
