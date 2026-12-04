@@ -651,9 +651,12 @@ quote of an item's words leaves it out (`what do you mean by "rename the cache d
 sentence with a take-back word (wait, hold, not, keep, ...) cancels the whole reply, or only the
 items that it names ("not sure about 2"). A quote of whole items (in `>` lines, a paste or
 double quotes, line breaks and `**` ignored) points at them: a yes then approves only those
-items, a no declines only them. A part of an item, an ask alone, a quote inside a sentence of
-other words and any other quoted text point at nothing, so the vetoes apply. Each item approves only its ask, never the fact words
-or the reason before it, and the take-back words of one item never keep the fact of another:
+items, a no declines only them. A part of an item, an ask alone, a quote inside a sentence of other
+words and any other quoted text point at nothing, so the vetoes apply. So does a quote in a fenced
+block or a paste, a part with a fence mark or a paste tag in it, and each part of a prompt over
+19,800 characters: taking a pointer out never makes other text count as typed. Each item approves
+only its ask, never the fact words or the reason before it, and the take-back words of one item
+never keep the fact of another:
 take-back words count only in sentences that the owner typed. An item that offers a choice (`,
 or ...?`, or `either ... or`) stays open: a claim that copies it or one of its options writes
 nothing, and the agent saves its reading with `--basis guess` and tells the owner which option it

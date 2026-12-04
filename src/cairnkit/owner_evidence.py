@@ -87,6 +87,8 @@ import os
 import posixpath
 import re
 import time
+from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import groupby
@@ -1280,6 +1282,8 @@ LEAD_CHARS = 40
 # A prompt that points copies at most every item of a block, each a fact of the longest kind with
 # its ask around it. A longer prompt points at nothing, so its scan stays cheap.
 POINTER_CHARS = MAX_ASKS * (MAX_TEXT + 200)
+# A part with a fence mark or a paste tag in it would change, when cut, which text is fenced.
+_MARKS = ("```", "pasted_content")
 
 
 def _plain(text: str) -> str:
@@ -1335,14 +1339,37 @@ def _quote_runs(prompt: str) -> list[tuple[int, int, str]]:
 
 def _parts(prompt: str) -> list[tuple[int, int, str]]:
     """(start, end, text) of each part of the prompt that may point at items, in order. A part
-    inside another belongs to it."""
-    found = [
+    inside another belongs to it.
+
+    What the owner did not type is read on the prompt as given (NOT_TYPED), so a cut never
+    changes it: a quote run counts only outside that text, and a run of `>` lines or a paste
+    only when it holds whole spans of it, never a part of a fence or of another paste."""
+    hidden = [(m.start(), m.end()) for m in NOT_TYPED.finditer(prompt)]
+    ends = [end for _, end in hidden]
+
+    def overlapping(start: int, end: int) -> list[tuple[int, int]]:
+        at = bisect_right(ends, start)
+        found = []
+        while at < len(hidden) and hidden[at][0] < end:
+            found.append(hidden[at])
+            at += 1
+        return found
+
+    marked = [
         (m.start(), m.end(), "\n".join(line.strip()[1:] for line in m[0].splitlines()))
         for m in _QUOTE_RUN.finditer(prompt)
     ]
-    found += [(m.start(), m.end(), m[2]) for m in PASTE.finditer(prompt)]
+    marked += [(m.start(), m.end(), m[2]) for m in PASTE.finditer(prompt)]
+    found = [
+        part
+        for part in marked
+        if all(part[0] <= start and end <= part[1] for start, end in overlapping(*part[:2]))
+    ]
+    found += [part for part in _quote_runs(prompt) if not overlapping(*part[:2])]
     kept: list[tuple[int, int, str]] = []
-    for part in sorted(found + _quote_runs(prompt)):
+    for part in sorted(found):
+        if any(mark in part[2] for mark in _MARKS):
+            continue
         if not kept or part[0] >= kept[-1][1]:
             kept.append(part)
     return kept
@@ -1365,10 +1392,17 @@ def may_point(prompt: str) -> bool:
 
 def pointers(prompt: str, block: Block) -> tuple[str, frozenset[int]]:
     """The prompt with each part that copies whole items of the block gone, and the numbers of
-    those items. A part that copies anything else stays, and its vetoes apply."""
+    those items. A part that copies anything else stays, and its vetoes apply.
+
+    A cut that would make a word count as typed that the prompt as given shows as not typed
+    points at nothing: the cut only takes text away from the owner's words."""
     found = [(part, covers(part[2], block)) for part in _parts(prompt)] if block.asks else []
     pointing = [part for part, items in found if items]
-    return _without(prompt, pointing), frozenset(n for _, items in found for n in items)
+    stripped = _without(prompt, pointing)
+    shown = Counter(re.findall(r"\w+", NOT_TYPED.sub("\n", prompt)))
+    if Counter(re.findall(r"\w+", owner_typed(stripped))) - shown:
+        return prompt, frozenset()
+    return stripped, frozenset(n for _, items in found for n in items)
 
 
 def _unasked_list(message: str) -> bool:

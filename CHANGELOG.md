@@ -18,7 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not pick open. The proof of the change reads the transcript the same way. A part of an item, a
   quote inside a question, a side agent's note and any other quoted text still veto as before.
   A whole item quoted inside a question no longer declines that item, and a plain copy of an ask
-  no longer reads the fact's own "Never" as the owner's keep word.
+  no longer reads the fact's own "Never" as the owner's keep word. A quote in a fenced block or a
+  paste, a part with a fence mark or a paste tag in it, and a prompt over 19,800 characters point
+  at nothing, so taking a pointer out never makes other text count as typed, and a long prompt
+  never holds up the prompt hook.
 - A repeat of a stated fact that adds nothing writes nothing. An agent's second `told` add of the
   same words replaced the owner's fact with a copy that the agent could not end, and a `seen`
   repeat wrote a data copy beside it with a Replace ask of two equal texts. Now both print
