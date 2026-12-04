@@ -6,9 +6,36 @@ import shlex
 import subprocess
 import sys
 import uuid
+import zlib
 from pathlib import Path
 
 import pytest
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        default="1/1",
+        metavar="K/N",
+        help="run only shard K of N, so slow CI runners can split the suite",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    try:
+        k, n = (int(part) for part in config.getoption("shard").split("/"))
+    except ValueError:
+        raise pytest.UsageError("--shard takes K/N, for example 2/4") from None
+    if not 1 <= k <= n:
+        raise pytest.UsageError(f"--shard {k}/{n}: K must be from 1 to N")
+    # Hash the test id, not its position: every shard then agrees on the split
+    # even when two runs collect the tests in a different order.
+    keep, drop = [], []
+    for item in items:
+        (keep if zlib.crc32(item.nodeid.encode()) % n == k - 1 else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -60,6 +87,7 @@ def clean_env(monkeypatch):
         "MEMORY_WRITER",
         "MEMORY_NOW",
         "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
         "CODEX_CI",
         "CODEX_SANDBOX",
         "CODEX_THREAD_ID",
@@ -70,6 +98,7 @@ def clean_env(monkeypatch):
         "OPENCODE_CONFIG_DIR",
         "PI_CODING_AGENT",
         "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
         "GROK_SESSION_ID",
         "GROK_HOOK_EVENT",
         "GROK_WORKSPACE_ROOT",
@@ -81,6 +110,14 @@ def clean_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_hooks_on_init(monkeypatch):
+    """Only a test of setup connects hooks, so tests do not read the machine's agent tools."""
+    from cairnkit import hooks_cmd
+
+    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_machine(tmp_path_factory, monkeypatch):
     """An empty home, no network and no real install, so the skills check says nothing.
 
@@ -88,13 +125,16 @@ def no_real_machine(tmp_path_factory, monkeypatch):
     runners often set XDG_CONFIG_HOME to the real ~/.config; without this pin,
     OpenCode detection escapes HOME and tests share / pollute the runner.
     """
-    from cairnkit import skills
+    from cairnkit import install_source, skills
 
+    monkeypatch.setattr(install_source, "_direct_url", lambda: None)
     machine = tmp_path_factory.mktemp("machine")  # outside the test's own tmp folder
     (machine / "home").mkdir()
     monkeypatch.setenv("HOME", str(machine / "home"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(machine / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(machine / "config"))
+    # The OpenCode transcript reader looks in XDG_DATA_HOME, so no test reads a real database.
+    monkeypatch.setenv("XDG_DATA_HOME", str(machine / "data"))
 
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")
@@ -140,6 +180,85 @@ def mem(repo: Path) -> Path:
 
     assert main(["init", "--no-default-rules"]) == 0
     return repo.parent / "proj.memory"
+
+
+# Minimal real sources of a repo of the cairnkit kind, for its atlas pages.
+PYPROJECT = (
+    '[project]\nname = "cairnkit"\nversion = "0.3.0"\n'
+    'description = "A private, dated memory for any project."\n'
+)
+SCHEMA = 'STATUSES = ("active", "superseded", "expired", "wrong", "promoted")\n'
+CARDS = """\
+STATES = ("backlog", "next", "doing", "blocked", "done", "dropped")
+OPEN = ("doing", "blocked", "next", "backlog")
+
+
+def moved(card, state, by, why=""):
+    card["state"] = state
+    return card
+"""
+HOOKRUN = """\
+def run_hook(project, flag, event, agent):
+    if event in ("pre-push", "post-merge"):
+        return git_event(project, flag)
+    payload = read_payload()
+    if event == "session-start":
+        return session_start(project, flag, agent, payload)
+    if event in ("after-shell", "post-tool"):
+        return after_shell(project, flag, agent, payload)
+    if event == "legacy":
+        return legacy(project)
+    return stop(project, flag, agent, payload)
+"""
+CLI = """\
+import argparse
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="memory")
+    common = argparse.ArgumentParser(add_help=False)
+    sub = parser.add_subparsers(dest="command")
+    p = sub.add_parser("add", parents=[common], help="write a new fact")
+    for name, text in (("keep", "make a short-term fact long-term"), ("promote", None)):
+        p = sub.add_parser(name, parents=[common], **({"help": text} if text else {}))
+    p = sub.add_parser("hook", parents=[common])
+    p.add_argument(
+        "event",
+        choices=("session-start", "stop", "pre-push", "post-merge", "after-shell", "post-tool",
+                 "prompt"),
+    )
+    p = sub.add_parser("card", help="add a card to the board, or move one")
+    card_sub = p.add_subparsers(dest="card_command", required=True)
+    h = card_sub.add_parser("add", help="write a new card")
+    for action, text in (("start", "doing now"), ("show", "print one card")):
+        h = card_sub.add_parser(action, help=text)
+    return parser
+"""
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def plant_cairnkit(repo: Path, **sources: str) -> Path:
+    """A repo of the cairnkit kind with minimal real sources. A keyword replaces one module."""
+    write(repo / "pyproject.toml", PYPROJECT)
+    folder = repo / "src" / "cairnkit"
+    modules = {
+        "__init__": "",
+        "schema": SCHEMA,
+        "cards": CARDS,
+        "hookrun": HOOKRUN,
+        "cli": CLI,
+        "state": "from cairnkit import schema\n",
+        "store": "",
+        "memory": "def load():\n    from cairnkit import store\n",
+        **sources,
+    }
+    for name, text in modules.items():
+        write(folder / f"{name}.py", text)
+    return folder
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -192,3 +311,27 @@ def write_facts(mem: Path, records: list[dict], name: str = "main.jsonl") -> Non
     with path.open("a") as fh:
         for rec in records:
             fh.write(json.dumps(rec) + "\n")
+
+
+def owner_said(monkeypatch, text: str, session: str = "s") -> None:
+    """The owner types `text` in a session, and the agent's shell joins that session. Then an
+    agent's `told` claim with these words binds. The synthetic transcript holds the prompt, as
+    Claude Code's does, so the claim check can prove it."""
+    import io
+    import json
+    import tempfile
+
+    from cairnkit.cli import main
+
+    transcript = Path(tempfile.gettempdir()) / f"cairnkit-test-{uuid.uuid4().hex}.jsonl"
+    payload = {
+        "session_id": session,
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": text,
+        "transcript_path": str(transcript),
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert main(["hook", "prompt", "--agent", "claude"]) == 0
+    record = {"type": "user", "message": {"role": "user", "content": text}}
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)

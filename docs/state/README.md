@@ -5,15 +5,15 @@ kind: system
 status: implemented
 summary: "A private, dated memory for any project. It lives outside the repo and is linked in."
 parent: null
-sourceRevision: "99a103077a25f8de6752b5a15da762d219314d26"
+sourceRevision: "7d9af1102965eab54fa63610eaa7ce4e5c32036d"
 sources:
   - README.md
   - pyproject.toml
-  - src/cairnkit/cli.py
 diagramLinks:
-  MemorySession: agent-session
-  FactStore: fact-lifecycle
-  Package: architecture
+  p_agent_session: agent-session
+  p_fact_lifecycle: fact-lifecycle
+  p_card_lifecycle: card-lifecycle
+  p_architecture: architecture
 ---
 
 # cairnkit
@@ -26,16 +26,13 @@ The root `sourceRevision` is the git commit inventoried for this system map. It 
 
 ```mermaid
 flowchart LR
-    Person[You and agents]
-    Package[cairnkit package]
-    MemorySession[Memory session]
-    FactStore[Fact store]
-    Person --> Package
-    Package --> MemorySession
-    Person --> MemorySession
-    MemorySession --> FactStore
+    p_agent_session[Hook flow]
+    p_fact_lifecycle[Fact lifecycle]
+    p_card_lifecycle[Card lifecycle]
+    p_architecture[Package architecture]
     subgraph Layout[Top-level layout]
         benchmarks[benchmarks]
+        evals[evals]
         scripts[scripts]
         src[src]
         tests[tests]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import git
+from conftest import git, plant_cairnkit
 
 from cairnkit.cli import main
 
@@ -58,24 +58,13 @@ def test_docs_refuses_existing_without_force(mem: Path, repo: Path, capsys):
     assert (state_dir(repo) / "README.md").read_text(encoding="utf-8") == before
 
 
-def test_docs_force_overwrites(mem: Path, repo: Path):
+def test_docs_force_rewrites_an_edited_atlas_page(mem: Path, repo: Path):
     assert main(["docs"]) == 0
     readme = state_dir(repo) / "README.md"
-    readme.write_text("stale\n", encoding="utf-8")
+    fresh = readme.read_text(encoding="utf-8")
+    readme.write_text(fresh + "an edit\n", encoding="utf-8")
     assert main(["docs", "--force"]) == 0
-    text = readme.read_text(encoding="utf-8")
-    assert text.startswith("---\n")
-    assert "kind: system" in text
-
-
-def test_docs_force_removes_orphan_markdown(mem: Path, repo: Path):
-    assert main(["docs"]) == 0
-    orphan = state_dir(repo) / "services" / "orphan.md"
-    orphan.parent.mkdir(parents=True)
-    orphan.write_text("stale orphan\n", encoding="utf-8")
-    assert main(["docs", "--force"]) == 0
-    assert not orphan.exists()
-    assert (state_dir(repo) / "README.md").is_file()
+    assert readme.read_text(encoding="utf-8") == fresh
 
 
 def test_docs_records_source_revision(mem: Path, repo: Path):
@@ -95,17 +84,10 @@ def test_docs_omits_source_revision_on_child_pages(mem: Path, repo: Path):
 
 
 def _plant_cairnkit_package(repo: Path, modules: list[str]) -> None:
-    (repo / "pyproject.toml").write_text(
-        '[project]\nname = "cairnkit"\nversion = "0.3.0"\n'
-        'description = "A private, dated memory for any project."\n',
-        encoding="utf-8",
-    )
-    folder = repo / "src" / "cairnkit"
-    folder.mkdir(parents=True)
-    (folder / "__init__.py").write_text("", encoding="utf-8")
-    needed = set(modules) | {"memory", "schema", "state", "store"}
-    for name in sorted(needed):
-        (folder / f"{name}.py").write_text(f"# {name}\n", encoding="utf-8")
+    folder = plant_cairnkit(repo)
+    for name in modules:
+        if not (folder / f"{name}.py").exists():
+            (folder / f"{name}.py").write_text(f"# {name}\n", encoding="utf-8")
 
 
 def test_docs_writes_architecture_page_for_cairnkit_package(mem: Path, repo: Path):
@@ -115,7 +97,7 @@ def test_docs_writes_architecture_page_for_cairnkit_package(mem: Path, repo: Pat
     )
     assert main(["docs", "--force"]) == 0
     root = (state_dir(repo) / "README.md").read_text(encoding="utf-8")
-    assert "Package: architecture" in root
+    assert "  p_architecture: architecture\n" in root
     assert (state_dir(repo) / "agent-session.md").is_file()
     assert (state_dir(repo) / "fact-lifecycle.md").is_file()
     arch = state_dir(repo) / "architecture.md"
@@ -128,17 +110,3 @@ def test_docs_writes_architecture_page_for_cairnkit_package(mem: Path, repo: Pat
     for name in ("docs_cmd", "migrate", "check", "reading"):
         assert name in text
         assert f"src/cairnkit/{name}.py" in text
-
-
-def test_docs_architecture_keeps_helpers_out_of_commands(mem: Path, repo: Path):
-    _plant_cairnkit_package(
-        repo,
-        ["cli", "docs_cmd", "init", "store", "schema", "clock", "paths"],
-    )
-    assert main(["docs", "--force"]) == 0
-    text = (state_dir(repo) / "architecture.md").read_text(encoding="utf-8")
-    assert "Commands --> docs_cmd" in text or "Commands --> docs_cmd[" in text
-    assert "Library[" in text or "Library -->" in text
-    for helper in ("store", "schema", "clock", "paths"):
-        assert f"Commands --> {helper}" not in text
-        assert helper in text

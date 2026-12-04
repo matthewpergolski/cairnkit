@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
     # edited: re-run review-gate when the description is cleaned after open
     types: [opened, synchronize, reopened, edited]
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  test-shard:
     # Body/title edits only need review-gate / pr-standards; skip the matrix.
     if: github.event_name != 'pull_request' || github.event.action != 'edited'
     strategy:
@@ -19,16 +19,42 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.12", "3.15"]
-    name: test (${{ matrix.os }}, python ${{ matrix.python }})
+        # macOS runs the suite about 4 times slower than Linux (about 80
+        # minutes in 2026-11, past the job time limit). Each shard runs a
+        # quarter of the tests (--shard in tests/conftest.py), so a macOS
+        # shard ends near 20 minutes and the suite has room to grow.
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    name: test (${{ matrix.os }}, python ${{ matrix.python }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       UV_PYTHON: ${{ matrix.python }}
+      VERIFY_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: ./scripts/verify.sh
+
+  test:
+    # The main-merge-gates ruleset requires one check per OS and Python under
+    # these names. needs gives one result for all shards, so a failed shard
+    # fails every one of these; the shard jobs show which one failed.
+    if: >-
+      always() &&
+      (github.event_name != 'pull_request' || github.event.action != 'edited')
+    needs: test-shard
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12", "3.15"]
+    name: test (${{ matrix.os }}, python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All test shards passed
+        run: test "${{ needs.test-shard.result }}" = success
 
   e2e:
     name: e2e (ubuntu-latest)

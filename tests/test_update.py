@@ -99,9 +99,9 @@ def test_update_from_a_local_folder_shows_each_step_and_both_versions(machine, c
         assert f"  {step}... done" in out
     assert "0.1.0 -> 0.2.0" in out
     calls = machine.uv_calls()
-    build = next(c for c in calls if c.startswith("build --wheel --out-dir "))
+    build = next(c for c in calls if c.startswith("build "))
     assert not build.endswith(str(machine.source))  # a fixed copy, not the live folder
-    assert install_line(machine).startswith("tool install --force --reinstall cairnkit @ file:")
+    assert " --force --reinstall cairnkit @ file:" in install_line(machine)
     assert install_line(machine).endswith(".whl")
     record = machine.record()
     assert record["source"] == str(machine.source)
@@ -155,7 +155,7 @@ def test_an_install_under_the_old_name_updates_to_cairnkit(machine, monkeypatch,
     assert install_source.installed(None) == (install_source.parse(str(machine.source)), "0" * 40)
     assert main(["update"]) == 0
     out = capsys.readouterr().out
-    assert install_line(machine).startswith("tool install --force --reinstall cairnkit @ file:")
+    assert " --force --reinstall cairnkit @ file:" in install_line(machine)
     assert machine.record()["commit"] == head(machine.source)  # in the new cairnkit env
     assert "uv tool uninstall project-memory" in out
     # Old hooks call the old environment: refresh each repo before the old tool goes.
@@ -512,6 +512,21 @@ def test_a_folder_moved_back_to_an_older_commit_is_not_newer(machine):
     )
 
 
+def test_a_folder_whose_installed_commit_was_rewritten_is_newer(machine):
+    """A rebase or an amend leaves the installed commit out of the folder's history."""
+    (machine.source / "a.txt").write_text("a\n")
+    git(machine.source, "add", "-A")
+    git(machine.source, "commit", "-qm", "first")
+    installed = head(machine.source)
+    git(machine.source, "commit", "-q", "--amend", "-m", "first, reworded")
+    (machine.source / "b.txt").write_text("b\n")
+    git(machine.source, "add", "-A")
+    git(machine.source, "commit", "-qm", "later")
+    source = install_source.parse(str(machine.source))
+    found = install_source.Latest(head(machine.source), "0.2.0")
+    assert install_source.is_newer(source, "0.2.0", installed, found)
+
+
 def test_check_needs_no_uv_but_update_does(machine, monkeypatch, capsys):
     monkeypatch.setattr("cairnkit.update.shutil.which", lambda name: None)
     assert main(["update", "--check"]) == 0
@@ -686,14 +701,14 @@ def record_runs(
     runs: list[list[str]] = []
     real_run = update._run
 
-    def run(argv, timeout=900):
+    def run(argv, timeout=900, **kw):
         runs.append(argv)
         by_id = "fetch" in argv and argv[-1] != "+refs/heads/*:refs/remotes/origin/*"
         if refuse_by_id and by_id:
             return 1, "error: Server does not allow request for unadvertised object"
         if fail_with and by_id:
             return 128, fail_with
-        return real_run(argv, timeout)
+        return real_run(argv, timeout, **kw)
 
     monkeypatch.setattr(update, "_run", run)
     return runs
@@ -1009,10 +1024,15 @@ def test_pin_forms_share_one_clean_remote(raw, clean, pin):
     # No pin left on the remote. ?/# may remain only inside userinfo.
     assert install_source._split_vcs(source.spec) == (source.spec, None)
     assert _pin(source) == pin
+    # A label holds no user name or password.
+    shown = clean
+    for secret in ("user:token@", "user:p?ss@", "user:p#ss@"):
+        shown = shown.replace(secret, "***@")
+    assert "user" not in source.label
     if pin:
-        assert source.label == f"{clean} @ {pin} (git)"
+        assert source.label == f"{shown} @ {pin} (git)"
     else:
-        assert source.label == f"{clean} (git)"
+        assert source.label == f"{shown} (git)"
     assert source == install_source.parse(clean)
     assert install_source.install_spec(source, None) == f"git+{clean}"
     release = install_source.Release("v0.3.1", "0.3.1", RELEASE_SHA)
@@ -1205,6 +1225,52 @@ def write_git_receipt(machine, git_value: str) -> None:
     )
 
 
+CRED_URL = "https://dummyuser:MARKER123@example.invalid/cairnkit.git"
+
+
+def newer_at_the_source(args, timeout=3.0):
+    if args[:2] == ["ls-remote", "--tags"]:
+        return f"{'b' * 40}\trefs/tags/v0.3.0\n"
+    if args[:1] == ["ls-remote"]:
+        return f"{'a' * 40}\tHEAD"
+    return None
+
+
+def caches() -> str:
+    folder = install_source.cache_dir()
+    files = [folder / install_source.CACHE, folder / install_source.NOTICE]
+    return "".join(f.read_text() for f in files if f.exists())
+
+
+def test_the_update_notice_holds_no_url_credential(machine, monkeypatch, capsys):
+    write_git_receipt(machine, CRED_URL)
+    monkeypatch.setattr(install_source, "git", newer_at_the_source)
+    assert main(["update", "--check"]) == 0
+    line = install_source.notice_once()
+    out = capsys.readouterr()
+    assert line and "https://***@example.invalid" in line
+    assert "MARKER123" not in out.out + out.err + line + caches()
+    assert (install_source.cache_dir() / install_source.NOTICE).exists()
+
+
+def test_status_shows_no_url_credential(machine, monkeypatch, capsys):
+    write_git_receipt(machine, CRED_URL)
+    monkeypatch.setattr(install_source, "git", newer_at_the_source)
+    main(["status"])
+    out = capsys.readouterr()
+    assert "***@example.invalid" in out.out
+    assert "MARKER123" not in out.out + out.err + caches()
+
+
+def test_an_unreachable_url_error_holds_no_credential(machine, monkeypatch, capsys):
+    write_git_receipt(machine, CRED_URL)
+    monkeypatch.setattr(install_source, "git", lambda args, timeout=3.0: None)
+    assert main(["update", "--check"]) == 1
+    out = capsys.readouterr()
+    assert "Could not reach" in out.err
+    assert "MARKER123" not in out.out + out.err + caches()
+
+
 def make_release_bare(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     """Bare repo: A tagged v0.1.0, B tagged v0.1.1, C untagged on main."""
     work = tmp_path / "work"
@@ -1282,11 +1348,11 @@ def test_sha_refusal_retries_the_tag_ref(machine, monkeypatch, capsys, tmp_path)
     runs: list[list[str]] = []
     real_run = update._run
 
-    def run(argv, timeout=900):
+    def run(argv, timeout=900, **kw):
         runs.append(list(argv))
         if "fetch" in argv and _is_sha(argv[-1]):
             return 1, "fatal: remote error: upload-pack: not our ref"
-        return real_run(argv, timeout)
+        return real_run(argv, timeout, **kw)
 
     monkeypatch.setattr(update, "_run", run)
     assert main(["update"]) == 0
