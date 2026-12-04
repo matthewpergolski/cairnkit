@@ -18,6 +18,7 @@ from cairnkit import (
     install_source,
     landed,
     plainfile,
+    project_adrs,
     rule_notices,
     usage,
 )
@@ -256,6 +257,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         if branch_note:
             out.append(f"## Branch notes (branches/{branch}.md)")
             out += [f"- [branch] {clean(x)}" for x in branch_note]
+    out += adr_lines(memory)
     out.append(FRAME_FOOTER)
     cut = memory.project.is_git and deadline.git_cuts() > cuts
     held = len(other_short) if cut and not branch else 0
@@ -277,6 +279,19 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         shown_ids = {s["id"] for s in short_shown + long_shown}
         out += _explain(short + long, shown_ids, moment, areas, words, used_at)
     return out
+
+
+def adr_lines(memory: Memory) -> list[str]:
+    """The project ADR folders, read from the disk at each load, never copied. A config file in
+    the repo names a folder, so the lines go inside the frame, as data. A read that fails gives
+    no lines: the load never fails on it."""
+    places: tuple[project_adrs.AdrPlace, ...] = ()
+    with contextlib.suppress(Exception):
+        places = project_adrs.find(memory.project.root, memory.dir)
+    if not places:
+        return []
+    lines = [f"- {clean(place.path)}: {len(place.files)} file(s)" for place in places]
+    return ["## Project ADRs (folders in the repo)", *lines]
 
 
 def _explain(

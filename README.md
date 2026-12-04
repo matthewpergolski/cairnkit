@@ -1103,6 +1103,25 @@ of work, so tidy can propose to end it when that work lands.
 | superseded by N | `superseded`, with `superseded_by` |
 | a project ADR now holds it | `promoted`, with `held_by` set to the project ADR file |
 
+**Where the project ADRs are.** At each session start, the load lists the folders of the project
+ADRs inside the stored-notes frame (`## Project ADRs (folders in the repo)`), with the count of
+files in each, at most 3 folders. It reads them from the disk each time and copies no ADR into the
+memory, so a project ADR that a teammate changes is never stale there. `memory init` and `memory
+migrate` import no ADR. The tool finds a folder with no config, in this order:
+
+1. The folder that `.adr-dir` at the repo root names (adr-tools). The tool does not walk up to
+   parent folders.
+2. Each `adrFolder` value of `.log4brains.yml` at the repo root, also the folders of its packages.
+3. A known folder name, in any case: `doc/adr`, `docs/adr`, `docs/adrs`, `docs/decisions`,
+   `docs/architecture/adr`, `docs/architecture/decisions`, `doc/architecture/decisions`,
+   `architecture/decisions`, `adr`, `adrs`, `decisions` or `doc/arch`. The one with the most files
+   comes first.
+
+A folder counts when it holds a `.md` file other than `README.md`, `index.md` or a template.
+The folder name is the evidence, so the file name can have a number, a date or no number. A
+folder that leads out of the repo, into `.git` or into the memory is skipped. The tool reads no
+`.adoc` or `.rst` ADR and parses no ADR format.
+
 The tool seeds no decision and ships no decision preset: a seeded decision is a decision that
 nobody made. Capture these topics when they come up:
 

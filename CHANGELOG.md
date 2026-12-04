@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README section "Decision records": the two levels (a private decision record in the memory,
   a project ADR in the repo), the shape of a private decision record, how its status maps to an
   ADR status, and a list of topics to capture. The tool seeds no decision and ships no preset.
+- The load lists the folders of the project ADRs, inside the stored-notes frame, with the count of
+  files in each: the folder that `.adr-dir` or `.log4brains.yml` names, else a known folder name
+  such as `docs/adr` or `docs/decisions`, in any case. It reads them at each load and copies no
+  ADR into the memory.
 - The story brief asks for a card on the Mermaid fence (`card=lifecycle` or `card=map`) and tells
   how to tag states with Nessa's roles. No reader draws them yet: the `--open` view shows no role
   colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.
