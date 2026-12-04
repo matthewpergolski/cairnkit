@@ -367,9 +367,9 @@ def _note(verdict: owner_evidence.Verdict, fact: dict) -> str:
 
 def _adds_nothing(old: dict, args, summary, ends: dict, links: list, files: list) -> bool:
     """The repeat changes nothing of the old fact: no other area, pin, summary, end, tag, file
-    or link. The default area is no area given."""
+    or link. No --area is no area given."""
     return (
-        args.area in ("general", old.get("area"))
+        args.area in (None, old.get("area"))
         and (not args.pinned or bool(old.get("pinned")))
         and summary in (None, old.get("summary"))
         and all(old.get(key) == ends.get(key) for key in ("expires_at", "until_branch_merged"))
@@ -499,6 +499,7 @@ def add_fact(memory: Memory, args) -> str | None:
                 if not claimed:
                     args.basis = old.get("basis", DEFAULT_BASIS)
                     unconfirmed = args.basis == "told" and not stated(old)
+        args.area = args.area or "general"
         supersedes = args.supersedes or repeat
         target = _need_fact(memory, supersedes) if supersedes else None
         if target and target["status"] != "active":

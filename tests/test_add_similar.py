@@ -173,12 +173,13 @@ def test_a_seen_repeat_of_a_stated_fact_writes_nothing(mem, capsys, monkeypatch)
     ("extra", "field", "value"),
     [
         (("--area", "deploy"), "area", "deploy"),
+        (("--area", "general"), "area", "general"),
         (("--pinned",), "pinned", True),
         (("--short", "--expires", "2027-01-10"), "expires_at", "2027-01-10"),
         (("--summary", "Ship after the smoke test."), "summary", "Ship after the smoke test."),
         (("--link", "related:LINK"), "links", [{"rel": "related", "id": "LINK"}]),
     ],
-    ids=["area", "pinned", "expires", "summary", "link"],
+    ids=["area", "area-general", "pinned", "expires", "summary", "link"],
 )
 def test_a_told_repeat_with_a_new_field_supersedes(mem, capsys, monkeypatch, extra, field, value):
     write_facts(mem, [make_fact(OLD, "The smoke test runs in CI.")])

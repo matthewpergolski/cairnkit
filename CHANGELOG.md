@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same words replaced the owner's fact with a copy that the agent could not end, and a `seen`
   repeat wrote a data copy beside it with a Replace ask of two equal texts. Now both print
   `already exists: ID says this. Nothing written.` A repeat that adds an area, a pin, a summary,
-  an end, a tag, a file or a link still supersedes, and a repeat of a fact that no person stated
-  still supersedes as before.
+  an end, a tag, a file or a link still supersedes, also `--area general` over a fact in another
+  area, and a repeat of a fact that no person stated still supersedes as before.
 - A bare answer is no longer a `told` fact. An agent's `told` add of only an answer to its own
   question (`Yes, every one`, `both`, `option B`, `go with A`, `the first one`) bound as the
   owner's words, also with `--link`, and loaded alone with no meaning. Now it writes nothing and
