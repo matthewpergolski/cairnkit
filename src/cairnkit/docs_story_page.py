@@ -528,8 +528,8 @@ def _card(info: str) -> str | None:
 
 def project_cards(root: Path) -> frozenset[str] | None:
     """The card names one level under `cards:` in the project's Nessa config, read with a line
-    scan. None when the scan cannot tell, such as for a flow-style map: then every card counts
-    as known."""
+    scan. None when the scan cannot tell, such as for a flow-style map or a quoted key: then
+    every card counts as known."""
     text = read_file(root, CONFIG)
     if text is None:
         return None if os.path.lexists(root / CONFIG) else frozenset()
@@ -558,6 +558,8 @@ def project_cards(root: Path) -> frozenset[str] | None:
         if indent < child or name is None:
             return None
         found.add(name.group(2))
+    if not inside and re.search(r"\bcards\b", text):
+        return None
     return frozenset(found)
 
 
