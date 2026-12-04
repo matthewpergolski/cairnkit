@@ -6,6 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from test_owner_gate import agent_says, as_agent, pending, status
+from test_told_claims import added, facts, prompt, transcripts  # noqa: F401
 
 from cairnkit import project_adrs
 from cairnkit.cli import main
@@ -162,3 +164,108 @@ def test_an_adr_folder_that_cannot_be_read_does_not_stop_the_load(mem, repo, cap
     monkeypatch.setattr(project_adrs, "find", broken)
     lines = load_lines(capsys)
     assert FRAME_FOOTER in lines and ADR_SECTION not in lines
+
+
+# --- the owner's one ask for each promotion ------------------------------------------------------
+
+DECISION = "Partner sync uses webhooks, not polling."
+DRAFT = "docs/decisions/0004-partner-sync-uses-webhooks.md"
+
+
+def decision(capsys, monkeypatch, basis="seen"):
+    """A private decision record: an agent saw it (`seen`), or the owner stated it (`told`)."""
+    argv = ("add", DECISION, "--kind", "decision", "--basis", basis, "--area", "sync")
+    if basis == "told":
+        capsys.readouterr()
+        assert main(list(argv)) == 0
+        return added(capsys.readouterr().out)
+    code, out = as_agent(monkeypatch, capsys, *argv)
+    assert code == 0, out
+    return added(out)
+
+
+def draft(repo, rel=DRAFT):
+    put(repo, rel, f"# Partner sync uses webhooks\n\n## Decision\n\n{DECISION}\n")
+
+
+def promote(capsys, monkeypatch, fid, path=DRAFT, session="s"):
+    argv = ("change", fid, "--status", "promoted", "--held-by", path, "--reason", "x")
+    return as_agent(monkeypatch, capsys, *argv, session=session)
+
+
+def test_an_agent_promotes_a_seen_decision_only_on_the_owners_ask(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Make the change in sync.py and commit it.")
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 1, out
+    assert f"Promote {fid} to {DRAFT}?" in out
+    assert [(r["id"], r["status"], r["path"], r["state"]) for r in pending(mem)] == [
+        (fid, "promoted", DRAFT, "open")
+    ]
+    assert status(mem, fid) == "active"
+
+
+def test_the_ask_for_a_seen_decision_does_not_say_a_person_stated_it(
+    mem, repo, capsys, monkeypatch
+):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    out = promote(capsys, monkeypatch, fid)[1]
+    assert "a person stated" not in out and "Your" not in out, out
+    assert f"The decision {fid} says: {DECISION.rstrip('.')}" in out
+    assert f"the owner decides each promotion of decision {fid} to a project ADR" in out
+
+
+def test_the_ask_for_a_told_decision_says_a_person_stated_it(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch, basis="told")
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 1, out
+    assert f"a person stated {fid}" in out and f"Your decision {fid} says" in out, out  # guard
+
+
+def test_the_owners_yes_promotes_a_seen_decision_with_no_told_line(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid)[0] == 1
+    agent_says(f"The draft at {DRAFT} records it. Promote {fid} to {DRAFT}?")
+    prompt(capsys, monkeypatch, "yes")
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 0, out
+    assert status(mem, fid) == "promoted"
+    assert [r.get("held_by") for r in facts(mem) if r["id"] == fid][-1] == DRAFT
+    assert "told:" not in out, out
+
+
+def test_an_agent_promotes_a_seen_trap_with_no_ask(mem, repo, capsys, monkeypatch):
+    code, out = as_agent(
+        monkeypatch, capsys, "add", "The cache hides stale rows.", "--kind", "trap",
+        "--basis", "seen", "--area", "x",
+    )  # fmt: skip
+    fid = added(out)
+    put(repo, "CLAUDE.md", "The cache hides stale rows.\n")
+    prompt(capsys, monkeypatch, "Commit it.")
+    code, out = promote(capsys, monkeypatch, fid, "CLAUDE.md")
+    assert code == 0, out  # guard: other kinds keep the old rule
+
+
+def test_a_person_at_a_terminal_promotes_a_decision_with_no_ask(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    capsys.readouterr()
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    assert status(mem, fid) == "promoted"  # guard: a terminal has no agent marker
+
+
+def test_memory_instructions_tells_the_whole_promotion_flow(capsys):
+    capsys.readouterr()
+    assert main(["instructions"]) == 0
+    words = " ".join(capsys.readouterr().out.split())
+    assert "**Project ADRs.**" in words
+    assert "--status promoted --held-by DRAFT" in words
+    assert "On a no, delete the draft." in words
+    assert "docs/decisions/0001-SLUG.md" in words

@@ -16,12 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files in each: the folder that `.adr-dir` or `.log4brains.yml` names, else a known folder name
   such as `docs/adr` or `docs/decisions`, in any case. It reads them at each load and copies no
   ADR into the memory.
+- `memory instructions` has a bullet "Project ADRs": read the ADRs that the load names before you
+  decide, and when work that a lasting decision shaped is committed, write a draft ADR, run
+  `memory change ID --status promoted --held-by DRAFT`, ask what it prints, and delete the draft on
+  a no. With no ADR folder, the draft is `docs/decisions/0001-SLUG.md` in MADR form.
 - The story brief asks for a card on the Mermaid fence (`card=lifecycle` or `card=map`) and tells
   how to tag states with Nessa's roles. No reader draws them yet: the `--open` view shows no role
   colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.
 
 ### Changed
 
+- Each promotion of a private decision record (`memory change ID --status promoted` of a
+  decision) needs the owner's yes, also a record that an agent saved as `seen` or `guess`. Other
+  kinds keep the old rule. For a record that the owner did not state, the ask says "The decision
+  ID says" and the refusal says that the owner decides each promotion, not "Your" and "a person
+  stated". The print after the yes says "told:" only for a stated fact.
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.

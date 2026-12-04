@@ -1337,7 +1337,8 @@ def owner_ask(
     for a Replace, the reason, then the exact question as the last sentence, so the owner never
     has to look up an id."""
     said = [
-        f"Your {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
+        f"{'Your' if person_said(state) else 'The'} {state.get('kind', 'fact')} {state['id']} "
+        f"says: {shown(memory, state)}."
         for state in states
     ]
     other = memory.fact(new) if status == "superseded" and new else None
@@ -1443,7 +1444,10 @@ def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     of active, purges it, brings it back into force (unless auto-tidy ended it), makes a stated
     rule lasting, or moves it between enforced and advisory. A fact that holds a built-in secret
     shape is free to purge: a `.env` value that any process in the checkout can write does not
-    make it so (`shaped`)."""
+    make it so (`shaped`). Each promotion of a private decision record needs the owner, whoever
+    wrote it: a project ADR speaks for the project to each contributor."""
+    if status == "promoted" and state.get("kind") == "decision":
+        return state.get("status") == "active"
     if status not in ACTIONS or not person_said(state):
         return False
     words = state.get("owner_words")
@@ -1458,6 +1462,19 @@ def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     if status == "advisory":  # dropping a REF that names no check stays free (`memory check`)
         return state.get("kind") == "rule" and not enforcement.is_false(memory.project, state)
     return state.get("status") == "active"
+
+
+def _owner_decides(told: list[dict]) -> str:
+    """Why the owner decides: a person stated the fact, or it is a private decision record that
+    would become a project ADR. Only a stated fact is named as the owner's own."""
+    stated_ids = [state["id"] for state in told if person_said(state)]
+    others = [state["id"] for state in told if not person_said(state)]
+    parts = [f"a person stated {', '.join(stated_ids)}"] if stated_ids else []
+    if others:
+        parts.append(
+            f"the owner decides each promotion of decision {', '.join(others)} to a project ADR"
+        )
+    return " and ".join(parts)
 
 
 def _tool_ended(state: dict) -> bool:
@@ -1482,9 +1499,10 @@ def gate(
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]
+    why = _owner_decides(told)
     if path is not None and not askable_path(path):
         refusal = (
-            f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on "
+            f"{why}, so an agent may {ACTIONS[status].verb} only on "
             f"the owner's approval, and no ask can name {clean(path)!r}: it holds a space, a "
             "question mark or a quote. Nothing was written. Name a path without them."
         )
@@ -1497,7 +1515,7 @@ def gate(
     ask = owner_ask(memory, told, status, "REASON", path=path, new=new)
     typed = typed_form(status, ids, path=path, new=new)
     refusal = (
-        f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on the "
+        f"{why}, so an agent may {ACTIONS[status].verb} only on the "
         f"owner's approval in this session, and {verdict.via}. Nothing was written. Ask the owner: "
         f"end your message with this exact text, with your reason in one sentence for REASON: "
         f'"{ask}" After the owner\'s yes, run your command again. Or the owner types "{typed}".'

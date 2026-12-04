@@ -116,6 +116,7 @@ complete. Remove a row in the change that fixes it.
 | Any agent | A tool with no adapter gets the memory only when someone connects it by hand with the commands of `memory hooks install --agent generic`, or tells the agent to run `memory load`. |
 | Any agent | Real-agent behavior is not tested beyond this: a real Claude Code run answered from memory, and its failure hook fired. Pi and OpenCode ran `session-start` in the real tools, but no model reply was possible because of account errors. Codex and Grok Build had no verified real run, because of the trust step and account errors. This record holds no real run for Cursor. See [Supported agents](#supported-agents). |
 | Each agent gets the same result | Grok Build reads only `systemMessage` from `SessionStart`, so a hook cannot add the memory to the context there. The memory reaches the model at the first tool result. A reply before the first tool has no memory. |
+| Each agent gets the same result | On a tool whose transcript memory cannot read (Cursor), a yes to "Promote ID to DRAFT?" approves nothing. The owner types `promote ID to DRAFT` instead, and the pending ask names those words. |
 | Each agent gets the same result | Cursor adds no text at a prompt. News waits for its next `Shell`, `Write` or `Delete` tool result. The load after a compaction waits for that result or its next stop. This comes from its public docs. No real Cursor run tested it. |
 | Each agent gets the same result | A subagent gets a load at its start on Claude Code and Codex. The hook is also written for Grok Build, but nobody tested it. These stay unwired, so a subagent misses the memory unless its brief says to run `memory load`: Cursor, because its docs let `subagentStart` only allow or deny; Pi, because it has no built-in subagents; OpenCode, because its docs name child sessions and no plugin event for them. |
 | Each agent gets the same result | The prompt that names new native memory notes reads only Claude Code's store. OpenCode has no per-prompt news. It hears news after a `bash` tool. |
@@ -926,7 +927,7 @@ compaction.
 
 **The codebase stays the source of truth.** Memory is a private aid. When a
 lesson matters to every contributor, a person or an agent moves it into a tracked
-rules file, a doc, a test or a lint check, and marks the fact `promoted`:
+rules file, a doc, a project ADR, a test or a lint check, and marks the fact `promoted`:
 `memory change ID ID --status promoted --held-by FILE --reason "..."`. Not `expired`, which says
 the fact stopped being true. The tool does not do this move. `--held-by` must name a regular
 file in the repo, also after links are followed, and not in `.git` or the memory folder. When that file holds none of the key words of a fact, or git does not track it, a note says
@@ -957,7 +958,9 @@ ends only when an agent ends it. `--expires` takes effect only with `--short`.
 reason. The fact leaves the load, and the archive keeps it, so an agent can answer "did we try this
 before?". `memory change` takes one or more IDs with one set of flags. Each ID gets every check, and
 one refusal changes no fact. An agent ends, promotes, replaces or purges a fact that a person stated
-(a confirmed told fact or the owner's rule) only on the owner's approval in this session. Each
+(a confirmed told fact or the owner's rule) only on the owner's approval in this session. It
+promotes each private decision record only on that approval too, also one that it saved as
+`seen` or `guess` (see [Decision records](#decision-records)). Each
 action has one exact question: "End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with
 NEW?", "Purge ID?", "Bring back ID?", "Make ID lasting?", "Mark ID enforced by REF?" and "Make ID
 advisory?". The same holds when an agent brings such a fact back with `memory change ID --status
@@ -1121,6 +1124,26 @@ A folder counts when it holds a `.md` file other than `README.md`, `index.md` or
 The folder name is the evidence, so the file name can have a number, a date or no number. A
 folder that leads out of the repo, into `.git` or into the memory is skipped. The tool reads no
 `.adoc` or `.rst` ADR and parses no ADR format.
+
+**Promotion to a project ADR.** The tool writes no project ADR, no ADR text and no tracked file.
+The agent writes a draft, and the owner says yes once, while the draft is in the diff:
+
+1. The agent commits the work that a lasting decision shaped, when other contributors must
+   follow that decision or know it. It never asks in a batch about old records.
+2. It reads the newest project ADR in the first folder of the load and writes a draft with the
+   next name, in the same form, with no private context. It does not commit the draft.
+3. It runs `memory change ID --status promoted --held-by DRAFT --reason "..."`. The tool refuses,
+   keeps the change as a pending ask, and prints the exact ask, "Promote ID to DRAFT?". The agent
+   ends its message with that ask.
+4. After the owner's yes, the agent runs the same command again and commits the project ADR.
+   After a no, it deletes the draft. The record stays private and active.
+
+Each promotion of a private decision record needs the owner's yes, also one that an agent saved
+as `seen` or `guess`: a project ADR speaks for the project to each contributor. When the owner
+did not state the record, the ask says "The decision ID says", not "Your decision ID says". A
+person at a terminal promotes with no ask. The gate covers the status change, not the file: an
+agent that ignores the instructions can still commit an ADR with no ask. `memory instructions`
+gives agents this flow in one bullet.
 
 The tool seeds no decision and ships no decision preset: a seeded decision is a decision that
 nobody made. Capture these topics when they come up:

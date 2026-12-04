@@ -740,7 +740,7 @@ def change_fact(memory: Memory, args) -> None:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for fact_id in ids:
         print(f"changed {fact_id}")
-    for state in told:
+    for state in filter(person_said, told):
         print(
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "
             f"by {approval.verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
