@@ -1071,6 +1071,52 @@ When a new fact disagrees with an old one, decide: does it replace the old
 fact (`--supersedes`), or is it true only in a smaller scope (keep the old
 fact, add the new one with a narrower area or `--short`, and link them)?
 
+## Decision records
+
+Decisions have two levels:
+
+- **Private decision record.** A `kind: decision` fact in the memory. Only you and your agents
+  see it.
+- **Project ADR.** An architecture decision record that git tracks in the repo. It belongs to the
+  project, also when a team presides over the project.
+
+A private decision record is no new kind and has no new field. It is one or two facts:
+
+1. **The decision.** `--kind decision`, one `--area`, and `--files` when the decision is about
+   named paths. The text states the choice and, when the owner said it, the reason. When the
+   owner stated it, `--basis told` with the owner's words alone. Else `--basis seen` (the agent
+   saw it in the code or in a merged change) or `guess`.
+2. **The context**, only when the reason is not in the decision text: a second fact with
+   `--basis seen` and `--link related:ID`. It holds what an ADR calls the context, the options and
+   the consequences, in plain sentences.
+
+State a seen decision as the choice ("Partner sync uses webhooks, not polling"), not as the
+approval ("Owner approved the move to webhooks"). The second form reads as approval of one piece
+of work, so tidy can propose to end it when that work lands.
+
+| Project ADR status | Private decision record |
+|---|---|
+| proposed | No record. A proposal is an open ask. Work that goes ahead on a proposal gets a `guess` decision. |
+| accepted | `active` |
+| rejected | No status. "We do not use X" is an active decision in its own words. A record that was never true is `wrong`. |
+| deprecated | `expired` |
+| superseded by N | `superseded`, with `superseded_by` |
+| a project ADR now holds it | `promoted`, with `held_by` set to the project ADR file |
+
+The tool seeds no decision and ships no decision preset: a seeded decision is a decision that
+nobody made. Capture these topics when they come up:
+
+- the language, the runtime and the main framework
+- each data store, and which code owns each schema
+- module or service boundaries
+- the style and versioning of each public interface
+- the auth model
+- adding or removing a main dependency
+- the build, test, CI and release process
+- the deploy target
+- errors, logs and metrics
+- a convention that a check enforces
+
 ## Where it works
 
 - **Any git repo.** All worktrees and branches of one repo share one memory.
