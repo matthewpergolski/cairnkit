@@ -291,11 +291,12 @@ def unlanded(memory: Memory, moment) -> list[dict]:
     say. Each copy has `unlanded`, for its marker."""
     found = []
     for state in memory.states.values():
-        history = state.get("history") or []
         if state.get("status") != "promoted" or state.get("kind") != "decision":
             continue
-        with contextlib.suppress(TypeError, ValueError):
-            at = parse_time(str(history[-1]["at"])) if history else None
+        # The watch runs from the change that promoted it: a later --link starts no new watch.
+        promotions = [c for c in state.get("history") or [] if c.get("status") == "promoted"]
+        with contextlib.suppress(TypeError, ValueError, KeyError):
+            at = parse_time(str(promotions[-1]["at"])) if promotions else None
             if state.get("held_by") and at and (moment - at).days < WATCH_DAYS:
                 found.append((at, state))
     found.sort(key=lambda pair: pair[0], reverse=True)

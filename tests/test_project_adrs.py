@@ -666,3 +666,14 @@ def test_a_held_by_in_git_typed_in_another_case_is_refused(mem, repo, capsys, mo
     assert main(argv) == 1
     assert "is in .git" in capsys.readouterr().err
     assert status(mem, fid) == "active"
+
+
+def test_a_later_link_does_not_restart_the_watch_of_a_promoted_record(
+    mem, repo, capsys, monkeypatch
+):
+    fid = promoted_on(repo, capsys, monkeypatch, at="2026-08-01T10:00:00+00:00")
+    monkeypatch.setenv("MEMORY_NOW", "2026-10-01T10:00:00+00:00")
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    assert main(["change", fid, "--link", f"related:{other}"]) == 0
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-09T10:00:00+00:00")  # 100 days after the promotion
+    assert shown_line(capsys, fid) is None
