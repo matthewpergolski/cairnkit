@@ -1,16 +1,20 @@
 """Read one story page (Nessa Docs Markdown) and check it before `memory docs save` stamps it.
 
 The checks need no model. They hold the page to the Nessa front matter, one Mermaid diagram,
-`diagramDetails` targets that exist, no long dash, and coverage: each write site, outcome,
-schedule and state in the subject's shape is cited in a `Code:` line or listed under a
-`Not shown` heading with a reason.
+a `card=` that Nessa knows and that fits the chart, `diagramDetails` targets that exist, no long
+dash, and coverage: each write site, outcome, schedule and state in the subject's shape is cited
+in a `Code:` line or listed under a `Not shown` heading with a reason. They are never stricter
+than Nessa: what Nessa takes with no warning, such as a class that is no role, gets a note.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+
+from cairnkit.docs_inventory import read_file
 
 REQUIRED = ("id", "title", "kind", "status", "summary", "parent", "sources", "diagramLinks")
 OPTIONAL = ("diagramDetails", "sourceRevision")
@@ -18,11 +22,29 @@ KINDS = ("system", "service", "feature", "flow", "statechart", "operation", "con
 STATUSES = ("implemented", "mixed", "fixture", "proposed", "reference")
 LONG_DASHES = "—―⸺⸻"
 NOT_SHOWN = "not shown"
+# Nessa's own lists: STATE_ROLES (nessa-docs shared/api.ts), and the chart kinds of each built-in
+# card (BUILT_IN_CARDS and LOOK_FAMILY, server/project-config.ts). No kinds means any chart.
+STATE_ROLES = ("start", "working", "waiting", "done", "refused", "uncertain", "ended")
+CARDS = {
+    "lifecycle": ("stateDiagram",),
+    "handoff": ("sequenceDiagram",),
+    "map": ("flowchart", "graph"),
+    "plain": (),
+}
+CONFIG = "docs/state/nessa-docs.yaml"
 
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _NODE_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}")
 _FRONT = re.compile(r"\A﻿?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
-_FENCE = re.compile(r"^\s*(```+|~~~+)\s*([\w-]*)")
+_FENCE = re.compile(r"^\s*(```+|~~~+)\s*([\w-]*)(.*)")
+# A fence attribute, a role tag and a card name as Nessa reads them (shared/markdown.ts,
+# src/diagram.tsx, server/project-config.ts).
+_ATTRIBUTE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*)=(?:\"([^\"]*)\"|'([^']*)'|(\S+))")
+_ROLE_LINE = re.compile(r"^\s*class\s+\S+\s+([A-Za-z]+)\s*;?\s*$")
+_CLASS_DEF = re.compile(r"^\s*classDef\s+(\S+)")
+_CARDS_KEY = re.compile(r"cards\s*:")
+_CARDS_LINE = re.compile(r"cards:\s*(?:#.*)?")
+_CARD_NAME = re.compile(r"( +)([a-z][a-z0-9-]*)\s*:(?:\s.*)?")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _CODE_LINE = re.compile(r"^\s*(?:[-*]\s+)?\*{0,2}Code:\*{0,2}\s*(.*)$")
 _SPAN = re.compile(r"`([^`\n]+)`")
@@ -183,6 +205,7 @@ class Diagram:
     kind: str
     nodes: frozenset[str]
     edges: frozenset[tuple[str, str, str]]
+    tags: frozenset[str] = frozenset()  # each NAME of `id:::NAME`, at a node id only
 
 
 _SHAPES = (("(((", ")))"), ("[[", "]]"), ("[(", ")]"), ("((", "))"), ("{{", "}}"), ("@{", "}"))
@@ -190,7 +213,7 @@ _SHAPES += (("[", "]"), ("(", ")"), ("{", "}"), (">", "]"))
 # A `-` or `.` belongs to a node id only before a word character, so `A-->B` and `C-.->D` end
 # the id before the arrow.
 _NODE_ID_RE = r"[A-Za-z0-9_](?:\w|[.-](?=\w))*"
-_CLASS = r"(?::::[\w-]+)?"
+_CLASS = r"(?::::([\w-]+))?"
 _NODE = re.compile(rf"\s*({_NODE_ID_RE}){_CLASS}")
 _ARROW = re.compile(r"\s*(<?(?:-{2,}|={2,}|-\.+-|~{3,})(?:>|x|o)?)\s*(?:\|([^|]*)\|)?\s*")
 _TEXT_ARROW = re.compile(r"\s*(?:--|==|-\.)\s+(.+?)\s+(?:-->|==>|\.->|---|===|\.-)\s*")
@@ -201,25 +224,30 @@ _FLOW_SKIP = re.compile(
 _STATE_SKIP = re.compile(r"(?:direction|class|classDef)(?=\s|;|$)")
 _STATE_ID = rf"(\[\*\]|[\w.-]+?){_CLASS}"
 _STATE_EDGE = re.compile(rf"^{_STATE_ID}\s*-->\s*{_STATE_ID}\s*(?::\s*(.*))?$")
+_STATE_TAG = re.compile(r"^([\w.-]+?):::([\w-]+)\s*$")
 
 
-def _flow_node(line: str, at: int) -> tuple[str | None, int]:
+def _flow_node(line: str, at: int, tags: set[str]) -> tuple[str | None, int]:
     match = _NODE.match(line, at)
     if not match:
         return None, at
     at = match.end()
+    found = [match.group(2)]
     for opener, closer in _SHAPES:
         if line.startswith(opener, at):
             start = at + len(opener)
             text = re.compile(r'\s*"[^"]*"').match(line, start)  # a quoted label can hold `]`
             end = line.find(closer, text.end() if text else start)
             at = len(line) if end < 0 else end + len(closer)
-            at = re.compile(_CLASS).match(line, at).end()  # type: ignore[union-attr]
+            after = re.compile(_CLASS).match(line, at)
+            at = after.end()  # type: ignore[union-attr]
+            found.append(after.group(1))  # type: ignore[union-attr]
             break
+    tags.update(tag for tag in found if tag)
     return match.group(1), at
 
 
-def _flowchart(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
+def _flowchart(lines: list[str], tags: set[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
     nodes: set[str] = set()
     edges: set[tuple[str, str, str]] = set()
     for line in lines:
@@ -231,7 +259,7 @@ def _flowchart(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
         while at < len(line):
             group: list[str] = []
             while True:
-                name, at = _flow_node(line, at)
+                name, at = _flow_node(line, at, tags)
                 if name is None:
                     break
                 group.append(name)
@@ -255,7 +283,7 @@ def _flowchart(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
     return nodes, edges
 
 
-def _state(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
+def _state(lines: list[str], tags: set[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
     nodes: set[str] = set()
     edges: set[tuple[str, str, str]] = set()
     in_note = False
@@ -274,9 +302,15 @@ def _state(lines: list[str]) -> tuple[set[str], set[tuple[str, str, str]]]:
             continue
         match = _STATE_EDGE.match(line)
         if match:
-            a, b = match.group(1), match.group(2)
+            a, b = match.group(1), match.group(3)
             nodes.update(n for n in (a, b) if n != "[*]")
-            edges.add((a, b, (match.group(3) or "").strip()))
+            edges.add((a, b, (match.group(5) or "").strip()))
+            tags.update(tag for tag in (match.group(2), match.group(4)) if tag)
+            continue
+        match = _STATE_TAG.match(line)
+        if match:
+            nodes.add(match.group(1))
+            tags.add(match.group(2))
             continue
         match = re.match(r"^([\w.-]+)\s*:", line)
         if match:
@@ -290,13 +324,14 @@ def diagram(text: str) -> Diagram:
     if lines and lines[0] == "---" and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1 :]  # a config block: title, theme
     kind = lines[0].split()[0] if lines else ""
+    tags: set[str] = set()
     if kind.startswith("stateDiagram"):
-        nodes, edges = _state(lines[1:])
+        nodes, edges = _state(lines[1:], tags)
     elif kind in ("flowchart", "graph"):
-        nodes, edges = _flowchart(lines[1:])
+        nodes, edges = _flowchart(lines[1:], tags)
     else:
         nodes, edges = set(), set()
-    return Diagram(kind, frozenset(nodes), frozenset(edges))
+    return Diagram(kind, frozenset(nodes), frozenset(edges), frozenset(tags))
 
 
 @dataclass(frozen=True)
@@ -304,6 +339,7 @@ class StoryPage:
     front: dict[str, object]
     body: str
     mermaid: tuple[str, ...]
+    cards: tuple[str | None, ...]  # the card that each Mermaid block names, or None
     headings: tuple[str, ...]
     cited: tuple[str, ...]  # the code spans of each `Code:` line
     not_shown: tuple[tuple[str, str], ...]  # (code span, reason) under `Not shown`
@@ -318,11 +354,12 @@ def read_page(text: str) -> StoryPage:
     """Raises PageError when the front matter cannot be read."""
     front, body = front_matter(text)
     mermaid: list[str] = []
+    cards: list[str | None] = []
     headings: list[str] = []
     cited: list[str] = []
     not_shown: list[tuple[str, str]] = []
     fence: str | None = None
-    fence_lang = ""
+    fence_lang, fence_card = "", None
     block: list[str] = []
     in_not_shown: int | None = None
     for raw in body.splitlines():
@@ -331,12 +368,14 @@ def read_page(text: str) -> StoryPage:
             if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
                 if fence_lang == "mermaid":
                     mermaid.append("\n".join(block))
+                    cards.append(fence_card)
                 fence, block = None, []
             else:
                 block.append(raw)
             continue
         if opened:
             fence, fence_lang, block = opened.group(1), opened.group(2), []
+            fence_card = _card(opened.group(3))
             continue
         heading = _HEADING.match(raw)
         if heading:
@@ -366,6 +405,7 @@ def read_page(text: str) -> StoryPage:
         front,
         body,
         tuple(mermaid),
+        tuple(cards),
         tuple(headings),
         tuple(cited),
         tuple(not_shown),
@@ -476,6 +516,96 @@ def _detail_problems(details: object, charts: list[Diagram], headings: list[str]
     return found
 
 
+def _card(info: str) -> str | None:
+    """The card that a fence names, as Nessa reads it: the last `card=`, trimmed. Empty is no
+    card."""
+    card = ""
+    for match in _ATTRIBUTE.finditer(info):
+        if match.group(1) == "card":
+            card = next(value for value in match.groups()[1:] if value is not None)
+    return card.strip() or None
+
+
+def project_cards(root: Path) -> frozenset[str] | None:
+    """The card names one level under `cards:` in the project's Nessa config, read with a line
+    scan. None when the scan cannot tell, such as for a flow-style map or a quoted key: then
+    every card counts as known."""
+    text = read_file(root, CONFIG)
+    if text is None:
+        return None if os.path.lexists(root / CONFIG) else frozenset()
+    found: set[str] = set()
+    inside, child = False, None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            if inside:
+                break
+            if _CARDS_KEY.match(line):
+                if not _CARDS_LINE.fullmatch(line.rstrip()):
+                    return None
+                inside = True
+            continue
+        if not inside:
+            continue
+        indent = len(line) - len(line.lstrip())
+        if "\t" in line[:indent]:
+            return None
+        child = indent if child is None else child
+        if indent > child:
+            continue  # a field of a card
+        name = _CARD_NAME.fullmatch(line.rstrip())
+        if indent < child or name is None:
+            return None
+        found.add(name.group(2))
+    if not inside and re.search(r"\bcards\b", text):
+        return None
+    return frozenset(found)
+
+
+def _card_problems(card: str | None, chart: Diagram, known: frozenset[str] | None) -> list[str]:
+    # Nessa decodes HTML entities in a fence attribute, and a project card may give a built-in
+    # name a new look, so the tool checks neither.
+    if card is None or "&" in card or known is None or card in known:
+        return []
+    if card not in CARDS:
+        return [
+            f"the Mermaid block names card `{card}`, which Nessa does not know. Use lifecycle, "
+            f"map or plain, or a card of {CONFIG}"
+        ]
+    if CARDS[card] and not chart.kind.startswith(CARDS[card]):
+        fits = "lifecycle" if chart.kind.startswith("stateDiagram") else "map"
+        return [
+            f"card `{card}` is for a `{CARDS[card][0]}`, and this chart is a `{chart.kind}`. "
+            f"Use `card={fits}`, or no card"
+        ]
+    return []
+
+
+def role_notes(page: StoryPage) -> list[str]:
+    """Each class that Nessa reads as a role tag but that is no state role and no classDef of
+    its chart. Nessa draws it with no color and gives no warning, so this is a note and not a
+    refusal."""
+    found = []
+    for text in page.mermaid:
+        lines = text.splitlines()
+        defined = {
+            name
+            for line in lines
+            if (match := _CLASS_DEF.match(line))
+            for name in match[1].split(",")
+        }
+        used = [match[1] for line in lines if (match := _ROLE_LINE.match(line))]
+        used += sorted(tag for tag in diagram(text).tags if re.fullmatch(r"[A-Za-z]+", tag))
+        found += [
+            f"class `{name}` is no state role and no classDef of the chart, so Nessa gives it no "
+            "color. A role is start, working, waiting, done, refused, uncertain or ended"
+            for name in dict.fromkeys(used)
+            if name not in STATE_ROLES and name not in defined
+        ]
+    return found
+
+
 def check(
     page: StoryPage,
     *,
@@ -502,6 +632,9 @@ def check(
             for node in links
             if node not in charts[0].nodes
         ]
+    cards = project_cards(root) if any(page.cards) else frozenset()
+    for card, chart in zip(page.cards, charts, strict=True):
+        found += _card_problems(card, chart, cards)
     found += _detail_problems(page.front.get("diagramDetails"), charts, list(page.headings))
     found += [
         f"line {number}: a long dash; write two sentences, or use a comma or a colon"

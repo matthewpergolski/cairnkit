@@ -222,7 +222,10 @@ def test_story_prints_the_shape_with_lines_and_a_brief(party: Path, repo: Path, 
     assert "Not shown" in out and "Simplified Technical English" in out
     assert str(party / "docs" / "stories" / "address.md") in out
     assert "memory docs save address --subject party-reply-to" in out
+    assert "\n  ```mermaid card=lifecycle\n" in out and "uncertain" in out
     assert not (party / "docs" / "index.json").exists(), "story only reads"
+    assert main(["docs", "story", "post-api-reply"]) == 0
+    assert "\n  ```mermaid card=map\n" in capsys.readouterr().out
 
 
 def test_story_brief_names_the_glossary_when_the_project_has_one(party, repo, capsys):
@@ -281,6 +284,8 @@ def test_save_writes_index_json_and_leaves_the_story_as_it_is(party, repo, monke
             "put a value with a colon in quotes",
         ),
         (("```mermaid", "```mermaid\nstateDiagram-v2\n```\n\n```mermaid"), "2 Mermaid blocks"),
+        (("```mermaid", "```mermaid card=lifecycel"), "names card `lifecycel`"),
+        (("```mermaid", "```mermaid card=handoff"), "is for a `sequenceDiagram`"),
     ],
 )
 def test_save_refuses_a_page_with_a_gap(party: Path, repo: Path, capsys, change, said):
@@ -355,6 +360,21 @@ def test_a_new_writer_moves_the_story_and_names_it(party: Path, repo: Path, caps
     out = capsys.readouterr().out
     assert "State: Moved with a gap" in out
     assert "+ party.cleanup.forget writes party.models.Party(reply_to=None)" in out
+
+
+def test_a_variable_write_moves_no_story(party: Path, repo: Path):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    write(
+        repo / "backend" / "party" / "bulk.py",
+        'from .models import Party\n\nFIELDS = ("reply_to",)\n\n\n'
+        "def wipe(changed: dict) -> None:\n    Party.objects.filter(pk=1).update(**changed)\n",
+    )
+    assert isinstance(workspace(repo, party).freshness("address"), Current)
+    assert main(["docs", "--force"]) == 0
+    page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
+    row = next(line for line in page.splitlines() if line.startswith("| `reply_to"))
+    assert row.endswith("maybe through a variable: `backend/party/bulk.py` |")
 
 
 def test_a_deep_change_moves_a_flow(party: Path, repo: Path):
@@ -764,6 +784,78 @@ def test_save_takes_a_page_with_compact_mermaid_and_an_empty_label(party, repo, 
     )
     story(party, "guest-reply", page)
     assert save("guest-reply", "post-api-reply") == 0, capsys.readouterr().err
+
+
+def test_save_notes_a_class_that_is_no_role(party: Path, repo: Path, capsys):
+    page = STATECHART.replace(
+        "    Waiting --> NoAddress: the owner says no\n",
+        "    Waiting --> NoAddress: the owner says no\n    class Waiting pending\n",
+    )
+    story(party, "address", page)
+    assert save("address", "party-reply-to") == 0
+    assert "note: class `pending` is no state role" in capsys.readouterr().err
+
+
+def test_save_refuses_a_card_that_is_a_field_of_a_project_card(party: Path, repo: Path, capsys):
+    write(
+        repo / "docs" / "state" / "nessa-docs.yaml",
+        "version: 1\ncards:\n  phases:\n    look: lifecycle\n",
+    )
+    story(party, "address", STATECHART.replace("```mermaid", "```mermaid card=look"))
+    assert save("address", "party-reply-to") == 1
+    assert "names card `look`" in capsys.readouterr().err
+
+
+def test_save_takes_roles_a_classdef_and_a_card(party: Path, repo: Path, capsys):
+    # A guard: it passes before and after the card check and the class note.
+    page = STATECHART.replace("```mermaid", '```mermaid card=lifecycle title="Address"').replace(
+        "    Waiting --> NoAddress: the owner says no\n",
+        "    Waiting --> NoAddress: the owner says no\n    class NoAddress start\n"
+        "    Waiting:::waiting\n    classDef hot,cold fill:#f00\n    class Waiting cold\n",
+    )
+    story(party, "address", page)
+    assert save("address", "party-reply-to") == 0
+    assert "note:" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("config", "fence"),
+    [
+        ("version: 1\ncards: { phases: { look: lifecycle, label: Phases } }\n", "card=phases"),
+        ("version: 1\ncards:\n  handoff: { look: lifecycle }\n", "card=handoff"),
+        ("version: 1\ncards:   # mine\n  phases:\n    look: lifecycle\n", "card=phases"),
+        ('version: 1\n"cards":\n  phases:\n    look: lifecycle\n', "card=phases"),
+        ("version: 1\n'cards':\n  phases:\n    look: lifecycle\n", "card=phases"),
+        ('{"version": 1, "cards": {"phases": {"look": "lifecycle"}}}\n', "card=phases"),
+        (None, 'card=""'),
+        (None, "card=handoff card=lifecycle"),
+    ],
+)
+def test_save_takes_what_nessa_takes(party: Path, repo: Path, capsys, config, fence):
+    # A guard: Nessa takes each of these cards, so save must too.
+    if config:
+        write(repo / "docs" / "state" / "nessa-docs.yaml", config)
+    story(party, "address", STATECHART.replace("```mermaid", f"```mermaid {fence}"))
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+
+
+def test_save_help_names_the_card_check_and_the_class_note_as_the_readme_does(capsys):
+    with pytest.raises(SystemExit):
+        main(["docs", "save", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    readme = " ".join((Path(__file__).parents[1] / "README.md").read_text("utf-8").split())
+    for words in (
+        "a `card=` on its fence that Nessa knows and that fits the chart",
+        "It notes, and does not refuse, a class that is no state role and no classDef",
+    ):
+        assert words in out and words in readme
+
+
+def test_a_label_with_three_colons_is_no_class(party: Path, repo: Path, capsys):
+    # A guard: `:::` inside a label tags no node.
+    story(party, "guest-reply", FLOW.replace("Saved[Reply saved]", 'Saved["a:::b"]'))
+    assert save("guest-reply", "post-api-reply") == 0
+    assert "note:" not in capsys.readouterr().err
 
 
 DEEP = "sources:\n" + "".join(" " * n + "-\n" for n in range(2, 6000, 2))

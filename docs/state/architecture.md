@@ -66,6 +66,7 @@ sources:
   - src/cairnkit/plainfile.py
   - src/cairnkit/presets.py
   - src/cairnkit/progress.py
+  - src/cairnkit/project_adrs.py
   - src/cairnkit/ranking.py
   - src/cairnkit/reading.py
   - src/cairnkit/refresh.py

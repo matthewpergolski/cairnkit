@@ -217,7 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--kind", choices=KINDS, default="fact")
     p.add_argument(
-        "--area", default="general", help="one area of the work, for example deploy or a module"
+        "--area",
+        help="one area of the work, for example deploy or a module (default: general)",
     )
     p.add_argument(
         "--basis",
@@ -265,7 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--status", choices=STATUSES)
     p.add_argument("--reason", help="why (required with --status)")
     p.add_argument("--superseded-by", metavar="ID")
-    p.add_argument("--held-by", metavar="PATH", help="tracked file that now holds the rule")
+    p.add_argument("--held-by", metavar="PATH", help="tracked file that now holds the fact")
     p.add_argument("--link", action="append", help="<rel>:<id> to add")
     p.add_argument("--unlink", action="append", help="<rel>:<id> to remove")
     group = p.add_mutually_exclusive_group()
@@ -530,9 +531,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[story_common],
         help="check a story against the shape and record its fingerprint",
         description="Check <memory>/docs/stories/NAME.md: the Nessa front matter, one Mermaid "
-        "block, the diagramDetails targets, no long dash, and that each write site, outcome, "
-        "schedule and state of the subject is cited in a `Code:` line or listed under `Not "
-        "shown` with a reason. On success, record the fingerprint, commit, agent and time in "
+        "block, a `card=` on its fence that Nessa knows and that fits the chart, the "
+        "diagramDetails targets, no long dash, and that each write site, outcome, schedule and "
+        "state of the subject is cited in a `Code:` line or listed under `Not shown` with a "
+        "reason. It notes, and does not refuse, a class that is no state role and no classDef: "
+        "Nessa gives it no color. On success, record the fingerprint, commit, agent and time in "
         "<memory>/docs/index.json, which only the tool writes.",
     )
     s.add_argument("name", metavar="NAME", help="the story name")
@@ -607,7 +610,7 @@ def run(args) -> int:
             return fail("--check cannot be combined with --dry-run or --force")
         if args.check:
             return run_docs_check(project)
-        return run_docs(project, args.path, args.dry_run, args.force)
+        return run_docs(project, args.dry_run, args.force)
     if args.command == "instructions":
         if args.write_instructions:
             return write_instructions(

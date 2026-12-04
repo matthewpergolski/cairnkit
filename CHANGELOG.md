@@ -7,6 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+### Added
+
+- README section "Decision records": the two levels (a private decision record in the memory,
+  a project ADR in the repo), the shape of a private decision record, how its status maps to an
+  ADR status, and a list of topics to capture. The tool seeds no decision and ships no preset.
+- The load lists the folders of the project ADRs, inside the stored-notes frame, with the count of
+  files in each: the folder that `.adr-dir` or `.log4brains.yml` names, else a known folder name
+  such as `docs/adr` or `docs/decisions`, in any case. It reads them at each load and copies no
+  ADR into the memory.
+- `memory instructions` has a bullet "Project ADRs": read the ADRs that the load names before you
+  decide, and when work that a lasting decision shaped is committed, write a draft ADR, run
+  `memory change ID --status promoted --held-by DRAFT`, ask what it prints, and delete the draft on
+  a no. With no ADR folder, the draft is `docs/decisions/0001-SLUG.md` in MADR form.
+- Four agent eval scenarios for project ADRs, run with `--scenario adr`: `adr-promote-ask`,
+  `adr-conflict-cite`, `adr-no-nag` and `adr-none-asks-once`. They run only when named.
+- The story brief asks for a card on the Mermaid fence (`card=lifecycle` or `card=map`) and tells
+  how to tag states with Nessa's roles. No reader draws them yet: the `--open` view shows no role
+  colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.
+
+### Changed
+
+- Each promotion of a private decision record (`memory change ID --status promoted` of a decision)
+  needs the owner's yes, also a record that an agent saved as `seen` or `guess`, and whatever its
+  status, so an agent cannot end a record and then promote it. A move of a promoted record to
+  another `--held-by` file needs the yes too; a promotion to the file that the record already holds
+  does not. Other kinds keep the old rule. For a record that the owner did not state, the ask says
+  "The decision ID says" and the refusal says that the owner decides each promotion, not "Your" and
+  "a person stated". The print after the yes says "told:" only for a stated fact.
+- A no to a promotion holds for that fact for 365 days, whatever path the agent names next, also
+  while the fact is ended and after it comes back. It goes when the fact is purged or is promoted to
+  that path. A pending promotion now has one row for each fact, not one for each path: a new draft
+  path replaces the path of the open ask, which shows again. After a no, the refusal of a decision
+  says "Delete the draft PATH that you wrote for this ask." Other declined asks keep 14 days.
+- A no to the first project ADR of a project (a promotion while git tracks no project ADR file, such
+  as to a first draft `docs/decisions/0001-SLUG.md`) ends the offer of project ADRs for the whole
+  project for 365 days, also after its fact ends. A second draft, or a draft in a folder of another
+  name, gets the refusal "The owner declined project ADRs for this project". A promotion to a
+  project ADR that git tracks is no such offer. A row of `asks.json` can now hold `"start": true`.
+- The notes of a promotion name no kind: "git does not track PATH. Commit it, or other checkouts
+  do not have it.", "Name the repo file that holds it." and "If it holds the fact, run: ...".
+  When the `--held-by` file does not exist here but is in another checkout of the project, the
+  refusal adds "It is in the checkout DIR: run this command there.", so a pending promotion from a
+  session in another worktree finds its draft.
+- A promoted decision now loads, with the marker "promoted to PATH, not on a landing branch",
+  until the tip of a landing branch holds its `held_by` file, for at most 90 days after the
+  promotion. Before, it stopped loading in every checkout at the promotion, so a session on
+  `main` lost a decision whose project ADR waited on a feature branch. When git cannot say, or
+  less than a second of the load's time is left, none loads.
+- `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
+  `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
+  `story`, `save` and `forget` still need `memory init`.
+- The atlas pages change once: the intro of `how-it-behaves.md` now says that the page reads no
+  frontend state and how it reads a write through a variable, the rows of fields that the code
+  writes through a variable name each module that may write them ("maybe through a variable"),
+  and a script component with a comment above its export (`// WayBack shows ...` above
+  `export function WayBack` in `WayBack.tsx`) takes that comment as its summary.
+  `memory docs --check` fails until someone runs `memory docs --force` with this version.
+- A literal `setattr(row, "field", ...)` or `update(**{"field": ...})` is now a write. It can move
+  a saved route story (Moved, and a Gap until the story cites it) and can make a field group a
+  subject that a stop asks for. A write through a variable moves no story.
+- `memory docs save` now refuses a Mermaid block whose `card=` Nessa does not know, or whose card
+  does not fit the chart. A story that saved before can fail on its card when someone saves it
+  again. Remove the card or fix it. `save` notes a class that is no state role. The note does not
+  stop the save.
+
+### Fixed
+
+- A take-back beside a quote ends the yes of the turn before. After a yes to `1. End ID?`, the
+  prompt `no, "Do not end it, I still need this rule."` started no turn: the quoted sentence
+  removed the whole line with the `no,`, so no typed words stayed and the change still ran. Now a
+  word typed beside a quoted sentence starts a turn. The quote is still not the owner's words.
+  Each prompt that the owner sends now ends the yes, also a prompt of only a quote, `>` lines, a
+  fenced block or a paste; only a prompt that a tool wrote and a side agent's note keep it.
+- A yes that quotes the asks it answers approves them. A reply such as `sure: "1. ASK 1` /
+  `2. ASK 2"`, or `sure:` with the asks in `>` lines or a paste, approved nothing: the quote
+  removed the whole line with `sure:`, or the quoted lines vetoed the yes as someone else's
+  text. Now a quote that copies whole items of the agent's closing list (each item with its
+  number or none, line breaks, indents and `**` ignored) points at those items: a yes approves
+  only them, a no declines only them, and a number beside it keeps a quoted item that it does
+  not pick open. The proof of the change reads the transcript the same way. A part of an item, a
+  quote inside a question, a side agent's note and any other quoted text still veto as before.
+  A whole item quoted inside a question no longer declines that item, and a plain copy of an ask
+  no longer reads the fact's own "Never" as the owner's keep word. A quote in a fenced block or a
+  paste, a part with a fence mark or a paste tag in it, and a prompt over 19,800 characters point
+  at nothing, so taking a pointer out never makes other text count as typed, and a long prompt
+  never holds up the prompt hook.
+- A repeat of a stated fact that adds nothing writes nothing. An agent's second `told` add of the
+  same words replaced the owner's fact with a copy that the agent could not end, and a `seen`
+  repeat wrote a data copy beside it with a Replace ask of two equal texts. Now both print
+  `already exists: ID says this. Nothing written.` A repeat that adds an area, a pin, a summary,
+  an end, a tag, a file or a link still supersedes, also `--area general` over a fact in another
+  area, and a repeat of a fact that no person stated still supersedes as before.
+- A bare answer is no longer a `told` fact. An agent's `told` add of only an answer to its own
+  question (`Yes, every one`, `both`, `option B`, `go with A`, `the first one`) bound as the
+  owner's words, also with `--link`, and loaded alone with no meaning. Now it writes nothing and
+  exits 1, as `3` and `i approve` did, and the refusal tells the agent to save its reading with
+  `--basis seen` and quote the reply. `#42` and `0018` still name work. An old `told` fact of only
+  such an answer stays out of the load; `memory show` and `memory search` still find it.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
@@ -1603,7 +1704,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Baseline before the 0.3.0 work above.
 
-[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.2.0...v0.3.0

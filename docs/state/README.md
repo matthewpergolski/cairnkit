@@ -5,7 +5,7 @@ kind: system
 status: implemented
 summary: "A private, dated memory for any project. It lives outside the repo and is linked in."
 parent: null
-sourceRevision: "7d9af1102965eab54fa63610eaa7ce4e5c32036d"
+sourceRevision: "9a76660721b1ce305e3d9c0f40ec64e42dbadd14"
 sources:
   - README.md
   - pyproject.toml

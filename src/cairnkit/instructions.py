@@ -51,6 +51,12 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   change them all. A fact that a person stated ends, moves or is replaced only on the owner's
   yes: the refusal prints the exact text to ask, with the question ("End ID?") last.
   A short-term note is still true later: `memory keep ID`.
+- **Project ADRs.** When the load lists project ADR folders, read the ADRs there before you
+  decide, cite the file, and do not copy an ADR into a fact. When you commit work that a lasting
+  decision shaped, and other contributors must follow that decision, write a draft ADR in the
+  form of the newest one, with no private context, and do not commit it. With no folder, the
+  draft is `docs/decisions/0001-SLUG.md` in MADR form. Run `memory change ID --status promoted
+  --held-by DRAFT --reason "..."` and ask what it prints. On a no, delete the draft.
 - **Pin, link, tidy.** `memory add "..." --pinned` loads a fact in each session.
   `memory change ID --link related:OTHER` links two facts. `memory tidy` lists what to clean.
 - **Look before you try.** `memory search WORDS --all` shows old facts with the
@@ -68,8 +74,9 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   owner ("rotate the token", "check on your iPhone") is no ask and saves nothing.
   The owner can answer "yes", "1-3" or "all but 2". Save each approved item's words, never the
   reply. A told fact holds the owner's words alone; save your own context in a second fact
-  with --basis seen. The add output says if the claim is confirmed. If not, tell the owner, and
-  do not say that it binds.
+  with --basis seen. A reply such as "3" or "both" is no told fact: save your reading of it with
+  --basis seen, and quote the reply in it. The add output says if the claim is confirmed. If
+  not, tell the owner, and do not say that it binds.
 - **Board.** `memory board` shows the owner what you and your helpers work on, what waits and
   what is done. Keep it true with `memory card`: `add "TITLE" [--start | --backlog]`,
   `start ID`, `block ID --on owner|card ID|helper ID|check CMD|other --why "..."`,

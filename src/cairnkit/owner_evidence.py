@@ -20,12 +20,13 @@ and a quoted sentence are someone else's words. A paste body is kept apart, as a
 confirms a fact, never a rule, and never ends a fact. A paste of the owner's own input (its first
 line starts with Claude Code's input glyph) only answers a closing question. A free answer to an
 agent question and a note on a pick are cleaned the same way. The proof cleans the transcript's
-prompts the same way. Each text is masked as a whole, then cut. A prompt with words that the owner
-typed starts a turn, so it clears the choices and the approval of the turn before, also when its
-words are kept as no evidence because they name a command of this tool; a prompt with none leaves
-them. The prompt hook writes it, and the hook after a tool adds the label that the owner picked in
-an agent question; that pick ends the approval of the turn. `memory add` reads it (`check_claim`),
-and so does `memory change` when an agent ends a fact that a person stated (`names_ids`).
+prompts the same way. Each text is masked as a whole, then cut. Each prompt that the owner sent
+starts a turn, so it clears the choices and the approval of the turn before, also when it holds no
+typed word or its words are kept as no evidence because they name a command of this tool; a prompt
+that a tool wrote and a side agent's note leave them. The prompt hook writes it, and the hook after
+a tool adds the label that the owner picked in an agent question; that pick ends the approval of
+the turn. `memory add` reads it (`check_claim`), and so does `memory change` when an agent ends a
+fact that a person stated (`names_ids`).
 
 The approval. When the owner's own words are a reply (a short yes, see `is_approval`, or a
 selection such as "2" or "1-3 look ok", see `reply_selection`), the prompt hook reads the
@@ -87,6 +88,8 @@ import os
 import posixpath
 import re
 import time
+from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import groupby
@@ -101,7 +104,9 @@ from cairnkit.selection import clean, load_text, person_said, shell_word
 from cairnkit.session import state_path, write_state
 from cairnkit.signals import (
     NOT_TYPED,
+    PASTE,
     QUOTE_PAIR,
+    TUI_GLYPHS,
     OwnerParts,
     owner_parts,
     owner_typed,
@@ -117,13 +122,13 @@ from cairnkit.told_match import (
     approves_recs,
     asked_sentence,
     asked_text,
+    bare_answer,
     best_match,
     choice_evidence,
     ends_in_question,
     final_question,
     is_approval,
     join_labels,
-    only_approval,
     opens_an_ask,
     recommended,
     reply_selection,
@@ -313,11 +318,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
     """Keep an owner prompt. For a reply, keep the asks of the agent that it approved. Return
     what the agent must hear of the pending asks (`pending_asks`).
 
-    A prompt with words that the owner typed starts a turn (`starts_a_turn`), so it ends the
-    choices and the approval of the turn before, also when it names a command of this tool and
-    so keeps nothing of its own. A prompt with none (a task notification, a side agent's note, a
-    `memory check` line, a paste) keeps nothing and leaves the turn open: Claude Code gives such
-    prompts to the agent in the middle of the owner's turn, also while a dialog is open.
+    Each prompt that the owner sent starts a turn (`starts_a_turn`), so it ends the choices and
+    the approval of the turn before, also when it holds only a quote or a paste, or names a
+    command of this tool, and so keeps nothing of its own. A prompt that the owner did not send
+    (a task notification, a `memory check` line, a side agent's note with no reply) keeps
+    nothing and leaves the turn open: Claude Code gives such prompts to the agent in the middle
+    of the owner's turn, also while a dialog is open.
     """
     prompt = str(payload.get("prompt") or "")
     path = evidence_path(memory, key)
@@ -327,9 +333,16 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
     if known is None:
         return []  # a prompt from another transcript is no prompt of this session
     moment = time.time()
+    source = transcript if transcript in known else known[-1] if known else None
+    # A quote of whole items of the agent's closing list points at them. It goes before any
+    # other reading, so it is neither the owner's words nor text beside the reply.
+    message, pointed, original = None, frozenset(), prompt
+    if may_point(prompt):
+        message = last_agent_message(agent, source, original, transcripts.project_roots(memory))
+        prompt, pointed = pointers(prompt, closing_asks(message or ""))
     parts = owner_parts(prompt)
     own = _typed_words(memory, parts)
-    turn = starts_a_turn(prompt)
+    turn = starts_a_turn(original) or starts_a_turn(prompt)
     prompts = _list(old, "prompts")
     if own:
         prompts.append({"at": moment, "text": own})
@@ -352,13 +365,13 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
 
     answers = recs or bool(said and not beside and _may_select(typed))
     waits = turn and pending_asks.waiting(memory)
-    message, block, reply = None, Block(), Reply()
+    block, reply = Block(), Reply()
     if answers or waits:
-        roots = transcripts.project_roots(memory)
-        source = transcript if transcript in known else known[-1] if known else None
-        message = last_agent_message(agent, source, prompt, roots)
+        if message is None:
+            roots = transcripts.project_roots(memory)
+            message = last_agent_message(agent, source, original, roots)
         block = closing_asks(message or "")
-        reply = reply_to(block, typed, raw) if answers and not recs else Reply()
+        reply = reply_to(block, typed, raw, pointed) if answers and not recs else Reply()
     found = _recs(memory, message or "") if recs else _approved(memory, block, reply.chosen)
     if not found and answers and not recs and _unasked_list(message or "") and _picks(typed):
         found = {"items": [], "open": [], "unasked": True}
@@ -712,22 +725,35 @@ class Seen:
     own_input: frozenset[str] = frozenset()  # the owner's own input in a paste, as an answer
 
 
+def _pointing_prompts(turns) -> list[OwnerParts]:
+    """The owner prompts of one transcript, newest first, with the quotes that point at items of
+    the agent's message before them gone, as the prompt hook read them (`note_prompt`)."""
+    found = []
+    for at, (role, texts) in enumerate(turns):
+        if role == "owner" and len(texts) == 1 and may_point(texts[0]):
+            block = closing_asks(_last_reply(turns[at:], texts[0]) or "")
+            text, items = pointers(texts[0], block)
+            found += [owner_parts(text)] if items else []
+    return found
+
+
 def transcript_seen(memory: Memory, data: dict) -> Seen | None:
     """What the session's transcripts hold, newest first, or None when none can be read."""
-    turns, read = [], False
+    turns, read, pointing = [], False, []
     roots = transcripts.project_roots(memory)
     for path in reversed(_transcripts(data)):
         found = _read_turns(str(data.get("agent")), path, PROOF_BYTES, roots)
         if found is not None:
             turns += found
             read = True
+            pointing += _pointing_prompts(found)
     if not read:
         return None
     texts = {role: [text for r, texts in turns if r == role for text in texts] for role in
              ("owner", "agent", "tool")}  # fmt: skip
     parts = [owner_parts(text) for text in texts["owner"]]
     return Seen(
-        frozenset(_typed_words(memory, part) for part in parts),
+        frozenset(_typed_words(memory, part) for part in parts + pointing),
         tuple(
             mask(text, memory.env) for text in texts["agent"][:PROOF_AGENT_TEXTS]
         ),  # newest first
@@ -819,7 +845,7 @@ def check_claim(memory: Memory, text: str, kind: str = "fact") -> Verdict:
 
     A pasted text confirms a fact, never a rule: a page, an email or another agent's output can
     hold a planted rule, so a rule that only a paste holds needs one yes of the owner."""
-    if only_approval(text):
+    if bare_answer(text):
         return Verdict(False, APPROVAL_ONLY, refusal=_reply_only(memory, text))
     found_items = _session_evidence(memory)
     if isinstance(found_items, Verdict):
@@ -876,7 +902,8 @@ def _reply_only(memory: Memory, claim: str) -> str:
     if not asks:
         return (
             f"{head} Save the words that the reply answers: the proposal the owner approved, or "
-            "the question with the option the owner picked."
+            "the question with the option the owner picked. With neither in this session, save "
+            "your reading with --basis seen, and quote the owner's reply in it."
         )
     adds = [
         f"  memory add {shell_word(asked_text(span).rstrip(' .!?') + '.')}"
@@ -1161,6 +1188,7 @@ class Ask:
     choice: bool  # it offers options, so a yes picks none of them
     # It has an ask span. A bare closing question has none, so only a strict yes approves it.
     real: bool = True
+    line: str = ""  # the item as the message shows it, without its number
 
 
 @dataclass(frozen=True)
@@ -1230,12 +1258,153 @@ def closing_asks(message: str) -> Block:
         numbers = [n for n, _ in items]
         if numbers != list(range(1, len(items) + 1)) or len(items) > MAX_ASKS or not all(spans):
             return Block()
-        asks = tuple(Ask(n, span, offers_choice(span)) for n, span in enumerate(spans, 1))
+        asks = tuple(
+            Ask(n, span, offers_choice(span), line=text)
+            for n, (span, (_, text)) in enumerate(zip(spans, items, strict=True), 1)
+        )
         lead_in = before.rstrip(" *_").endswith("?")
         return Block(asks, numbered=True, lead_in=lead_in)
     span = _last_line_ask(message)
     single = span or final_question(message)
-    return Block((Ask(1, single, offers_choice(single), bool(span)),)) if single else Block()
+    if not single:
+        return Block()
+    last = next((line for line in reversed(message.splitlines()) if line.strip()), "")
+    return Block((Ask(1, single, offers_choice(single), bool(span), last),))
+
+
+# The parts of a prompt that can point at items: a run of `>` lines, a closed paste, and a run of
+# straight or curly double quotes (the first two forms of QUOTE_PAIR).
+_QUOTE_RUN = re.compile(r"(?:^[ \t]*>(?:[ \t][^\n]*)?(?:\n|\Z))+", re.MULTILINE)
+_POINTER_QUOTE = re.compile('(?:(?<!\\d)|(?=.\\w))"[^"]*"|“[^“”]*”')
+_BETWEEN_QUOTES = re.compile(r"[\s,;]*")
+_AFTER_QUOTE = re.compile(r"[ \t.!,;]*(?:\n|\Z)")
+# The reply before a quote run on its line ("sure, both:"). A longer lead is a sentence of other
+# words, so its quote points at nothing.
+LEAD_CHARS = 40
+# A prompt that points copies at most every item of a block, each a fact of the longest kind with
+# its ask around it. A longer prompt points at nothing, so its scan stays cheap.
+POINTER_CHARS = MAX_ASKS * (MAX_TEXT + 200)
+# A part with a fence mark or a paste tag in it would change, when cut, which text is fenced.
+_MARKS = ("```", "pasted_content")
+
+
+def _plain(text: str) -> str:
+    """Text as a terminal copy keeps it: straight quotes, no `**`, backtick or glyph, one space
+    for each run of whitespace, case folded."""
+    text = text.translate(_QUOTES).replace("**", "").replace("`", "")
+    for glyph in TUI_GLYPHS:
+        text = text.replace(glyph, " ")
+    return " ".join(text.split()).casefold()
+
+
+def covers(text: str, block: Block) -> frozenset[int]:
+    """The items whose whole lines, each with its own number or none, make up the text exactly,
+    in any order and each once. Empty when any character is left over."""
+    rest, found = _plain(text), set()
+    lines = sorted(((a.n, _plain(a.line)) for a in block.asks if a.line), key=lambda p: -len(p[1]))
+    while rest:
+        for n, line in lines:
+            heads = (f"{n}. {line}", f"{n}) {line}", line)
+            hit = next(
+                (h for h in heads if rest.startswith(h) and rest[len(h) :][:1] in ("", " ")), ""
+            )
+            if hit and n not in found:
+                found.add(n)
+                rest = rest[len(hit) :].lstrip()
+                break
+        else:
+            return frozenset()
+    return frozenset(found)
+
+
+def _quote_runs(prompt: str) -> list[tuple[int, int, str]]:
+    """Runs of quotes with only spaces, line breaks, `,` or `;` between them. A run counts only
+    alone on its line or after a short reply ("sure:"), with only `.!,;` after it on its line: a
+    quote in a sentence of other words ("what does "..." mean?") points at nothing."""
+    quotes, found, at = list(_POINTER_QUOTE.finditer(prompt)), [], 0
+    while at < len(quotes):
+        end = at
+        while end + 1 < len(quotes) and _BETWEEN_QUOTES.fullmatch(
+            prompt, quotes[end].end(), quotes[end + 1].start()
+        ):
+            end += 1
+        run, at = quotes[at : end + 1], end + 1
+        start, stop = run[0].start(), run[-1].end()
+        line = prompt.rfind("\n", max(start - LEAD_CHARS - 1, 0), start)
+        if not _AFTER_QUOTE.match(prompt, stop) or (line < 0 and start > LEAD_CHARS):
+            continue
+        before = prompt[line + 1 : start].rstrip(" \t:,-")
+        if not before.strip() or _may_select(before):
+            found.append((start, stop, " ".join(q[0][1:-1] for q in run)))
+    return found
+
+
+def _parts(prompt: str) -> list[tuple[int, int, str]]:
+    """(start, end, text) of each part of the prompt that may point at items, in order. A part
+    inside another belongs to it.
+
+    What the owner did not type is read on the prompt as given (NOT_TYPED), so a cut never
+    changes it: a quote run counts only outside that text, and a run of `>` lines or a paste
+    only when it holds whole spans of it, never a part of a fence or of another paste."""
+    hidden = [(m.start(), m.end()) for m in NOT_TYPED.finditer(prompt)]
+    ends = [end for _, end in hidden]
+
+    def overlapping(start: int, end: int) -> list[tuple[int, int]]:
+        at = bisect_right(ends, start)
+        found = []
+        while at < len(hidden) and hidden[at][0] < end:
+            found.append(hidden[at])
+            at += 1
+        return found
+
+    marked = [
+        (m.start(), m.end(), "\n".join(line.strip()[1:] for line in m[0].splitlines()))
+        for m in _QUOTE_RUN.finditer(prompt)
+    ]
+    marked += [(m.start(), m.end(), m[2]) for m in PASTE.finditer(prompt)]
+    found = [
+        part
+        for part in marked
+        if all(part[0] <= start and end <= part[1] for start, end in overlapping(*part[:2]))
+    ]
+    found += [part for part in _quote_runs(prompt) if not overlapping(*part[:2])]
+    kept: list[tuple[int, int, str]] = []
+    for part in sorted(found):
+        if any(mark in part[2] for mark in _MARKS):
+            continue
+        if not kept or part[0] >= kept[-1][1]:
+            kept.append(part)
+    return kept
+
+
+def _without(prompt: str, parts: list[tuple[int, int, str]]) -> str:
+    for start, end, _ in reversed(parts):
+        prompt = f"{prompt[:start]}\n{prompt[end:]}"
+    return prompt
+
+
+def may_point(prompt: str) -> bool:
+    """The prompt has a part that may point at items, and with each such part gone the owner's
+    words are a yes, a selection or a no: the cheap test before the transcript read. A prompt
+    longer than POINTER_CHARS points at nothing."""
+    found = _parts(prompt) if len(prompt) <= POINTER_CHARS else []
+    typed = owner_typed(_without(prompt, found)) if found else ""
+    return bool(typed) and _may_select(typed)
+
+
+def pointers(prompt: str, block: Block) -> tuple[str, frozenset[int]]:
+    """The prompt with each part that copies whole items of the block gone, and the numbers of
+    those items. A part that copies anything else stays, and its vetoes apply.
+
+    A cut that would make a word count as typed that the prompt as given shows as not typed
+    points at nothing: the cut only takes text away from the owner's words."""
+    found = [(part, covers(part[2], block)) for part in _parts(prompt)] if block.asks else []
+    pointing = [part for part, items in found if items]
+    stripped = _without(prompt, pointing)
+    shown = Counter(re.findall(r"\w+", NOT_TYPED.sub("\n", prompt)))
+    if Counter(re.findall(r"\w+", owner_typed(stripped))) - shown:
+        return prompt, frozenset()
+    return stripped, frozenset(n for _, items in found for n in items)
 
 
 def _unasked_list(message: str) -> bool:
@@ -1258,17 +1427,19 @@ class Reply:
     named: frozenset[int] = frozenset()  # the asks that another sentence names or quotes
 
 
-def reply_to(block: Block, typed: str, raw: str) -> Reply:
+def reply_to(block: Block, typed: str, raw: str, pointed: frozenset[int] = frozenset()) -> Reply:
     """What the owner's reply answers of the asks.
 
     `typed` is the owner's words with quoted sentences gone, `raw` the same words with them
-    kept. An all-word reply ("yes", "yes to all") approves every ask, unless the line before the
-    block asks a question (a list of options); a loose one ("ok", "sure") approves only a real
-    ask, never a bare closing question (`Ask.real`). A selection ("2", "1-3 look ok", "all but 2")
-    approves its asks; its numbers must all be in the block. A reply of only "no" answers each
-    ask with no. Then the vetoes: an item number in another sentence or a quote of an ask's
-    words leaves that ask out, and a take-back word in another sentence cancels the reply, or
-    only the asks that it names."""
+    kept. `pointed` holds the items that a quote beside the reply copies whole (`pointers`): a
+    yes approves only them, a no declines only them, and a pointed item that a selection leaves
+    out stays open. An all-word reply ("yes", "yes to all") approves every ask, unless the line
+    before the block asks a question (a list of options); a loose one ("ok", "sure") approves
+    only a real ask, never a bare closing question (`Ask.real`). A selection ("2", "1-3 look ok",
+    "all but 2") approves its asks; its numbers must all be in the block. A reply of only "no"
+    answers each ask with no. Then the vetoes: an item number in another sentence or a quote of
+    an ask's words (or of its whole line) leaves that ask out, and a take-back word in another
+    sentence cancels the reply, or only the asks that it names."""
     count = len(block.asks)
     plain = reply_sentences(typed)
     picks = [(sentence, reply_selection(sentence)) for sentence in plain]
@@ -1293,17 +1464,25 @@ def reply_to(block: Block, typed: str, raw: str) -> Reply:
             return Reply()
         others = [sentence for sentence in plain if ends_in_question(sentence)]
     elif statements and all(pick == ("none", ()) for pick in statements):
-        return Reply("none")
+        return Reply("none", named=pointed)
     else:
         return Reply()
-    named: set[int] = set()
+    if pointed and kind == "all":
+        chosen &= pointed
+        if not chosen:
+            return Reply()
+    named = set(pointed - chosen)
     for sentence in reply_sentences(raw) if block.numbered else []:
         pick = reply_selection(sentence)
         if not pick or pick[0] in ("all", "none"):
             named |= _numbers_in(sentence, count)
     for quote in QUOTE_PAIR.finditer(raw):
         words = _keys(quote[0][1:-1])
-        named |= {ask.n for ask in block.asks if len(words) >= 2 and words <= _keys(ask.text)}
+        named |= {
+            ask.n
+            for ask in block.asks
+            if len(words) >= 2 and (words <= _keys(ask.text) or words <= _keys(ask.line))
+        }
     for sentence in others:
         # A take-back that names items leaves only them out: they are in `named` already.
         named_here = _numbers_in(sentence, count) if block.numbered else set()
@@ -1337,7 +1516,8 @@ def owner_ask(
     for a Replace, the reason, then the exact question as the last sentence, so the owner never
     has to look up an id."""
     said = [
-        f"Your {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
+        f"{'Your' if person_said(state) else 'The'} {state.get('kind', 'fact')} {state['id']} "
+        f"says: {shown(memory, state)}."
         for state in states
     ]
     other = memory.fact(new) if status == "superseded" and new else None
@@ -1438,12 +1618,16 @@ class Gate:
         return self.verdict is None or self.verdict.bound
 
 
-def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
+def needs_owner(memory: Memory, state: dict, status: str | None, path: str | None = None) -> bool:
     """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
     of active, purges it, brings it back into force (unless auto-tidy ended it), makes a stated
     rule lasting, or moves it between enforced and advisory. A fact that holds a built-in secret
     shape is free to purge: a `.env` value that any process in the checkout can write does not
-    make it so (`shaped`)."""
+    make it so (`shaped`). Each promotion of a private decision record to `path` needs the
+    owner, whoever wrote it and whatever its status: a project ADR speaks for the project to each
+    contributor. Only a promotion that the record already has, to the same path, is free."""
+    if status == "promoted" and state.get("kind") == "decision":
+        return not (state.get("status") == "promoted" and state.get("held_by") == path)
     if status not in ACTIONS or not person_said(state):
         return False
     words = state.get("owner_words")
@@ -1458,6 +1642,19 @@ def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
     if status == "advisory":  # dropping a REF that names no check stays free (`memory check`)
         return state.get("kind") == "rule" and not enforcement.is_false(memory.project, state)
     return state.get("status") == "active"
+
+
+def _owner_decides(told: list[dict]) -> str:
+    """Why the owner decides: a person stated the fact, or it is a private decision record that
+    would become a project ADR. Only a stated fact is named as the owner's own."""
+    stated_ids = [state["id"] for state in told if person_said(state)]
+    others = [state["id"] for state in told if not person_said(state)]
+    parts = [f"a person stated {', '.join(stated_ids)}"] if stated_ids else []
+    if others:
+        parts.append(
+            f"the owner decides each promotion of decision {', '.join(others)} to a project ADR"
+        )
+    return " and ".join(parts)
 
 
 def _tool_ended(state: dict) -> bool:
@@ -1478,13 +1675,14 @@ def gate(
     --apply`. Each fact that a person stated needs the
     owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
     none."""
-    told = [state for state in states if needs_owner(memory, state, status)]
+    told = [state for state in states if needs_owner(memory, state, status, path)]
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]
+    why = _owner_decides(told)
     if path is not None and not askable_path(path):
         refusal = (
-            f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on "
+            f"{why}, so an agent may {ACTIONS[status].verb} only on "
             f"the owner's approval, and no ask can name {clean(path)!r}: it holds a space, a "
             "question mark or a quote. Nothing was written. Name a path without them."
         )
@@ -1497,7 +1695,7 @@ def gate(
     ask = owner_ask(memory, told, status, "REASON", path=path, new=new)
     typed = typed_form(status, ids, path=path, new=new)
     refusal = (
-        f"a person stated {', '.join(ids)}, so an agent may {ACTIONS[status].verb} only on the "
+        f"{why}, so an agent may {ACTIONS[status].verb} only on the "
         f"owner's approval in this session, and {verdict.via}. Nothing was written. Ask the owner: "
         f"end your message with this exact text, with your reason in one sentence for REASON: "
         f'"{ask}" After the owner\'s yes, run your command again. Or the owner types "{typed}".'

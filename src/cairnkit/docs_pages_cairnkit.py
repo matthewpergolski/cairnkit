@@ -85,7 +85,10 @@ AREAS = (
     ("docs", ("docs_*",)),
     ("hooks", ("hookrun", "hooks_cmd", "adapters", "githook", "session", "helpers")),
     ("guards", ("beforeshell", "forgery", "loopbreak", "branchgate", "rule_notices")),
-    ("load", ("load", "selection", "discover", "hygiene", "live", "signals", "native")),
+    (
+        "load",
+        ("load", "selection", "discover", "hygiene", "live", "signals", "native", "project_adrs"),
+    ),
     ("facts", ("writing", "reading", "ranking", "similar", "usage", "transfer", "check")),
     ("tidy", ("tidy", "autotidy", "followups", "landed", "repair", "legacy")),
     ("board", ("board", "cards")),

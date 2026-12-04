@@ -15,7 +15,7 @@ import shlex
 import time
 
 import pytest
-from conftest import read_jsonl
+from conftest import make_fact, read_jsonl, write_facts
 
 from cairnkit import owner_evidence
 from cairnkit.cli import main
@@ -399,15 +399,16 @@ def test_agent_lines_after_the_owners_input_are_not_own_input(mem, capsys, monke
 
 
 @pytest.mark.parametrize("glyph", ["\u276f ", "$ "])
-def test_a_pasted_shell_log_keeps_the_approval_of_the_turn(
+def test_a_pasted_shell_log_ends_the_approval_of_the_turn(
     mem, capsys, monkeypatch, tmp_path, glyph
 ):
+    """The owner sent the paste, so it starts a turn, and the log approves nothing."""
     path = session_with_proposal(tmp_path, "Shall I save the rule: never merge on a Friday?")
     prompt(capsys, monkeypatch, "yes", transcript_path=path)
     log = f"{glyph}uv run pytest\n  FAILED tests/test_x.py::test_y\nerror: 1 failed"
     prompt(capsys, monkeypatch, pasted(log), transcript_path=path)
     out = agent_add(capsys, monkeypatch, "Never merge on a Friday.")
-    assert "told: confirmed" in out, out
+    assert "told: not confirmed" in out, out
 
 
 def test_a_shell_prompt_line_in_a_pasted_log_binds_no_rule(mem, capsys, monkeypatch):
@@ -769,6 +770,55 @@ def test_a_short_rule_in_the_owners_words_still_binds(mem, capsys, monkeypatch, 
     assert binds(capsys, rule.rstrip("."))
 
 
+CONTEXT = make_fact("f-20261129-c7c7", "Three specs wait for review: invites, board, docs.")
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["alone", "with-link"])
+@pytest.mark.parametrize(
+    "answer", ["Yes, every one", "both", "option B", "go with A", "the first one", "3", "i approve"]
+)
+def test_a_bare_answer_is_no_told_fact(mem, capsys, monkeypatch, answer, link):
+    write_facts(mem, [CONTEXT])
+    prompt(capsys, monkeypatch, answer)
+    before = len(facts(mem))
+    extra = ["--link", f"related:{CONTEXT['id']}"] if link else []
+    code, out = agent_try(capsys, monkeypatch, answer, "--basis", "told", "--area", "x", *extra)
+    assert code == 1 and len(facts(mem)) == before, out
+    assert "says nothing to a later reader" in out
+    assert "save your reading with --basis seen" in out
+
+
+def test_a_bare_answer_cannot_be_a_rule(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "both")
+    before = len(facts(mem))
+    code, out = agent_try(capsys, monkeypatch, "both", "--kind", "rule", "--basis", "told")
+    assert code == 1 and len(facts(mem)) == before, out
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["Use uv", "No emojis.", "Both specs.", "do round 3 on #284", "ok to run nessa-docs",
+     "never merge on Friday", "Approved: #42.", "Go ahead: 0018"],
+)  # fmt: skip
+def test_a_short_statement_is_no_bare_answer(mem, capsys, monkeypatch, words):
+    prompt(capsys, monkeypatch, words)
+    code, out = agent_try(capsys, monkeypatch, words, "--basis", "told", "--area", "x")
+    assert code == 0 and "told: confirmed" in out, out
+
+
+def test_an_old_bare_told_fact_stays_out_of_the_load(mem, capsys, monkeypatch):
+    answer = make_fact("f-20261123-a615", "3", basis="told")
+    write_facts(mem, [answer, make_fact("f-20261123-b0b0", "Use uv for Python.", basis="told")])
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any("Use uv for Python." in line for line in lines)
+    assert not any(line.startswith(f"- [{answer['id']}]") for line in lines)
+    assert any("1 active fact(s) not shown" in line for line in lines)
+    assert main(["show", answer["id"]]) == 0
+    assert answer["id"] in capsys.readouterr().out
+
+
 def test_the_proposal_of_a_bare_approval_binds(mem, capsys, monkeypatch, tmp_path):
     path = session_with_proposal(tmp_path)
     prompt(capsys, monkeypatch, "yes, go ahead", transcript_path=path)
@@ -1037,14 +1087,15 @@ def test_the_stored_approval_is_the_closing_question_only(mem, capsys, monkeypat
     assert "audit.example.com" not in stored and "uv run pytest -x" in stored
 
 
-# Prompts that the prompt hook sees mid-turn and that hold no word the owner typed.
+# Prompts that the owner did not send: the prompt hook sees them mid-turn.
 NOT_OWNER_PROMPTS = {
     "task": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n"
     "<summary>Background command finished</summary>\n</task-notification>",
     "side-agent": "Here is a note offered by a side agent:\n> The build is green.\n> Lint passes.",
     "check-line": "memory check: ok (3 fact file(s) in .memory)",
-    "paste": '<pasted_content id="8867">\nSign every commit with SSH.\n</pasted_content id="8867">',
 }
+# The owner sent a paste, so it starts a turn, though the owner typed no word of it.
+PASTE_ALONE = '<pasted_content id="8867">\nSign every commit with SSH.\n</pasted_content id="8867">'
 
 
 @pytest.mark.parametrize("note", NOT_OWNER_PROMPTS.values(), ids=NOT_OWNER_PROMPTS.keys())
@@ -1069,6 +1120,22 @@ def test_a_prompt_of_no_owner_words_keeps_the_pick(mem, capsys, monkeypatch, not
     assert not binds(capsys, "Sign every commit with SSH.")
 
 
+def test_a_paste_alone_ends_the_approval(mem, capsys, monkeypatch, tmp_path):
+    path = session_with_proposal(tmp_path)
+    prompt(capsys, monkeypatch, "yes", transcript_path=path)
+    prompt(capsys, monkeypatch, PASTE_ALONE, transcript_path=path)
+    assert "told: not confirmed" in agent_add(capsys, monkeypatch, RULE)
+    assert not binds(capsys, "uv run pytest -x before every commit")
+
+
+def test_a_paste_alone_ends_the_pick(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, "set up commit signing")
+    answer(capsys, monkeypatch, SIGNING, {"answers": {SIGNING["question"]: PICKED}})
+    prompt(capsys, monkeypatch, PASTE_ALONE)
+    assert "told: not confirmed" in agent_add(capsys, monkeypatch, "Sign every commit with GPG.")
+    assert not binds(capsys, "Sign every commit with GPG.")
+
+
 def test_each_pick_of_a_dialog_outlives_the_notes_of_side_agents(mem, capsys, monkeypatch):
     """The field case: two picks in one dialog, and side agents report during the dialog."""
     prompt(capsys, monkeypatch, "cut the release")
@@ -1083,7 +1150,7 @@ def test_each_pick_of_a_dialog_outlives_the_notes_of_side_agents(mem, capsys, mo
 def test_a_typed_prompt_after_a_paste_ends_the_turn_of_a_pick(mem, capsys, monkeypatch):
     prompt(capsys, monkeypatch, "set up commit signing")
     answer(capsys, monkeypatch, SIGNING, {"answers": {SIGNING["question"]: PICKED}})
-    prompt(capsys, monkeypatch, f"{NOT_OWNER_PROMPTS['paste']}\nnow fix the lint")
+    prompt(capsys, monkeypatch, f"{PASTE_ALONE}\nnow fix the lint")
     assert "told: not confirmed" in agent_add(capsys, monkeypatch, "Sign every commit with GPG.")
 
 
