@@ -128,6 +128,22 @@ def test_a_config_folder_outside_the_repo_or_in_git_or_the_memory_is_skipped(roo
     assert places(root) == ()
 
 
+def test_other_folders_beyond_the_cap_hide_no_known_folder(root, monkeypatch):
+    monkeypatch.setattr(project_adrs, "MAX_ENTRIES", 2)
+    for n in range(200):
+        (root / f"pkg{n:03d}").mkdir()
+    put(root, "docs/adr/0001-x.md")
+    assert places(root) == (AdrPlace("docs/adr", ("0001-x.md",)),)
+
+
+def test_other_files_beyond_the_cap_hide_no_adr(root, monkeypatch):
+    monkeypatch.setattr(project_adrs, "MAX_ENTRIES", 2)
+    for n in range(200):
+        put(root, f"docs/adr/img{n:03d}.png")
+    put(root, "docs/adr/0001-x.md")
+    assert places(root) == (AdrPlace("docs/adr", ("0001-x.md",)),)
+
+
 def test_an_adr_file_that_is_a_link_does_not_count(root, tmp_path):
     put(tmp_path, "secret.md")
     (root / "adr").mkdir()

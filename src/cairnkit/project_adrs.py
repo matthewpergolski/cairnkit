@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -38,7 +39,7 @@ KNOWN = (
 )
 MAX_PLACES = 3
 MAX_FOLDERS = 20  # the folders whose files are read
-MAX_ENTRIES = 2000  # the entries read in one folder
+MAX_ENTRIES = 2000  # the entries kept of one folder: only the names that match count
 MAX_CONFIG = 64 * 1024  # the bytes read of a config file
 GIT_TIMEOUT = 1.0
 NOT_ADRS = ("readme.md", "index.md")
@@ -51,12 +52,24 @@ class AdrPlace:
     files: tuple[str, ...]  # the project ADR file names in it, in name order
 
 
-def _entries(folder: Path) -> list[os.DirEntry]:
+def _entries(folder: Path, keep: Callable[[os.DirEntry], bool]) -> list[os.DirEntry]:
+    """The entries of folder that `keep` takes, at most MAX_ENTRIES, so that other names, in any
+    order on disk, cannot hide them."""
     try:
         with os.scandir(folder) as found:
-            return list(itertools.islice(found, MAX_ENTRIES))
+            return list(itertools.islice(filter(keep, found), MAX_ENTRIES))
     except OSError:
         return []
+
+
+_PARTS = frozenset(part for known in KNOWN for part in known.split("/"))
+
+
+def _known_part(entry: os.DirEntry) -> bool:
+    try:
+        return entry.name.lower() in _PARTS and entry.is_dir(follow_symlinks=True)
+    except OSError:
+        return False
 
 
 def _is_adr(entry: os.DirEntry) -> bool:
@@ -103,8 +116,7 @@ def _known(root: Path) -> list[str]:
 
     def folders(rel: str) -> list[str]:
         if rel not in listed:
-            entries = _entries(root / rel if rel else root)
-            listed[rel] = [e.name for e in entries if e.is_dir(follow_symlinks=True)]
+            listed[rel] = [e.name for e in _entries(root / rel if rel else root, _known_part)]
         return listed[rel]
 
     found = []
@@ -141,7 +153,7 @@ def find(root: Path, memory_dir: Path) -> tuple[AdrPlace, ...]:
             continue
         seen.add(real)
         looked += 1
-        files = tuple(sorted(e.name for e in _entries(root / rel) if _is_adr(e)))
+        files = tuple(sorted(e.name for e in _entries(root / rel, _is_adr)))
         if files:
             (configured if by_config else known).append(AdrPlace(rel, files))
     known.sort(key=lambda place: -len(place.files))  # a stable sort keeps KNOWN order in a tie
