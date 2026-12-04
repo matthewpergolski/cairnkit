@@ -973,7 +973,7 @@ def wrapped(line, indent=""):
     return textwrap.wrap(line, 60, subsequent_indent=indent)
 
 
-def quoted_wrapped(lines, bodies):
+def quoted_wrapped(lines):
     rows = ["sure:"]
     for at, line in enumerate(lines):
         rows += [">"] if at else []
@@ -995,7 +995,7 @@ QUOTED_YES = {
     "field-no-numbers": lambda lines, bodies: 'sure: "' + "\n".join(bodies) + '"',
     "one-line": lambda lines, bodies: "sure: " + " ".join(f'"{body}"' for body in bodies),
     "quoted-lines": lambda lines, bodies: "sure:\n" + "\n".join(f"> {line}" for line in lines),
-    "quoted-wrapped": quoted_wrapped,
+    "quoted-wrapped": lambda lines, bodies: quoted_wrapped(lines),
     "paste": lambda lines, bodies: pasted("\n".join(lines)),
     "paste-wrapped": lambda lines, bodies: pasted(
         "\n".join("  " + part for line in lines for part in wrapped(line))
