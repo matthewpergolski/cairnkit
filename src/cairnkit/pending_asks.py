@@ -16,9 +16,9 @@ no, so the ask does not come back for ASK_DAYS after the owner's no.
 
 A promotion has one row for each fact (id, status), whatever its path, so a new draft of the
 same record meets the old row, and its no holds for DECLINED_DAYS: a project ADR that the owner
-refused stays refused. A promotion to the first project ADR of a project (`project_adrs.starts`)
-is an offer of project ADRs: its row has `start`, and a no to it holds for the project, for each
-fact and also after its fact ends.
+refused stays refused. A promotion in a project where git tracks no project ADR
+(`project_adrs.starts`) is an offer of project ADRs: its row has `start`, and a no to it holds
+for the project, for each fact and also after its fact ends.
 
 The prompt hook (`at_prompt`), at an owner prompt that starts a turn, marks a row as shown in
 the session when the agent's message held its ask, answers the rows that the owner's reply to

@@ -1177,7 +1177,9 @@ follow, the agent may offer project ADRs once: it writes the draft
 the next load finds the folder. A no ends the offer for the whole project for 365 days, not only
 for that record, also after the record ends: when the agent writes a first draft again, the
 refusal says "The owner declined project ADRs for this project" and "Delete the draft PATH". A
-promotion counts as such an offer when its file is the only project ADR file in the repo.
+promotion counts as such an offer when git tracks no project ADR file: a draft is no project ADR
+until it is committed, so a second draft, or a draft in a folder of another name, gets the same
+refusal.
 
 The tool seeds no decision and ships no decision preset: a seeded decision is a decision that
 nobody made. Capture these topics when they come up:

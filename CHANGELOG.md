@@ -40,11 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that path. A pending promotion now has one row for each fact, not one for each path: a new draft
   path replaces the path of the open ask, which shows again. After a no, the refusal of a decision
   says "Delete the draft PATH that you wrote for this ask." Other declined asks keep 14 days.
-- A no to the first project ADR of a project (a promotion to the only project ADR file in the
-  repo, such as a first draft `docs/decisions/0001-SLUG.md`) ends the offer of project ADRs for
-  the whole project for 365 days, also after its fact ends. The next first draft gets the refusal
-  "The owner declined project ADRs for this project". A row of `asks.json` can now hold
-  `"start": true`.
+- A no to the first project ADR of a project (a promotion while git tracks no project ADR file, such
+  as to a first draft `docs/decisions/0001-SLUG.md`) ends the offer of project ADRs for the whole
+  project for 365 days, also after its fact ends. A second draft, or a draft in a folder of another
+  name, gets the refusal "The owner declined project ADRs for this project". A promotion to a
+  project ADR that git tracks is no such offer. A row of `asks.json` can now hold `"start": true`.
 - The notes of a promotion name no kind: "git does not track PATH. Commit it, or other checkouts
   do not have it.", "Name the repo file that holds it." and "If it holds the fact, run: ...".
   When the `--held-by` file does not exist here but is in another checkout of the project, the

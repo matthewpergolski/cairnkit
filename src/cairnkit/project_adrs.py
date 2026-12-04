@@ -3,7 +3,8 @@ the repo. A private decision record in the memory can be promoted to one.
 
 The data shape: `find` gives at most MAX_PLACES `AdrPlace`s, best first, read from the disk at
 each call. Nothing is stored and no ADR is copied, so a project ADR that the project changes is
-never stale here. No git call and no config of the tool.
+never stale here. `find` makes no git call, and no config of the tool applies. Only `starts`
+asks git which files it tracks.
 
 A place comes from `.adr-dir` (adr-tools) or an `adrFolder` key of `.log4brains.yml` at the repo
 root, else from a KNOWN folder name in any case. The folder name is the evidence, so each `.md`
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from cairnkit import plainfile
-from cairnkit.paths import repo_path_problem
+from cairnkit.paths import repo_path_problem, run_git
 
 KNOWN = (
     "doc/adr",
@@ -39,6 +40,7 @@ MAX_PLACES = 3
 MAX_FOLDERS = 20  # the folders whose files are read
 MAX_ENTRIES = 2000  # the entries read in one folder
 MAX_CONFIG = 64 * 1024  # the bytes read of a config file
+GIT_TIMEOUT = 1.0
 NOT_ADRS = ("readme.md", "index.md")
 _LOG4BRAINS_KEY = re.compile(r"^\s*(?:-\s+)?adrFolder\s*:\s*(.*)$")
 
@@ -147,9 +149,15 @@ def find(root: Path, memory_dir: Path) -> tuple[AdrPlace, ...]:
 
 
 def starts(root: Path, memory_dir: Path, rel: str) -> bool:
-    """The file rel starts project ADRs: it is the one project ADR file of the repo. So a
-    promotion to it offers project ADRs to a project that has none."""
-    path = PurePosixPath(rel)
-    return [(p.path, p.files) for p in find(root, memory_dir)] == [
-        (path.parent.as_posix(), (path.name,))
-    ]
+    """A promotion to the file rel offers project ADRs to a project that has none: git tracks no
+    file of the places that `find` gives, and not rel. A draft is no project ADR until git tracks
+    it, so a second draft, or a draft in a folder of another name, offers them again. With no
+    git, each file of the places except rel counts."""
+    files = [f"{place.path}/{name}" for place in find(root, memory_dir) for name in place.files]
+    tracked = run_git(
+        root, "--literal-pathspecs", "ls-files", "-z", "--", *dict.fromkeys([*files, rel]),
+        timeout=GIT_TIMEOUT, counts=False,
+    )  # fmt: skip
+    if tracked is None:
+        return all(file == rel for file in files)
+    return not tracked.strip("\0")

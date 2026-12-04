@@ -30,6 +30,13 @@ def put(root: Path, rel: str, text: str = "# A decision\n") -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def committed(repo: Path, rel: str) -> None:
+    """A project ADR: a file that a commit holds."""
+    put(repo, rel)
+    git(repo, "add", rel)
+    git(repo, "commit", "-q", "-m", f"Add {rel}")
+
+
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     path = tmp_path / "proj"
@@ -346,7 +353,7 @@ def test_memory_instructions_tells_the_whole_promotion_flow(capsys):
 
 def declined_promotion(mem, repo, capsys, monkeypatch, path=DRAFT):
     """A seen decision whose promotion to path the owner declined, in a project with ADRs."""
-    put(repo, FIRST_ADR)
+    committed(repo, FIRST_ADR)
     fid = decision(capsys, monkeypatch)
     draft(repo, path)
     prompt(capsys, monkeypatch, "Commit it.")
@@ -402,7 +409,7 @@ def test_a_declined_end_still_goes_after_fourteen_days(mem, capsys, monkeypatch)
 
 
 def test_a_new_draft_path_replaces_the_open_ask_and_shows_again(mem, repo, capsys, monkeypatch):
-    put(repo, FIRST_ADR)
+    committed(repo, FIRST_ADR)
     fid = decision(capsys, monkeypatch)
     draft(repo)
     prompt(capsys, monkeypatch, "Commit it.")
@@ -454,9 +461,47 @@ def test_a_no_to_the_first_project_adr_ends_the_offer_for_the_project(
     assert "declined project ADRs" in promote(capsys, monkeypatch, other, second)[1]
 
 
+def test_a_no_to_project_adrs_holds_for_a_draft_in_a_folder_of_any_name(
+    mem, repo, capsys, monkeypatch
+):
+    first_draft_declined(mem, repo, capsys, monkeypatch)
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    second = "doc/decisions/0001-partner-auth-uses-oauth.md"
+    draft(repo, second)
+    code, out = promote(capsys, monkeypatch, other, second)
+    assert code == 1 and "declined project ADRs" in out, out
+
+
+def test_a_no_to_project_adrs_holds_for_a_second_draft_beside_the_first(
+    mem, repo, capsys, monkeypatch
+):
+    fid = first_draft_declined(mem, repo, capsys, monkeypatch)
+    draft(repo, "docs/decisions/0001-partner-sync-uses-webhooks.md")  # the agent kept it
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    second = "docs/decisions/0002-partner-auth-uses-oauth.md"
+    draft(repo, second)
+    code, out = promote(capsys, monkeypatch, other, second)
+    assert code == 1 and "declined project ADRs" in out, out
+    assert fid
+
+
+def test_a_promotion_to_the_one_committed_adr_of_a_project_is_no_offer_of_adrs(
+    mem, repo, capsys, monkeypatch
+):
+    committed(repo, FIRST_ADR)
+    fid = decision(capsys, monkeypatch)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid, FIRST_ADR)[0] == 1
+    agent_says(f"The ADR at {FIRST_ADR} records it. Promote {fid} to {FIRST_ADR}?")
+    prompt(capsys, monkeypatch, "no")
+    code, out = promote(capsys, monkeypatch, fid, FIRST_ADR)
+    assert code == 1 and "The owner declined this ask" in out, out
+    assert "declined project ADRs" not in out, out
+
+
 def test_project_adrs_that_the_owner_starts_later_are_asked_again(mem, repo, capsys, monkeypatch):
     first_draft_declined(mem, repo, capsys, monkeypatch)
-    put(repo, FIRST_ADR)
+    committed(repo, FIRST_ADR)
     other = decision(capsys, monkeypatch, text=OTHER_DECISION)
     second = "docs/decisions/0002-partner-auth-uses-oauth.md"
     draft(repo, second)
@@ -468,7 +513,6 @@ def test_project_adrs_that_the_owner_starts_later_are_asked_again(mem, repo, cap
 def test_a_no_to_one_record_in_a_project_with_adrs_holds_only_for_that_record(
     mem, repo, capsys, monkeypatch
 ):
-    put(repo, FIRST_ADR)
     declined_promotion(mem, repo, capsys, monkeypatch)
     other = decision(capsys, monkeypatch, text=OTHER_DECISION)
     second = "docs/decisions/0005-partner-auth-uses-oauth.md"
