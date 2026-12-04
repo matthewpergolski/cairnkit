@@ -3,6 +3,7 @@ shows of them, and how a private decision record is promoted to one."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from test_owner_gate import (
 )
 from test_told_claims import UV_RULE, added, facts, owner_add, prompt, transcripts  # noqa: F401
 
-from cairnkit import landed, project_adrs
+from cairnkit import deadline, landed, project_adrs
 from cairnkit.cli import main
 from cairnkit.project_adrs import AdrPlace, find
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER
@@ -677,3 +678,26 @@ def test_a_later_link_does_not_restart_the_watch_of_a_promoted_record(
     assert main(["change", fid, "--link", f"related:{other}"]) == 0
     monkeypatch.setenv("MEMORY_NOW", "2026-11-09T10:00:00+00:00")  # 100 days after the promotion
     assert shown_line(capsys, fid) is None
+
+
+def test_a_slow_landing_check_leaves_the_load_time_to_read_the_changed_files(
+    mem, repo, capsys, monkeypatch
+):
+    promoted_on(repo, capsys, monkeypatch)
+
+    def slow(root, paths):  # a git that answers only when no time is left
+        time.sleep(max(0.0, deadline.left()))
+
+    monkeypatch.setattr(landed, "held_on_landing", slow)
+    with deadline.within(3.0):
+        lines = load_lines(capsys)
+    assert FRAME_FOOTER in lines
+    assert not [line for line in lines if "this load is partial" in line], lines
+
+
+def test_a_load_with_little_time_left_skips_the_landing_check(mem, repo, capsys, monkeypatch):
+    fid = promoted_on(repo, capsys, monkeypatch)
+    with deadline.within(0.9):
+        lines = load_lines(capsys)
+    assert FRAME_FOOTER in lines
+    assert not [line for line in framed(lines) if fid in line], lines

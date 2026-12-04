@@ -1144,8 +1144,9 @@ by all checkouts, and the draft is committed with the work on a feature branch. 
 decision keeps loading, in every checkout, with the marker `promoted to PATH, not on a landing
 branch`, until the tip of a landing branch (the default branch, `dev` or `develop`, local or on
 `origin`) holds its `held_by` file. A merge by squash or rebase counts, because the check reads
-the tip. The watch lasts 90 days after the promotion. When git cannot say, no promoted record
-loads. A record promoted before this version, whose file is on the default branch, does not
+the tip. The watch lasts 90 days after the promotion, and a later change of the record does not
+start it again. When git cannot say, or less than a second of the load's time is left, no
+promoted record loads. A record promoted before this version, whose file is on the default branch, does not
 load.
 
 **Supersede, both ways.** When the project supersedes or deprecates a project ADR, the private

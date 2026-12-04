@@ -70,6 +70,7 @@ TITLE = re.compile(r"# +\S")
 # A promoted decision loads while no landing branch holds its project ADR, at most this long.
 WATCH_DAYS = 90
 WATCH_MAX = 50
+WATCH_RESERVE = 1.0  # the seconds of the load budget that the watch leaves to the rest of the load
 
 
 def changed_paths(root: Path, branch: str | None) -> list[str]:
@@ -162,8 +163,8 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     short = [s for s in states if s.get("scope") == "short" and mine(s)]
     other_short = [s for s in states if s.get("scope") == "short" and not mine(s)]
     long = [s for s in states if s.get("scope", "long") == "long"]
-    long += [s for s in unlanded(memory, moment) if not area or s.get("area") == area]
     paths = changed_paths(root, branch)
+    long += [s for s in unlanded(memory, moment) if not area or s.get("area") == area]
     areas = areas_for_paths(paths, memory.config["areas"])
     words = branch_words(branch)
 
@@ -288,7 +289,10 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
 def unlanded(memory: Memory, moment) -> list[dict]:
     """The promoted decisions whose project ADR no landing branch holds yet, so that each
     checkout still loads them: the ADR may sit on a feature branch. None load when git cannot
-    say. Each copy has `unlanded`, for its marker."""
+    say, or when less than WATCH_RESERVE of the load budget is left. Each copy has `unlanded`,
+    for its marker."""
+    if deadline.left() < WATCH_RESERVE:
+        return []
     found = []
     for state in memory.states.values():
         if state.get("status") != "promoted" or state.get("kind") != "decision":
@@ -303,7 +307,8 @@ def unlanded(memory: Memory, moment) -> list[dict]:
     watched = [state for _, state in found[:WATCH_MAX]]
     if not watched:
         return []
-    held = landed.held_on_landing(memory.project.root, [s["held_by"] for s in watched])
+    with deadline.within(deadline.left() - WATCH_RESERVE):
+        held = landed.held_on_landing(memory.project.root, [s["held_by"] for s in watched])
     if held is None:
         return []
     return [{**s, "unlanded": True} for s in watched if s["held_by"] not in held]
