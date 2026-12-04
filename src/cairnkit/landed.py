@@ -180,13 +180,14 @@ def held_on_landing(root, paths: list[str]) -> set[str] | None:
         return None
     held: set[str] = set()
     for commit in sorted({line.split(" ", 1)[0] for line in refs}):
+        # -z prints each name as it is, and a path is never pathspec magic such as ":(glob)".
         out = run_git(
-            root, "-c", "core.quotePath=false", "ls-tree", "--name-only", commit, "--", *paths,
+            root, "--literal-pathspecs", "ls-tree", "-z", "--name-only", commit, "--", *paths,
             timeout=LANDING_TIMEOUT, counts=False,
         )  # fmt: skip
         if out is None:
             return None
-        held.update(out.splitlines())
+        held.update(name for name in out.split("\0") if name)
     return held
 
 

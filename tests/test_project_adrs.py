@@ -18,7 +18,7 @@ from test_owner_gate import (
 )
 from test_told_claims import UV_RULE, added, facts, owner_add, prompt, transcripts  # noqa: F401
 
-from cairnkit import project_adrs
+from cairnkit import landed, project_adrs
 from cairnkit.cli import main
 from cairnkit.project_adrs import AdrPlace, find
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER
@@ -583,3 +583,23 @@ def test_a_held_by_typed_in_another_case_is_kept_as_the_disk_spells_it(
     assert main(["change", fid, "--status", "promoted", "--held-by", typed, "--reason", "x"]) == 0
     assert [r.get("held_by") for r in facts(mem) if r["id"] == fid][-1] == DRAFT
     assert shown_line(capsys, fid) is None  # main holds it
+
+
+# --- the paths that a landing branch holds --------------------------------------------------------
+
+
+def test_a_landing_branch_holds_a_file_whose_name_git_would_quote(mem, repo):
+    odd = ["docs/adr/0002-back\\slash.md", "docs/adr/0003-tab\there.md", 'docs/adr/0004-"q".md']
+    for rel in odd:
+        put(repo, rel)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Add ADRs")
+    assert landed.held_on_landing(repo, [*odd, "docs/adr/missing.md"]) == set(odd)
+
+
+def test_a_path_that_looks_like_pathspec_magic_hides_no_other_path(mem, repo):
+    put(repo, "docs/adr/0001-a.md")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Add an ADR")
+    held = landed.held_on_landing(repo, [":(glob)docs/*", "docs/adr/0001-a.md"])
+    assert held == {"docs/adr/0001-a.md"}
