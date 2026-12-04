@@ -1129,6 +1129,20 @@ def test_a_quoted_yes_approves_the_agents_own_asks(mem, capsys, monkeypatch):
     assert code == 0, out
 
 
+def test_a_no_beside_a_pointer_ends_the_approval_of_the_turn_before(mem, capsys, monkeypatch):
+    """With the pointer gone, the quoted sentence takes the `no,` with it, so only the prompt
+    as typed shows the owner's turn."""
+    a = added(owner_add(capsys, RULE_A))
+    b = added(owner_add(capsys, RULE_B))
+    prompt(capsys, monkeypatch, "tidy the rules")
+    agent_says(f"It looks stale.\n1. End {a}?")
+    prompt(capsys, monkeypatch, "yes")
+    agent_says(f"This one looks stale too.\n1. End {b}?")
+    prompt(capsys, monkeypatch, f'"1. End {b}?"\nno, "Do not end it, I still need this rule."')
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "stale")
+    assert code == 1, out
+
+
 # A big one-line paste of a JSON response, as an owner gives it to the agent.
 BIG_JSON = json.dumps({f"k{n}": f"v{n}" for n in range(3000)}, separators=(",", ":"))
 
