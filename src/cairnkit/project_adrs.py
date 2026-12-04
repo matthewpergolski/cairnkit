@@ -173,3 +173,12 @@ def starts(root: Path, memory_dir: Path, rel: str) -> bool:
     if tracked is None:
         return all(file == rel for file in files)
     return not tracked.strip("\0")
+
+
+def untracked(root: Path, rel: str) -> bool:
+    """True only when git says it tracks no file at rel, so that the file is a draft that an agent
+    may delete. When git cannot say, False: the tool never tells an agent to delete a file."""
+    listed = run_git(
+        root, "--literal-pathspecs", "ls-files", "-z", "--", rel, timeout=GIT_TIMEOUT, counts=False
+    )
+    return listed is not None and not listed.strip("\0")

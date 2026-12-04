@@ -516,6 +516,26 @@ def test_a_promotion_to_the_one_committed_adr_of_a_project_is_no_offer_of_adrs(
     assert "declined project ADRs" not in out, out
 
 
+def test_a_no_to_a_promotion_never_says_to_delete_a_committed_adr(mem, repo, capsys, monkeypatch):
+    committed(repo, FIRST_ADR)
+    fid = decision(capsys, monkeypatch)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid, FIRST_ADR)[0] == 1
+    agent_says(f"The ADR at {FIRST_ADR} records it. Promote {fid} to {FIRST_ADR}?")
+    prompt(capsys, monkeypatch, "no")
+    code, out = promote(capsys, monkeypatch, fid, FIRST_ADR)
+    assert code == 1 and "Do not ask again" in out, out
+    assert "Delete the draft" not in out, out
+
+
+def test_a_no_to_a_promotion_still_says_to_delete_a_draft_that_git_does_not_track(
+    mem, repo, capsys, monkeypatch
+):
+    fid = declined_promotion(mem, repo, capsys, monkeypatch)
+    code, out = promote(capsys, monkeypatch, fid, DRAFT)
+    assert code == 1 and f"Delete the draft {DRAFT}" in out, out
+
+
 def test_project_adrs_that_the_owner_starts_later_are_asked_again(mem, repo, capsys, monkeypatch):
     first_draft_declined(mem, repo, capsys, monkeypatch)
     committed(repo, FIRST_ADR)

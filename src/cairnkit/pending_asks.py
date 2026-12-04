@@ -207,16 +207,21 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
             day = datetime.fromtimestamp(declined[0]["at"], UTC).date().isoformat()
             text = (
                 f"The owner declined project ADRs for this project on {day}. Do not offer them "
-                f"again unless the owner raises it. Delete the draft {path} that you wrote for "
-                "this ask."
+                "again unless the owner raises it."
             )
+            if project_adrs.untracked(memory.project.root, path):
+                text += f" Delete the draft {path} that you wrote for this ask."
         elif declined:
             day = datetime.fromtimestamp(declined[0]["at"], UTC).date().isoformat()
             text = (
                 f"The owner declined this ask on {day}. Do not ask again unless the owner "
                 "raises it."
             )
-            if status == "promoted" and any(s.get("kind") == "decision" for s in states):
+            if (
+                status == "promoted"
+                and any(s.get("kind") == "decision" for s in states)
+                and project_adrs.untracked(memory.project.root, path)
+            ):
                 text += f" Delete the draft {path} that you wrote for this ask."
         else:
             text = WAIT
