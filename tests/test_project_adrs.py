@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import add_worktree
+from conftest import add_worktree, git
 from test_owner_gate import (
     agent_says,
     as_agent,
@@ -423,3 +423,61 @@ def test_a_draft_in_another_checkout_is_named_in_the_refusal(mem, repo, capsys, 
     assert code == 1 and "does not exist" in out, out
     assert f"It is in the checkout {other.resolve()}: run this command there." in out, out
     assert "holds the rule" not in out
+
+
+# --- a promoted record loads until a landing branch holds its project ADR ------------------------
+
+MARKER = f"promoted to {DRAFT}, not on a landing branch"
+
+
+def promoted_on(repo, capsys, monkeypatch, branch="feat", at=None):
+    """A seen decision promoted at a terminal to a draft that a commit on `branch` holds."""
+    if at:
+        monkeypatch.setenv("MEMORY_NOW", at)
+    fid = decision(capsys, monkeypatch)
+    if branch != "main":
+        git(repo, "switch", "-q", "-c", branch)
+    draft(repo)
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    git(repo, "add", DRAFT)
+    git(repo, "commit", "-q", "-m", "Add the partner sync ADR")
+    if branch != "main":
+        git(repo, "switch", "-q", "main")
+    monkeypatch.delenv("MEMORY_NOW", raising=False)
+    return fid
+
+
+def shown_line(capsys, fid):
+    return next((line for line in framed(load_lines(capsys)) if fid in line), None)
+
+
+def test_a_record_promoted_on_a_feature_branch_loads_until_it_merges(
+    mem, repo, capsys, monkeypatch
+):
+    fid = promoted_on(repo, capsys, monkeypatch)
+    line = shown_line(capsys, fid)
+    assert line and DECISION in line and MARKER in line, line
+    git(repo, "merge", "-q", "--no-ff", "-m", "Merge feat", "feat")
+    assert shown_line(capsys, fid) is None
+
+
+def test_a_record_promoted_to_a_file_on_main_does_not_load(mem, repo, capsys, monkeypatch):
+    fid = promoted_on(repo, capsys, monkeypatch, branch="main")
+    assert shown_line(capsys, fid) is None
+
+
+def test_a_record_promoted_long_ago_does_not_load(mem, repo, capsys, monkeypatch):
+    fid = promoted_on(repo, capsys, monkeypatch, at="2026-08-01T10:00:00+00:00")
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-09T10:00:00+00:00")  # 100 days later
+    assert shown_line(capsys, fid) is None
+
+
+def test_a_promoted_record_in_a_project_with_no_git_does_not_load(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "plain"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    assert main(["init", "--no-default-rules"]) == 0
+    fid = decision(capsys, monkeypatch)
+    draft(root)
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    assert shown_line(capsys, fid) is None  # guard: git cannot say, so nothing loads

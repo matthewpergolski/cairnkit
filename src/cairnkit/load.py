@@ -23,7 +23,7 @@ from cairnkit import (
     usage,
 )
 from cairnkit.check import read_health, untold_owner_notes
-from cairnkit.clock import now
+from cairnkit.clock import now, parse_time
 from cairnkit.discover import DISCOVER
 from cairnkit.envsecrets import EnvValues
 from cairnkit.init import real_folder_warning
@@ -67,6 +67,9 @@ NOTE_LINES = 8
 # A note in the load uses no budget, so a cap keeps room for facts: a third of the session budget.
 NOTE_WORDS = 200
 TITLE = re.compile(r"# +\S")
+# A promoted decision loads while no landing branch holds its project ADR, at most this long.
+WATCH_DAYS = 90
+WATCH_MAX = 50
 
 
 def changed_paths(root: Path, branch: str | None) -> list[str]:
@@ -159,6 +162,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     short = [s for s in states if s.get("scope") == "short" and mine(s)]
     other_short = [s for s in states if s.get("scope") == "short" and not mine(s)]
     long = [s for s in states if s.get("scope", "long") == "long"]
+    long += [s for s in unlanded(memory, moment) if not area or s.get("area") == area]
     paths = changed_paths(root, branch)
     areas = areas_for_paths(paths, memory.config["areas"])
     words = branch_words(branch)
@@ -279,6 +283,29 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         shown_ids = {s["id"] for s in short_shown + long_shown}
         out += _explain(short + long, shown_ids, moment, areas, words, used_at)
     return out
+
+
+def unlanded(memory: Memory, moment) -> list[dict]:
+    """The promoted decisions whose project ADR no landing branch holds yet, so that each
+    checkout still loads them: the ADR may sit on a feature branch. None load when git cannot
+    say. Each copy has `unlanded`, for its marker."""
+    found = []
+    for state in memory.states.values():
+        history = state.get("history") or []
+        if state.get("status") != "promoted" or state.get("kind") != "decision":
+            continue
+        with contextlib.suppress(TypeError, ValueError):
+            at = parse_time(str(history[-1]["at"])) if history else None
+            if state.get("held_by") and at and (moment - at).days < WATCH_DAYS:
+                found.append((at, state))
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    watched = [state for _, state in found[:WATCH_MAX]]
+    if not watched:
+        return []
+    held = landed.held_on_landing(memory.project.root, [s["held_by"] for s in watched])
+    if held is None:
+        return []
+    return [{**s, "unlanded": True} for s in watched if s["held_by"] not in held]
 
 
 def adr_lines(memory: Memory) -> list[str]:

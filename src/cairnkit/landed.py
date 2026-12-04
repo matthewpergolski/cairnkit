@@ -168,6 +168,28 @@ def _landing_refs(root) -> list[str]:
     return sorted(f"{commit} {ref}" for commit, ref in by_commit.items())
 
 
+LANDING_TIMEOUT = 1.0
+
+
+def held_on_landing(root, paths: list[str]) -> set[str] | None:
+    """The paths that the tip of some landing branch holds; None when git cannot say: the
+    project is not git, has no landing branch, or git does not answer. The tip, not the
+    history, so a squash or a rebase counts, and a file that a commit removed does not."""
+    refs = _landing_refs(root)
+    if not refs:
+        return None
+    held: set[str] = set()
+    for commit in sorted({line.split(" ", 1)[0] for line in refs}):
+        out = run_git(
+            root, "-c", "core.quotePath=false", "ls-tree", "--name-only", commit, "--", *paths,
+            timeout=LANDING_TIMEOUT, counts=False,
+        )  # fmt: skip
+        if out is None:
+            return None
+        held.update(out.splitlines())
+    return held
+
+
 def _newest(
     root, refs: list[str], paths: set[str], since: str, timeout: float
 ) -> dict[str, tuple] | None:

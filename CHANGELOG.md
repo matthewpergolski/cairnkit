@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When the `--held-by` file does not exist here but is in another checkout of the project, the
   refusal adds "It is in the checkout DIR: run this command there.", so a pending promotion from a
   session in another worktree finds its draft.
+- A promoted decision now loads, with the marker "promoted to PATH, not on a landing branch",
+  until the tip of a landing branch holds its `held_by` file, for at most 90 days after the
+  promotion. Before, it stopped loading in every checkout at the promotion, so a session on
+  `main` lost a decision whose project ADR waited on a feature branch. When git cannot say, none
+  loads.
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.

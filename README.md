@@ -1139,6 +1139,22 @@ The agent writes a draft, and the owner says yes once, while the draft is in the
    After a no, it deletes the draft. The record stays private and active. When the yes comes in
    a session in another worktree, the refusal names the checkout that holds the draft.
 
+**A promoted record loads until a landing branch holds its project ADR.** The memory is shared
+by all checkouts, and the draft is committed with the work on a feature branch. So a promoted
+decision keeps loading, in every checkout, with the marker `promoted to PATH, not on a landing
+branch`, until the tip of a landing branch (the default branch, `dev` or `develop`, local or on
+`origin`) holds its `held_by` file. A merge by squash or rebase counts, because the check reads
+the tip. The watch lasts 90 days after the promotion. When git cannot say, no promoted record
+loads. A record promoted before this version, whose file is on the default branch, does not
+load.
+
+**Supersede, both ways.** When the project supersedes or deprecates a project ADR, the private
+record stays `promoted` and loads nothing stale. When the owner overrules a project ADR, the agent
+saves a new private decision record that names the ADR file in `--files`, and proposes the
+promotion at the commit: the draft carries the project's "Supersedes" link, and the agent changes
+only the status line of the old ADR. `--supersedes` cannot name a promoted record, and must not:
+the project ADR holds the old decision.
+
 Each promotion of a private decision record needs the owner's yes, also one that an agent saved
 as `seen` or `guess`: a project ADR speaks for the project to each contributor. When the owner
 did not state the record, the ask says "The decision ID says", not "Your decision ID says". A
