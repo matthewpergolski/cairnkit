@@ -18,6 +18,7 @@ import time
 import pytest
 from conftest import make_fact, write_facts
 from test_told_claims import (  # noqa: F401
+    NOT_OWNER_PROMPTS,
     TRANSCRIPTS,
     UV_RULE,
     added,
@@ -1130,8 +1131,8 @@ def test_a_quoted_yes_approves_the_agents_own_asks(mem, capsys, monkeypatch):
 
 
 def test_a_no_beside_a_pointer_ends_the_approval_of_the_turn_before(mem, capsys, monkeypatch):
-    """With the pointer gone, the quoted sentence takes the `no,` with it, so only the prompt
-    as typed shows the owner's turn."""
+    """With the pointer gone, the quoted sentence takes the `no,` with it, but the owner sent
+    the prompt, so it starts a turn."""
     a = added(owner_add(capsys, RULE_A))
     b = added(owner_add(capsys, RULE_B))
     prompt(capsys, monkeypatch, "tidy the rules")
@@ -1171,24 +1172,44 @@ def test_a_take_back_beside_a_quote_ends_the_approval(mem, capsys, monkeypatch, 
     assert code == 1, out
 
 
-def test_a_quoted_sentence_alone_starts_no_turn(mem, capsys, monkeypatch):
-    """A quote is not typed, so a prompt of only a quoted sentence leaves the turn open."""
-    code, out = yes_then(capsys, monkeypatch, '"Do not end it, I still need this rule."')
+# The owner sent each of these prompts but typed no word of them. Each one starts a turn.
+NOTHING_TYPED = {
+    "quote": '"Stop. Do not end it, I need it."',
+    "quoted-lines": "> Stop. Do not end it.\n> I still need this rule.",
+    "fence": "```\nStop. Do not end it, I still need this rule.\n```",
+    "paste": '<pasted_content id="ab12">\nStop. Do not end it.\n</pasted_content id="ab12">',
+}
+
+
+@pytest.mark.parametrize("words", NOTHING_TYPED.values(), ids=NOTHING_TYPED)
+def test_an_owner_prompt_with_no_typed_words_ends_the_approval(mem, capsys, monkeypatch, words):
+    code, out = yes_then(capsys, monkeypatch, words)
+    assert code == 1, out
+
+
+@pytest.mark.parametrize("words", NOT_OWNER_PROMPTS.values(), ids=NOT_OWNER_PROMPTS)
+def test_a_prompt_that_the_owner_did_not_send_keeps_the_approval(mem, capsys, monkeypatch, words):
+    code, out = yes_then(capsys, monkeypatch, words)
     assert code == 0, out
 
 
-def test_a_typed_word_beside_a_quote_does_not_bind_the_quote(mem, capsys, monkeypatch):
-    prompt(capsys, monkeypatch, f'no, "{RULE_A} It breaks the weekend."')
+@pytest.mark.parametrize("before", ["no, ", ""], ids=["beside-a-no", "alone"])
+def test_a_quote_does_not_bind_as_told(mem, capsys, monkeypatch, before):
+    prompt(capsys, monkeypatch, f'{before}"{RULE_A} It breaks the weekend."')
     _, out = agent_try(capsys, monkeypatch, RULE_A, "--kind", "rule", "--basis", "told")
     assert "told: not confirmed" in out, out
 
 
-def test_a_sure_beside_a_quoted_ask_still_approves_it(mem, capsys, monkeypatch):
+def test_a_sure_beside_quoted_asks_still_approves_them(mem, capsys, monkeypatch):
+    """Each quoted ask has QUOTE_WORDS words or more, so it is a quoted sentence, not typed."""
     a = added(owner_add(capsys, RULE_A))
+    b = added(owner_add(capsys, RULE_B))
+    one = f"1. We deploy on any day now. End {a}?"
+    two = f"2. We stopped tagging the releases. End {b}?"
     prompt(capsys, monkeypatch, "tidy the rules")
-    agent_says(f"It looks stale.\n1. End {a}?")
-    prompt(capsys, monkeypatch, f'sure: "1. End {a}?"')
-    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "stale")
+    agent_says(f"Two rules look stale.\n{one}\n{two}")
+    prompt(capsys, monkeypatch, f'sure: "{one}\n{two}"')
+    code, out = agent_change(capsys, monkeypatch, a, b, "--status", "expired", "--reason", "stale")
     assert code == 0, out
 
 

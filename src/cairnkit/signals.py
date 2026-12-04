@@ -64,6 +64,7 @@ QUOTED = re.compile(r"```.*?```|`[^`]*`|\"[^\"]*\"", re.DOTALL)
 # "run memory check" later in a prompt is still the owner.
 TOOL_PROMPT = re.compile(r"^\s*(?:<|memory check\b)")
 NOT_THE_OWNER = re.compile(rf"{TOOL_PROMPT.pattern}|`memory |\bDoes a trap belong\b")
+SIDE_NOTE = re.compile(r"\A\s*Here is a note offered by a side agent:")
 # Text in a prompt that the owner did not type: a fenced block, a paste in the shape that Claude
 # Code gives it (read in its binary, 2.1.325; an open tag with no end runs to the end of the
 # prompt), a quoted line, and the line that Claude Code puts before a side agent's note. Claude
@@ -72,7 +73,7 @@ NOT_TYPED = re.compile(
     r"```.*?(?:```|\Z)"
     r'|<pasted_content id="([0-9a-f]{4})">\n.*?(?:\n</pasted_content id="\1">|\Z)'
     r"|^[ \t]*>(?:[ \t][^\n]*)?$"
-    r"|\A\s*Here is a note offered by a side agent:[^\n]*",
+    rf"|{SIDE_NOTE.pattern}[^\n]*",
     re.DOTALL | re.MULTILINE,
 )
 # A closed paste, as Claude Code (2.1.332) writes it. Claude Code writes `<pasted_content` inside a
@@ -286,10 +287,9 @@ def _reverts(root, state: dict) -> list[str]:
     return found
 
 
-def without_quoted_sentences(text: str, keep_rest: bool = False) -> str:
+def without_quoted_sentences(text: str) -> str:
     """The text with each quoted sentence gone, and with the rest of the sentence or line that
-    holds it, so that no stub of it reads as the owner's words. With `keep_rest`, only the
-    quotes go: a word typed beside a quote, such as `no,`, stays."""
+    holds it, so that no stub of it reads as the owner's words."""
     stops = [stop.end() for stop in SENTENCE_STOP.finditer(text)]
     kept, at = [], 0
     for quote in QUOTE_PAIR.finditer(text):
@@ -297,12 +297,11 @@ def without_quoted_sentences(text: str, keep_rest: bool = False) -> str:
         if len(inner.split()) < QUOTE_WORDS or not QUOTE_SENTENCE_END.search(inner):
             continue
         start, end = quote.span()
-        if not keep_rest:
-            before = bisect_left(stops, start + 1) - 1
-            start = stops[before] if before >= 0 else 0
-            if not inner.rstrip().endswith((".", "!", "?")):
-                after = bisect_left(stops, end + 1)
-                end = stops[after] if after < len(stops) else len(text)
+        before = bisect_left(stops, start + 1) - 1
+        start = stops[before] if before >= 0 else 0
+        if not inner.rstrip().endswith((".", "!", "?")):
+            after = bisect_left(stops, end + 1)
+            end = stops[after] if after < len(stops) else len(text)
         kept += [text[at : max(at, start)], " "]
         at = max(at, end)
     return "".join([*kept, text[at:]])
@@ -362,17 +361,15 @@ def owner_parts(text: str) -> OwnerParts:
 
 
 def starts_a_turn(text: str) -> bool:
-    """True when the owner typed words in the prompt, also words that the veto of `owner_typed`
-    drops, such as a command of this tool, or pasted their own input with nothing beside it. A
-    prompt that a tool wrote (TOOL_PROMPT) or one with no typed words (another paste, such as a
-    shell log that starts with the same glyph, or a side agent's note with no reply) does not
-    start a turn. A quoted sentence is not typed, but a word beside it is: `no, "..."` takes back
-    the yes of the turn before."""
+    """True when the owner sent the prompt, whatever it holds: typed words, or only a quote, a
+    quoted line, a fenced block or a paste. A prompt that a tool wrote (TOOL_PROMPT) and a side
+    agent's note with no reply below it do not start a turn. A turn only ends the choices and
+    the approval of the turn before. What the owner typed (`owner_typed`) does not change, so a
+    prompt with no typed words approves nothing and binds nothing."""
     rest = NOT_TYPED.sub("\n", text)
-    if not TOOL_PROMPT.match(rest) and without_quoted_sentences(rest, keep_rest=True).strip():
-        return True
-    parts = owner_parts(text)
-    return bool(parts.own_input) and parts.input_alone
+    if TOOL_PROMPT.match(rest):
+        return False
+    return bool(rest.strip()) or not SIDE_NOTE.match(text)
 
 
 def is_correction(prompt: str) -> bool:

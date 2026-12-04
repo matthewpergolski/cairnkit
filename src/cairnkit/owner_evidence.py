@@ -20,12 +20,13 @@ and a quoted sentence are someone else's words. A paste body is kept apart, as a
 confirms a fact, never a rule, and never ends a fact. A paste of the owner's own input (its first
 line starts with Claude Code's input glyph) only answers a closing question. A free answer to an
 agent question and a note on a pick are cleaned the same way. The proof cleans the transcript's
-prompts the same way. Each text is masked as a whole, then cut. A prompt with words that the owner
-typed starts a turn, so it clears the choices and the approval of the turn before, also when its
-words are kept as no evidence because they name a command of this tool; a prompt with none leaves
-them. The prompt hook writes it, and the hook after a tool adds the label that the owner picked in
-an agent question; that pick ends the approval of the turn. `memory add` reads it (`check_claim`),
-and so does `memory change` when an agent ends a fact that a person stated (`names_ids`).
+prompts the same way. Each text is masked as a whole, then cut. Each prompt that the owner sent
+starts a turn, so it clears the choices and the approval of the turn before, also when it holds no
+typed word or its words are kept as no evidence because they name a command of this tool; a prompt
+that a tool wrote and a side agent's note leave them. The prompt hook writes it, and the hook after
+a tool adds the label that the owner picked in an agent question; that pick ends the approval of
+the turn. `memory add` reads it (`check_claim`), and so does `memory change` when an agent ends a
+fact that a person stated (`names_ids`).
 
 The approval. When the owner's own words are a reply (a short yes, see `is_approval`, or a
 selection such as "2" or "1-3 look ok", see `reply_selection`), the prompt hook reads the
@@ -317,11 +318,12 @@ def note_prompt(memory: Memory, key: str, agent: str, payload: dict) -> list[str
     """Keep an owner prompt. For a reply, keep the asks of the agent that it approved. Return
     what the agent must hear of the pending asks (`pending_asks`).
 
-    A prompt with words that the owner typed starts a turn (`starts_a_turn`), so it ends the
-    choices and the approval of the turn before, also when it names a command of this tool and
-    so keeps nothing of its own. A prompt with none (a task notification, a side agent's note, a
-    `memory check` line, a paste) keeps nothing and leaves the turn open: Claude Code gives such
-    prompts to the agent in the middle of the owner's turn, also while a dialog is open.
+    Each prompt that the owner sent starts a turn (`starts_a_turn`), so it ends the choices and
+    the approval of the turn before, also when it holds only a quote or a paste, or names a
+    command of this tool, and so keeps nothing of its own. A prompt that the owner did not send
+    (a task notification, a `memory check` line, a side agent's note with no reply) keeps
+    nothing and leaves the turn open: Claude Code gives such prompts to the agent in the middle
+    of the owner's turn, also while a dialog is open.
     """
     prompt = str(payload.get("prompt") or "")
     path = evidence_path(memory, key)
