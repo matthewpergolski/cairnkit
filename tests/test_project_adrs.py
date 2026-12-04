@@ -19,7 +19,7 @@ from test_owner_gate import (
 )
 from test_told_claims import UV_RULE, added, facts, owner_add, prompt, transcripts  # noqa: F401
 
-from cairnkit import deadline, landed, project_adrs
+from cairnkit import deadline, landed, load, project_adrs
 from cairnkit.cli import main
 from cairnkit.project_adrs import AdrPlace, find
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER
@@ -717,3 +717,31 @@ def test_a_load_with_little_time_left_skips_the_landing_check(mem, repo, capsys,
         lines = load_lines(capsys)
     assert FRAME_FOOTER in lines
     assert not [line for line in framed(lines) if fid in line], lines
+
+
+def test_only_the_newest_watch_max_promoted_records_load(mem, repo, capsys, monkeypatch):
+    monkeypatch.setattr(load, "WATCH_MAX", 2)
+    git(repo, "switch", "-q", "-c", "feat")
+    ids = []
+    for day, word in [("01", "first"), ("02", "second"), ("03", "third")]:
+        monkeypatch.setenv("MEMORY_NOW", f"2026-11-{day}T10:00:00+00:00")
+        fid = decision(capsys, monkeypatch, text=f"Partner {word} sync uses webhooks.")
+        rel = f"docs/decisions/00{day}-{word}.md"
+        put(repo, rel, f"Partner {word} sync uses webhooks.\n")
+        assert main(["change", fid, "--status", "promoted", "--held-by", rel, "--reason", "x"]) == 0
+        git(repo, "add", rel)
+        git(repo, "commit", "-q", "-m", f"Add {rel}")
+        ids.append(fid)
+    git(repo, "switch", "-q", "main")
+    monkeypatch.setenv("MEMORY_NOW", "2026-11-04T10:00:00+00:00")
+    inside = " ".join(framed(load_lines(capsys)))
+    assert [fid in inside for fid in ids] == [False, True, True], inside
+
+
+def test_a_promoted_record_loads_only_for_its_own_area(mem, repo, capsys, monkeypatch):
+    fid = promoted_on(repo, capsys, monkeypatch)
+    for area, shown in [("sync", True), ("billing", False)]:
+        capsys.readouterr()
+        assert main(["load", "--area", area]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert any(fid in line for line in framed(lines)) is shown, (area, lines)
