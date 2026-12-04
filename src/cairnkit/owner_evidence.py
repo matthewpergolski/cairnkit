@@ -1274,6 +1274,12 @@ _QUOTE_RUN = re.compile(r"(?:^[ \t]*>(?:[ \t][^\n]*)?(?:\n|\Z))+", re.MULTILINE)
 _POINTER_QUOTE = re.compile('(?:(?<!\\d)|(?=.\\w))"[^"]*"|“[^“”]*”')
 _BETWEEN_QUOTES = re.compile(r"[\s,;]*")
 _AFTER_QUOTE = re.compile(r"[ \t.!,;]*(?:\n|\Z)")
+# The reply before a quote run on its line ("sure, both:"). A longer lead is a sentence of other
+# words, so its quote points at nothing.
+LEAD_CHARS = 40
+# A prompt that points copies at most every item of a block, each a fact of the longest kind with
+# its ask around it. A longer prompt points at nothing, so its scan stays cheap.
+POINTER_CHARS = MAX_ASKS * (MAX_TEXT + 200)
 
 
 def _plain(text: str) -> str:
@@ -1307,7 +1313,7 @@ def covers(text: str, block: Block) -> frozenset[int]:
 
 def _quote_runs(prompt: str) -> list[tuple[int, int, str]]:
     """Runs of quotes with only spaces, line breaks, `,` or `;` between them. A run counts only
-    alone on its line or after the reply ("sure:"), with only `.!,;` after it on its line: a
+    alone on its line or after a short reply ("sure:"), with only `.!,;` after it on its line: a
     quote in a sentence of other words ("what does "..." mean?") points at nothing."""
     quotes, found, at = list(_POINTER_QUOTE.finditer(prompt)), [], 0
     while at < len(quotes):
@@ -1316,11 +1322,14 @@ def _quote_runs(prompt: str) -> list[tuple[int, int, str]]:
             prompt, quotes[end].end(), quotes[end + 1].start()
         ):
             end += 1
-        start, stop = quotes[at].start(), quotes[end].end()
-        before = prompt[prompt.rfind("\n", 0, start) + 1 : start].rstrip(" \t:,-")
-        if (not before.strip() or _may_select(before)) and _AFTER_QUOTE.match(prompt, stop):
-            found.append((start, stop, " ".join(q[0][1:-1] for q in quotes[at : end + 1])))
-        at = end + 1
+        run, at = quotes[at : end + 1], end + 1
+        start, stop = run[0].start(), run[-1].end()
+        line = prompt.rfind("\n", max(start - LEAD_CHARS - 1, 0), start)
+        if not _AFTER_QUOTE.match(prompt, stop) or (line < 0 and start > LEAD_CHARS):
+            continue
+        before = prompt[line + 1 : start].rstrip(" \t:,-")
+        if not before.strip() or _may_select(before):
+            found.append((start, stop, " ".join(q[0][1:-1] for q in run)))
     return found
 
 
@@ -1347,8 +1356,9 @@ def _without(prompt: str, parts: list[tuple[int, int, str]]) -> str:
 
 def may_point(prompt: str) -> bool:
     """The prompt has a part that may point at items, and with each such part gone the owner's
-    words are a yes, a selection or a no: the cheap test before the transcript read."""
-    found = _parts(prompt)
+    words are a yes, a selection or a no: the cheap test before the transcript read. A prompt
+    longer than POINTER_CHARS points at nothing."""
+    found = _parts(prompt) if len(prompt) <= POINTER_CHARS else []
     typed = owner_typed(_without(prompt, found)) if found else ""
     return bool(typed) and _may_select(typed)
 

