@@ -178,11 +178,12 @@ def test_an_adr_folder_that_cannot_be_read_does_not_stop_the_load(mem, repo, cap
 
 DECISION = "Partner sync uses webhooks, not polling."
 DRAFT = "docs/decisions/0004-partner-sync-uses-webhooks.md"
+FIRST_ADR = "docs/decisions/0001-record-architecture-decisions.md"
 
 
-def decision(capsys, monkeypatch, basis="seen"):
+def decision(capsys, monkeypatch, basis="seen", text=DECISION):
     """A private decision record: an agent saw it (`seen`), or the owner stated it (`told`)."""
-    argv = ("add", DECISION, "--kind", "decision", "--basis", basis, "--area", "sync")
+    argv = ("add", text, "--kind", "decision", "--basis", basis, "--area", "sync")
     if basis == "told":
         capsys.readouterr()
         assert main(list(argv)) == 0
@@ -283,7 +284,8 @@ def test_memory_instructions_tells_the_whole_promotion_flow(capsys):
 
 
 def declined_promotion(mem, repo, capsys, monkeypatch, path=DRAFT):
-    """A seen decision whose promotion to path the owner declined."""
+    """A seen decision whose promotion to path the owner declined, in a project with ADRs."""
+    put(repo, FIRST_ADR)
     fid = decision(capsys, monkeypatch)
     draft(repo, path)
     prompt(capsys, monkeypatch, "Commit it.")
@@ -324,6 +326,7 @@ def test_a_declined_end_still_goes_after_fourteen_days(mem, capsys, monkeypatch)
 
 
 def test_a_new_draft_path_replaces_the_open_ask_and_shows_again(mem, repo, capsys, monkeypatch):
+    put(repo, FIRST_ADR)
     fid = decision(capsys, monkeypatch)
     draft(repo)
     prompt(capsys, monkeypatch, "Commit it.")
@@ -336,3 +339,63 @@ def test_a_new_draft_path_replaces_the_open_ask_and_shows_again(mem, repo, capsy
     assert [(r["path"], r["state"]) for r in pending(mem)] == [(other, "open")]
     [line] = shown_lines(prompt(capsys, monkeypatch, "and now?"))
     assert line.endswith(f"Promote {fid} to {other}?"), line
+
+
+# --- a no to project ADRs holds for the project --------------------------------------------------
+
+OTHER_DECISION = "Partner auth uses OAuth client credentials."
+
+
+def first_draft_declined(mem, repo, capsys, monkeypatch):
+    """A project with no ADR folder: the agent offers project ADRs with a first draft, and the
+    owner says no. The agent deletes the draft."""
+    fid = decision(capsys, monkeypatch)
+    first = "docs/decisions/0001-partner-sync-uses-webhooks.md"
+    draft(repo, first)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid, first)[0] == 1
+    agent_says(f"The draft at {first} records it. Promote {fid} to {first}?")
+    prompt(capsys, monkeypatch, "no")
+    (repo / first).unlink()
+    return fid
+
+
+def test_a_no_to_the_first_project_adr_ends_the_offer_for_the_project(
+    mem, repo, capsys, monkeypatch
+):
+    first = first_draft_declined(mem, repo, capsys, monkeypatch)
+    assert as_agent(monkeypatch, capsys, "change", first, "--status", "expired",
+                    "--reason", "x")[0] == 0  # fmt: skip
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    second = "docs/decisions/0001-partner-auth-uses-oauth.md"
+    draft(repo, second)
+    code, out = promote(capsys, monkeypatch, other, second)
+    assert code == 1, out
+    assert "The owner declined project ADRs for this project on" in out, out
+    assert "Do not offer them again" in out and f"Delete the draft {second}" in out, out
+    assert [r["state"] for r in pending(mem)] == ["declined"]
+    later(monkeypatch, 300)
+    assert "declined project ADRs" in promote(capsys, monkeypatch, other, second)[1]
+
+
+def test_project_adrs_that_the_owner_starts_later_are_asked_again(mem, repo, capsys, monkeypatch):
+    first_draft_declined(mem, repo, capsys, monkeypatch)
+    put(repo, FIRST_ADR)
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    second = "docs/decisions/0002-partner-auth-uses-oauth.md"
+    draft(repo, second)
+    code, out = promote(capsys, monkeypatch, other, second)
+    assert code == 1 and "do not wait" in out, out
+    assert ("open", second) in [(r["state"], r["path"]) for r in pending(mem)]
+
+
+def test_a_no_to_one_record_in_a_project_with_adrs_holds_only_for_that_record(
+    mem, repo, capsys, monkeypatch
+):
+    put(repo, FIRST_ADR)
+    declined_promotion(mem, repo, capsys, monkeypatch)
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    second = "docs/decisions/0005-partner-auth-uses-oauth.md"
+    draft(repo, second)
+    code, out = promote(capsys, monkeypatch, other, second)
+    assert code == 1 and "do not wait" in out, out  # guard: a record's no is not the project's

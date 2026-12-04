@@ -1150,6 +1150,14 @@ the next refusal says "The owner declined this ask" and "Delete the draft PATH".
 that the owner declines come back after 14 days. A new draft path for an open ask replaces its
 path, and the ask shows again.
 
+**A project with no project ADRs.** At the first lasting decision that other contributors must
+follow, the agent may offer project ADRs once: it writes the draft
+`docs/decisions/0001-<slug>.md` in MADR form and asks as above. A yes starts project ADRs, and
+the next load finds the folder. A no ends the offer for the whole project for 365 days, not only
+for that record, also after the record ends: when the agent writes a first draft again, the
+refusal says "The owner declined project ADRs for this project" and "Delete the draft PATH". A
+promotion counts as such an offer when its file is the only project ADR file in the repo.
+
 The tool seeds no decision and ships no decision preset: a seeded decision is a decision that
 nobody made. Capture these topics when they come up:
 

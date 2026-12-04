@@ -144,3 +144,12 @@ def find(root: Path, memory_dir: Path) -> tuple[AdrPlace, ...]:
             (configured if by_config else known).append(AdrPlace(rel, files))
     known.sort(key=lambda place: -len(place.files))  # a stable sort keeps KNOWN order in a tie
     return tuple([*configured, *known][:MAX_PLACES])
+
+
+def starts(root: Path, memory_dir: Path, rel: str) -> bool:
+    """The file rel starts project ADRs: it is the one project ADR file of the repo. So a
+    promotion to it offers project ADRs to a project that has none."""
+    path = PurePosixPath(rel)
+    return [(p.path, p.files) for p in find(root, memory_dir)] == [
+        (path.parent.as_posix(), (path.name,))
+    ]

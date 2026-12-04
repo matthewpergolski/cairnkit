@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pending promotion now has one row for each fact, not one for each path: a new draft path
   replaces the path of the open ask, which shows again. After a no, the refusal of a decision
   says "Delete the draft PATH that you wrote for this ask." Other declined asks keep 14 days.
+- A no to the first project ADR of a project (a promotion to the only project ADR file in the
+  repo, such as a first draft `docs/decisions/0001-SLUG.md`) ends the offer of project ADRs for
+  the whole project for 365 days, also after its fact ends. The next first draft gets the refusal
+  "The owner declined project ADRs for this project". A row of `asks.json` can now hold
+  `"start": true`.
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.

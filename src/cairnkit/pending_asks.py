@@ -16,7 +16,9 @@ no, so the ask does not come back for ASK_DAYS after the owner's no.
 
 A promotion has one row for each fact (id, status), whatever its path, so a new draft of the
 same record meets the old row, and its no holds for DECLINED_DAYS: a project ADR that the owner
-refused stays refused.
+refused stays refused. A promotion to the first project ADR of a project (`project_adrs.starts`)
+is an offer of project ADRs: its row has `start`, and a no to it holds for the project, for each
+fact and also after its fact ends.
 
 The prompt hook (`at_prompt`), at an owner prompt that starts a turn, marks a row as shown in
 the session when the agent's message held its ask, answers the rows that the owner's reply to
@@ -33,7 +35,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from cairnkit import owner_evidence, plainfile
+from cairnkit import owner_evidence, plainfile, project_adrs
 from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.secretscan import mask
@@ -92,6 +94,7 @@ def _valid(row: object) -> bool:
         and isinstance(row.get("at"), (int, float))
         and row.get("state") in ("open", "declined")
         and isinstance(row.get("shown"), list)
+        and isinstance(row.get("start", False), bool)
     )
 
 
@@ -119,6 +122,8 @@ def _made(state: dict, row: dict) -> bool:
 
 
 def _live(memory: Memory, row: dict, moment: float) -> bool:
+    if row.get("start") and row["state"] == "declined":  # a no to project ADRs
+        return moment - row["at"] < DECLINED_DAYS * 86400
     state = memory.fact(row["id"])
     if state is None or not owner_evidence.needs_owner(memory, state, row["status"]):
         return False  # for example, the owner ended the fact at a terminal
@@ -163,9 +168,13 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
         return ""
     new = new if status == "superseded" else None
     moment = time.time()
+    start = (
+        status == "promoted" and path and project_adrs.starts(memory.project.root, memory.dir, path)
+    )
     fresh = [
         {**dict(zip(KEY, (state["id"], status, path, new), strict=True)),
-         "reason": reason, "at": moment, "state": "open", "shown": []}
+         "reason": reason, "at": moment, "state": "open", "shown": [],
+         **({"start": True} if start else {})}
         for state in states
     ]  # fmt: skip
     if not all(map(_valid, fresh)):
@@ -173,9 +182,12 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
 
     def change(found: list[dict]) -> tuple[list[dict], list[dict]]:
         declined = []
+        refused = [row for row in found if row.get("start") and row["state"] == "declined"]
         for new_row in fresh:
             row = next((row for row in found if _key(row) == _key(new_row)), None)
-            if row is None:
+            if start and refused:  # the owner declined project ADRs
+                declined.append(refused[0])
+            elif row is None:
                 found.append(new_row)
             elif row["state"] == "declined":
                 row["reason"] = reason  # the time of the no stays, so its ASK_DAYS run from it
@@ -191,7 +203,14 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
 
     with contextlib.suppress(OSError):
         declined, dropped = _change(memory, change)  # type: ignore[misc]
-        if declined:
+        if declined and declined[0].get("start"):
+            day = datetime.fromtimestamp(declined[0]["at"], UTC).date().isoformat()
+            text = (
+                f"The owner declined project ADRs for this project on {day}. Do not offer them "
+                f"again unless the owner raises it. Delete the draft {path} that you wrote for "
+                "this ask."
+            )
+        elif declined:
             day = datetime.fromtimestamp(declined[0]["at"], UTC).date().isoformat()
             text = (
                 f"The owner declined this ask on {day}. Do not ask again unless the owner "
