@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from cairnkit import deadline, plainfile
@@ -216,6 +216,24 @@ def find_project(cwd: Path | None = None) -> Project:
     return Project(
         root=root, main_root=main_root, checkouts=checkouts, common_dir=common, home=home, bare=bare
     )
+
+
+def repo_path_problem(root: Path, memory_dir: Path, rel: str) -> str | None:
+    """Why the repo path rel is no place in the repo to read, or None. The check uses the real
+    path, so a link cannot lead out of the repo, into .git or into the memory."""
+    root = root.resolve()
+    try:
+        real = (root / rel).resolve()
+    except (OSError, RuntimeError):
+        return "cannot be read"
+    memory_dir = memory_dir.resolve()
+    if PurePosixPath(rel).parts[:1] == (LINK_NAME,) or memory_dir in (real, *real.parents):
+        return "is in the memory folder"
+    if root not in real.parents:
+        return "leads outside the repo"
+    if ".git" in (*PurePosixPath(rel).parts, *real.relative_to(root).parts):
+        return "is in .git"
+    return None
 
 
 def inside_git_folder(cwd: Path) -> bool:

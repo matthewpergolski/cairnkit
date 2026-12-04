@@ -16,12 +16,12 @@ from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
-    LINK_NAME,
     branch_exists,
     branch_tip,
     current_branch,
     default_branch,
     merged_checker,
+    repo_path_problem,
     run_git,
     writer_name,
 )
@@ -871,20 +871,11 @@ def _held_by_path(memory: Memory, args, ids: list[str]) -> str:
 def _held_by_problem(memory: Memory, rel: str) -> str | None:
     """Why the repo path rel is no file for held_by, or None. The check uses the real path, so a
     link cannot lead out of the repo, into .git or into the memory."""
-    root = memory.project.root.resolve()
+    problem = repo_path_problem(memory.project.root, memory.dir, rel)
+    if problem:
+        return problem
     try:
-        real = (root / rel).resolve()
-    except (OSError, RuntimeError):
-        return "cannot be read"
-    memory_dir = memory.dir.resolve()
-    if PurePosixPath(rel).parts[0] == LINK_NAME or memory_dir in (real, *real.parents):
-        return "is in the memory folder"
-    if root not in real.parents:
-        return "leads outside the repo"
-    if ".git" in (*PurePosixPath(rel).parts, *real.relative_to(root).parts):
-        return "is in .git"
-    try:
-        mode = os.stat(real).st_mode
+        mode = os.stat(memory.project.root / rel).st_mode
     except OSError:
         return "does not exist"
     if stat.S_ISDIR(mode):
