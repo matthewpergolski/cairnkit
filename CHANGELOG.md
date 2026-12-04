@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
 ### Added
 
 - README section "Decision records": the two levels (a private decision record in the memory,
@@ -1702,7 +1704,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Baseline before the 0.3.0 work above.
 
-[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.2.0...v0.3.0
