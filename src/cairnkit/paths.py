@@ -231,7 +231,11 @@ def repo_path_problem(root: Path, memory_dir: Path, rel: str) -> str | None:
         return "is in the memory folder"
     if root not in real.parents:
         return "leads outside the repo"
-    if ".git" in (*PurePosixPath(rel).parts, *real.relative_to(root).parts):
+    # In any case: a file system that ignores case opens .git as .GIT.
+    if any(
+        part.lower() == ".git"
+        for part in (*PurePosixPath(rel).parts, *real.relative_to(root).parts)
+    ):
         return "is in .git"
     return None
 

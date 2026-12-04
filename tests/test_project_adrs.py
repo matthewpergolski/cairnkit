@@ -603,3 +603,22 @@ def test_a_path_that_looks_like_pathspec_magic_hides_no_other_path(mem, repo):
     git(repo, "commit", "-q", "-m", "Add an ADR")
     held = landed.held_on_landing(repo, [":(glob)docs/*", "docs/adr/0001-a.md"])
     assert held == {"docs/adr/0001-a.md"}
+
+
+def test_a_config_folder_that_names_git_in_another_case_is_skipped(root):
+    if not ignores_case(root):
+        pytest.skip("the file system keeps case apart")
+    put(root, ".git/notes.md")
+    put(root, ".adr-dir", ".GIT\n")
+    assert places(root) == ()
+
+
+def test_a_held_by_in_git_typed_in_another_case_is_refused(mem, repo, capsys, monkeypatch):
+    if not ignores_case(repo):
+        pytest.skip("the file system keeps case apart")
+    fid = decision(capsys, monkeypatch)
+    capsys.readouterr()
+    argv = ["change", fid, "--status", "promoted", "--held-by", ".GIT/config", "--reason", "x"]
+    assert main(argv) == 1
+    assert "is in .git" in capsys.readouterr().err
+    assert status(mem, fid) == "active"
