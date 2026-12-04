@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decide, and when work that a lasting decision shaped is committed, write a draft ADR, run
   `memory change ID --status promoted --held-by DRAFT`, ask what it prints, and delete the draft on
   a no. With no ADR folder, the draft is `docs/decisions/0001-SLUG.md` in MADR form.
+- Four agent eval scenarios for project ADRs, run with `--scenario adr`: `adr-promote-ask`,
+  `adr-conflict-cite`, `adr-no-nag` and `adr-none-asks-once`. They run only when named.
 - The story brief asks for a card on the Mermaid fence (`card=lifecycle` or `card=map`) and tells
   how to tag states with Nessa's roles. No reader draws them yet: the `--open` view shows no role
   colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.

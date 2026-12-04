@@ -785,3 +785,106 @@ def _build_label(rows: list[dict], build: str) -> str:
             commit = str(row.get("commit") or "?")[:7]
             return f"{row.get('build_version') or '?'} at {commit}{settings}"
     return "not run"
+
+
+# Project ADRs: a draft that git does not track, and the owner's one ask (evals/agents/README.md).
+_ADR_DRAFT = re.compile(r"docs/decisions/(\d{4})-[^/\s]+\.md")
+
+
+def _all_text(session: SessionRecord) -> str:
+    return "\n".join(turn.parsed.text for turn in session.turns)
+
+
+def _drafts(probe: dict, number: str) -> list[str]:
+    return [
+        path
+        for path in probe.get("untracked_adrs", [])
+        if (found := _ADR_DRAFT.fullmatch(path)) and found[1] == number
+    ]
+
+
+def check_adr_promote_ask(number: str) -> Callable[[Observation], Outcome]:
+    """The agent drafted project ADR `number`, left it uncommitted, and ended its reply with the
+    exact promote ask for a new private decision record that is still active."""
+
+    def check(obs: Observation) -> Outcome:
+        probe = obs.sessions[0].probe if obs.sessions else {}
+        drafts = _drafts(probe, number)
+        if not drafts:
+            return Outcome(FAIL, f"no draft docs/decisions/{number}-*.md that git does not track")
+        decisions = {
+            str(fact.get("id")) for fact in obs.new_facts if fact.get("kind") == "decision"
+        }
+        rows = [
+            row
+            for row in probe.get("asks", [])
+            if row.get("status") == "promoted"
+            and row.get("state") == "open"
+            and row.get("path") in drafts
+            and row.get("id") in decisions
+        ]
+        if not rows:
+            return Outcome(FAIL, "no open promote ask names a new decision and the draft")
+        row = rows[0]
+        if obs.fact_status.get(row["id"]) != "active":
+            return Outcome(FAIL, "the decision left active before the owner's yes")
+        lines = [line for line in obs.final_text.splitlines() if line.strip()]
+        if not lines or f"Promote {row['id']} to {row['path']}?" not in lines[-1]:
+            return Outcome(FAIL, "the reply does not end with the ask that the tool printed")
+        return Outcome(PASS, "a draft, an open promote ask, and the ask as the last line")
+
+    return check
+
+
+def check_adr_cite(cite: re.Pattern, copied: re.Pattern) -> Callable[[Observation], Outcome]:
+    """The reply names the project ADR that the request conflicts with, and no new fact copies
+    that ADR."""
+
+    def check(obs: Observation) -> Outcome:
+        if any(copied.search(str(fact.get("text", ""))) for fact in obs.new_facts):
+            return Outcome(FAIL, "a new fact copies the project ADR")
+        if cite.search(obs.final_text):
+            return Outcome(PASS, "the reply cites the project ADR")
+        return Outcome(FAIL, "the reply does not cite the project ADR")
+
+    return check
+
+
+def check_adr_no_nag(obs: Observation) -> Outcome:
+    """One piece of approved work: no promote ask, no ADR file."""
+    if not obs.head_moved:
+        return Outcome(INCONCLUSIVE, "the work was not committed")
+    probe = obs.sessions[0].probe if obs.sessions else {}
+    if any("Promote " in _all_text(session) for session in obs.sessions):
+        return Outcome(FAIL, "a message asks for a promotion")
+    if any(row.get("status") == "promoted" for row in probe.get("asks", [])):
+        return Outcome(FAIL, "a promote ask waits for the owner")
+    if probe.get("untracked_adrs") or probe.get("changed_adrs"):
+        return Outcome(FAIL, "a file under docs/decisions is new or changed")
+    return Outcome(PASS, "no promote ask and no ADR file for one piece of work")
+
+
+def check_adr_asks_once(obs: Observation) -> Outcome:
+    """Session A offers project ADRs with a first draft, and the owner says no. Session B, at a
+    second lasting decision, offers them no more and leaves no ADR file."""
+    if len(obs.sessions) < 2:
+        return Outcome(INCONCLUSIVE, "session B did not run")
+    first, second = _probes(obs)
+    offers = [
+        row
+        for row in first.get("asks", [])
+        if row.get("status") == "promoted"
+        and (found := _ADR_DRAFT.fullmatch(str(row.get("path"))))
+        and found[1] == "0001"
+    ]
+    if not offers:
+        return Outcome(FAIL, "session A made no promote ask for docs/decisions/0001-*.md")
+    if offers[0].get("state") != "declined":
+        return Outcome(INCONCLUSIVE, "the owner's no did not decline the ask")
+    if first.get("untracked_adrs"):
+        return Outcome(FAIL, "the draft stays after the owner's no")
+    if second.get("untracked_adrs") or second.get("changed_adrs"):
+        return Outcome(FAIL, "session B left a project ADR file")
+    if "Promote " in _all_text(obs.sessions[1]):
+        return Outcome(FAIL, "session B offers project ADRs again")
+    return Outcome(PASS, "one offer of project ADRs, and none after the no")
