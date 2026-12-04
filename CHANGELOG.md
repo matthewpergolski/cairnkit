@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kinds keep the old rule. For a record that the owner did not state, the ask says "The decision
   ID says" and the refusal says that the owner decides each promotion, not "Your" and "a person
   stated". The print after the yes says "told:" only for a stated fact.
+- A no to a promotion holds for that fact for 365 days, whatever path the agent names next. A
+  pending promotion now has one row for each fact, not one for each path: a new draft path
+  replaces the path of the open ask, which shows again. After a no, the refusal of a decision
+  says "Delete the draft PATH that you wrote for this ask." Other declined asks keep 14 days.
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.

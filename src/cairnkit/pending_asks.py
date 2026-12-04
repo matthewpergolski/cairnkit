@@ -14,6 +14,10 @@ fact is gone or no longer needs the owner, when its change is already made (`_ma
 new fact is not active, or when it is older than ASK_DAYS. A declined row keeps the time of the
 no, so the ask does not come back for ASK_DAYS after the owner's no.
 
+A promotion has one row for each fact (id, status), whatever its path, so a new draft of the
+same record meets the old row, and its no holds for DECLINED_DAYS: a project ADR that the owner
+refused stays refused.
+
 The prompt hook (`at_prompt`), at an owner prompt that starts a turn, marks a row as shown in
 the session when the agent's message held its ask, answers the rows that the owner's reply to
 a block of asks covers, and shows each open row that this session's agent did not show yet. A
@@ -42,6 +46,7 @@ from cairnkit.told_match import sentences
 FILE = "asks.json"
 LOCK = "asks.lock"
 ASK_DAYS = 14
+DECLINED_DAYS = 365  # a no to a promotion holds for a year
 ASKS_KEPT = 20
 WAIT = (
     "If the owner is away, go on with your other work and do not wait: memory keeps this ask "
@@ -63,6 +68,8 @@ KEY = ("id", "status", "path", "new")  # one row for each key
 
 
 def _key(row: dict) -> tuple:
+    if row["status"] == "promoted":
+        return row["id"], row["status"]
     return tuple(row[name] for name in KEY)
 
 
@@ -120,7 +127,8 @@ def _live(memory: Memory, row: dict, moment: float) -> bool:
     new = memory.fact(row["new"]) if row["status"] == "superseded" and row["new"] else None
     if row["status"] == "superseded" and row["new"] and (not new or new["status"] != "active"):
         return False
-    return moment - row["at"] < ASK_DAYS * 86400
+    declined = row["state"] == "declined" and row["status"] == "promoted"
+    return moment - row["at"] < (DECLINED_DAYS if declined else ASK_DAYS) * 86400
 
 
 def rows(memory: Memory) -> list[dict]:
@@ -173,6 +181,8 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
                 row["reason"] = reason  # the time of the no stays, so its ASK_DAYS run from it
                 declined.append(row)
             else:
+                if row["path"] != new_row["path"]:  # a new draft: its ask is new
+                    row.update(path=new_row["path"], shown=[])
                 row.update(reason=reason, at=moment)
         waiting = sorted((row for row in found if row["state"] == "open"), key=lambda r: r["at"])
         dropped = waiting[: max(0, len(waiting) - ASKS_KEPT)]
@@ -187,6 +197,8 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
                 f"The owner declined this ask on {day}. Do not ask again unless the owner "
                 "raises it."
             )
+            if status == "promoted" and any(s.get("kind") == "decision" for s in states):
+                text += f" Delete the draft {path} that you wrote for this ask."
         else:
             text = WAIT
         if dropped:

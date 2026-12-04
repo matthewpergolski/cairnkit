@@ -6,8 +6,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_owner_gate import agent_says, as_agent, pending, status
-from test_told_claims import added, facts, prompt, transcripts  # noqa: F401
+from test_owner_gate import (
+    agent_says,
+    as_agent,
+    later,
+    pending,
+    refused_end,
+    shown_lines,
+    status,
+)
+from test_told_claims import UV_RULE, added, facts, owner_add, prompt, transcripts  # noqa: F401
 
 from cairnkit import project_adrs
 from cairnkit.cli import main
@@ -269,3 +277,62 @@ def test_memory_instructions_tells_the_whole_promotion_flow(capsys):
     assert "--status promoted --held-by DRAFT" in words
     assert "On a no, delete the draft." in words
     assert "docs/decisions/0001-SLUG.md" in words
+
+
+# --- a no to a promotion holds for the record, for a year ---------------------------------------
+
+
+def declined_promotion(mem, repo, capsys, monkeypatch, path=DRAFT):
+    """A seen decision whose promotion to path the owner declined."""
+    fid = decision(capsys, monkeypatch)
+    draft(repo, path)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid, path)[0] == 1
+    agent_says(f"The draft at {path} records it. Promote {fid} to {path}?")
+    prompt(capsys, monkeypatch, "no")
+    assert [(r["id"], r["state"]) for r in pending(mem)] == [(fid, "declined")]
+    return fid
+
+
+def test_a_declined_promotion_holds_whatever_path_the_agent_picks_next(
+    mem, repo, capsys, monkeypatch
+):
+    fid = declined_promotion(mem, repo, capsys, monkeypatch)
+    other = "docs/decisions/0005-webhooks-for-partner-sync.md"
+    draft(repo, other)
+    code, out = promote(capsys, monkeypatch, fid, other)
+    assert code == 1, out
+    assert "Do not ask again" in out and f"Delete the draft {other}" in out, out
+    assert [r["state"] for r in pending(mem)] == ["declined"]
+
+
+def test_a_declined_promotion_still_holds_after_thirty_days(mem, repo, capsys, monkeypatch):
+    fid = declined_promotion(mem, repo, capsys, monkeypatch)
+    later(monkeypatch, 30)
+    assert "Do not ask again" in promote(capsys, monkeypatch, fid)[1]
+    later(monkeypatch, 340)  # 370 days after the no
+    assert "Do not ask again" not in promote(capsys, monkeypatch, fid)[1]
+
+
+def test_a_declined_end_still_goes_after_fourteen_days(mem, capsys, monkeypatch):
+    fid = added(owner_add(capsys, UV_RULE))
+    refused_end(capsys, monkeypatch, fid)
+    agent_says(f"It is stale. End {fid}?")
+    prompt(capsys, monkeypatch, "no")
+    later(monkeypatch, 30)
+    assert pending(mem) == []  # guard: other asks keep ASK_DAYS
+
+
+def test_a_new_draft_path_replaces_the_open_ask_and_shows_again(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    promote(capsys, monkeypatch, fid)
+    [line] = shown_lines(prompt(capsys, monkeypatch, "what next"))
+    agent_says(f"1. {line}")
+    other = "docs/decisions/0005-webhooks-for-partner-sync.md"
+    draft(repo, other)
+    promote(capsys, monkeypatch, fid, other)
+    assert [(r["path"], r["state"]) for r in pending(mem)] == [(other, "open")]
+    [line] = shown_lines(prompt(capsys, monkeypatch, "and now?"))
+    assert line.endswith(f"Promote {fid} to {other}?"), line
