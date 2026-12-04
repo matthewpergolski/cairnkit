@@ -121,7 +121,7 @@ stops before the home folder and the file system root.
   .sessions/{before,asked,stash}-<hash>.json  what a session heard once, written under a lock: facts before a command, stop events, the stash refusal of each agent (safe to delete)
   .sessions/live/<session>-<checkout>  a session in a turn in that checkout: holds its path, and the file time is the last event (safe to delete)
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
-  .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys]}]}: each change of a stated fact that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; a row goes after 14 days (safe to delete: the asks are lost)
+  .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys], "start": true (optional)}]}: each change of a stated fact, or promotion of a private decision record, that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; one row for each promotion of a fact, whatever its path; `start` marks a promotion to the first project ADR of the project, and a no to it holds for the project; a row goes after 14 days, a declined promotion after 365 days (safe to delete: the asks are lost)
   .usage/<writer>.log           lookups for the rank: one line per lookup, a time and a fact id (safe to delete)
   .auto-tidy-state.json         the state of `auto_tidy = "auto"` (safe to delete)
   .auto-tidy.lock               the lock for a retire
@@ -336,7 +336,7 @@ A change does not edit the fact. It adds a new state.
 | `status` | no | The new status. |
 | `reason` | with `status` | Why. |
 | `superseded_by` | with `superseded` | The id of the newer fact. |
-| `held_by` | with `promoted` | The path of the tracked file that now holds the rule (a rule file, doc, test or lint check). It must be a regular file in the repo (its real path too, after links), not in `.git` or the memory folder, and exist when the change is written. `memory change` stores it as a repo path with `/`. Later, `memory check` accepts a path that exists here or in the history of any branch. |
+| `held_by` | with `promoted` | The path of the tracked file that now holds the fact (a rule file, doc, project ADR, test or lint check). It must be a regular file in the repo (its real path too, after links), not in `.git` or the memory folder, and exist when the change is written. `memory change` stores it as a repo path with `/`. Later, `memory check` accepts a path that exists here or in the history of any branch. |
 | `scope` | no | `long` or `short`. `memory keep` writes `"scope": "long"`. |
 | `add_links` | no | Links to add. |
 | `remove_links` | no | Links to remove, each one the fact holds. A build before this field keeps the link, and its `memory check` names the record. |

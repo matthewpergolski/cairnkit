@@ -61,7 +61,7 @@ record format.
 | `event` | episodic | Something that happened, and its result. `happened_at` is the date of the event. | By score |
 | `lesson` | semantic | The reusable part of one or more events. Link it to the event with `--link caused_by:ID`. | By score |
 | `rule` | semantic | What an agent must or must not do. Enforced or advisory (see below). | First, all of them |
-| `decision` | semantic | A choice and its reason. | By score |
+| `decision` | semantic | A choice and its reason: a private decision record. A project ADR in the repo can hold it later (`promoted`). A promoted decision still loads, with a marker, until a landing branch holds its project ADR, for at most 90 days. See [Decision records](../README.md#decision-records). | By score |
 | `trap` | semantic | Something that looks right and is wrong. | By score, with a small extra weight |
 | `preference` | semantic | How the owner wants the work done. | By score, with a small extra weight |
 | `fact` | semantic | Any other true statement. This is the default kind. | By score |

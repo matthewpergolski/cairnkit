@@ -266,7 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--status", choices=STATUSES)
     p.add_argument("--reason", help="why (required with --status)")
     p.add_argument("--superseded-by", metavar="ID")
-    p.add_argument("--held-by", metavar="PATH", help="tracked file that now holds the rule")
+    p.add_argument("--held-by", metavar="PATH", help="tracked file that now holds the fact")
     p.add_argument("--link", action="append", help="<rel>:<id> to add")
     p.add_argument("--unlink", action="append", help="<rel>:<id> to remove")
     group = p.add_mutually_exclusive_group()

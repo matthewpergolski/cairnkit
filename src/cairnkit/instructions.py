@@ -51,6 +51,12 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   change them all. A fact that a person stated ends, moves or is replaced only on the owner's
   yes: the refusal prints the exact text to ask, with the question ("End ID?") last.
   A short-term note is still true later: `memory keep ID`.
+- **Project ADRs.** When the load lists project ADR folders, read the ADRs there before you
+  decide, cite the file, and do not copy an ADR into a fact. When you commit work that a lasting
+  decision shaped, and other contributors must follow that decision, write a draft ADR in the
+  form of the newest one, with no private context, and do not commit it. With no folder, the
+  draft is `docs/decisions/0001-SLUG.md` in MADR form. Run `memory change ID --status promoted
+  --held-by DRAFT --reason "..."` and ask what it prints. On a no, delete the draft.
 - **Pin, link, tidy.** `memory add "..." --pinned` loads a fact in each session.
   `memory change ID --link related:OTHER` links two facts. `memory tidy` lists what to clean.
 - **Look before you try.** `memory search WORDS --all` shows old facts with the

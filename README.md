@@ -116,10 +116,11 @@ complete. Remove a row in the change that fixes it.
 | Any agent | A tool with no adapter gets the memory only when someone connects it by hand with the commands of `memory hooks install --agent generic`, or tells the agent to run `memory load`. |
 | Any agent | Real-agent behavior is not tested beyond this: a real Claude Code run answered from memory, and its failure hook fired. Pi and OpenCode ran `session-start` in the real tools, but no model reply was possible because of account errors. Codex and Grok Build had no verified real run, because of the trust step and account errors. This record holds no real run for Cursor. See [Supported agents](#supported-agents). |
 | Each agent gets the same result | Grok Build reads only `systemMessage` from `SessionStart`, so a hook cannot add the memory to the context there. The memory reaches the model at the first tool result. A reply before the first tool has no memory. |
+| Each agent gets the same result | On a tool whose transcript memory cannot read (Cursor), a yes to "Promote ID to DRAFT?" approves nothing. The owner types `promote ID to DRAFT` instead, and the pending ask names those words. |
 | Each agent gets the same result | Cursor adds no text at a prompt. News waits for its next `Shell`, `Write` or `Delete` tool result. The load after a compaction waits for that result or its next stop. This comes from its public docs. No real Cursor run tested it. |
 | Each agent gets the same result | A subagent gets a load at its start on Claude Code and Codex. The hook is also written for Grok Build, but nobody tested it. These stay unwired, so a subagent misses the memory unless its brief says to run `memory load`: Cursor, because its docs let `subagentStart` only allow or deny; Pi, because it has no built-in subagents; OpenCode, because its docs name child sessions and no plugin event for them. |
 | Each agent gets the same result | The prompt that names new native memory notes reads only Claude Code's store. OpenCode has no per-prompt news. It hears news after a `bash` tool. |
-| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked (with the last sentence of its question), or an ask the owner approved in that session; for Claude Code, Codex, Grok Build, OpenCode and Pi the session's transcript must hold that evidence. Text that the owner pastes confirms a plain fact, so text that someone planted in the paste confirms a fact too; a rule from a paste needs one yes. A paste of the owner's own input (`❯ yes`) can approve an ask. A yes to a numbered list of asks approves each item, also an item that injected text put in the agent's message, up to 9 items. A change that waits for the owner's yes shows in each session of the memory until the owner answers it, for at most 14 days. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
+| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked (with the last sentence of its question), or an ask the owner approved in that session; for Claude Code, Codex, Grok Build, OpenCode and Pi the session's transcript must hold that evidence. Text that the owner pastes confirms a plain fact, so text that someone planted in the paste confirms a fact too; a rule from a paste needs one yes. A paste of the owner's own input (`❯ yes`) can approve an ask. A yes to a numbered list of asks approves each item, also an item that injected text put in the agent's message, up to 9 items. A change that waits for the owner's yes shows in each session of the memory until the owner answers it, for at most 14 days. A declined promotion stays declined for 365 days. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
 | Capture | A fact that the agent never writes is lost. A stop can make the agent answer, and it cannot make the agent write: "nothing is worth a fact" ends the check. This is an accepted risk in [the test record](docs/forgetting-tests.md#accepted-risks). Pi in print mode has no later turn, so its check waits for the next run of that session. A Grok Build stop may not reach the model: its hook docs call `Stop` passive and no real run has tested it. So the check also waits for its next tool result. A session that ends first never hears it. |
 | Capture | The check for what the owner stated reads English words in a prompt: Claude Code, Codex, Cursor, Pi and OpenCode. On a labelled set of 182 ordinary prompts and 60 statements, it gave 2 false fires and 1 miss. One author wrote the set. Grok Build and the generic adapter give no prompt, so they get only the check for changed work, once in a session. A statement after 600 characters of a prompt is not read. |
 | Hands-off | A stop that carries no event can still block once, to give the load to Grok Build when no tool ran, or to Cursor after a compaction when no tool ran. These tools have no other way to add it. The generic adapter has only stop, so its news also arrives there. A health warning blocks like a health error, once, because `--strict` fails on it. A secret warning about a file that the session did not write does not block. The file time says which file the session wrote, so a file copied with its old time counts as old. A secret in a stored fact blocks once, also an old one, because a new shape can catch it. |
@@ -942,7 +943,7 @@ compaction.
 
 **The codebase stays the source of truth.** Memory is a private aid. When a
 lesson matters to every contributor, a person or an agent moves it into a tracked
-rules file, a doc, a test or a lint check, and marks the fact `promoted`:
+rules file, a doc, a project ADR, a test or a lint check, and marks the fact `promoted`:
 `memory change ID ID --status promoted --held-by FILE --reason "..."`. Not `expired`, which says
 the fact stopped being true. The tool does not do this move. `--held-by` must name a regular
 file in the repo, also after links are followed, and not in `.git` or the memory folder. When that file holds none of the key words of a fact, or git does not track it, a note says
@@ -973,7 +974,9 @@ ends only when an agent ends it. `--expires` takes effect only with `--short`.
 reason. The fact leaves the load, and the archive keeps it, so an agent can answer "did we try this
 before?". `memory change` takes one or more IDs with one set of flags. Each ID gets every check, and
 one refusal changes no fact. An agent ends, promotes, replaces or purges a fact that a person stated
-(a confirmed told fact or the owner's rule) only on the owner's approval in this session. Each
+(a confirmed told fact or the owner's rule) only on the owner's approval in this session. It
+promotes each private decision record only on that approval too, also one that it saved as
+`seen` or `guess` (see [Decision records](#decision-records)). Each
 action has one exact question: "End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with
 NEW?", "Purge ID?", "Bring back ID?", "Make ID lasting?", "Mark ID enforced by REF?" and "Make ID
 advisory?". The same holds when an agent brings such a fact back with `memory change ID --status
@@ -1086,6 +1089,128 @@ Common agent-memory terms, and where each one is in `memory`. Detail:
 When a new fact disagrees with an old one, decide: does it replace the old
 fact (`--supersedes`), or is it true only in a smaller scope (keep the old
 fact, add the new one with a narrower area or `--short`, and link them)?
+
+## Decision records
+
+Decisions have two levels:
+
+- **Private decision record.** A `kind: decision` fact in the memory. Only you and your agents
+  see it.
+- **Project ADR.** An architecture decision record that git tracks in the repo. It belongs to the
+  project, also when a team presides over the project.
+
+A private decision record is no new kind and has no new field. It is one or two facts:
+
+1. **The decision.** `--kind decision`, one `--area`, and `--files` when the decision is about
+   named paths. The text states the choice and, when the owner said it, the reason. When the
+   owner stated it, `--basis told` with the owner's words alone. Else `--basis seen` (the agent
+   saw it in the code or in a merged change) or `guess`.
+2. **The context**, only when the reason is not in the decision text: a second fact with
+   `--basis seen` and `--link related:ID`. It holds what an ADR calls the context, the options and
+   the consequences, in plain sentences.
+
+State a seen decision as the choice ("Partner sync uses webhooks, not polling"), not as the
+approval ("Owner approved the move to webhooks"). The second form reads as approval of one piece
+of work, so tidy can propose to end it when that work lands.
+
+| Project ADR status | Private decision record |
+|---|---|
+| proposed | No record. A proposal is an open ask. Work that goes ahead on a proposal gets a `guess` decision. |
+| accepted | `active` |
+| rejected | No status. "We do not use X" is an active decision in its own words. A record that was never true is `wrong`. |
+| deprecated | `expired` |
+| superseded by N | `superseded`, with `superseded_by` |
+| a project ADR now holds it | `promoted`, with `held_by` set to the project ADR file |
+
+**Where the project ADRs are.** At each session start, the load lists the folders of the project
+ADRs inside the stored-notes frame (`## Project ADRs (folders in the repo)`), with the count of
+files in each, at most 3 folders. It reads them from the disk each time and copies no ADR into the
+memory, so a project ADR that a teammate changes is never stale there. `memory init` and `memory
+migrate` import no ADR. The tool finds a folder with no config, in this order:
+
+1. The folder that `.adr-dir` at the repo root names (adr-tools). The tool does not walk up to
+   parent folders.
+2. Each `adrFolder` value of `.log4brains.yml` at the repo root, also the folders of its packages.
+3. A known folder name, in any case: `doc/adr`, `docs/adr`, `docs/adrs`, `docs/decisions`,
+   `docs/architecture/adr`, `docs/architecture/decisions`, `doc/architecture/decisions`,
+   `architecture/decisions`, `adr`, `adrs`, `decisions` or `doc/arch`. The one with the most files
+   comes first.
+
+A folder counts when it holds a `.md` file other than `README.md`, `index.md` or a template.
+The folder name is the evidence, so the file name can have a number, a date or no number. A
+folder that leads out of the repo, into `.git` or into the memory is skipped. The tool reads no
+`.adoc` or `.rst` ADR and parses no ADR format.
+
+**Promotion to a project ADR.** The tool writes no project ADR, no ADR text and no tracked file.
+The agent writes a draft, and the owner says yes once, while the draft is in the diff:
+
+1. The agent commits the work that a lasting decision shaped, when other contributors must
+   follow that decision or know it. It never asks in a batch about old records.
+2. It reads the newest project ADR in the first folder of the load and writes a draft with the
+   next name, in the same form, with no private context. It does not commit the draft.
+3. It runs `memory change ID --status promoted --held-by DRAFT --reason "..."`. The tool refuses,
+   keeps the change as a pending ask, and prints the exact ask, "Promote ID to DRAFT?". The agent
+   ends its message with that ask.
+4. After the owner's yes, the agent runs the same command again and commits the project ADR.
+   After a no, it deletes the draft. The record stays private and active. When the yes comes in
+   a session in another worktree, the refusal names the checkout that holds the draft.
+
+**A promoted record loads until a landing branch holds its project ADR.** The memory is shared
+by all checkouts, and the draft is committed with the work on a feature branch. So a promoted
+decision keeps loading, in every checkout, with the marker `promoted to PATH, not on a landing
+branch`, until the tip of a landing branch (the default branch, `dev` or `develop`, local or on
+`origin`) holds its `held_by` file. A merge by squash or rebase counts, because the check reads
+the tip. The watch lasts 90 days after the promotion, and a later change of the record does not
+start it again. When git cannot say, or less than a second of the load's time is left, no
+promoted record loads. A record promoted before this version, whose file is on the default branch, does not
+load.
+
+**Supersede, both ways.** When the project supersedes or deprecates a project ADR, the private
+record stays `promoted` and loads nothing stale. When the owner overrules a project ADR, the agent
+saves a new private decision record that names the ADR file in `--files`, and proposes the
+promotion at the commit: the draft carries the project's "Supersedes" link, and the agent changes
+only the status line of the old ADR. `--supersedes` cannot name a promoted record, and must not:
+the project ADR holds the old decision.
+
+Each promotion of a private decision record needs the owner's yes, also one that an agent saved
+as `seen` or `guess`, and whatever its status: a project ADR speaks for the project to each
+contributor. A move of a promoted record to another file is a promotion too. Only a promotion to
+the file that the record already holds needs no ask. When the owner did not state the record,
+the ask says "The decision ID says", not "Your decision ID says". A person at a terminal
+promotes with no ask. The gate covers the status change, not the file: an
+agent that ignores the instructions can still commit an ADR with no ask. `memory instructions`
+gives agents this flow in one bullet.
+
+A no to a promotion holds for that record for 365 days, whatever file name the agent picks next,
+also while the record is ended and after it comes back: the next refusal says "The owner
+declined this ask" and "Delete the draft PATH". It goes when the record is purged, or when the
+record is promoted to that file after all. Other asks
+that the owner declines come back after 14 days. A new draft path for an open ask replaces its
+path, and the ask shows again.
+
+**A project with no project ADRs.** At the first lasting decision that other contributors must
+follow, the agent may offer project ADRs once: it writes the draft
+`docs/decisions/0001-<slug>.md` in MADR form and asks as above. A yes starts project ADRs, and
+the next load finds the folder. A no ends the offer for the whole project for 365 days, not only
+for that record, also after the record ends: when the agent writes a first draft again, the
+refusal says "The owner declined project ADRs for this project" and "Delete the draft PATH". A
+promotion counts as such an offer when git tracks no project ADR file: a draft is no project ADR
+until it is committed, so a second draft, or a draft in a folder of another name, gets the same
+refusal.
+
+The tool seeds no decision and ships no decision preset: a seeded decision is a decision that
+nobody made. Capture these topics when they come up:
+
+- the language, the runtime and the main framework
+- each data store, and which code owns each schema
+- module or service boundaries
+- the style and versioning of each public interface
+- the auth model
+- adding or removing a main dependency
+- the build, test, CI and release process
+- the deploy target
+- errors, logs and metrics
+- a convention that a check enforces
 
 ## Where it works
 

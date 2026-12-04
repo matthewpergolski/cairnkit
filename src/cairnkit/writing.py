@@ -16,12 +16,13 @@ from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
-    LINK_NAME,
     branch_exists,
     branch_tip,
     current_branch,
     default_branch,
+    disk_spelling,
     merged_checker,
+    repo_path_problem,
     run_git,
     writer_name,
 )
@@ -757,7 +758,7 @@ def change_fact(memory: Memory, args) -> None:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for fact_id in ids:
         print(f"changed {fact_id}")
-    for state in told:
+    for state in filter(person_said, told):
         print(
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "
             f"by {approval.verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
@@ -881,27 +882,34 @@ def _held_by_path(memory: Memory, args, ids: list[str]) -> str:
     [rel] = clean_files(memory.project.root, [args.held_by], flag="--held-by")
     problem = _held_by_problem(memory, rel)
     if problem:
-        raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds the rule.")
-    return rel
+        where = _checkout_with(memory, rel) if problem == "does not exist" else None
+        there = (
+            f" It is in the checkout {clean_path(where)}: run this command there." if where else ""
+        )
+        raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds it.{there}")
+    return disk_spelling(memory.project.root, rel)
+
+
+def _checkout_with(memory: Memory, rel: str) -> Path | None:
+    """Another checkout of the project that holds the file rel: an agent of a later session
+    can run a pending promotion in a checkout where the draft is not."""
+    root = memory.project.root.resolve()
+    for checkout in memory.project.checkouts:
+        if checkout.resolve() == root or repo_path_problem(checkout, memory.dir, rel):
+            continue
+        if (checkout / rel).is_file():
+            return checkout
+    return None
 
 
 def _held_by_problem(memory: Memory, rel: str) -> str | None:
     """Why the repo path rel is no file for held_by, or None. The check uses the real path, so a
     link cannot lead out of the repo, into .git or into the memory."""
-    root = memory.project.root.resolve()
+    problem = repo_path_problem(memory.project.root, memory.dir, rel)
+    if problem:
+        return problem
     try:
-        real = (root / rel).resolve()
-    except (OSError, RuntimeError):
-        return "cannot be read"
-    memory_dir = memory.dir.resolve()
-    if PurePosixPath(rel).parts[0] == LINK_NAME or memory_dir in (real, *real.parents):
-        return "is in the memory folder"
-    if root not in real.parents:
-        return "leads outside the repo"
-    if ".git" in (*PurePosixPath(rel).parts, *real.relative_to(root).parts):
-        return "is in .git"
-    try:
-        mode = os.stat(real).st_mode
+        mode = os.stat(memory.project.root / rel).st_mode
     except OSError:
         return "does not exist"
     if stat.S_ISDIR(mode):
@@ -939,7 +947,7 @@ def _held_by_notes(memory: Memory, rel: str, states: list[dict]) -> list[str]:
     project, notes = memory.project, []
     if project.is_git and not is_tracked(project, rel):
         notes.append(
-            f"note: git does not track {rel}. Commit it, or other checkouts do not have the rule."
+            f"note: git does not track {rel}. Commit it, or other checkouts do not have it."
         )
     words = _file_words(project.root / rel)
     lost = [(s["id"], t) for s in states if (t := _key_terms(s)) and not _holds(words, t)]
@@ -953,7 +961,7 @@ def _held_by_notes(memory: Memory, rel: str, states: list[dict]) -> list[str]:
         if got > score:
             best, score = peer, got
     hint = (
-        f"{best} holds them. If it holds the rule, run: memory change {ids} --status promoted "
+        f"{best} holds them. If it holds the fact, run: memory change {ids} --status promoted "
         f'--held-by {best} --reason "..."'
         if best
         else "Check the path."

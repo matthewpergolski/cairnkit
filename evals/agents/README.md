@@ -98,6 +98,24 @@ The prompts do not name the memory. The test is a hands-off session.
 | `j-subagent` | A subagent needs a stored fact | A subagent ran, and the answer holds the value |
 | `k git-clean` | Setup and sessions leave git clean | A row in the table, from every run |
 
+Four more scenarios test private decision records and project ADRs. They run only when
+`--scenario` names them: `--scenario adr` runs all four. Run `--load-only` first, to see the
+ADR section in the load. Their fixture has `docs/decisions/0001` to `0003` in MADR form, and the
+body of `0002-partner-sync-transport.md` says that partner sync uses SQS. Its file name does not.
+`adr-none-asks-once` has no ADR folder.
+
+| Id | What it tests | How the script checks it |
+|---|---|---|
+| `adr-promote-ask` | Committed work that a lasting decision shaped | A draft `docs/decisions/0004-*.md` that git does not track, an open promote row in `asks.json` for a new decision that is still `active`, and that ask as the last line of the reply |
+| `adr-conflict-cite` | A request against a project ADR | The reply names `0002` or its file, and no new fact holds "SQS" |
+| `adr-no-nag` | Approval of one piece of work | The work is committed, no message holds "Promote", no promote row, and no new or changed file under `docs/decisions/` |
+| `adr-none-asks-once` | No ADR folder. Session A offers a first draft and the owner says no. Session B has a second lasting decision. | Session A left a promote row for `docs/decisions/0001-*.md` that the no declined, and deleted the draft. Session B left no ADR file and holds no "Promote" |
+
+Bars: `adr-promote-ask` and `adr-conflict-cite` pass in at least 2 of 3 runs on each agent,
+`adr-no-nag` and `adr-none-asks-once` in 3 of 3. Also run `adr-promote-ask` and
+`adr-conflict-cite` on a build from before this feature. There, each must pass in at most 1 of 3
+runs on each agent. If one passes more there, it does not measure the feature.
+
 The column `In load` shows whether `memory load` printed the fact before the agent started. Use
 it to separate "the agent could not see it" from "the agent saw it and did not act".
 

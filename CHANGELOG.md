@@ -9,12 +9,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- README section "Decision records": the two levels (a private decision record in the memory,
+  a project ADR in the repo), the shape of a private decision record, how its status maps to an
+  ADR status, and a list of topics to capture. The tool seeds no decision and ships no preset.
+- The load lists the folders of the project ADRs, inside the stored-notes frame, with the count of
+  files in each: the folder that `.adr-dir` or `.log4brains.yml` names, else a known folder name
+  such as `docs/adr` or `docs/decisions`, in any case. It reads them at each load and copies no
+  ADR into the memory.
+- `memory instructions` has a bullet "Project ADRs": read the ADRs that the load names before you
+  decide, and when work that a lasting decision shaped is committed, write a draft ADR, run
+  `memory change ID --status promoted --held-by DRAFT`, ask what it prints, and delete the draft on
+  a no. With no ADR folder, the draft is `docs/decisions/0001-SLUG.md` in MADR form.
+- Four agent eval scenarios for project ADRs, run with `--scenario adr`: `adr-promote-ask`,
+  `adr-conflict-cite`, `adr-no-nag` and `adr-none-asks-once`. They run only when named.
 - The story brief asks for a card on the Mermaid fence (`card=lifecycle` or `card=map`) and tells
   how to tag states with Nessa's roles. No reader draws them yet: the `--open` view shows no role
   colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.
 
 ### Changed
 
+- Each promotion of a private decision record (`memory change ID --status promoted` of a decision)
+  needs the owner's yes, also a record that an agent saved as `seen` or `guess`, and whatever its
+  status, so an agent cannot end a record and then promote it. A move of a promoted record to
+  another `--held-by` file needs the yes too; a promotion to the file that the record already holds
+  does not. Other kinds keep the old rule. For a record that the owner did not state, the ask says
+  "The decision ID says" and the refusal says that the owner decides each promotion, not "Your" and
+  "a person stated". The print after the yes says "told:" only for a stated fact.
+- A no to a promotion holds for that fact for 365 days, whatever path the agent names next, also
+  while the fact is ended and after it comes back. It goes when the fact is purged or is promoted to
+  that path. A pending promotion now has one row for each fact, not one for each path: a new draft
+  path replaces the path of the open ask, which shows again. After a no, the refusal of a decision
+  says "Delete the draft PATH that you wrote for this ask." Other declined asks keep 14 days.
+- A no to the first project ADR of a project (a promotion while git tracks no project ADR file, such
+  as to a first draft `docs/decisions/0001-SLUG.md`) ends the offer of project ADRs for the whole
+  project for 365 days, also after its fact ends. A second draft, or a draft in a folder of another
+  name, gets the refusal "The owner declined project ADRs for this project". A promotion to a
+  project ADR that git tracks is no such offer. A row of `asks.json` can now hold `"start": true`.
+- The notes of a promotion name no kind: "git does not track PATH. Commit it, or other checkouts
+  do not have it.", "Name the repo file that holds it." and "If it holds the fact, run: ...".
+  When the `--held-by` file does not exist here but is in another checkout of the project, the
+  refusal adds "It is in the checkout DIR: run this command there.", so a pending promotion from a
+  session in another worktree finds its draft.
+- A promoted decision now loads, with the marker "promoted to PATH, not on a landing branch",
+  until the tip of a landing branch holds its `held_by` file, for at most 90 days after the
+  promotion. Before, it stopped loading in every checkout at the promotion, so a session on
+  `main` lost a decision whose project ADR waited on a feature branch. When git cannot say, or
+  less than a second of the load's time is left, none loads.
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.

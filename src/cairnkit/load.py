@@ -18,11 +18,12 @@ from cairnkit import (
     install_source,
     landed,
     plainfile,
+    project_adrs,
     rule_notices,
     usage,
 )
 from cairnkit.check import read_health, untold_owner_notes
-from cairnkit.clock import now
+from cairnkit.clock import now, parse_time
 from cairnkit.discover import DISCOVER
 from cairnkit.envsecrets import EnvValues
 from cairnkit.init import real_folder_warning
@@ -67,6 +68,10 @@ NOTE_LINES = 8
 # A note in the load uses no budget, so a cap keeps room for facts: a third of the session budget.
 NOTE_WORDS = 200
 TITLE = re.compile(r"# +\S")
+# A promoted decision loads while no landing branch holds its project ADR, at most this long.
+WATCH_DAYS = 90
+WATCH_MAX = 50
+WATCH_RESERVE = 1.0  # the seconds of the load budget that the watch leaves to the rest of the load
 
 
 def changed_paths(root: Path, branch: str | None) -> list[str]:
@@ -163,6 +168,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     other_short = [s for s in states if s.get("scope") == "short" and not mine(s)]
     long = [s for s in states if s.get("scope", "long") == "long"]
     paths = changed_paths(root, branch)
+    long += [s for s in unlanded(memory, moment) if not area or s.get("area") == area]
     areas = areas_for_paths(paths, memory.config["areas"])
     words = branch_words(branch)
 
@@ -260,6 +266,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         if branch_note:
             out.append(f"## Branch notes (branches/{branch}.md)")
             out += [f"- [branch] {clean(x)}" for x in branch_note]
+    out += adr_lines(memory)
     out.append(FRAME_FOOTER)
     cut = memory.project.is_git and deadline.git_cuts() > cuts
     held = len(other_short) if cut and not branch else 0
@@ -282,6 +289,47 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         shown_ids = {s["id"] for s in short_shown + long_shown}
         out += _explain(short + long, shown_ids, moment, areas, words, used_at)
     return out
+
+
+def unlanded(memory: Memory, moment) -> list[dict]:
+    """The promoted decisions whose project ADR no landing branch holds yet, so that each
+    checkout still loads them: the ADR may sit on a feature branch. None load when git cannot
+    say, or when less than WATCH_RESERVE of the load budget is left. Each copy has `unlanded`,
+    for its marker."""
+    if deadline.left() < WATCH_RESERVE:
+        return []
+    found = []
+    for state in memory.states.values():
+        if state.get("status") != "promoted" or state.get("kind") != "decision":
+            continue
+        # The watch runs from the change that promoted it: a later --link starts no new watch.
+        promotions = [c for c in state.get("history") or [] if c.get("status") == "promoted"]
+        with contextlib.suppress(TypeError, ValueError, KeyError):
+            at = parse_time(str(promotions[-1]["at"])) if promotions else None
+            if state.get("held_by") and at and (moment - at).days < WATCH_DAYS:
+                found.append((at, state))
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    watched = [state for _, state in found[:WATCH_MAX]]
+    if not watched:
+        return []
+    with deadline.within(deadline.left() - WATCH_RESERVE):
+        held = landed.held_on_landing(memory.project.root, [s["held_by"] for s in watched])
+    if held is None:
+        return []
+    return [{**s, "unlanded": True} for s in watched if s["held_by"] not in held]
+
+
+def adr_lines(memory: Memory) -> list[str]:
+    """The project ADR folders, read from the disk at each load, never copied. A config file in
+    the repo names a folder, so the lines go inside the frame, as data. A read that fails gives
+    no lines: the load never fails on it."""
+    places: tuple[project_adrs.AdrPlace, ...] = ()
+    with contextlib.suppress(Exception):
+        places = project_adrs.find(memory.project.root, memory.dir)
+    if not places:
+        return []
+    lines = [f"- {clean(place.path)}: {len(place.files)} file(s)" for place in places]
+    return ["## Project ADRs (folders in the repo)", *lines]
 
 
 def _explain(
