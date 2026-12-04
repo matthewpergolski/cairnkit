@@ -32,15 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again. Remove the card or fix it. `save` notes a class that is no state role. The note does not
   stop the save.
 
-### Fixed
-
-- With no signal about the work, an old fact in a busy area loads again. The place that each area
-  keeps in the load went to its newest fact, which loaded anyway, so newer facts in the same area
-  crowded out an old fact each time. The place now goes to the oldest fact of the area, and a trap
-  still holds it first. The cost: a wrong fact that nobody ends loads more often (a wrong plain fact
-  in about .45 of loads, not .12; a wrong trap stays at about .90). See [the test record](docs/forgetting-tests.md#results-the-oldest-fact-holds-the-place).
-
-## [0.4.0] - 2026-11-29
+## [0.4.0] - 2026-12-03
 
 ### Added
 
@@ -646,6 +638,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With no signal about the work, an old fact in a busy area loads again. The place that each area
+  keeps in the load went to its newest fact, which loaded anyway, so newer facts in the same area
+  crowded out an old fact each time. The place now goes to the oldest fact of the area, and a trap
+  still holds it first. The cost: a wrong fact that nobody ends loads more often (a wrong plain fact
+  in about .45 of loads, not .12; a wrong trap stays at about .90). See [the test record](docs/forgetting-tests.md#results-the-oldest-fact-holds-the-place).
 - `memory docs` in a project other than cairnkit now gives each component page `kind: service`.
   Before, it wrote `kind: module`, which Nessa Docs does not know, so the Nessa reader refused
   the pages and then the whole atlas. Run `memory docs --force` once to rewrite the pages; until
