@@ -125,7 +125,7 @@ def _live(memory: Memory, row: dict, moment: float) -> bool:
     if row.get("start") and row["state"] == "declined":  # a no to project ADRs
         return moment - row["at"] < DECLINED_DAYS * 86400
     state = memory.fact(row["id"])
-    if state is None or not owner_evidence.needs_owner(memory, state, row["status"]):
+    if state is None or not owner_evidence.needs_owner(memory, state, row["status"], row["path"]):
         return False  # for example, the owner ended the fact at a terminal
     if _made(state, row):
         return False

@@ -263,6 +263,66 @@ def test_an_agent_promotes_a_seen_trap_with_no_ask(mem, repo, capsys, monkeypatc
     assert code == 0, out  # guard: other kinds keep the old rule
 
 
+def test_an_agent_cannot_end_a_seen_decision_and_then_promote_it_with_no_ask(
+    mem, repo, capsys, monkeypatch
+):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    code, out = as_agent(monkeypatch, capsys, "change", fid, "--status", "expired", "--reason", "x")
+    assert code == 0, out  # guard: ending a seen fact stays free
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 1 and f"Promote {fid} to {DRAFT}?" in out, out
+    assert status(mem, fid) == "expired"
+    assert [(r["id"], r["path"], r["state"]) for r in pending(mem)] == [(fid, DRAFT, "open")]
+
+
+def test_an_agent_moves_a_promoted_decision_to_another_file_only_on_the_owners_ask(
+    mem, repo, capsys, monkeypatch
+):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    put(repo, "README.md", f"{DECISION}\n")
+    prompt(capsys, monkeypatch, "Commit it.")
+    code, out = promote(capsys, monkeypatch, fid, "README.md")
+    assert code == 1 and f"Promote {fid} to README.md?" in out, out
+    assert [r.get("held_by") for r in facts(mem) if r["id"] == fid][-1] == DRAFT
+    assert [(r["path"], r["state"]) for r in pending(mem)] == [("README.md", "open")]
+
+
+def test_an_agent_promotes_a_promoted_decision_to_its_own_file_again_with_no_ask(
+    mem, repo, capsys, monkeypatch
+):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    prompt(capsys, monkeypatch, "Commit it.")
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 0, out  # guard: the same path changes nothing that the owner decides
+
+
+def test_an_open_promotion_ask_goes_when_the_record_is_promoted_to_its_path(
+    mem, repo, capsys, monkeypatch
+):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid)[0] == 1
+    assert [r["state"] for r in pending(mem)] == ["open"]
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    assert pending(mem) == []
+
+
+def test_an_open_promotion_ask_goes_when_the_record_is_purged(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    prompt(capsys, monkeypatch, "Commit it.")
+    assert promote(capsys, monkeypatch, fid)[0] == 1
+    assert main(["purge", fid, "--reason", "x", "--yes"]) == 0
+    assert pending(mem) == []
+
+
 def test_a_person_at_a_terminal_promotes_a_decision_with_no_ask(mem, repo, capsys, monkeypatch):
     fid = decision(capsys, monkeypatch)
     draft(repo)
@@ -315,6 +375,21 @@ def test_a_declined_promotion_still_holds_after_thirty_days(mem, repo, capsys, m
     assert "Do not ask again" in promote(capsys, monkeypatch, fid)[1]
     later(monkeypatch, 340)  # 370 days after the no
     assert "Do not ask again" not in promote(capsys, monkeypatch, fid)[1]
+
+
+def test_a_declined_promotion_holds_after_the_record_ends_and_comes_back(
+    mem, repo, capsys, monkeypatch
+):
+    fid = declined_promotion(mem, repo, capsys, monkeypatch)
+    code, out = as_agent(monkeypatch, capsys, "change", fid, "--status", "expired", "--reason", "x")
+    assert code == 0, out
+    other = decision(capsys, monkeypatch, text=OTHER_DECISION)
+    second = "docs/decisions/0006-partner-auth-uses-oauth.md"
+    draft(repo, second)
+    assert promote(capsys, monkeypatch, other, second)[0] == 1  # writes asks.json again
+    assert main(["change", fid, "--status", "active", "--reason", "x"]) == 0
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 1 and "Do not ask again" in out, out
 
 
 def test_a_declined_end_still_goes_after_fourteen_days(mem, capsys, monkeypatch):

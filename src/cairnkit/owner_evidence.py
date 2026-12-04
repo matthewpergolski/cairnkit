@@ -1439,15 +1439,16 @@ class Gate:
         return self.verdict is None or self.verdict.bound
 
 
-def needs_owner(memory: Memory, state: dict, status: str | None) -> bool:
+def needs_owner(memory: Memory, state: dict, status: str | None, path: str | None = None) -> bool:
     """A change of `state` to `status` needs the owner: it moves a fact that a person stated out
     of active, purges it, brings it back into force (unless auto-tidy ended it), makes a stated
     rule lasting, or moves it between enforced and advisory. A fact that holds a built-in secret
     shape is free to purge: a `.env` value that any process in the checkout can write does not
-    make it so (`shaped`). Each promotion of a private decision record needs the owner, whoever
-    wrote it: a project ADR speaks for the project to each contributor."""
+    make it so (`shaped`). Each promotion of a private decision record to `path` needs the
+    owner, whoever wrote it and whatever its status: a project ADR speaks for the project to each
+    contributor. Only a promotion that the record already has, to the same path, is free."""
     if status == "promoted" and state.get("kind") == "decision":
-        return state.get("status") == "active"
+        return not (state.get("status") == "promoted" and state.get("held_by") == path)
     if status not in ACTIONS or not person_said(state):
         return False
     words = state.get("owner_words")
@@ -1495,7 +1496,7 @@ def gate(
     --apply`. Each fact that a person stated needs the
     owner's approval of `status` in this session (`names_ids`); a person at a terminal needs
     none."""
-    told = [state for state in states if needs_owner(memory, state, status)]
+    told = [state for state in states if needs_owner(memory, state, status, path)]
     if not told or not running_tool():
         return Gate()
     ids = [state["id"] for state in told]

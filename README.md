@@ -1156,14 +1156,18 @@ only the status line of the old ADR. `--supersedes` cannot name a promoted recor
 the project ADR holds the old decision.
 
 Each promotion of a private decision record needs the owner's yes, also one that an agent saved
-as `seen` or `guess`: a project ADR speaks for the project to each contributor. When the owner
-did not state the record, the ask says "The decision ID says", not "Your decision ID says". A
-person at a terminal promotes with no ask. The gate covers the status change, not the file: an
+as `seen` or `guess`, and whatever its status: a project ADR speaks for the project to each
+contributor. A move of a promoted record to another file is a promotion too. Only a promotion to
+the file that the record already holds needs no ask. When the owner did not state the record,
+the ask says "The decision ID says", not "Your decision ID says". A person at a terminal
+promotes with no ask. The gate covers the status change, not the file: an
 agent that ignores the instructions can still commit an ADR with no ask. `memory instructions`
 gives agents this flow in one bullet.
 
-A no to a promotion holds for that record for 365 days, whatever file name the agent picks next:
-the next refusal says "The owner declined this ask" and "Delete the draft PATH". Other asks
+A no to a promotion holds for that record for 365 days, whatever file name the agent picks next,
+also while the record is ended and after it comes back: the next refusal says "The owner
+declined this ask" and "Delete the draft PATH". It goes when the record is purged, or when the
+record is promoted to that file after all. Other asks
 that the owner declines come back after 14 days. A new draft path for an open ask replaces its
 path, and the ask shows again.
 

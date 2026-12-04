@@ -28,14 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Each promotion of a private decision record (`memory change ID --status promoted` of a
-  decision) needs the owner's yes, also a record that an agent saved as `seen` or `guess`. Other
-  kinds keep the old rule. For a record that the owner did not state, the ask says "The decision
-  ID says" and the refusal says that the owner decides each promotion, not "Your" and "a person
-  stated". The print after the yes says "told:" only for a stated fact.
-- A no to a promotion holds for that fact for 365 days, whatever path the agent names next. A
-  pending promotion now has one row for each fact, not one for each path: a new draft path
-  replaces the path of the open ask, which shows again. After a no, the refusal of a decision
+- Each promotion of a private decision record (`memory change ID --status promoted` of a decision)
+  needs the owner's yes, also a record that an agent saved as `seen` or `guess`, and whatever its
+  status, so an agent cannot end a record and then promote it. A move of a promoted record to
+  another `--held-by` file needs the yes too; a promotion to the file that the record already holds
+  does not. Other kinds keep the old rule. For a record that the owner did not state, the ask says
+  "The decision ID says" and the refusal says that the owner decides each promotion, not "Your" and
+  "a person stated". The print after the yes says "told:" only for a stated fact.
+- A no to a promotion holds for that fact for 365 days, whatever path the agent names next, also
+  while the fact is ended and after it comes back. It goes when the fact is purged or is promoted to
+  that path. A pending promotion now has one row for each fact, not one for each path: a new draft
+  path replaces the path of the open ask, which shows again. After a no, the refusal of a decision
   says "Delete the draft PATH that you wrote for this ask." Other declined asks keep 14 days.
 - A no to the first project ADR of a project (a promotion to the only project ADR file in the
   repo, such as a first draft `docs/decisions/0001-SLUG.md`) ends the offer of project ADRs for
