@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A take-back beside a quote ends the yes of the turn before. After a yes to `1. End ID?`, the
+  prompt `no, "Do not end it, I still need this rule."` started no turn: the quoted sentence
+  removed the whole line with the `no,`, so no typed words stayed and the change still ran. Now a
+  word typed beside a quoted sentence starts a turn. The quote is still not the owner's words,
+  and a prompt of only a quoted sentence still starts no turn.
 - A yes that quotes the asks it answers approves them. A reply such as `sure: "1. ASK 1` /
   `2. ASK 2"`, or `sure:` with the asks in `>` lines or a paste, approved nothing: the quote
   removed the whole line with `sure:`, or the quoted lines vetoed the yes as someone else's

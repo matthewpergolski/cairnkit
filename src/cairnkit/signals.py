@@ -286,22 +286,24 @@ def _reverts(root, state: dict) -> list[str]:
     return found
 
 
-def without_quoted_sentences(text: str) -> str:
+def without_quoted_sentences(text: str, keep_rest: bool = False) -> str:
     """The text with each quoted sentence gone, and with the rest of the sentence or line that
-    holds it, so that no stub of it reads as the owner's words."""
+    holds it, so that no stub of it reads as the owner's words. With `keep_rest`, only the
+    quotes go: a word typed beside a quote, such as `no,`, stays."""
     stops = [stop.end() for stop in SENTENCE_STOP.finditer(text)]
     kept, at = [], 0
     for quote in QUOTE_PAIR.finditer(text):
         inner = quote[0][1:-1]
         if len(inner.split()) < QUOTE_WORDS or not QUOTE_SENTENCE_END.search(inner):
             continue
-        before = bisect_left(stops, quote.start() + 1) - 1
-        start = max(at, stops[before] if before >= 0 else 0)
-        end = quote.end()
-        if not inner.rstrip().endswith((".", "!", "?")):
-            after = bisect_left(stops, end + 1)
-            end = stops[after] if after < len(stops) else len(text)
-        kept += [text[at:start], " "]
+        start, end = quote.span()
+        if not keep_rest:
+            before = bisect_left(stops, start + 1) - 1
+            start = stops[before] if before >= 0 else 0
+            if not inner.rstrip().endswith((".", "!", "?")):
+                after = bisect_left(stops, end + 1)
+                end = stops[after] if after < len(stops) else len(text)
+        kept += [text[at : max(at, start)], " "]
         at = max(at, end)
     return "".join([*kept, text[at:]])
 
@@ -364,9 +366,10 @@ def starts_a_turn(text: str) -> bool:
     drops, such as a command of this tool, or pasted their own input with nothing beside it. A
     prompt that a tool wrote (TOOL_PROMPT) or one with no typed words (another paste, such as a
     shell log that starts with the same glyph, or a side agent's note with no reply) does not
-    start a turn."""
+    start a turn. A quoted sentence is not typed, but a word beside it is: `no, "..."` takes back
+    the yes of the turn before."""
     rest = NOT_TYPED.sub("\n", text)
-    if not TOOL_PROMPT.match(rest) and without_quoted_sentences(rest).strip():
+    if not TOOL_PROMPT.match(rest) and without_quoted_sentences(rest, keep_rest=True).strip():
         return True
     parts = owner_parts(text)
     return bool(parts.own_input) and parts.input_alone

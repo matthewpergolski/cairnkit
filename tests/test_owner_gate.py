@@ -1143,6 +1143,55 @@ def test_a_no_beside_a_pointer_ends_the_approval_of_the_turn_before(mem, capsys,
     assert code == 1, out
 
 
+def yes_then(capsys, monkeypatch, words):
+    """A yes to `1. End A?`, then the owner's next prompt. Returns the exit code of the end."""
+    a = added(owner_add(capsys, RULE_A))
+    prompt(capsys, monkeypatch, "tidy the rules")
+    agent_says(f"It looks stale.\n1. End {a}?")
+    prompt(capsys, monkeypatch, "yes")
+    prompt(capsys, monkeypatch, words.format(a=a))
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "stale")
+    return code, out
+
+
+# A typed word beside a quoted sentence starts a turn, though the quote is not typed.
+TAKE_BACKS = [
+    'no, "Do not end it, I still need this rule."',
+    "no, “Do not end it, I still need this rule.”",
+    'wait, "Do not end it, I still need this rule."',
+    # A quote with no sentence end of its own takes the rest of its line too.
+    '"I still need this rule. Keep it" - stop.',
+    "no, do not end it, I still need this rule.",
+]
+
+
+@pytest.mark.parametrize("words", TAKE_BACKS)
+def test_a_take_back_beside_a_quote_ends_the_approval(mem, capsys, monkeypatch, words):
+    code, out = yes_then(capsys, monkeypatch, words)
+    assert code == 1, out
+
+
+def test_a_quoted_sentence_alone_starts_no_turn(mem, capsys, monkeypatch):
+    """A quote is not typed, so a prompt of only a quoted sentence leaves the turn open."""
+    code, out = yes_then(capsys, monkeypatch, '"Do not end it, I still need this rule."')
+    assert code == 0, out
+
+
+def test_a_typed_word_beside_a_quote_does_not_bind_the_quote(mem, capsys, monkeypatch):
+    prompt(capsys, monkeypatch, f'no, "{RULE_A} It breaks the weekend."')
+    _, out = agent_try(capsys, monkeypatch, RULE_A, "--kind", "rule", "--basis", "told")
+    assert "told: not confirmed" in out, out
+
+
+def test_a_sure_beside_a_quoted_ask_still_approves_it(mem, capsys, monkeypatch):
+    a = added(owner_add(capsys, RULE_A))
+    prompt(capsys, monkeypatch, "tidy the rules")
+    agent_says(f"It looks stale.\n1. End {a}?")
+    prompt(capsys, monkeypatch, f'sure: "1. End {a}?"')
+    code, out = agent_change(capsys, monkeypatch, a, "--status", "expired", "--reason", "stale")
+    assert code == 0, out
+
+
 # A big one-line paste of a JSON response, as an owner gives it to the agent.
 BIG_JSON = json.dumps({f"k{n}": f"v{n}" for n in range(3000)}, separators=(",", ":"))
 
