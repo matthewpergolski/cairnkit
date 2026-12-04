@@ -236,6 +236,25 @@ def repo_path_problem(root: Path, memory_dir: Path, rel: str) -> str | None:
     return None
 
 
+def disk_spelling(root: Path, rel: str) -> str:
+    """The repo path rel as the disk spells each part. On a file system that ignores case, a path
+    typed in another case opens the same file, but git and a string compare see another name."""
+    parts, folder = [], root
+    for part in PurePosixPath(rel).parts:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return rel
+        if part not in names:
+            same = [name for name in names if name.lower() == part.lower()]
+            if len(same) != 1:
+                return rel
+            part = same[0]
+        parts.append(part)
+        folder = folder / part
+    return "/".join(parts)
+
+
 def inside_git_folder(cwd: Path) -> bool:
     """True in a bare repo or in a .git folder. No setup belongs there, because no checkout is."""
     return run_git(cwd, "rev-parse", "--is-inside-git-dir") == "true"

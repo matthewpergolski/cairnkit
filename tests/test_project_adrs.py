@@ -556,3 +556,30 @@ def test_a_promoted_record_in_a_project_with_no_git_does_not_load(tmp_path, caps
     draft(root)
     assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
     assert shown_line(capsys, fid) is None  # guard: git cannot say, so nothing loads
+
+
+# --- a path typed in another case, on a file system that ignores case ---------------------------
+
+
+def ignores_case(folder: Path) -> bool:
+    probe = folder / "case-probe"
+    probe.write_text("x", encoding="utf-8")
+    try:
+        return (folder / "CASE-PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+def test_a_held_by_typed_in_another_case_is_kept_as_the_disk_spells_it(
+    mem, repo, capsys, monkeypatch
+):
+    if not ignores_case(repo):
+        pytest.skip("the file system keeps case apart")
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    git(repo, "add", DRAFT)
+    git(repo, "commit", "-q", "-m", "Add the partner sync ADR")
+    typed = DRAFT.replace("docs/decisions", "Docs/Decisions").upper()
+    assert main(["change", fid, "--status", "promoted", "--held-by", typed, "--reason", "x"]) == 0
+    assert [r.get("held_by") for r in facts(mem) if r["id"] == fid][-1] == DRAFT
+    assert shown_line(capsys, fid) is None  # main holds it

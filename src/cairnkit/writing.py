@@ -20,6 +20,7 @@ from cairnkit.paths import (
     branch_tip,
     current_branch,
     default_branch,
+    disk_spelling,
     merged_checker,
     repo_path_problem,
     run_git,
@@ -869,7 +870,7 @@ def _held_by_path(memory: Memory, args, ids: list[str]) -> str:
             f" It is in the checkout {clean_path(where)}: run this command there." if where else ""
         )
         raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds it.{there}")
-    return rel
+    return disk_spelling(memory.project.root, rel)
 
 
 def _checkout_with(memory: Memory, rel: str) -> Path | None:
