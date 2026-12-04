@@ -649,7 +649,10 @@ out. Other sentences may stand beside a selection, with three
 vetoes: a sentence that names an item number leaves that item out ("Change 2 to use pnpm."); a
 quote of an item's words leaves it out (`what do you mean by "rename the cache dir"?`); a
 sentence with a take-back word (wait, hold, not, keep, ...) cancels the whole reply, or only the
-items that it names ("not sure about 2"). Each item approves only its ask, never the fact words
+items that it names ("not sure about 2"). A quote of whole items (in `>` lines, a paste or
+double quotes, line breaks and `**` ignored) points at them: a yes then approves only those
+items, a no declines only them. A part of an item, an ask alone, a quote inside a sentence of
+other words and any other quoted text point at nothing, so the vetoes apply. Each item approves only its ask, never the fact words
 or the reason before it, and the take-back words of one item never keep the fact of another:
 take-back words count only in sentences that the owner typed. An item that offers a choice (`,
 or ...?`, or `either ... or`) stays open: a claim that copies it or one of its options writes

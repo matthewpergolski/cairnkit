@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A yes that quotes the asks it answers approves them. A reply such as `sure: "1. ASK 1` /
+  `2. ASK 2"`, or `sure:` with the asks in `>` lines or a paste, approved nothing: the quote
+  removed the whole line with `sure:`, or the quoted lines vetoed the yes as someone else's
+  text. Now a quote that copies whole items of the agent's closing list (each item with its
+  number or none, line breaks, indents and `**` ignored) points at those items: a yes approves
+  only them, a no declines only them, and a number beside it keeps a quoted item that it does
+  not pick open. The proof of the change reads the transcript the same way. A part of an item, a
+  quote inside a question, a side agent's note and any other quoted text still veto as before.
+  A whole item quoted inside a question no longer declines that item, and a plain copy of an ask
+  no longer reads the fact's own "Never" as the owner's keep word.
 - A repeat of a stated fact that adds nothing writes nothing. An agent's second `told` add of the
   same words replaced the owner's fact with a copy that the agent could not end, and a `seen`
   repeat wrote a data copy beside it with a Replace ask of two equal texts. Now both print
