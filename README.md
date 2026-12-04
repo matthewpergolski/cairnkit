@@ -1136,7 +1136,8 @@ The agent writes a draft, and the owner says yes once, while the draft is in the
    keeps the change as a pending ask, and prints the exact ask, "Promote ID to DRAFT?". The agent
    ends its message with that ask.
 4. After the owner's yes, the agent runs the same command again and commits the project ADR.
-   After a no, it deletes the draft. The record stays private and active.
+   After a no, it deletes the draft. The record stays private and active. When the yes comes in
+   a session in another worktree, the refusal names the checkout that holds the draft.
 
 Each promotion of a private decision record needs the owner's yes, also one that an agent saved
 as `seen` or `guess`: a project ADR speaks for the project to each contributor. When the owner

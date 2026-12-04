@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the whole project for 365 days, also after its fact ends. The next first draft gets the refusal
   "The owner declined project ADRs for this project". A row of `asks.json` can now hold
   `"start": true`.
+- The notes of a promotion name no kind: "git does not track PATH. Commit it, or other checkouts
+  do not have it.", "Name the repo file that holds it." and "If it holds the fact, run: ...".
+  When the `--held-by` file does not exist here but is in another checkout of the project, the
+  refusal adds "It is in the checkout DIR: run this command there.", so a pending promotion from a
+  session in another worktree finds its draft.
 - `memory docs` writes the atlas with no memory folder. A fresh clone needs only `memory docs`.
   `--path` names the memory folder, so a write now ignores it, as `--check` does. `--open`,
   `story`, `save` and `forget` still need `memory init`.

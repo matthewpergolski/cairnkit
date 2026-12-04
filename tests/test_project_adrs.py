@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import add_worktree
 from test_owner_gate import (
     agent_says,
     as_agent,
@@ -399,3 +400,26 @@ def test_a_no_to_one_record_in_a_project_with_adrs_holds_only_for_that_record(
     draft(repo, second)
     code, out = promote(capsys, monkeypatch, other, second)
     assert code == 1 and "do not wait" in out, out  # guard: a record's no is not the project's
+
+
+# --- the notes of a promotion say "it", and name the checkout that holds the draft ----------------
+
+
+def test_the_untracked_note_of_a_promoted_decision_names_no_rule(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    draft(repo)
+    capsys.readouterr()
+    assert main(["change", fid, "--status", "promoted", "--held-by", DRAFT, "--reason", "x"]) == 0
+    out = capsys.readouterr().out
+    assert f"git does not track {DRAFT}. Commit it, or other checkouts do not have it." in out
+    assert "rule" not in out, out
+
+
+def test_a_draft_in_another_checkout_is_named_in_the_refusal(mem, repo, capsys, monkeypatch):
+    fid = decision(capsys, monkeypatch)
+    other = add_worktree(repo, "feat")
+    draft(other)
+    code, out = promote(capsys, monkeypatch, fid)
+    assert code == 1 and "does not exist" in out, out
+    assert f"It is in the checkout {other.resolve()}: run this command there." in out, out
+    assert "holds the rule" not in out

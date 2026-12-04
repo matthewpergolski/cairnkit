@@ -864,8 +864,24 @@ def _held_by_path(memory: Memory, args, ids: list[str]) -> str:
     [rel] = clean_files(memory.project.root, [args.held_by], flag="--held-by")
     problem = _held_by_problem(memory, rel)
     if problem:
-        raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds the rule.")
+        where = _checkout_with(memory, rel) if problem == "does not exist" else None
+        there = (
+            f" It is in the checkout {clean_path(where)}: run this command there." if where else ""
+        )
+        raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds it.{there}")
     return rel
+
+
+def _checkout_with(memory: Memory, rel: str) -> Path | None:
+    """Another checkout of the project that holds the file rel: an agent of a later session
+    can run a pending promotion in a checkout where the draft is not."""
+    root = memory.project.root.resolve()
+    for checkout in memory.project.checkouts:
+        if checkout.resolve() == root or repo_path_problem(checkout, memory.dir, rel):
+            continue
+        if (checkout / rel).is_file():
+            return checkout
+    return None
 
 
 def _held_by_problem(memory: Memory, rel: str) -> str | None:
@@ -913,7 +929,7 @@ def _held_by_notes(memory: Memory, rel: str, states: list[dict]) -> list[str]:
     project, notes = memory.project, []
     if project.is_git and not is_tracked(project, rel):
         notes.append(
-            f"note: git does not track {rel}. Commit it, or other checkouts do not have the rule."
+            f"note: git does not track {rel}. Commit it, or other checkouts do not have it."
         )
     words = _file_words(project.root / rel)
     lost = [(s["id"], t) for s in states if (t := _key_terms(s)) and not _holds(words, t)]
@@ -927,7 +943,7 @@ def _held_by_notes(memory: Memory, rel: str, states: list[dict]) -> list[str]:
         if got > score:
             best, score = peer, got
     hint = (
-        f"{best} holds them. If it holds the rule, run: memory change {ids} --status promoted "
+        f"{best} holds them. If it holds the fact, run: memory change {ids} --status promoted "
         f'--held-by {best} --reason "..."'
         if best
         else "Check the path."
