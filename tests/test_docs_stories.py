@@ -839,6 +839,18 @@ def test_save_takes_what_nessa_takes(party: Path, repo: Path, capsys, config, fe
     assert save("address", "party-reply-to") == 0, capsys.readouterr().err
 
 
+def test_save_help_names_the_card_check_and_the_class_note_as_the_readme_does(capsys):
+    with pytest.raises(SystemExit):
+        main(["docs", "save", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    readme = " ".join((Path(__file__).parents[1] / "README.md").read_text("utf-8").split())
+    for words in (
+        "a `card=` on its fence that Nessa knows and that fits the chart",
+        "It notes, and does not refuse, a class that is no state role and no classDef",
+    ):
+        assert words in out and words in readme
+
+
 def test_a_label_with_three_colons_is_no_class(party: Path, repo: Path, capsys):
     # A guard: `:::` inside a label tags no node.
     story(party, "guest-reply", FLOW.replace("Saved[Reply saved]", 'Saved["a:::b"]'))

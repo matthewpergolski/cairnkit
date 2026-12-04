@@ -530,9 +530,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[story_common],
         help="check a story against the shape and record its fingerprint",
         description="Check <memory>/docs/stories/NAME.md: the Nessa front matter, one Mermaid "
-        "block, the diagramDetails targets, no long dash, and that each write site, outcome, "
-        "schedule and state of the subject is cited in a `Code:` line or listed under `Not "
-        "shown` with a reason. On success, record the fingerprint, commit, agent and time in "
+        "block, a `card=` on its fence that Nessa knows and that fits the chart, the "
+        "diagramDetails targets, no long dash, and that each write site, outcome, schedule and "
+        "state of the subject is cited in a `Code:` line or listed under `Not shown` with a "
+        "reason. It notes, and does not refuse, a class that is no state role and no classDef: "
+        "Nessa gives it no color. On success, record the fingerprint, commit, agent and time in "
         "<memory>/docs/index.json, which only the tool writes.",
     )
     s.add_argument("name", metavar="NAME", help="the story name")
