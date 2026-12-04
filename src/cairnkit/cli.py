@@ -217,7 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--kind", choices=KINDS, default="fact")
     p.add_argument(
-        "--area", default="general", help="one area of the work, for example deploy or a module"
+        "--area",
+        help="one area of the work, for example deploy or a module (default: general)",
     )
     p.add_argument(
         "--basis",

@@ -245,17 +245,25 @@ def _asks_for(row: dict, sentence: str) -> bool:
     )
 
 
-def _keeps(row: dict, typed: str) -> bool:
-    """A sentence that the owner typed keeps the fact ("do not end ID")."""
-    return any(owner_evidence.keeps(s, row["id"], row["status"]) for s in sentences(typed))
+def _keeps(row: dict, typed: str, message: str) -> bool:
+    """A sentence that the owner typed keeps the fact ("do not end ID"). A copy of a sentence of
+    the agent's message (its ask line, with the fact's own "Never") keeps nothing."""
+    agent = " ".join(message.split())
+    return any(
+        owner_evidence.keeps(s, row["id"], row["status"]) and " ".join(s.split()) not in agent
+        for s in sentences(typed)
+    )
 
 
 def _declines(reply: owner_evidence.Reply, n: int | None) -> bool:
     """The reply says no to ask n: "no", or a selection that leaves it out and names it
-    nowhere. A question about it ("what is 2?") keeps it open."""
+    nowhere. A question about it ("what is 2?") keeps it open. A "no" beside a quote of whole
+    items declines only them."""
     if n is None:
         return False
-    return reply.kind == "none" or (reply.kind in ("some", "all_but") and n not in reply.named)
+    if reply.kind == "none":
+        return not reply.named or n in reply.named
+    return reply.kind in ("some", "all_but") and n not in reply.named
 
 
 def at_prompt(
@@ -283,7 +291,7 @@ def at_prompt(
             n = next((item.n for item in block.asks if _asks_for(row, item.text)), None)
             if n is not None and n in reply.chosen:
                 approved.append(row)
-            elif _declines(reply, n) or _keeps(row, typed):
+            elif _declines(reply, n) or _keeps(row, typed, message or ""):
                 row.update(state="declined", at=moment)
         for row in found:
             if row["state"] != "open" or key in row["shown"] or row in approved:

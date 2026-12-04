@@ -32,6 +32,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again. Remove the card or fix it. `save` notes a class that is no state role. The note does not
   stop the save.
 
+### Fixed
+
+- A yes that quotes the asks it answers approves them. A reply such as `sure: "1. ASK 1` /
+  `2. ASK 2"`, or `sure:` with the asks in `>` lines or a paste, approved nothing: the quote
+  removed the whole line with `sure:`, or the quoted lines vetoed the yes as someone else's
+  text. Now a quote that copies whole items of the agent's closing list (each item with its
+  number or none, line breaks, indents and `**` ignored) points at those items: a yes approves
+  only them, a no declines only them, and a number beside it keeps a quoted item that it does
+  not pick open. The proof of the change reads the transcript the same way. A part of an item, a
+  quote inside a question, a side agent's note and any other quoted text still veto as before.
+  A whole item quoted inside a question no longer declines that item, and a plain copy of an ask
+  no longer reads the fact's own "Never" as the owner's keep word. A quote in a fenced block or a
+  paste, a part with a fence mark or a paste tag in it, and a prompt over 19,800 characters point
+  at nothing, so taking a pointer out never makes other text count as typed, and a long prompt
+  never holds up the prompt hook.
+- A repeat of a stated fact that adds nothing writes nothing. An agent's second `told` add of the
+  same words replaced the owner's fact with a copy that the agent could not end, and a `seen`
+  repeat wrote a data copy beside it with a Replace ask of two equal texts. Now both print
+  `already exists: ID says this. Nothing written.` A repeat that adds an area, a pin, a summary,
+  an end, a tag, a file or a link still supersedes, also `--area general` over a fact in another
+  area, and a repeat of a fact that no person stated still supersedes as before.
+- A bare answer is no longer a `told` fact. An agent's `told` add of only an answer to its own
+  question (`Yes, every one`, `both`, `option B`, `go with A`, `the first one`) bound as the
+  owner's words, also with `--link`, and loaded alone with no meaning. Now it writes nothing and
+  exits 1, as `3` and `i approve` did, and the refusal tells the agent to save its reading with
+  `--basis seen` and quote the reply. `#42` and `0018` still name work. An old `told` fact of only
+  such an answer stays out of the load; `memory show` and `memory search` still find it.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

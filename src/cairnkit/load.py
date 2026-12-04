@@ -60,6 +60,7 @@ from cairnkit.selection import (
     words_in,
 )
 from cairnkit.state import effective_status
+from cairnkit.told_match import bare_answer
 
 GIT_TIMEOUT = 1.0
 NOTE_LINES = 8
@@ -150,6 +151,9 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         owner = state.get("until_branch_merged")
         return owner in names if owner else state.get("writer") in (writer, UNREAD_WRITER)
 
+    # A told answer such as "3" or "both" says nothing alone. Search still finds it.
+    bare = [s for s in states if s.get("basis") == "told" and bare_answer(str(s.get("text", "")))]
+    states = [s for s in states if s not in bare]
     rules = [s for s in states if s.get("kind") == "rule"]
     states = [s for s in states if s.get("kind") != "rule"]
     # A rule that may approve one piece of work binds under the same limit, but it is held back
@@ -267,7 +271,8 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
             f"and which branches merged. {held} fact(s) held back. Run `memory load` again when "
             "git answers.",
         )
-    hidden = held + len(held_rules) + len(short) + len(long) - len(short_shown) - len(long_shown)
+    hidden = len(bare) + held + len(held_rules)
+    hidden += len(short) + len(long) - len(short_shown) - len(long_shown)
     shown = len(rules) + len(short_shown) + len(long_shown)
     parts = [f"{shown} fact(s) shown"]
     if hidden > 0:

@@ -506,8 +506,12 @@ its default is `guess`, the weakest claim. `--source` is optional, and its defau
 `session:` and today's date. `memory add` looks for
 an active fact of the same kind and scope that has the same text. Only whitespace and a
 final `.`, `,`, `;` or `:` may differ. Such a repeat supersedes the old fact. A repeat of a
-rule or a pinned fact writes nothing and says so. Parallel adds of one text leave one active
-fact. A near repeat (75 percent of the words, with a plural and a stop word ignored) is written
+rule or a pinned fact writes nothing and says so. So does a repeat of a fact that a person
+stated (a confirmed `told` fact) when it adds no area, pin, summary, end, tag, file or link
+(with no `--area` it adds none, and `--area general` names an area): an agent's copy never takes the
+place of the owner's fact. A repeat that adds one of them supersedes the stated fact as before.
+Parallel adds of one text leave one active fact. A near repeat (75 percent of the words, with a
+plural and a stop word ignored) is written
 with a `similar_to` link, and the output names the similar fact and the command that replaces
 it. Both stay active and the pair goes to the agent task, because any change can make a
 different fact: `Foo` and `foo`, `users` and `user`, `-1` and `1`, staging and production.
@@ -646,8 +650,14 @@ out. Other sentences may stand beside a selection, with three
 vetoes: a sentence that names an item number leaves that item out ("Change 2 to use pnpm."); a
 quote of an item's words leaves it out (`what do you mean by "rename the cache dir"?`); a
 sentence with a take-back word (wait, hold, not, keep, ...) cancels the whole reply, or only the
-items that it names ("not sure about 2"). Each item approves only its ask, never the fact words
-or the reason before it, and the take-back words of one item never keep the fact of another:
+items that it names ("not sure about 2"). A quote of whole items (in `>` lines, a paste or
+double quotes, line breaks and `**` ignored) points at them: a yes then approves only those
+items, a no declines only them. A part of an item, an ask alone, a quote inside a sentence of other
+words and any other quoted text point at nothing, so the vetoes apply. So does a quote in a fenced
+block or a paste, a part with a fence mark or a paste tag in it, and each part of a prompt over
+19,800 characters: taking a pointer out never makes other text count as typed. Each item approves
+only its ask, never the fact words or the reason before it, and the take-back words of one item
+never keep the fact of another:
 take-back words count only in sentences that the owner typed. An item that offers a choice (`,
 or ...?`, or `either ... or`) stays open: a claim that copies it or one of its options writes
 nothing, and the agent saves its reading with `--basis guess` and tells the owner which option it
@@ -664,8 +674,14 @@ A claim whose words are only a reply that says nothing (`yes`, `Owner said: go a
 that has no letter and no digit (an emoji such as `👍` or `✅ 👍`), confirms nothing, because it tells a later reader nothing. This list is wider than the
 short yes above: a word on it that is no yes costs only one refused empty claim. A claim
 with a digit, a mark such as `#` or a word of another script (`Approved: #42.`) names its
-work, so it is matched as usual. So does a claim of only a selection (`3`, `1-3 look ok`, `i
-approve`). Such an add from an agent writes nothing and exits 1. When the reply approved save
+work, so it is matched as usual. A claim of only a selection (`3`, `1-3 look ok`, `i
+approve`) or of only an answer (numbers, single letters and words such as `every`, `one`,
+`both`, `option`, `first`, `the`: `Yes, every one`, `option B`, `go with A`) confirms nothing
+either, also with `--link`: what it answers is the agent's reading, so save that reading with
+`--basis seen` and quote the reply in it. `#42` and a number with a leading zero (`0018`) name
+work, so they are no answer. Such an add from an agent writes nothing and exits 1. A `told`
+fact of only such an answer, from before this check or typed at a terminal, stays out of the
+load; `memory search` and `memory show` still find it. When the reply approved save
 asks ("Shall I save the rule: ...?", "Shall I save this: ...?"), the error lists one ready `memory
 add` for each, with `--kind rule` only when the ask says rule; an act ("Shall I push the
 branch?") and a gate ask are never offered as a fact.

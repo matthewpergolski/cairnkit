@@ -286,6 +286,33 @@ def test_a_near_repeat_is_written_with_a_similar_to_link(tmp_path):
     assert new[0]["links"] == [{"rel": "similar_to", "id": old}]
 
 
+def test_an_entry_equal_to_a_told_fact_in_another_area_is_already_here(
+    mem, repo, monkeypatch, capsys
+):
+    from cairnkit import transfer
+    from cairnkit.memory import Memory
+    from cairnkit.paths import find_project
+
+    text = "Deploys need a clean tree."
+    real_plan = transfer.plan
+
+    def plan_then_land(memory, entries):
+        steps = real_plan(memory, entries)  # the told fact lands after the plan was made
+        write_facts(mem, [make_fact("f-20261001-0001", text, area="deploy", basis="told")])
+        return steps
+
+    monkeypatch.setattr(transfer, "plan", plan_then_land)
+    memory = Memory.open(find_project(), None)
+    entry = transfer.Entry(text=text, section="Other", date="2026-10-04", files=[])
+    monkeypatch.setattr(transfer, "read_source", lambda *a: [("paste", entry)])
+    transfer.run_import(memory, "-", False, True)
+    out = capsys.readouterr().out
+    assert "not written (already here)" in out
+    assert [f for f in added(mem) if f["text"] == text] == [
+        f for f in added(mem) if f["id"] == "f-20261001-0001"
+    ]
+
+
 def test_the_prompt_asks_for_this_project_in_the_export_shape(tmp_path):
     root = new_repo(tmp_path / "proj")
     out = ok(root, "import", "--prompt")
