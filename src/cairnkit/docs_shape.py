@@ -1275,6 +1275,22 @@ class _Writes:
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         )
 
+    @cached_property
+    def bound(self) -> frozenset[str]:
+        """Each name that the module binds anywhere: a stored name, a parameter, an import, a
+        def or a class, and an `as` name."""
+        found = set()
+        for node in ast.walk(self.mod.tree):
+            if isinstance(node, ast.alias):
+                found.add((node.asname or node.name).split(".")[0])
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                found.add(node.id)
+            elif isinstance(node, ast.arg):
+                found.add(node.arg)
+            elif isinstance(name := getattr(node, "name", None), str):
+                found.add(name)
+        return frozenset(found)
+
     def _variable(self, model: str, node: ast.Call) -> list[VariableWrite]:
         """A write of `model` through a variable field name: each of its state fields that the
         module names as a string may be the one it writes."""
@@ -1285,7 +1301,7 @@ class _Writes:
         self, node: ast.Call, env: dict[str, str], function: str
     ) -> list[Write | VariableWrite]:
         """`setattr(row, "field", value)` on a row whose model the code shows."""
-        if "setattr" in self.local or "setattr" in self.mod.binds or self.mod.defines("setattr"):
+        if "setattr" in self.bound:
             return []  # the project's own `setattr`, which may not write
         row = node.args[0] if len(node.args) == 3 and not node.keywords else None
         free = isinstance(row, ast.Name) and row.id not in self.inside.get(id(node), ())

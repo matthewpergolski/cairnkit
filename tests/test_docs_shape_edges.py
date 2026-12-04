@@ -871,3 +871,20 @@ def test_a_setattr_on_a_name_bound_inside_the_call_is_no_certain_write(repo: Pat
     inner = "from .models import Event\n\n\ndef go(event: Event, others) -> None:\n" + body
     plant_ev(repo, inner=inner)
     assert writes_in(repo, "backend/ev/inner.py") == set()
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        "def outer(event, setattr):\n    def inner(event: Event) -> None:\n"
+        '        setattr(event, "paused", True)\n',
+        "try:\n    from .compat import setattr\nexcept ImportError:\n    pass\n\n\n"
+        'def keep(event: Event) -> None:\n    setattr(event, "paused", True)\n',
+        "if True:\n    setattr = print\n\n\n"
+        'def keep(event: Event) -> None:\n    setattr(event, "paused", True)\n',
+    ],
+    ids=["outer-parameter", "import-in-try", "assigned-in-if"],
+)
+def test_a_module_that_binds_setattr_anywhere_gives_no_write(repo: Path, shadow: str):
+    plant_ev(repo, shadow="from .models import Event\n\n\n" + shadow)
+    assert writes_in(repo, "backend/ev/shadow.py") == set()
