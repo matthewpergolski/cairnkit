@@ -19,6 +19,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
+from functools import cached_property
 from pathlib import Path
 
 from cairnkit import docs_python as py
@@ -122,6 +123,16 @@ class Write:
 
 
 @dataclass(frozen=True)
+class VariableWrite:
+    """A module that writes rows of a model through a variable field name, and holds the name
+    of one of its state fields as a string literal. It may not write that field."""
+
+    model: str
+    field: str
+    source: Source
+
+
+@dataclass(frozen=True)
 class StateFunc:
     """A function whose return annotation is a union of the project's classes, or a Literal."""
 
@@ -130,7 +141,9 @@ class StateFunc:
     source: Source
 
 
-Item = Route | CallSite | Schedule | Command | Model | StateField | Write | StateFunc
+Item = (
+    Route | CallSite | Schedule | Command | Model | StateField | Write | VariableWrite | StateFunc
+)
 Shape = tuple[Item, ...]
 
 
@@ -437,6 +450,23 @@ def _bound_names(fn: ast.AST, nodes: list[ast.AST]) -> set[str]:
     if isinstance(args, ast.arguments):
         every = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
         found |= {arg.arg for arg in every if arg is not None}
+    return found
+
+
+def _bound_inside(nodes: list[ast.AST]) -> dict[int, set[str]]:
+    """For each call inside a lambda or a comprehension, the names that they bind around it."""
+    found: dict[int, set[str]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Lambda):
+            names = _bound_names(node, [])
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            targets = [part for gen in node.generators for part in ast.walk(gen.target)]
+            names = {part.id for part in targets if isinstance(part, ast.Name)}
+        else:
+            continue
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Call):
+                found.setdefault(id(inner), set()).update(names)
     return found
 
 
@@ -1058,6 +1088,7 @@ class _Writes:
         # The names the function being read binds; a call through one is not a project
         # function or a model class, whatever the module defines with that name.
         self.local: set[str] = set()
+        self.inside: dict[int, set[str]] = {}  # a call -> the names bound around it
 
     def model(self, expr: ast.expr | None) -> str | None:
         """The model that a class name names, such as `Ticket` or `models.Ticket`."""
@@ -1193,16 +1224,19 @@ class _Writes:
                 for target, _ in _assigned(targets, None)
             )
         if isinstance(node, ast.Call):
-            return any(k.arg in self.names or k.arg == "defaults" for k in node.keywords)
+            if isinstance(node.func, ast.Name) and node.func.id == "setattr":
+                return True
+            return any(k.arg in self.names or k.arg in ("defaults", None) for k in node.keywords)
         return False
 
-    def found(self) -> list[Write]:
-        found: list[Write] = []
+    def found(self) -> list[Write | VariableWrite]:
+        found: list[Write | VariableWrite] = []
         for function, fn, cls in _functions(self.mod):
             nodes = list(_own_nodes(fn))
             if not any(self._may_write(node) for node in nodes):
                 continue
             self.local = _bound_names(fn, nodes)
+            self.inside = _bound_inside(nodes)
             env = self.bindings(fn, nodes, cls, {})
             if env:
                 env = self.bindings(fn, nodes, cls, env)
@@ -1232,8 +1266,62 @@ class _Writes:
                 found.append(Write(model, written, function, Source(self.mod.path, node.lineno)))
         return found
 
-    def _call(self, node: ast.Call, env: dict[str, str], function: str) -> list[Write]:
+    @cached_property
+    def strings(self) -> frozenset[str]:
+        """Each string literal of the module."""
+        return frozenset(
+            node.value
+            for node in ast.walk(self.mod.tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        )
+
+    @cached_property
+    def bound(self) -> frozenset[str]:
+        """Each name that the module binds anywhere: a stored name, a parameter, an import, a
+        def or a class, and an `as` name."""
+        found = set()
+        for node in ast.walk(self.mod.tree):
+            if isinstance(node, ast.alias):
+                found.add((node.asname or node.name).split(".")[0])
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                found.add(node.id)
+            elif isinstance(node, ast.arg):
+                found.add(node.arg)
+            elif isinstance(name := getattr(node, "name", None), str):
+                found.add(name)
+        return frozenset(found)
+
+    def _variable(self, model: str, node: ast.Call) -> list[VariableWrite]:
+        """A write of `model` through a variable field name: each of its state fields that the
+        module names as a string may be the one it writes."""
+        named = sorted(self.state.get(model, set()) & self.strings)
+        return [VariableWrite(model, name, Source(self.mod.path, node.lineno)) for name in named]
+
+    def _setattr(
+        self, node: ast.Call, env: dict[str, str], function: str
+    ) -> list[Write | VariableWrite]:
+        """`setattr(row, "field", value)` on a row whose model the code shows."""
+        if "setattr" in self.bound:
+            return []  # the project's own `setattr`, which may not write
+        row = node.args[0] if len(node.args) == 3 and not node.keywords else None
+        free = isinstance(row, ast.Name) and row.id not in self.inside.get(id(node), ())
+        model = env.get(row.id) if free else None
+        if model is None:
+            return []
+        name = node.args[1]
+        if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+            return self._variable(model, node)
+        if name.value not in self.state.get(model, ()):
+            return []
+        written = ((name.value, _value(node.args[2])),)
+        return [Write(model, written, function, Source(self.mod.path, node.lineno))]
+
+    def _call(
+        self, node: ast.Call, env: dict[str, str], function: str
+    ) -> list[Write | VariableWrite]:
         func = node.func
+        if isinstance(func, ast.Name) and func.id == "setattr":
+            return self._setattr(node, env, function)
         if isinstance(func, ast.Attribute) and func.attr in _WRITE_CALLS:
             model = self.rows(func.value, env)
         else:
@@ -1241,6 +1329,17 @@ class _Writes:
         if model is None:
             return []
         pairs = {k.arg: k.value for k in node.keywords if k.arg and k.arg != "defaults"}
+        found: list[Write | VariableWrite] = []
+        for splat in (k.value for k in node.keywords if k.arg is None):
+            literal = isinstance(splat, ast.Dict) and all(
+                isinstance(key, ast.Constant) and isinstance(key.value, str) for key in splat.keys
+            )
+            if literal:
+                pairs.update(
+                    (key.value, value) for key, value in zip(splat.keys, splat.values, strict=True)
+                )
+            else:
+                found = [*self._variable(model, node)]
         defaults = _keywords(node).get("defaults")
         if isinstance(defaults, ast.Dict):
             for key, value in zip(defaults.keys, defaults.values, strict=True):
@@ -1251,9 +1350,9 @@ class _Writes:
             for name, value in pairs.items()
             if name in self.state.get(model, ())
         )
-        if not written:
-            return []
-        return [Write(model, tuple(written), function, Source(self.mod.path, node.lineno))]
+        if written:
+            found.append(Write(model, tuple(written), function, Source(self.mod.path, node.lineno)))
+        return found
 
 
 def _state_funcs(mod: _Module, project: _Project) -> list[StateFunc]:

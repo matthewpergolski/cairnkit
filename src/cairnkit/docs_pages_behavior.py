@@ -19,6 +19,7 @@ from cairnkit.docs_shape import (
     StateField,
     StateFunc,
     StateGroup,
+    VariableWrite,
     Write,
     state_groups,
 )
@@ -247,7 +248,9 @@ def _field_text(item: StateField) -> str:
     return f"{_code(item.field)} ({what})"
 
 
-def _writer_text(group: StateGroup, names: Names) -> str:
+def _writer_text(group: StateGroup, names: Names, variable: dict[tuple[str, str], set[str]]) -> str:
+    """The Changed by cell. `variable` holds, by (model, field), each module that writes the
+    model through a variable field name and names that field as a string."""
     by_function: dict[str, list[Write]] = {}
     for write in group.writes:
         by_function.setdefault(write.function, []).append(write)
@@ -265,7 +268,25 @@ def _writer_text(group: StateGroup, names: Names) -> str:
             if (value := values.get(name)) is not None
         )
         texts.append(f"{_code(names(function))} sets {sets} ({_code(writes[0].source.path)})")
-    return "; ".join(texts) or "No write found in the code."
+    maybe = sorted(
+        {path for member in group.fields for path in variable.get((group.model, member.field), ())}
+        - {write.source.path for write in group.writes}
+    )
+    if texts and maybe:
+        texts.append(f"maybe through a variable: {_codes(maybe)}")
+    if texts:
+        return "; ".join(texts)
+    if len(maybe) == 1:
+        return (
+            f"No literal write. {_code(maybe[0])} writes the model through a variable and names "
+            "this field as a string."
+        )
+    if maybe:
+        return (
+            f"No literal write. {_codes(maybe)} write the model through a variable and name this "
+            "field as a string."
+        )
+    return "No write with a literal field name found."
 
 
 def _state_section(items: Shape, names: Names) -> str | None:
@@ -284,9 +305,15 @@ def _state_section(items: Shape, names: Names) -> str | None:
         "shorter field of the same model when its name starts with that name and one "
         "statement sets both. Changed by lists each function that sets one of them with a "
         "literal field name, on a row whose model the code shows: `self` in a model's method, "
-        "a name bound to a model, or `Model.objects`. A write through a variable, such as "
-        "`setattr` or `update(**fields)`, is not seen.",
+        "a name bound to a model, or `Model.objects`. It also reads `setattr` with a literal "
+        "name and `update(**{...})` with literal keys. For a write through any other "
+        "variable, the row names each module that writes the model through a variable and "
+        "holds the field name as a string. That module may not write this field.",
     ]
+    variable: dict[tuple[str, str], set[str]] = {}
+    for item in items:
+        if isinstance(item, VariableWrite):
+            variable.setdefault((item.model, item.field), set()).add(item.source.path)
     by_model: dict[str, list[StateGroup]] = {}
     for group in groups:
         by_model.setdefault(group.model, []).append(group)
@@ -295,7 +322,7 @@ def _state_section(items: Shape, names: Names) -> str | None:
         rows = ["| Group | Fields | Changed by |", "| --- | --- | --- |"]
         rows.extend(
             f"| {_code(group.name)} | {', '.join(_field_text(f) for f in group.fields)} "
-            f"| {_writer_text(group, names)} |"
+            f"| {_writer_text(group, names, variable)} |"
             for group in found
         )
         parts.append(f"### {_code(names(model))}{where}\n\n" + "\n".join(rows))
@@ -331,7 +358,9 @@ def behavior_page(items: Shape, root_id: str, names: Names | None = None) -> Pag
         "What the code shows, read by `memory docs` with no model. It says what can happen and "
         "what can change a thing. It does not say in what order, or under which conditions: "
         "read the code of each handler for that. It does not read Celery tasks, Django "
-        "signals or django-fsm transitions yet."
+        "signals or django-fsm transitions yet. It reads no frontend state, such as React "
+        "state or a reducer: from TypeScript and JavaScript files it reads only the API paths "
+        "that they write as a literal."
     )
     summary = shape_line(items, names)
     body = "\n\n".join(
