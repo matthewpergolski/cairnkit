@@ -85,8 +85,9 @@ JSON_NEUTRAL = frozenset({"codex", "cursor"})
 TEXT_AGENTS = frozenset({"pi", "opencode"})
 # Claude Code saves hook text over 10,000 characters to a file, and the model sees only 2,000 of it.
 HOOK_TEXT_LIMIT = 9_000
-# A load for these sources continues the session, so its events stay.
-SAME_SESSION = frozenset({"compact", "resume", "reload"})
+# These sources continue the session, so its events stay. Grok Build 1.0.104
+# uses `load` for a saved session (`--resume`, `--continue`, or `/resume`).
+SAME_SESSION = frozenset({"compact", "resume", "reload", "load"})
 # A load for these sources runs in the same process, where a helper of the session can still run.
 SAME_PROCESS = frozenset({"compact", "reload"})
 # These tools add no text from a prompt hook, so what it would say waits for a later event.

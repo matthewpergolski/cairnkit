@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts a session with source `new` or `load`, and `startup|resume|clear|compact`
   never matches, so that hook did not run. `PostCompact` holds the load, because
   compaction does not fire `SessionStart`. The hook reads `sessionId` and
-  `stopHookActive` as well as the snake_case names.
+  `stopHookActive` as well as the snake_case names. A saved session, source
+  `load`, keeps the session file. A fresh session, source `new`, still starts one.
 
 ### Changed
 

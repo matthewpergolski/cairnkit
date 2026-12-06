@@ -179,6 +179,16 @@ def test_the_installed_grok_file_omits_the_session_start_matcher(repo, mem):
     assert "pre-compact" in command and "--agent grok" in command
 
 
+def test_a_grok_saved_session_keeps_its_start(repo, mem, capsys, monkeypatch):
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "new"})
+    path = mem / ".sessions" / "s.json"
+    state = json.loads(path.read_text())
+    state["kept"] = "yes"
+    path.write_text(json.dumps(state))
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "load"})
+    assert json.loads(path.read_text())["kept"] == "yes"
+
+
 @pytest.mark.parametrize("source", ["new", "load"])
 def test_grok_delivers_a_camel_case_session_on_the_first_tool_result(
     repo, mem, capsys, monkeypatch, source
