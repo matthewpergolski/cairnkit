@@ -94,8 +94,6 @@ SAME_PROCESS = frozenset({"compact", "reload"})
 DROPS_PROMPT_OUTPUT = frozenset({"grok", "cursor", "opencode"})
 # Each other tool has a later prompt or tool hook that adds text with no turn. No stop can do that.
 ONLY_STOP = frozenset({"generic"})
-# Grok Build 1.0.104 says a Stop `decision: block` reaches the model. No signed-in run
-# has shown that, so the hold stays.
 STOP_MAY_BE_DROPPED = frozenset({"grok"})
 
 

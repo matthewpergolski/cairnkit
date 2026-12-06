@@ -22,8 +22,6 @@ breaker events rechecked 2026-10-30):
   with source `new` or `load`. It reads only `systemMessage` from `SessionStart` and discards
   the stdout of `UserPromptSubmit`, so the memory reaches the model at the first tool result,
   or at the first stop when no tool runs. Compaction fires `PostCompact`, not `SessionStart`.
-  `PostCompact` runs `pre-compact`, which holds the load for the next tool result or stop.
-  There is no `PreToolUse` hook.
 - Pi: `.pi/extensions/*.ts`. `before_agent_start` injects a message. A message queued at
   `agent_end` starts no turn, so stop waits until Pi is idle. Print mode has no later turn, so
   its stop arrives at the next `before_agent_start`. `tool_call` returns `{ block, reason }`, and
@@ -38,8 +36,7 @@ breaker events rechecked 2026-10-30):
 Before a shell command, only a deny reaches the model in time (checked 2026-11-02). The hook never
 prints an allow, because an allow skips the person's own approval of the command. Cursor's
 `beforeShellExecution` blocks the call on a reply that does not match its schema, and it gives no
-neutral reply, so Cursor gets no such hook. Grok Build 1.0.104 docs say a deny reason reaches
-the model, and this adapter writes no `PreToolUse` hook.
+neutral reply, so Cursor gets no such hook.
 
 The core never depends on these tools. Only this module names them.
 """
@@ -101,10 +98,7 @@ class Adapter:
 
 
 class NestedAdapter(Adapter):
-    """Claude Code, Codex and Grok: hooks -> Event -> [ {hooks: [handler]} ].
-
-    SessionStart includes `matcher` only when `start_matcher` is set.
-    """
+    """Claude Code, Codex and Grok: hooks -> Event -> [ {hooks: [handler]} ]."""
 
     def __init__(
         self,
