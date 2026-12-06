@@ -48,7 +48,7 @@ the agent as a task (`proposals/tidy-followups.md`).
 
 Run `memory init` again after you install a new agent tool or add a worktree. It
 connects what is new, and a second run changes nothing else. These are
-[known gaps](../README.md#where-it-falls-short-today).
+[known gaps](goals.md#where-it-falls-short-today).
 
 ## Where does each rule go
 

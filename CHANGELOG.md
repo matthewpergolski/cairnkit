@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compaction does not fire `SessionStart`. The hook reads `sessionId` and
   `stopHookActive` as well as the snake_case names.
 
+### Changed
+
+- The README opens with the pitch, the install, a six-line demo, and the
+  supported-agents table. The goal and the shortfall list are in
+  [docs/goals.md](docs/goals.md).
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
