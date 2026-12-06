@@ -208,6 +208,19 @@ def test_a_camel_case_continued_grok_stop_keeps_the_held_load(repo, mem, capsys,
     assert _grok_hook(capsys, monkeypatch, "stop", {"sessionId": "s"}) == ""
 
 
+def test_a_grok_compaction_holds_the_load_for_the_next_tool(repo, mem, capsys, monkeypatch):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "new"})
+    tool = {"sessionId": "s", "hook_event_name": "PostToolUse", "tool_name": "Read"}
+    first = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", tool))
+    assert "A stored fact." in first["hookSpecificOutput"]["additionalContext"]
+    assert _grok_hook(capsys, monkeypatch, "after-shell", tool) == ""
+    assert _grok_hook(capsys, monkeypatch, "pre-compact", {"sessionId": "s"}) == ""
+    again = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", tool))
+    assert "A stored fact." in again["hookSpecificOutput"]["additionalContext"]
+
+
 def test_grok_prompt_news_waits_for_a_channel_that_reaches_the_model(
     repo, mem, capsys, monkeypatch
 ):
