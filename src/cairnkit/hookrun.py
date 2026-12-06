@@ -93,7 +93,8 @@ SAME_PROCESS = frozenset({"compact", "reload"})
 DROPS_PROMPT_OUTPUT = frozenset({"grok", "cursor", "opencode"})
 # Each other tool has a later prompt or tool hook that adds text with no turn. No stop can do that.
 ONLY_STOP = frozenset({"generic"})
-# Its hook docs (read 2026-11-01) call Stop passive, and no real run has shown otherwise.
+# Grok Build 1.0.104 says a Stop `decision: block` reaches the model. No signed-in run
+# has shown that, so the hold stays.
 STOP_MAY_BE_DROPPED = frozenset({"grok"})
 
 
@@ -121,7 +122,13 @@ def read_payload() -> dict:
 
 
 def session_key(payload: dict) -> str:
-    return str(payload.get("session_id") or payload.get("conversation_id") or "default")
+    found = (
+        payload.get("session_id")
+        or payload.get("sessionId")
+        or payload.get("conversation_id")
+        or "default"
+    )
+    return str(found)
 
 
 def _names(items) -> str:
@@ -640,7 +647,10 @@ def stop(project: Project, flag: str | None, agent: str, payload: dict) -> int:
             with contextlib.suppress(Exception):
                 note_helpers(memory, key, live.clear_working(memory, key))
             helpers.on_main_stop(memory, key)
-    continued = bool(payload.get("stop_hook_active")) or int(payload.get("loop_count") or 0) > 0
+    continued = (
+        bool(payload.get("stop_hook_active") or payload.get("stopHookActive"))
+        or int(payload.get("loop_count") or payload.get("loopCount") or 0) > 0
+    )
     # A long session still retires clear cases when the tidy state is old.
     if not continued:
         with contextlib.suppress(Exception):
@@ -969,7 +979,7 @@ def helper_event(
 
 
 def pre_compact(project: Project, flag: str | None, payload: dict) -> int:
-    """Cursor has no reload after a compaction, so its next tool result or stop carries the load."""
+    """Compaction sends no SessionStart, so the next tool result or stop carries the load."""
     with contextlib.suppress(Exception):
         if has_memory(project, flag):
             memory, key = Memory.open(project, flag), session_key(payload)

@@ -168,6 +168,46 @@ def test_a_continued_grok_stop_keeps_the_held_load(repo, mem, capsys, monkeypatc
     assert "A stored fact." in _grok_hook(capsys, monkeypatch, "stop", {"session_id": "s"})
 
 
+def test_the_installed_grok_file_omits_the_session_start_matcher(repo, mem):
+    _install(repo, "grok")
+    hooks = json.loads((repo / ".grok" / "hooks" / "cairnkit.json").read_text())["hooks"]
+    assert {"SessionStart", "Stop", "PostToolUse", "PostToolUseFailure"} <= set(hooks)
+    assert "matcher" not in hooks["SessionStart"][0]
+    compact = hooks["PostCompact"][0]
+    assert "matcher" not in compact
+    command = compact["hooks"][0]["command"]
+    assert "pre-compact" in command and "--agent grok" in command
+
+
+@pytest.mark.parametrize("source", ["new", "load"])
+def test_grok_delivers_a_camel_case_session_on_the_first_tool_result(
+    repo, mem, capsys, monkeypatch, source
+):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": source})
+    assert (mem / ".sessions" / "s.json").is_file()
+    assert not (mem / ".sessions" / "default.json").exists()
+    first = {
+        "sessionId": "s",
+        "source": source,
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+    }
+    out = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", first))
+    assert "A stored fact." in out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_camel_case_continued_grok_stop_keeps_the_held_load(repo, mem, capsys, monkeypatch):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s"})
+    active = {"sessionId": "s", "stopHookActive": True}
+    assert _grok_hook(capsys, monkeypatch, "stop", active) == ""
+    assert "A stored fact." in _grok_hook(capsys, monkeypatch, "stop", {"sessionId": "s"})
+    assert _grok_hook(capsys, monkeypatch, "stop", {"sessionId": "s"}) == ""
+
+
 def test_grok_prompt_news_waits_for_a_channel_that_reaches_the_model(
     repo, mem, capsys, monkeypatch
 ):

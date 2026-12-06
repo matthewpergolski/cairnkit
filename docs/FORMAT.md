@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.4.0. It also includes the changes under
+language. It describes version 0.4.1. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -606,7 +606,7 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
 | Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. |
-| Grok Build | `.grok/hooks/cairnkit.json` | The same shape as Claude Code, with no `PreToolUse`. |
+| Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
 | Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 
 A JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
@@ -652,8 +652,8 @@ or hook raises the version.
 ## 7. The hook commands
 
 `memory hook EVENT --agent AGENT` reads a JSON object on stdin (or nothing).
-The session key is `session_id`, else `conversation_id`, else `default`. When the
-environment holds `GROK_HOOK_EVENT`, the agent is `grok`, because Grok Build also runs
+The session key is `session_id`, else `sessionId`, else `conversation_id`, else `default`.
+When the environment holds `GROK_HOOK_EVENT`, the agent is `grok`, because Grok Build also runs
 a project's Claude Code and Cursor hooks. With no memory folder, each event does
 nothing and exits 0, except that `pre-commit` still refuses a private memory path.
 
@@ -666,8 +666,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   prints `{"systemMessage": "Project memory is ready."}`, and the next `after-shell`
   gives the text. A payload with `source: compact` keeps the same session. It always
   exits 0.
-- `stop`: when `stop_hook_active` is true or `loop_count` is above 0, it says
-  nothing more. Else it runs auto-tidy when the last tidy is more than one day old.
+- `stop`: when `stop_hook_active` or `stopHookActive` is true, or `loop_count` or `loopCount`
+  is above 0, it says nothing more. Else it runs auto-tidy when the last tidy is more than one
+  day old.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
@@ -866,7 +867,7 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   counted its commits), `tool` (the tool that the card names, or `""`), `session` (the session id
   of the card's holder or of the helper's parent, or `""`) and `state` (the stored state of the
   card, or `""`).
-- `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
+- `pre-compact`: holds a load for the next tool result or stop. Cursor and Grok Build run it.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches
   the staged files on stderr, each on one line labelled as data, and exits 0. A problem in the

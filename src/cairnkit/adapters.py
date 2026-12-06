@@ -18,9 +18,12 @@ breaker events rechecked 2026-10-30):
   `stop` (JSON `followup_message`, capped by `loop_limit`), `postToolUse` and `postToolUseFailure`
   (JSON `additional_context`), `beforeSubmitPrompt` (JSON `continue`, no text) and `preCompact`
   (no text). Checked 2026-11-01. `subagentStart` can only allow or deny, so a subagent gets no load.
-- Grok Build: `.grok/hooks/*.json`, the same shape as Claude Code. It reads only `systemMessage`
-  from `SessionStart` and discards the stdout of `UserPromptSubmit`, so the memory reaches the
-  model at the first tool result, or at the first stop when no tool runs.
+- Grok Build: `.grok/hooks/*.json` (1.0.104). `SessionStart` has no matcher. A session starts
+  with source `new` or `load`. It reads only `systemMessage` from `SessionStart` and discards
+  the stdout of `UserPromptSubmit`, so the memory reaches the model at the first tool result,
+  or at the first stop when no tool runs. Compaction fires `PostCompact`, not `SessionStart`.
+  `PostCompact` runs `pre-compact`, which holds the load for the next tool result or stop.
+  There is no `PreToolUse` hook.
 - Pi: `.pi/extensions/*.ts`. `before_agent_start` injects a message. A message queued at
   `agent_end` starts no turn, so stop waits until Pi is idle. Print mode has no later turn, so
   its stop arrives at the next `before_agent_start`. `tool_call` returns `{ block, reason }`, and
@@ -35,8 +38,8 @@ breaker events rechecked 2026-10-30):
 Before a shell command, only a deny reaches the model in time (checked 2026-11-02). The hook never
 prints an allow, because an allow skips the person's own approval of the command. Cursor's
 `beforeShellExecution` blocks the call on a reply that does not match its schema, and it gives no
-neutral reply, so Cursor gets no such hook. Grok Build reads another shape there (`decision`, and
-camelCase input), and its docs do not say that the model reads the reason, so it gets none either.
+neutral reply, so Cursor gets no such hook. Grok Build 1.0.104 docs say a deny reason reaches
+the model, and this adapter writes no `PreToolUse` hook.
 
 The core never depends on these tools. Only this module names them.
 """
@@ -98,18 +101,22 @@ class Adapter:
 
 
 class NestedAdapter(Adapter):
-    """Claude Code, Codex and Grok: hooks -> Event -> [ {matcher, hooks: [handler]} ]."""
+    """Claude Code, Codex and Grok: hooks -> Event -> [ {hooks: [handler]} ].
+
+    SessionStart includes `matcher` only when `start_matcher` is set.
+    """
 
     def __init__(
         self,
         name: str,
         rel: str,
-        start_matcher: str,
+        start_matcher: str | None,
         shared: tuple[str, ...] = (),
         failure_events: tuple[str, ...] = (),
         before_shell: bool = False,
         helper_calls: bool = False,
         shell_lines: bool = False,
+        compact_event: str | None = None,
     ):
         super().__init__(name, rel, shared)
         self.start_matcher = start_matcher
@@ -117,6 +124,7 @@ class NestedAdapter(Adapter):
         self.before_shell = before_shell
         self.helper_calls = helper_calls
         self.shell_lines = shell_lines
+        self.compact_event = compact_event
 
     def _groups(self) -> dict[str, dict]:
         start = {"type": "command", "command": hook_command("session-start", self.name)}
@@ -126,8 +134,11 @@ class NestedAdapter(Adapter):
             "command": hook_command("after-shell", self.name),
             "timeout": 5,
         }
-        return {
-            "SessionStart": {"matcher": self.start_matcher, "hooks": [{**start, "timeout": 10}]},
+        session: dict = {"hooks": [{**start, "timeout": 10}]}
+        if self.start_matcher is not None:
+            session = {"matcher": self.start_matcher, **session}
+        groups = {
+            "SessionStart": session,
             "Stop": {"hooks": [stop]},
             # Loop breaker: shell/tool failures. Matcher left open so Bash and
             # similar tools are included; the hook ignores non-command payloads.
@@ -152,6 +163,17 @@ class NestedAdapter(Adapter):
             },
             **{event: {"hooks": [after]} for event in self.failure_events},
         }
+        if self.compact_event is not None:
+            groups[self.compact_event] = {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": hook_command("pre-compact", self.name),
+                        "timeout": 5,
+                    }
+                ]
+            }
+        return groups
 
     def _tool_groups(self) -> dict[str, list[dict]]:
         """The `PreToolUse` groups, and the end of a helper. Only `before-shell` can deny."""
@@ -498,8 +520,9 @@ ADAPTERS: dict[str, Adapter] = {
     "grok": NestedAdapter(
         "grok",
         ".grok/hooks/cairnkit.json",
-        "startup|resume|clear|compact",
+        None,
         failure_events=("PostToolUseFailure",),
+        compact_event="PostCompact",
     ),
     "pi": FileAdapter("pi", ".pi/extensions/cairnkit.ts", template=PI_EXTENSION),
     "opencode": FileAdapter("opencode", ".opencode/plugins/cairnkit.js", template=OPENCODE_PLUGIN),
