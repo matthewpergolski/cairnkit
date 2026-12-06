@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-06
+
+### Fixed
+
+- The Grok Build adapter no longer sets a SessionStart matcher. Grok Build 1.0.104
+  starts a session with source `new` or `load`, and `startup|resume|clear|compact`
+  never matches, so that hook did not run. `PostCompact` holds the load, because
+  compaction does not fire `SessionStart`. The hook reads `sessionId` and
+  `stopHookActive` as well as the snake_case names. A `PostToolUse` payload that
+  has only `hookEventName` still returns `additionalContext`. A saved session,
+  source `load`, keeps the session file. A fresh session, source `new`, still starts one.
+
+### Changed
+
+- The README opens with the pitch, the install, a six-line demo, and the
+  supported-agents table. The goal and the shortfall list are in
+  [docs/goals.md](docs/goals.md).
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
@@ -1603,7 +1621,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Baseline before the 0.3.0 work above.
 
-[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.2.0...v0.3.0

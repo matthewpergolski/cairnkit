@@ -3,7 +3,7 @@
 These items are not built. The order is not a promise. Each item starts with a
 short spec and failing tests. What is built is in the [README](README.md) and
 in [docs/](docs/). The known defects are in
-[Where it falls short today](README.md#where-it-falls-short-today). A fix for one of
+[Where it falls short today](docs/goals.md#where-it-falls-short-today). A fix for one of
 those defects goes first.
 
 ## Agent tools
@@ -63,7 +63,7 @@ decides each item. A change applies by itself only when it can be undone.
 
 ## Sharing is not planned
 
-The memory is personal, and [the goal](README.md#the-goal) rules out a shared memory
+The memory is personal, and [the goal](docs/goals.md#the-goal) rules out a shared memory
 and a tracked enforcement of it. An earlier design for many developers and a sync
 layer left this page for that reason.
 
