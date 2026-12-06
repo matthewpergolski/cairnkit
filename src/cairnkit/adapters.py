@@ -19,9 +19,10 @@ breaker events rechecked 2026-10-30):
   (JSON `additional_context`), `beforeSubmitPrompt` (JSON `continue`, no text) and `preCompact`
   (no text). Checked 2026-11-01. `subagentStart` can only allow or deny, so a subagent gets no load.
 - Grok Build: `.grok/hooks/*.json` (1.0.104). `SessionStart` has no matcher. A session starts
-  with source `new` or `load`. It reads only `systemMessage` from `SessionStart` and discards
-  the stdout of `UserPromptSubmit`, so the memory reaches the model at the first tool result,
-  or at the first stop when no tool runs. Compaction fires `PostCompact`, not `SessionStart`.
+  with source `new` or `load`. SessionStart stdout is ignored except a top-level
+  `systemMessage`, so the memory reaches the model at the first tool result, or at the first
+  stop when no tool runs. `UserPromptSubmit` stdout is discarded. Compaction fires
+  `PostCompact`, not `SessionStart`.
 - Pi: `.pi/extensions/*.ts`. `before_agent_start` injects a message. A message queued at
   `agent_end` starts no turn, so stop waits until Pi is idle. Print mode has no later turn, so
   its stop arrives at the next `before_agent_start`. `tool_call` returns `{ block, reason }`, and

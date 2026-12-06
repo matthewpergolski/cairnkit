@@ -208,6 +208,17 @@ def test_grok_delivers_a_camel_case_session_on_the_first_tool_result(
     assert "A stored fact." in out["hookSpecificOutput"]["additionalContext"]
 
 
+def test_a_camel_case_only_grok_tool_event_returns_context(repo, mem, capsys, monkeypatch):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "new"})
+    payload = {"sessionId": "s", "hookEventName": "post_tool_use", "toolName": "Read"}
+    assert "hook_event_name" not in payload
+    out = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", payload))
+    assert "A stored fact." in out["hookSpecificOutput"]["additionalContext"]
+    assert "decision" not in out
+
+
 def test_a_camel_case_continued_grok_stop_keeps_the_held_load(repo, mem, capsys, monkeypatch):
     add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
     assert main(["add", "A stored fact.", *add]) == 0

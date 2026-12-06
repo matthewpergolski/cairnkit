@@ -736,7 +736,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   breaker and for the events of `stop`. Then they add the same news as
   `prompt`, and the load that `grok` holds. The third identical failure adds the nudge. The output is
   `{"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": TEXT}}` for
-  `claude`, `codex` and `grok`, `{"additional_context": TEXT}`
+  `claude`, `codex` and `grok`, where EVENT is `hook_event_name`, else `hookEventName`.
+  It is `{"additional_context": TEXT}`
   for `cursor`, and TEXT on stdout for `pi` and `opencode`. A payload with no command, or
   a command and no outcome, is not counted. The hook always exits 0.
 - `subagent-start`: prints `{"hookSpecificOutput": {"hookEventName": "SubagentStart",

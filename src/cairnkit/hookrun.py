@@ -772,7 +772,7 @@ def post_checkout(project: Project, flag: str | None) -> int:
 
 def _context(agent: str, payload: dict, text: str) -> None:
     """Add text to the agent's context in the form that its hook reads."""
-    event = str(payload.get("hook_event_name") or "")
+    event = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
     if agent == "cursor":
         print(json.dumps({"additional_context": text}))
     elif agent in TEXT_AGENTS:
