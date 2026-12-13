@@ -105,6 +105,7 @@ AREAS = (
             "progress",
             "refresh",
             "skills",
+            "pstack_bundle",
             "harness_local",
         ),
     ),

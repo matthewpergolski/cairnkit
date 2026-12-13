@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from cairnkit import plainfile
+from cairnkit import plainfile, pstack_bundle
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.config import load_config
 from cairnkit.selection import clean_path
@@ -326,6 +326,10 @@ class Row:
             and self.skills < available
         ):
             return "partial"
+        if self.tool in pstack_bundle.BUNDLE_TOOLS and not pstack_bundle.bundle_ready(
+            self.tool, tool_home(self.tool), skills_dir(self.tool), _marker(self.tool)
+        ):
+            return "partial"
         return "current"
 
 
@@ -493,10 +497,11 @@ def _remove(path: Path) -> None:
 
 def copy_skills(
     tool: str, source: Path, version: str, commit: str, adopt: bool = False
-) -> tuple[list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str], list[str], list[str]]:
     """Copy the pstack skills into the user skills folder.
 
-    Return (installed, adopted, skipped). With `adopt`, same-named folders that
+    Return (installed, adopted, skipped, agents, agents adopted, agents skipped).
+    With `adopt`, same-named folders that
     cairnkit does not own are replaced and listed in `adopted`. Without it they
     are left alone and listed in `skipped`. The marker records every skill we
     own after the copy (catalog minus skipped), not only the ones written this
@@ -542,8 +547,20 @@ def copy_skills(
         "catalog": len(names),
         "installed_at": stamp(now()),
     }
+    agents_in: list[str] = []
+    agents_adopted: list[str] = []
+    agents_skipped: list[str] = []
+    if tool in pstack_bundle.BUNDLE_TOOLS:
+        owned_agents = {str(n) for n in _marker(tool).get("agents", []) if isinstance(n, str)}
+        agents_in, agents_adopted, agents_skipped = pstack_bundle.write_bundle(
+            tool, source, tool_home(tool), base, owned_now, owned_agents, adopt
+        )
+        record["agents"] = [
+            name for name in pstack_bundle.AGENT_NAMES if name not in agents_skipped
+        ]
+        record["harness"] = pstack_bundle.HARNESS[tool]
     plainfile.write_text(meta / MARKER, json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    return installed, adopted, skipped
+    return installed, adopted, skipped, agents_in, agents_adopted, agents_skipped
 
 
 def _claude_steps(row: Row) -> list[list[str]]:
@@ -594,6 +611,17 @@ def _copy_needed(tool: str, source: Path, commit: str, adopt: bool) -> bool:
             return True
         if name not in owned and adopt:
             return True
+    if tool in pstack_bundle.BUNDLE_TOOLS:
+        home = tool_home(tool)
+        if not (base / MARKER_DIR / pstack_bundle.HARNESS[tool]).is_file():
+            return True
+        owned_agents = {str(n) for n in marker.get("agents", []) if isinstance(n, str)}
+        for name in pstack_bundle.AGENT_NAMES:
+            dest = pstack_bundle.agents_dir(tool, home) / pstack_bundle.agent_filename(tool, name)
+            if not dest.is_file():
+                return True
+            if name not in owned_agents and adopt:
+                return True
     return False
 
 
@@ -610,7 +638,16 @@ def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: 
     target = skills_dir(row.tool)
     shown = f" {latest}" if latest else ""
     note = " (replace same-named folders)" if adopt else ""
-    print(f"{row.label}: {verb} pstack{shown}: copy the skills to {clean_path(target)}{note}")
+    extra = ""
+    if row.tool in pstack_bundle.BUNDLE_TOOLS:
+        extra = (
+            ", the two agents to "
+            f"{clean_path(pstack_bundle.agents_dir(row.tool, tool_home(row.tool)))}"
+            f", and {pstack_bundle.HARNESS[row.tool]}"
+        )
+    print(
+        f"{row.label}: {verb} pstack{shown}: copy the skills to {clean_path(target)}{extra}{note}"
+    )
     if not yes:
         return True
     try:
@@ -636,7 +673,9 @@ def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: 
                 )
                 print(f"  to replace them: {COMMAND} --tool {row.tool} --adopt --yes")
             return True
-        installed, adopted, skipped = copy_skills(row.tool, source, version, commit, adopt=adopt)
+        installed, adopted, skipped, _agents_in, agents_adopted, agents_skipped = copy_skills(
+            row.tool, source, version, commit, adopt=adopt
+        )
     except Exception as exc:
         print(f"error: {row.label}: cannot fetch the pstack skills: {exc}")
         return False
@@ -650,6 +689,17 @@ def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: 
         print(
             f"  skipped {len(skipped)}: kept your own skill(s) with the same name: "
             f"{', '.join(skipped)}"
+        )
+        print(f"  to replace them: {COMMAND} --tool {row.tool} --adopt --yes")
+    if agents_adopted:
+        print(
+            f"  adopted (replaced) {len(agents_adopted)} same-named agent(s): "
+            f"{', '.join(agents_adopted)}"
+        )
+    if agents_skipped:
+        print(
+            f"  skipped {len(agents_skipped)}: kept your own agent(s) with the same name: "
+            f"{', '.join(agents_skipped)}"
         )
         print(f"  to replace them: {COMMAND} --tool {row.tool} --adopt --yes")
     return True

@@ -1189,13 +1189,19 @@ level only. It writes nothing into a repo.
   Claude Code it runs `claude plugin marketplace add cursor/plugins` and
   `claude plugin install pstack@cursor-plugins --scope user` (Claude loads
   the plugin's `skills/` as a unit; it does not copy into `~/.claude/skills`).
-  For Codex, Cursor, OpenCode, Pi and Grok Build it copies the skill folders
+  For Codex and OpenCode it also writes the two pstack agents in that tool's
+  native agent files (`~/.codex/agents/*.toml`, and
+  `~/.config/opencode/agents/*.md` or `$OPENCODE_CONFIG_DIR/agents/*.md`) and
+  a translation doc (`.pstack/codex.md` or `.pstack/opencode.md`) that maps
+  Cursor names to that tool. Cursor slugs are not written into those agents.
+  A spawn that cannot name a model uses the session model. For Codex, Cursor,
+  OpenCode, Pi and Grok Build it copies the skill folders
   into that tool's native user skills directory (`~/.codex/skills`,
   `~/.cursor/skills`, `~/.config/opencode/skills` or `$OPENCODE_CONFIG_DIR/skills`,
   `~/.pi/agent/skills` or `$PI_CODING_AGENT_DIR/skills`, `~/.grok/skills` or
   `$GROK_HOME/skills`), with the LICENSE and a marker file
   (`.pstack/install.json`: the version, the source commit, and every skill it
-  owns). OpenCode also discovers `~/.claude/skills` and `~/.agents/skills`; Pi
+  owns). Cursor, Pi, and Grok Build stay skills-only. OpenCode also discovers `~/.claude/skills` and `~/.agents/skills`; Pi
   also discovers `~/.agents/skills`; Grok Build also discovers
   `~/.agents/skills` and Claude-compatible skills; the installer does not write
   those shared folders, so it does not double-install. The command output says
@@ -1238,7 +1244,7 @@ level only. It writes nothing into a repo.
 | `memory init [--path DIR] [--dry-run] [--no-hooks] [--verbose] [--preset NAME ...] [--no-default-rules] [--write-instructions[=local]] [--instructions-file PATH]` | you, once | The one setup step. Makes the memory folder, links it into every checkout and worktree, ignores the link, adds the preset rules, connects the agent tools it finds and adds the git hooks. `--no-hooks` skips the agent tools and the git hooks. `--verbose` prints each step. With `--write-instructions`, writes the rules block to untracked `CLAUDE.local.md` (and harness copies) and moves any cairnkit block out of tracked `CLAUDE.md` / `AGENTS.md`. `shared` is refused. |
 | `memory migrate [--yes] [--from DIR] [--path DIR] [--preset NAME ...] [--no-default-rules] [--untrack]` | you, once, for a project with a prose `memory-bank` | Without `--yes`, shows the plan and changes nothing (`--dry-run` is the same; with `--yes` it is refused). With `--yes`: moves the old folder to `<repo>.memory-old`, runs `init`, copies the old files into `notes/`, writes `proposals/migrate-candidates.jsonl` (candidate facts, no fact written, with the lines that only a worktree's own old notes have, without the lines that `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` already hold), runs `check`, and connects the hooks. `--untrack` stages the removal of a tracked old folder; nothing is committed. Lines that name the old layout, old checker hooks and older copies go to `proposals/migrate-followups.md`, a task for an agent; `memory load` reminds the agent until it is done. The plan and the run say which checkout it acts on, what it installs, and each old check, once. A rerun reads only the task, installs nothing, and removes the task when nothing is left. |
 | `memory preset list`, `memory preset show NAME [--detect]`, `memory preset add [NAME ...] [--file PATH ...] [--dry-run]` | you, sometimes | Lists the rule presets, prints their rules, adds the missing ones to a memory. `--file` adds the rules of a preset file that the project owns. |
-| `memory skills status`, `memory skills install pstack [--tool NAME] [--adopt\|--all] [--yes]` | you, once; the hook, if `skills_auto_update` is on | Shows or installs the pstack skills at user level. Status includes installed/available skill counts. Plan by default; `--yes` acts. `--adopt` (or `--all`) replaces same-named folders so every pstack skill is installed. |
+| `memory skills status`, `memory skills install pstack [--tool NAME] [--adopt\|--all] [--yes]` | you, once; the hook, if `skills_auto_update` is on | Shows or installs pstack at user level. Status includes installed/available skill counts, and it reports OpenCode. Codex and OpenCode also get the two agents and a translation doc. A skills-only install of those tools shows as partial. Plan by default; `--yes` acts. `--adopt` (or `--all`) replaces same-named folders so every pstack skill is installed. |
 | `memory update [--check\|--dry-run] [--source PATH\|URL] [--channel stable\|dev]`, `memory status` | you, when a line says so | Installs the newest `memory` from its source, step by step. Shows the subjects (or a GitHub compare URL) between the installed ref and the new one. `--channel` saves the channel for a git source. `status` prints the version, the installed short commit, the source, the channel and the update lines. A release has the same version number as the dev builds after it, so `memory --version` adds the channel and commit for a dev build, a checkout or a folder build: `memory 0.4.0 (dev @85b0cd0)`. |
 | `memory init --refresh [--dry-run]` | an agent, when the session start says so | Rewrites the rules block, agent hooks and git hooks that memory wrote, in place. Removes a `post-commit` block from 0.3.1, as a session start also does by itself. Never adds a second block. |
 | `memory hooks install [--agent auto\|claude\|codex\|cursor\|grok\|pi\|opencode\|generic] [--dry-run] [--no-git-hook] [--commit-msg-guard[=local]]`, `memory hooks uninstall [--dry-run]` | you, for repair or for one agent | `memory init` already runs the install. It connects the agent tool and git, and it prints each step. `--no-git-hook` skips every git hook. `--commit-msg-guard` adds the guard when no rule asks for it. `memory hooks uninstall` removes only what it added. |

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
+### Changed
+
+- `memory skills install pstack` for Codex and OpenCode now installs the same
+  pstack bundle Claude Code gets from the official plugin: the skills, the two
+  agents in that tool's native agent files, and a translation doc. `memory
+  skills status` reports OpenCode and marks a skills-only Codex or OpenCode
+  install as partial.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

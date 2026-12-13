@@ -63,6 +63,19 @@ class World:
             (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\nBody of {name}.\n")
         (top / "LICENSE").write_text("MIT License\n")
         (top / "plugin.json").write_text(json.dumps({"version": version or self.latest}))
+        agents = top / "agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        (agents / "poteto-agent.md").write_text(
+            "---\nname: poteto-agent\n"
+            "description: Delegate for poteto-mode runs.\n"
+            "model: claude-opus-5-5-xhigh-fast\n---\n"
+            "Read the poteto-mode skill before any work.\n"
+        )
+        (agents / "comment-sicko.md").write_text(
+            "---\nname: comment-sicko\n"
+            "description: Deletes comments that hide a reshape.\n---\n"
+            "Report only.\n"
+        )
 
     def claude(self, version="0.15.32", marketplace=True):
         root = self.home / ".claude" / "plugins"
@@ -81,12 +94,20 @@ class World:
         root.mkdir(parents=True, exist_ok=True)
         (root / "known_marketplaces.json").write_text(json.dumps({"cursor-plugins": {}}))
 
-    def mark(self, tool, version="0.15.32", names=SKILLS):
+    def mark(self, tool, version="0.15.32", names=SKILLS, bundle=True):
         base = skills.skills_dir(tool)
         (base / ".pstack").mkdir(parents=True, exist_ok=True)
-        (base / ".pstack" / "install.json").write_text(
-            json.dumps({"version": version, "commit": "abc", "skills": list(names)})
-        )
+        record = {"version": version, "commit": "abc", "skills": list(names)}
+        if bundle and tool in ("codex", "opencode"):
+            record["agents"] = ["comment-sicko", "poteto-agent"]
+            record["harness"] = "codex.md" if tool == "codex" else "opencode.md"
+            (base / ".pstack" / record["harness"]).write_text("adapter\n")
+            agents = skills.tool_home(tool) / "agents"
+            agents.mkdir(parents=True, exist_ok=True)
+            suffix = ".toml" if tool == "codex" else ".md"
+            for name in record["agents"]:
+                (agents / f"{name}{suffix}").write_text("agent\n")
+        (base / ".pstack" / "install.json").write_text(json.dumps(record))
         for name in names:
             (base / name).mkdir(exist_ok=True)
             (base / name / "SKILL.md").write_text("x")
@@ -874,3 +895,108 @@ def test_migrate_mentions_the_update_once(world, repo, capsys):
     assert sum(CMD in line for line in out.splitlines()) == 1
     _, again = run(capsys, "migrate", "--yes", "--no-default-rules")
     assert "pstack" not in again
+
+
+# --- Codex and OpenCode get the full pstack bundle ------------------------------------
+
+
+def test_codex_install_writes_native_agents_and_a_translation_doc(world, capsys):
+    world.dirs(".codex")
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex", "--yes")
+    assert code == 0
+    skills_home = world.home / ".codex" / "skills"
+    agents = world.home / ".codex" / "agents"
+    poteto = (agents / "poteto-agent.toml").read_text()
+    sicko = (agents / "comment-sicko.toml").read_text()
+    assert 'name = "poteto-agent"' in poteto
+    assert "developer_instructions" in poteto
+    assert "Read the poteto-mode skill" in poteto
+    assert "claude-opus-5-5" not in poteto
+    assert 'name = "comment-sicko"' in sicko
+    doc = (skills_home / ".pstack" / "codex.md").read_text()
+    assert "AskQuestion" in doc and "AGENTS.md" in doc
+    assert "session model" in doc
+    marker = json.loads((skills_home / ".pstack" / "install.json").read_text())
+    assert marker["commit"] == world.commit
+    assert sorted(marker["agents"]) == ["comment-sicko", "poteto-agent"]
+    assert marker["harness"] == "codex.md"
+    skill = (skills_home / "tdd" / "SKILL.md").read_text()
+    assert ".pstack/codex.md" in skill
+    assert "agents" in out.lower() or "codex.md" in out
+
+
+def test_opencode_install_writes_native_agents_and_a_translation_doc(world, capsys):
+    world.find("opencode")
+    code, _ = run(capsys, "skills", "install", "pstack", "--tool", "opencode", "--yes")
+    assert code == 0
+    home = skills.tool_home("opencode")
+    agent = (home / "agents" / "poteto-agent.md").read_text()
+    assert "mode: subagent" in agent
+    assert "Read the poteto-mode skill" in agent
+    assert "claude-opus-5-5" not in agent
+    doc = (home / "skills" / ".pstack" / "opencode.md").read_text()
+    assert "subagent" in doc and "AGENTS.md" in doc
+    assert "todowrite" in doc
+    marker = json.loads((home / "skills" / ".pstack" / "install.json").read_text())
+    assert marker["commit"] == world.commit
+    assert sorted(marker["agents"]) == ["comment-sicko", "poteto-agent"]
+    assert marker["harness"] == "opencode.md"
+    assert ".pstack/opencode.md" in (home / "skills" / "unslop" / "SKILL.md").read_text()
+
+
+def test_status_reports_opencode_and_a_skills_only_codex_install_as_partial(world, capsys):
+    world.find("opencode")
+    world.mark("opencode", "0.15.32", bundle=False)
+    world.mark("codex", "0.15.32", bundle=False)
+    skills.record_catalog(len(SKILLS), list(SKILLS))
+    _, out = run(capsys, "skills", "status")
+    opencode = next(x for x in out.splitlines() if "OpenCode" in x)
+    codex = next(x for x in out.splitlines() if "Codex" in x)
+    assert "0.15.32" in opencode
+    assert "partial" in opencode
+    assert "partial" in codex
+
+
+def test_the_plan_writes_no_codex_agents_or_translation_doc(world, capsys):
+    world.dirs(".codex")
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex")
+    assert code == 0 and "plan" in out.lower()
+    assert not (world.home / ".codex" / "agents").exists()
+    assert not (world.home / ".codex" / "skills" / ".pstack" / "codex.md").exists()
+
+
+def test_a_same_named_codex_agent_is_kept_unless_adopt(world, capsys):
+    world.dirs(".codex")
+    agents = world.home / ".codex" / "agents"
+    agents.mkdir()
+    (agents / "poteto-agent.toml").write_text('name = "mine"\n')
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex", "--yes")
+    assert code == 0
+    assert (agents / "poteto-agent.toml").read_text() == 'name = "mine"\n'
+    assert "poteto-agent" in out and "kept" in out
+    assert (agents / "comment-sicko.toml").is_file()
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex", "--adopt", "--yes")
+    assert code == 0
+    assert 'name = "poteto-agent"' in (agents / "poteto-agent.toml").read_text()
+
+
+def test_cursor_install_stays_skills_only(world, capsys):
+    world.dirs(".cursor")
+    run(capsys, "skills", "install", "pstack", "--tool", "cursor", "--yes")
+    assert (world.home / ".cursor" / "skills" / "tdd" / "SKILL.md").is_file()
+    assert not (world.home / ".cursor" / "agents").exists()
+    marker_path = world.home / ".cursor" / "skills" / ".pstack" / "install.json"
+    marker = json.loads(marker_path.read_text())
+    assert "agents" not in marker
+    assert ".pstack/" not in (world.home / ".cursor" / "skills" / "tdd" / "SKILL.md").read_text()
+
+
+def test_a_full_codex_bundle_rerun_changes_nothing(world, capsys):
+    world.dirs(".codex")
+    run(capsys, "skills", "install", "pstack", "--tool", "codex", "--yes")
+    world.clones = 0
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex", "--yes")
+    assert code == 0 and "Nothing to do" in out and world.clones == 0
+    _, status = run(capsys, "skills", "status")
+    line = next(x for x in status.splitlines() if "Codex" in x)
+    assert "up to date" in line and "partial" not in line

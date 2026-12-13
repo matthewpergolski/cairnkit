@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.4.0. It also includes the changes under
+language. It describes version 0.4.1. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -968,10 +968,15 @@ User-level skill markers (not in the memory folder; under
 - `install.json`: written by a Codex/Cursor/OpenCode/Pi/Grok Build copy
   install. Fields include `name`, `version`, `commit`, `source`, `skills`
   (every skill folder this install owns), `catalog` (how many skills the
-  source had), and `installed_at`. A same-named folder that was skipped stays
+  source had), and `installed_at`. A Codex or OpenCode install also records
+  `agents` (the agent names it owns) and `harness` (`codex.md` or
+  `opencode.md`). A same-named folder that was skipped stays
   off `skills` until `memory skills install pstack --adopt` (or `--all`)
-  replaces it.
+  replaces it. The same rule applies to a same-named agent file.
 - `LICENSE`: a copy of the pstack license from the source.
+- `codex.md` or `opencode.md`: the translation doc for Codex or OpenCode.
+  Agents for those tools live in `~/.codex/agents/` or the OpenCode config
+  `agents/` folder.
 
 ## 9. Checks
 

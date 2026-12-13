@@ -13,6 +13,7 @@ sources:
   - src/cairnkit/migrate.py
   - src/cairnkit/migrate_refs.py
   - src/cairnkit/progress.py
+  - src/cairnkit/pstack_bundle.py
   - src/cairnkit/refresh.py
   - src/cairnkit/skills.py
   - src/cairnkit/update.py
@@ -30,6 +31,7 @@ diagramLinks: {}
 | `migrate` | hooks, load, facts, rules, trust, core |
 | `migrate_refs` | load, core |
 | `progress` | none |
+| `pstack_bundle` | core |
 | `refresh` | hooks, load, tidy, rules, core |
 | `skills` | load, core |
 | `update` | docs, hooks, load, facts, core |
