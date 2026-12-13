@@ -512,6 +512,8 @@ def copy_skills(
     names = source_skill_names(source)
     if not names:
         raise OSError(f"no skills found in {top / 'skills'}")
+    if tool in pstack_bundle.BUNDLE_TOOLS:
+        pstack_bundle.prepare_agents(tool, source)
     record_catalog(len(names), names)
     owned = {str(n) for n in _marker(tool).get("skills", []) if isinstance(n, str)}
     base.mkdir(parents=True, exist_ok=True)

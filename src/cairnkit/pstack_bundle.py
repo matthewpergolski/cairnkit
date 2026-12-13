@@ -7,6 +7,7 @@ checkout ships a Claude Code tree only.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -46,14 +47,26 @@ def parse_agent(text: str) -> tuple[str, str, str]:
 
 
 def _toml_string(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"""', '\\"""')
-    return f'"""{escaped}"""'
+    """A TOML basic string. json.dumps escapes quotes and control characters."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _tool_body(tool: str, body: str) -> str:
+    """Name the local skill path when the official agent text points at Cursor."""
+    if "~/.cursor/plugins/" not in body:
+        return body
+    where = "~/.codex/skills" if tool == "codex" else "the OpenCode skills folder"
+    note = (
+        f"On this tool, pstack skills are installed in {where}. "
+        "Read the skill file there. Do not search `~/.cursor/plugins/`."
+    )
+    return note + "\n\n" + body
 
 
 def render_codex_agent(name: str, description: str, body: str) -> str:
     """Codex custom agent: name, description, developer_instructions. No Cursor model slug."""
     return (
-        f'name = "{name}"\n'
+        f"name = {_toml_string(name)}\n"
         f"description = {_toml_string(description)}\n"
         f"developer_instructions = {_toml_string(body.rstrip() + chr(10))}\n"
     )
@@ -61,13 +74,13 @@ def render_codex_agent(name: str, description: str, body: str) -> str:
 
 def render_opencode_agent(name: str, description: str, body: str) -> str:
     """OpenCode subagent markdown. Model is omitted so the session model is used."""
-    return (
-        f"---\nname: {name}\ndescription: {description}\nmode: subagent\n---\n\n{body.rstrip()}\n"
-    )
+    quoted = json.dumps(description, ensure_ascii=False)
+    return f"---\nname: {name}\ndescription: {quoted}\nmode: subagent\n---\n\n{body.rstrip()}\n"
 
 
 def render_agent(tool: str, text: str) -> tuple[str, str]:
     name, description, body = parse_agent(text)
+    body = _tool_body(tool, body)
     if tool == "codex":
         return name, render_codex_agent(name, description, body)
     return name, render_opencode_agent(name, description, body)
@@ -82,6 +95,17 @@ def source_agents(source: Path) -> list[Path]:
     return found
 
 
+def prepare_agents(tool: str, source: Path) -> list[tuple[str, str]]:
+    """Render both agents before any install write. The file stem must match the name."""
+    prepared = []
+    for path in source_agents(source):
+        name, rendered = render_agent(tool, plainfile.read_text(path, encoding="utf-8"))
+        if name != path.stem:
+            raise OSError(f"{path.name} names {name}, not {path.stem}")
+        prepared.append((name, rendered))
+    return prepared
+
+
 def wrap_skill(text: str, tool: str) -> str:
     """Point a skill at the local translation doc once per session."""
     doc = HARNESS[tool]
@@ -92,13 +116,19 @@ def wrap_skill(text: str, tool: str) -> str:
     )
     if f"../.pstack/{doc}" in text:
         return text
-    if _H1.search(text):
-        return _H1.sub(rf"\1\n\n{line}\n\n", text, count=1)
+    body = text
+    prefix = ""
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end != -1:
             cut = end + len("\n---")
-            return text[:cut] + f"\n\n{line}\n" + text[cut:]
+            prefix, body = text[:cut], text[cut:]
+    heading = _H1.search(body)
+    if heading and "```" not in body[: heading.start()]:
+        body = _H1.sub(rf"\1\n\n{line}\n\n", body, count=1)
+        return prefix + body
+    if prefix:
+        return prefix + f"\n\n{line}\n" + body
     return f"{line}\n\n{text}"
 
 
@@ -134,8 +164,7 @@ def write_bundle(
     folder = agents_dir(tool, home)
     folder.mkdir(parents=True, exist_ok=True)
     installed, adopted, skipped = [], [], []
-    for path in source_agents(source):
-        name, rendered = render_agent(tool, plainfile.read_text(path, encoding="utf-8"))
+    for name, rendered in prepare_agents(tool, source):
         dest = folder / agent_filename(tool, name)
         exists = dest.exists()
         if exists and name not in owned_agents and not adopt:

@@ -52,10 +52,10 @@ Follow its steps with these changes:
 
 | Cursor | Codex |
 | --- | --- |
-| `.cursor/skills/`, `~/.cursor/skills/` | cairnkit installs user skills in `~/.codex/skills`. Codex still reads that folder. The documented user path is `~/.agents/skills`. Repo skills live in `.agents/skills`. |
+| `.cursor/skills/`, `~/.cursor/skills/` | cairnkit installs user skills in `~/.codex/skills`, the folder this installer already used. The skills page checked here lists `$HOME/.agents/skills` for user skills and does not list `~/.codex/skills`. Repo skills live in `.agents/skills`. This install does not follow `CODEX_HOME`. |
 | `~/.cursor/plugins/` | Codex plugins are a different package format. This install does not use them. |
 | `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md`, and `~/.codex/AGENTS.md` for global guidance. Codex never reads `.mdc` files. |
-| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | `$CODEX_HOME/sessions` (default `~/.codex/sessions`). cairnkit reads `YYYY/MM/DD/rollout-*.jsonl` under that folder. The date layout is what cairnkit already reads. The official troubleshooting page names the `sessions` folder and does not spell the date layout. |
+| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Skill and agent install still write `~/.codex`, even when `CODEX_HOME` is set. cairnkit reads `YYYY/MM/DD/rollout-*.jsonl` under the sessions folder. The date layout is what cairnkit already reads. The official troubleshooting page names the `sessions` folder and does not spell the date layout. |
 
 ## Cursor-only features
 

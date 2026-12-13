@@ -37,7 +37,7 @@ Docs checked on 2026-12-13: [skills](https://opencode.ai/docs/skills/), [agents]
 | A Cursor model slug | Omit `model`. The subagent inherits the parent session model. Say so. |
 | `auto` or `inherit-parent` | Omit `model`. |
 | An OpenCode model | `provider/model` with an optional `#variant`, such as the form in the agents guide. |
-| The `pstack-models.mdc` rule | OpenCode does not load `.mdc` files. Read `~/.config/opencode/AGENTS.md`, or `$OPENCODE_CONFIG_DIR/AGENTS.md`, if setup-pstack wrote role lines there. If the file or the role's line is missing, use the skill default and then map it with the rows above. |
+| The `pstack-models.mdc` rule | OpenCode does not load `.mdc` files. Read `~/.config/opencode/AGENTS.md` if setup-pstack wrote role lines there. If cairnkit's config-dir variable is set, that file is `$OPENCODE_CONFIG_DIR/AGENTS.md`. If the file or the role's line is missing, use the skill default and then map it with the rows above. |
 | A panel of mixed vendors | Use a configured OpenCode model per seat only when that model is available. Otherwise fall back to the session model. |
 
 ## setup-pstack
@@ -52,10 +52,10 @@ Follow its steps with these changes:
 
 | Cursor | OpenCode |
 | --- | --- |
-| `.cursor/skills/`, `~/.cursor/skills/` | Global skills live in `~/.config/opencode/skills`, or `$OPENCODE_CONFIG_DIR/skills`. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`. cairnkit writes only the native OpenCode skills folder. |
+| `.cursor/skills/`, `~/.cursor/skills/` | Global skills live in `~/.config/opencode/skills`. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`. cairnkit writes only that native skills folder, or `$OPENCODE_CONFIG_DIR/skills` when cairnkit's existing config-dir variable is set. The OpenCode pages checked here do not name `OPENCODE_CONFIG_DIR`. |
 | `~/.cursor/plugins/` | OpenCode plugins are a different format. This install does not use them. |
-| `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md`. The global file is `~/.config/opencode/AGENTS.md`. OpenCode also reads project `AGENTS.md` files. |
-| Custom agents | `~/.config/opencode/agents/<name>.md`, or `$OPENCODE_CONFIG_DIR/agents/<name>.md`. |
+| `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md`. The global file is `~/.config/opencode/AGENTS.md`. OpenCode also reads project `AGENTS.md` files. When cairnkit's config-dir variable is set, the global file is under that folder. |
+| Custom agents | `~/.config/opencode/agents/<name>.md`. When cairnkit's config-dir variable is set, agents go in `$OPENCODE_CONFIG_DIR/agents/<name>.md`. |
 | Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | Sessions live in `~/.local/share/opencode/opencode.db`. `OPENCODE_DB` can override the path. `opencode debug paths db` prints the path. `opencode session export` writes a transcript. A child session has a parent id. |
 
 ## Cursor-only features

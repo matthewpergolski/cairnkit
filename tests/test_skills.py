@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -908,11 +909,11 @@ def test_codex_install_writes_native_agents_and_a_translation_doc(world, capsys)
     agents = world.home / ".codex" / "agents"
     poteto = (agents / "poteto-agent.toml").read_text()
     sicko = (agents / "comment-sicko.toml").read_text()
-    assert 'name = "poteto-agent"' in poteto
-    assert "developer_instructions" in poteto
-    assert "Read the poteto-mode skill" in poteto
+    parsed = tomllib.loads(poteto)
+    assert parsed["name"] == "poteto-agent"
+    assert "Read the poteto-mode skill" in parsed["developer_instructions"]
     assert "claude-opus-5-5" not in poteto
-    assert 'name = "comment-sicko"' in sicko
+    assert tomllib.loads(sicko)["name"] == "comment-sicko"
     doc = (skills_home / ".pstack" / "codex.md").read_text()
     assert "AskQuestion" in doc and "AGENTS.md" in doc
     assert "session model" in doc
@@ -989,6 +990,16 @@ def test_cursor_install_stays_skills_only(world, capsys):
     marker = json.loads(marker_path.read_text())
     assert "agents" not in marker
     assert ".pstack/" not in (world.home / ".cursor" / "skills" / "tdd" / "SKILL.md").read_text()
+
+
+def test_a_missing_pstack_agent_writes_no_codex_skills(world, capsys):
+    world.dirs(".codex")
+    (world.source / "pstack" / "agents" / "poteto-agent.md").unlink()
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex", "--yes")
+    assert code == 1
+    assert "poteto-agent" in out
+    assert not (world.home / ".codex" / "skills" / "tdd").exists()
+    assert not (world.home / ".codex" / "agents").exists()
 
 
 def test_a_full_codex_bundle_rerun_changes_nothing(world, capsys):
