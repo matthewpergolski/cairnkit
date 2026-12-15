@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A process story (`memory docs story NAME --kind process`) records a hash of each cited file, and `memory docs --open` plays its scenarios. A stop does not ask about one.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

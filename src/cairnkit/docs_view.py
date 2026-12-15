@@ -35,7 +35,15 @@ from cairnkit.docs_story import (
     state_word,
 )
 from cairnkit.docs_story_page import PageError, front_matter
-from cairnkit.docs_subjects import Need, NeedKind, Subject, ranked, short_name
+from cairnkit.docs_subjects import (
+    Need,
+    NeedKind,
+    Process,
+    Subject,
+    ranked,
+    short_name,
+    split_source,
+)
 from cairnkit.paths import Project
 from cairnkit.selection import clean_path
 from cairnkit.writing import fail
@@ -47,6 +55,44 @@ MERMAID_SRI = "sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxf
 # The diagram takes its colors from the page's own CSS, so it follows the page in light and
 # dark, and it draws again when the color scheme changes.
 _INIT = """(function () {
+  var timer = null;
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+  }
+  function stepsOf(box) { return box.querySelectorAll("details"); }
+  function indexOpen(box) {
+    var steps = stepsOf(box);
+    for (var i = 0; i < steps.length; i++) if (steps[i].open) return i;
+    return 0;
+  }
+  function show(box, at) {
+    var steps = stepsOf(box);
+    if (at < 0 || at >= steps.length) return false;
+    for (var i = 0; i < steps.length; i++) steps[i].open = i === at;
+    return true;
+  }
+  document.addEventListener("click", function (event) {
+    var jump = event.target.closest("[data-jump]");
+    if (jump) {
+      var el = document.getElementById(jump.getAttribute("data-jump"));
+      if (el && el.scrollIntoView) el.scrollIntoView();
+      return;
+    }
+    var act = event.target.closest("[data-act]");
+    if (!act) return;
+    var box = act.closest("[data-scenario]");
+    if (!box) return;
+    var name = act.getAttribute("data-act");
+    if (name === "pause" || name === "back" || name === "next") stopPlay();
+    if (name === "back") show(box, indexOpen(box) - 1);
+    if (name === "next") show(box, indexOpen(box) + 1);
+    if (name === "play") {
+      stopPlay();
+      timer = setInterval(function () {
+        if (!show(box, indexOpen(box) + 1)) stopPlay();
+      }, 1500);
+    }
+  });
   if (!window.mermaid) return;
   var blocks = Array.prototype.slice.call(document.querySelectorAll('pre.mermaid'));
   blocks.forEach(function (b) { b.dataset.source = b.textContent; });
@@ -162,7 +208,7 @@ def markdown(text: str, shift: int = 1) -> str:
             body = esc("\n".join(block))
             if lang == "mermaid":
                 out.append(f'<pre class="mermaid">{body}</pre>')
-            else:
+            elif lang != "scenario":
                 out.append(f"<pre><code>{body}</code></pre>")
             continue
         heading = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
@@ -219,9 +265,9 @@ def _code_list(names: list[str] | tuple[str, ...]) -> str:
 
 
 def _need_name(need: Need) -> str:
-    return (
-        need.name if need.kind in (NeedKind.OUTCOME, NeedKind.SCHEDULE) else short_name(need.name)
-    )
+    if need.kind in (NeedKind.OUTCOME, NeedKind.SCHEDULE, NeedKind.SOURCE):
+        return need.name
+    return short_name(need.name)
 
 
 def out_of_date(name: str, state: Moved) -> str:
@@ -233,7 +279,11 @@ def out_of_date(name: str, state: Moved) -> str:
     if other:
         changes = f"{other} {'other ' if said else ''}change{'s' if other > 1 else ''}"
         start = "And" if said else f"Since this was written, there {'is' if other == 1 else 'are'}"
-        sentences.append(f"{start} {changes} in the functions it reaches")
+        files = bool(state.added or state.removed) and all(
+            line.startswith("source ") for line in (*state.added, *state.removed)
+        )
+        where = "in the cited files" if files else "in the functions it reaches"
+        sentences.append(f"{start} {changes} {where}")
     text = " ".join(f"{sentence}." for sentence in sentences)
     return (
         f"Out of date. {inline(text)} <code>memory docs story {esc(name)}</code> lists each "
@@ -252,10 +302,13 @@ def _tool_lines(name: str, state: Freshness) -> list[str]:
     )
     at = record.written.commit[:7] if record.written.commit else f"on {record.written.at[:10]}"
     at = f"at <code>{esc(at)}</code>" if record.written.commit else esc(at)
-    lines = [
-        f'<p class="tool">{esc(who)} wrote this {at}. cairnkit checks that the code still '
-        "has the same shape. It does not check the words.</p>"
-    ]
+    checks = (
+        "cairnkit checks that the cited files still have the same bytes. "
+        "It does not check the words."
+        if record.kind == "process"
+        else "cairnkit checks that the code still has the same shape. It does not check the words."
+    )
+    lines = [f'<p class="tool">{esc(who)} wrote this {at}. {checks}</p>']
     if isinstance(state, Moved):
         lines.append(f'<p class="warn">{out_of_date(name, state)}</p>')
     if isinstance(state, Unreadable):
@@ -281,9 +334,53 @@ def _row(*cells: str) -> str:
     return "<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>"
 
 
+def _player(origin: Process) -> str:
+    """The step lists and their buttons. The buttons need the inline script. A summary does not."""
+    if not origin.scenarios:
+        return ""
+    jumps = "".join(
+        f'<button type="button" data-jump="scenario-{esc(item.id)}">{esc(item.title)}</button>'
+        for item in origin.scenarios
+    )
+    blocks = []
+    for item in origin.scenarios:
+        steps = []
+        for index, step in enumerate(item.steps):
+            opened = " open" if index == 0 else ""
+            actor = f"<p>{esc(step.actor)}</p>" if step.actor else ""
+            steps.append(
+                f"<li><details{opened}><summary>{esc(step.title)}</summary>"
+                f"<p>{esc(step.text)}</p><p><code>{esc(step.source)}</code></p>{actor}</details></li>"
+            )
+        blocks.append(
+            f'<section id="scenario-{esc(item.id)}" data-scenario="{esc(item.id)}">'
+            f"<h3>{esc(item.title)}</h3><p>"
+            '<button type="button" data-act="back">Back</button> '
+            '<button type="button" data-act="next">Next</button> '
+            '<button type="button" data-act="play">Play</button> '
+            '<button type="button" data-act="pause">Pause</button></p>'
+            f"<ol>{''.join(steps)}</ol></section>"
+        )
+    return f'<nav class="player">{jumps}</nav>{"".join(blocks)}'
+
+
 def shape_table(subject: Subject, revision: str | None) -> str:
-    """'What the code shows' under a story, drawn by the tool from the shape."""
+    """'What the code shows' under a story, drawn by the tool from the shape. A process story
+    says 'What the cited files show' and lists each path with the hash of its bytes."""
     origin = subject.origin
+    at = esc(revision[:7]) if revision else "an unknown commit"
+    if isinstance(origin, Process):
+        rows = []
+        for item in subject.items:
+            found = split_source(item)
+            if found:
+                path, digest = found
+                rows.append(_row(f"<code>{esc(path)}</code>", f"<code>{esc(digest)}</code>"))
+        return (
+            '<details class="shape" open><summary>What the cited files show</summary>'
+            f'<p class="tool">From the cited files, no model, at <code>{at}</code>.</p>'
+            f"<table><tbody>{''.join(rows)}</tbody></table></details>"
+        )
     rows: list[str] = []
     if isinstance(origin, Route):
         rows.append(_row("Route", f"<code>{esc(subject.title)}</code>"))
@@ -322,7 +419,6 @@ def shape_table(subject: Subject, revision: str | None) -> str:
             if found:
                 rows.append(_row(word, _code_list([short_name(t) for t in found])))
         rows.append(_row("Functions reached", str(len(subject.reach.functions))))
-    at = esc(revision[:7]) if revision else "an unknown commit"
     return (
         '<details class="shape" open><summary>What the code shows</summary>'
         f'<p class="tool">From the code, no model, at <code>{at}</code>.</p>'
@@ -345,12 +441,14 @@ def _story(ws: Workspace, name: str) -> tuple[str, str]:
     # The page's own heading already shows the title.
     body = re.sub(rf"\A\s*#\s+{re.escape(title)}\s*\n", "", body)
     subject = ws.subject_for(record)
+    origin = subject.origin if subject is not None else None
     parts = [
         f'<article id="story-{esc(name)}">',
         f"<h2>{esc(title)}</h2>",
         *_tool_lines(name, state),
         f"<p><em>{esc(summary)}</em></p>" if summary else "",
         markdown(body, shift=2),
+        _player(origin) if isinstance(origin, Process) else "",
         shape_table(subject, ws.revision) if subject else "",
         "</article>",
     ]

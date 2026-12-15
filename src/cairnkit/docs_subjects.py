@@ -1,10 +1,12 @@
 """The subjects of behavior stories: what one story is about, and the shape it must stay true to.
 
-A subject is a route (a flow), or a state field group or a state function (a statechart). Its
-items are canonical lines with no line number, made from the shape and from a bounded walk of
-the project functions that it reaches. The fingerprint is a SHA-256 of those lines, so a line
-move, a comment or a format change leaves it the same, and a new raise, call, write, save or
-send moves it.
+A subject is a route (a flow), a state field group or a state function (a statechart), or a
+process (the files a story names). Code items are canonical lines with no line number, made
+from the shape and from a bounded walk of the project functions that it reaches. The
+fingerprint is a SHA-256 of those lines, so a line move, a comment or a format change leaves
+it the same, and a new raise, call, write, save or send moves it. A process line is
+`source <path> sha256:<hex>` of the file bytes, or `missing` when the file is gone, so a
+comment in a cited file moves it.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ ID_LIMIT = 120  # Nessa's limit for a page id
 class Kind(StrEnum):
     FLOW = "flow"
     STATECHART = "statechart"
+    PROCESS = "process"
 
 
 class NeedKind(StrEnum):
@@ -42,6 +45,7 @@ class NeedKind(StrEnum):
     OUTCOME = "outcome"
     SCHEDULE = "schedule"
     STATE = "state"
+    SOURCE = "source"
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,8 @@ class Need:
         """`tails` counts the last part of each name the subject needs: a bare `stop` cites
         `host_email.stop` only when no other need ends in `stop`."""
         token = token.strip().removesuffix("()")
+        if self.kind is NeedKind.SOURCE:
+            return token == self.name
         if self.kind is NeedKind.OUTCOME:
             return token.removeprefix("HTTP ").strip() == self.name
         if self.kind is NeedKind.SCHEDULE:
@@ -69,6 +75,35 @@ class Need:
 
 
 @dataclass(frozen=True)
+class Step:
+    """One step of a process scenario. `source` is a full repo path, the same string as a
+    `sources` entry. `actor` is plain text, not a fixed list."""
+
+    id: str
+    title: str
+    source: str
+    text: str
+    actor: str | None = None
+
+
+@dataclass(frozen=True)
+class Scenario:
+    id: str
+    title: str
+    steps: tuple[Step, ...]
+
+
+@dataclass(frozen=True)
+class Process:
+    """A story about files. `subjects()` does not build one. The story file does."""
+
+    name: str
+    title: str
+    paths: tuple[str, ...]
+    scenarios: tuple[Scenario, ...] = ()
+
+
+@dataclass(frozen=True)
 class Subject:
     id: str  # short, for a person to type; another subject with the same name can change it
     key: str  # what a saved story points at; only a change to the subject itself changes it
@@ -78,7 +113,7 @@ class Subject:
     needs: tuple[Need, ...]
     worth: bool  # the shape ranks it worth a story
     score: int
-    origin: Route | StateGroup | StateFunc = field(compare=False)
+    origin: Route | StateGroup | StateFunc | Process = field(compare=False)
     reach: Reach | None = field(default=None, compare=False)
     schedules: tuple[Schedule, ...] = field(default=(), compare=False)
 
@@ -92,6 +127,8 @@ class Subject:
 
     @property
     def sources(self) -> tuple[str, ...]:
+        if isinstance(self.origin, Process):
+            return self.origin.paths
         found = {self.origin.source.path} if hasattr(self.origin, "source") else set()
         if isinstance(self.origin, StateGroup):
             found |= {f.source.path for f in self.origin.fields}
@@ -99,6 +136,38 @@ class Subject:
         if self.reach:
             found |= {source.path for _, source in self.reach.functions}
         return tuple(sorted(found))
+
+
+def process_subject(
+    name: str,
+    title: str,
+    paths: tuple[str, ...],
+    items: tuple[str, ...],
+    scenarios: tuple[Scenario, ...] = (),
+) -> Subject:
+    """A process subject. `worth` is false, so the ranked list does not include it. The key
+    cannot collide with a route, a group or a state function."""
+    return Subject(
+        id=name,
+        key=f"process {name}",
+        kind=Kind.PROCESS,
+        title=title,
+        items=tuple(sorted(set(items))),
+        needs=tuple(Need(NeedKind.SOURCE, path) for path in paths),
+        worth=False,
+        score=0,
+        origin=Process(name, title, tuple(paths), tuple(scenarios)),
+    )
+
+
+def split_source(line: str) -> tuple[str, str] | None:
+    """The path and digest of a process fingerprint line, or None."""
+    if not line.startswith("source "):
+        return None
+    path, _, digest = line.removeprefix("source ").rpartition(" ")
+    if not path or not digest:
+        return None
+    return path, digest
 
 
 def fingerprint(items: tuple[str, ...] | list[str]) -> str:

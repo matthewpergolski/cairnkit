@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.4.0. It also includes the changes under
+language. It describes version 0.4.1. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -107,8 +107,8 @@ stops before the home folder and the file system root.
   proposals/old-copies/**              copies that lost to a note; an agent compares, then deletes each one
   board/<id>.json               one open card of the board (section 2, Cards); never removed
   board/done/<id>.json          one done or dropped card; a reopen moves it back to board/
-  docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched
-  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines
+  docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched. `kind: process` is a story about files. Its body has one flowchart and one or more `scenario` fences
+  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines. A process story has `kind` `process`, key `process <name>`, and one `items` line per source: `source <path> sha256:<hex of the file bytes>`
   docs/index.json.bad-<time>    an index.json that could not be read; a save moved it aside and kept the records it could read
   docs/view.html                built by `memory docs --open` (safe to delete)
   docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
@@ -461,7 +461,7 @@ A file that cannot be parsed, a bad `auto_tidy` value and a key close to `auto_t
 off, the safest behavior. `memory check` names each bad setting, and `memory repair` drops it.
 
 `docs_stories` says what a stop does when the session's own code changes reach a behavior story
-(`memory docs story`). `auto`: one line in the stop's block asks the agent to update each saved
+(`memory docs story`). A process story is not part of that ask. `auto`: one line in the stop's block asks the agent to update each saved
 story whose shape moved, and to write at most one new story for each session. `board`: no ask;
 the stop puts one card for each subject in the backlog (section 2, Cards). `off`: neither. A
 file that cannot be parsed, a bad value and a key close to `docs_stories` (such as
