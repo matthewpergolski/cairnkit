@@ -323,10 +323,14 @@ def _tool_lines(name: str, state: Freshness) -> list[str]:
         )
     if isinstance(state, (Moved, Gap)) and state.gaps:
         count = len(state.gaps)
-        lines.append(
-            f'<p class="warn">The code has {count} thing{"s" if count > 1 else ""} that this story '
-            f"does not cite: {_code_list([_need_name(g) for g in state.gaps])}.</p>"
-        )
+        named = _code_list([_need_name(g) for g in state.gaps])
+        if record.kind == "process":
+            noun = "file" if count == 1 else "files"
+            sentence = f"This story does not cite {count} {noun}: {named}."
+        else:
+            noun = "thing" if count == 1 else "things"
+            sentence = f"The code has {count} {noun} that this story does not cite: {named}."
+        lines.append(f'<p class="warn">{sentence}</p>')
     return lines
 
 

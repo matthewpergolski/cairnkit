@@ -605,10 +605,17 @@ def _list(ws: Workspace, show_all: bool) -> int:
             if fix := fix_line(name, state):
                 print(f"    {clean(fix)}")
     unsaved = [name for name in story_names(ws.memdir) if name not in ws.records]
-    if unsaved:
+    process = [name for name in unsaved if _is_process(ws, name, None)]
+    other = [name for name in unsaved if name not in process]
+    if other:
         print(
-            f"Story files with no saved record ({len(unsaved)}): {', '.join(unsaved)}. Save each "
+            f"Story files with no saved record ({len(other)}): {', '.join(other)}. Save each "
             "with `memory docs save NAME --subject ID`."
+        )
+    if process:
+        print(
+            f"Process story files with no saved record ({len(process)}): {', '.join(process)}. "
+            "Save each with `memory docs save NAME`."
         )
     told = ws.told()
     rest = [s for s in ranked(list(ws.subjects.values())) if s.key not in told]

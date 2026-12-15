@@ -472,6 +472,7 @@ def test_a_save_on_a_broken_index_keeps_a_copy_and_the_records_it_can_read(party
     out = capsys.readouterr().out
     assert "cannot be read" in out and "moves it aside" in out
     assert "Story files with no saved record (2): address, guest-reply" in out
+    assert "--subject ID" in out
     assert save("guest-reply", "post-api-reply") == 0
     assert "moved it to" in capsys.readouterr().err
     [aside] = (party / "docs").glob("index.json.bad-*")
@@ -984,6 +985,16 @@ def test_an_empty_shape_offers_a_process_story(mem: Path, repo: Path, capsys):
     assert "A story needs one." not in out
 
 
+def test_an_unsaved_process_file_omits_subject(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert main(["docs", "story"]) == 0
+    out = capsys.readouterr().out
+    assert "Process story files with no saved record (1): walk" in out
+    assert "memory docs save NAME" in out
+    assert "--subject" not in out
+
+
 def test_kind_process_prints_the_path_and_writes_no_file(mem: Path, repo: Path, capsys):
     assert main(["docs", "story", "walk", "--kind", "process"]) == 0
     out = capsys.readouterr().out
@@ -1187,5 +1198,8 @@ def test_a_dropped_citation_is_a_gap(mem: Path, repo: Path, capsys):
     page.write_text(text, encoding="utf-8")
     assert main(["docs", "story", "walk"]) == 0
     assert "Gap" in capsys.readouterr().out
+    page = view(mem)
+    assert f"This story does not cite 1 file: <code>{paths[2]}</code>." in page
+    assert "The code has" not in page
     assert save("walk") == 1
     assert paths[2] in capsys.readouterr().err
