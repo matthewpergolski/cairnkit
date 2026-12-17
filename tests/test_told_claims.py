@@ -2613,6 +2613,42 @@ def test_a_yes_approves_only_the_agent_message_after_a_notification_or_an_image(
     assert "told: confirmed by the proposal" in last
 
 
+FREEFORM = f"One decision. {RULE}"
+
+
+@pytest.mark.parametrize("agent", ["codex", "claude"])
+@pytest.mark.parametrize(
+    ("proposal", "replies", "confirmed"),
+    [
+        pytest.param(FREEFORM, [RULE], True, id="direct"),
+        pytest.param(PROPOSAL, ["yes"], True, id="closing-question"),
+        pytest.param(FREEFORM, [f'yes: "{FREEFORM}"'], False, id="freeform-limit"),
+        pytest.param(FREEFORM, [f'What does this mean? "{FREEFORM}"'], False, id="question"),
+        pytest.param(PROPOSAL, [f'yes: "{INJECTED}"'], False, id="unrelated-quote"),
+        pytest.param(PROPOSAL, ["yes", f'no, "{RULE}"'], False, id="withdrawal"),
+    ],
+)
+def test_approval_replay_across_readers(
+    mem, capsys, monkeypatch, tmp_path, agent, proposal, replies, confirmed
+):
+    """Known limit: a yes quoting a freeform suggestion has no closing ask to match."""
+    if agent == "codex":
+        path = codex_rollout(
+            tmp_path / "rollout.jsonl",
+            "user",
+            "add a cache to the parser",
+            codex_message("assistant", {"type": "output_text", "text": proposal}),
+        )
+        env = ("CODEX_THREAD_ID",)
+    else:
+        path = session_with_proposal(tmp_path, proposal)
+        env = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")
+    for reply in replies:
+        prompt(capsys, monkeypatch, reply, agent=agent, transcript_path=path)
+    agent_add(capsys, monkeypatch, RULE, env=env)
+    assert binds(capsys, RULE) is confirmed
+
+
 def test_a_yes_after_an_image_in_codex_approves_only_the_message_after_it(
     mem, capsys, monkeypatch, tmp_path
 ):
