@@ -38,6 +38,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .check_pr_body import has_attribution
+else:
+    from check_pr_body import has_attribution
+
 ALLOWED_NAME = "cairnkit contributors"
 ALLOWED_EMAIL = "cairnkit@users.noreply.github.com"
 ALLOWED = f"{ALLOWED_NAME} <{ALLOWED_EMAIL}>"
@@ -156,6 +161,8 @@ def check_commit(
             errors.append(f"{short}: author {author} <{email}> (want {ALLOWED})")
         if not identity_ok(committer, cemail):
             errors.append(f"{short}: committer {committer} <{cemail}> (want {ALLOWED})")
+    if has_attribution(body):
+        errors.append(f"{short}: remove AI attribution from the commit message")
     for match in _TRAILER.finditer(body):
         kind, value = match.group(1), match.group(2)
         parsed = _parse_trailer_value(value)

@@ -25,7 +25,7 @@ footer after `END` is packaging. It is not a second copy.
 
 The check fails when:
 
-- required headings appear both inside and outside the markers
+- a second-level heading appears outside the markers
 - more than one BEGIN/END pair wraps the body
 
 Markers alone do not fail. A single footer alone does not fail.
@@ -35,6 +35,12 @@ six-section text. Set that clean text once. If ManagePullRequest wraps it
 again, you still have one copy inside the markers.
 
 ## 1. Write the full body first
+
+Use exactly six nonempty second-level sections in order. Comments and
+headings in code samples do not count. CI checks the title and the full
+description for explicit authorship credits, including text after the
+markers. Commit subjects and messages use the same check. You can name a
+product to explain what the change does.
 
 Write the six sections before you open the PR:
 
