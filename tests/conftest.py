@@ -102,6 +102,8 @@ def clean_env(monkeypatch):
         "GROK_SESSION_ID",
         "GROK_HOOK_EVENT",
         "GROK_WORKSPACE_ROOT",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
         "GROK_HOME",
     ):
         monkeypatch.delenv(name, raising=False)

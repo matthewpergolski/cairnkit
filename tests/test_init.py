@@ -43,16 +43,34 @@ def test_git_never_stages_the_link(repo):
     git(repo, "check-ignore", "-q", "memory-bank")
 
 
-def test_refuses_real_folder_with_files(repo, capsys):
+def test_init_previews_then_migrates_untracked_notes_once(repo, capsys):
     real = repo / "memory-bank"
     real.mkdir()
     (real / "notes.md").write_text("old notes\n")
-    assert main(["init"]) != 0
-    err = capsys.readouterr().err
-    assert "migrate" in err
-    assert "notes.md" in err
-    assert real.is_dir() and not real.is_symlink()
-    assert not sibling(repo).exists()
+    backup = repo.parent / "proj.memory-old"
+    assert main(["init", "--dry-run"]) == 0
+    assert "would move" in capsys.readouterr().out
+    assert not real.is_symlink() and not backup.exists() and not sibling(repo).exists()
+    assert main(["init"]) == 0
+    assert real.is_symlink()
+    assert (backup / "notes.md").read_text() == "old notes\n"
+    copied = real / "notes/notes.md"
+    assert copied.read_text() == "old notes\n"
+    copied.write_text("edited")
+    assert main(["init"]) == 0
+    assert copied.read_text() == "edited"
+    assert not git(repo, "status", "--porcelain")
+
+
+def test_init_never_untracks_notes(repo, capsys):
+    real = repo / "memory-bank"
+    real.mkdir()
+    (real / "notes.md").write_text("old notes")
+    git(repo, "add", "-f", "memory-bank/notes.md")
+    assert main(["init"]) == 1
+    assert "memory migrate" in capsys.readouterr().err
+    assert not real.is_symlink() and not sibling(repo).exists()
+    assert "notes.md" in git(repo, "ls-files")
 
 
 def test_empty_real_folder_is_replaced(repo):
