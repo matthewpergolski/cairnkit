@@ -175,7 +175,7 @@ def _snippet(line: str, terms: list[str], strict: bool, prefix: bool = False) ->
             (
                 m.start()
                 for m in ranking.WORD.finditer(low)
-                if _holds(ranking.forms(m.group()), terms, prefix)
+                if _holds(ranking.index_forms(m.group()), terms, prefix)
             ),
             0,
         )
