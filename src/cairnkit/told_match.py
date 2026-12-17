@@ -170,6 +170,16 @@ SAYS_NOTHING = ALL_APPROVALS | REC_APPROVALS | {
 NONE_REPLIES = frozenset(
     {"no", "nope", "none", "no to all", "none of them", "skip all", "skip them"}
 )
+# With numbers and single letters, the words of a bare answer: it points at an item or an option
+# of the agent's and says nothing alone.
+ANSWER_WORDS = frozenset(
+    {word for phrase in SAYS_NOTHING | NONE_REPLIES for word in re.findall(r"[a-z]+", phrase)}
+    | {"every", "each", "one", "ones", "both", "all", "either", "neither", "them", "these",
+       "those", "that", "this", "it", "of", "the", "a", "first", "second", "third", "last",
+       "option", "options", "item", "items", "number", "please", "with", "to", "and", "i", "agree"}
+)  # fmt: skip
+_WORD_OR_NUMBER = re.compile(r"#?\d+(?:-\d+)?|[^\W\d_]+")
+_ITEM_NUMBER = re.compile(r"[1-9]\d*(?:-\d+)?")
 # `I'll do it` is the owner who takes the task, so it approves no question.
 _APPROVAL_RUN = _run_of(APPROVALS, r"let s |lets ")
 _ALL_RUN = _run_of(ALL_APPROVALS, r"let s |lets ")
@@ -560,21 +570,39 @@ def approves_recs(prompt: str) -> bool:
     )
 
 
+def _said_words(text: str) -> str:
+    """The claim with no `The owner said:` lead and no rule frame."""
+    parts = [part for part in _UNIT_END.split(_GAP.sub(" ", text)) if part.strip()]
+    if parts and _is_attribution(parts[0].strip()):
+        parts = parts[1:]
+    return " ".join(_unframed(part) for part in parts)
+
+
 def only_approval(text: str) -> bool:
     """True for a claim whose words say nothing, with `The owner said:` or not: `yes`, `ok`, and
     a claim with no letter and no digit, such as an emoji.
 
     It tells a later reader nothing. The words of the proposal that the yes approved do.
     """
-    parts = [part for part in _UNIT_END.split(_GAP.sub(" ", text)) if part.strip()]
-    if parts and _is_attribution(parts[0].strip()):
-        parts = parts[1:]
-    rest = " ".join(_unframed(part) for part in parts)
+    rest = _said_words(text)
     if not _LETTER_OR_DIGIT.search(rest):
         return True
     if all(reply_selection(sentence) for sentence in sentences(rest)):
         return True  # "3", "i approve", "1-3 look ok": the reply, not what it approved
     return not _OTHER_MARK.search(rest) and bool(_NOTHING_RUN.fullmatch(_letters(rest)))
+
+
+def bare_answer(text: str) -> bool:
+    """True for a claim that is only an answer: `only_approval`, or only numbers, single letters
+    and ANSWER_WORDS (`Yes, every one`, `both`, `option B`). What it answers is the agent's
+    reading, not the owner's words. `#42` and `0018` name work, so they are no answer."""
+    if only_approval(text):
+        return True
+    found = _WORD_OR_NUMBER.findall(_said_words(text))
+    return bool(found) and all(
+        _ITEM_NUMBER.fullmatch(word) or len(word) == 1 or word.lower() in ANSWER_WORDS
+        for word in found
+    )
 
 
 def ends_in_question(sentence: str) -> bool:

@@ -16,12 +16,13 @@ from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
-    LINK_NAME,
     branch_exists,
     branch_tip,
     current_branch,
     default_branch,
+    disk_spelling,
     merged_checker,
+    repo_path_problem,
     run_git,
     writer_name,
 )
@@ -365,16 +366,31 @@ def _note(verdict: owner_evidence.Verdict, fact: dict) -> str:
     )
 
 
+def _adds_nothing(old: dict, args, summary, ends: dict, links: list, files: list) -> bool:
+    """The repeat changes nothing of the old fact: no other area, pin, summary, end, tag, file
+    or link. No --area is no area given."""
+    return (
+        args.area in (None, old.get("area"))
+        and (not args.pinned or bool(old.get("pinned")))
+        and summary in (None, old.get("summary"))
+        and all(old.get(key) == ends.get(key) for key in ("expires_at", "until_branch_merged"))
+        and set(args.tag or []) <= set(old.get("tags") or [])
+        and set(files) <= set(old.get("files") or [])
+        and all(link in (old.get("links") or []) for link in links)
+    )
+
+
 def add_fact(memory: Memory, args) -> str | None:
     """Write a fact and return its id. Never refuses a fact for being similar.
 
-    A repeat supersedes the old fact. For a rule or a pinned fact it writes nothing and returns
-    None. Inside the write lock the memory is read again, so parallel adds of one text leave one
-    active fact. A near repeat is written with a `similar_to` link, and the output says how to
-    supersede the old fact. A fact that a person stated (basis `told`) is never superseded by a
-    fact with another basis. The new fact is written beside it, linked. The same text as a retired
-    fact is written with a link and a note. The same text as a data rule lifts it, when the new
-    fact would bind.
+    A repeat supersedes the old fact. For a rule, a pinned fact, or a fact that a person stated
+    when the repeat adds nothing to it (`_adds_nothing`), it writes nothing and returns None, so
+    an agent's repeat never takes the place of the owner's fact. Inside the write lock the
+    memory is read again, so parallel adds of one text leave one active fact. A near repeat is
+    written with a `similar_to` link, and the output says how to supersede the old fact. A fact
+    that a person stated (basis `told`) is never superseded by a fact with another basis. The new
+    fact is written beside it, linked. The same text as a retired fact is written with a link and
+    a note. The same text as a data rule lifts it, when the new fact would bind.
 
     What git adds is read before the lock, because a slow git must not hold the lock.
     """
@@ -467,7 +483,8 @@ def add_fact(memory: Memory, args) -> str | None:
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
             lifts = data_rule and owner_rule({"author": running_tool(), **mine})
-            if (old.get("kind") == "rule" or old.get("pinned")) and not lifts:
+            same = person_said(old) and _adds_nothing(old, args, summary, ends, links, files)
+            if (old.get("kind") == "rule" or old.get("pinned") or same) and not lifts:
                 hint = f" {DATA_RULE}" if data_rule else ""
                 if data_rule and verdict and not verdict.bound:
                     hint = f" The told claim is not confirmed, because {verdict.via}.{hint}"
@@ -483,6 +500,7 @@ def add_fact(memory: Memory, args) -> str | None:
                 if not claimed:
                     args.basis = old.get("basis", DEFAULT_BASIS)
                     unconfirmed = args.basis == "told" and not stated(old)
+        args.area = args.area or "general"
         supersedes = args.supersedes or repeat
         target = _need_fact(memory, supersedes) if supersedes else None
         if target and target["status"] != "active":
@@ -740,7 +758,7 @@ def change_fact(memory: Memory, args) -> None:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for fact_id in ids:
         print(f"changed {fact_id}")
-    for state in told:
+    for state in filter(person_said, told):
         print(
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "
             f"by {approval.verdict.via}. It said ({DATA_LABEL}): {clean(load_text(state))}"
@@ -864,27 +882,34 @@ def _held_by_path(memory: Memory, args, ids: list[str]) -> str:
     [rel] = clean_files(memory.project.root, [args.held_by], flag="--held-by")
     problem = _held_by_problem(memory, rel)
     if problem:
-        raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds the rule.")
-    return rel
+        where = _checkout_with(memory, rel) if problem == "does not exist" else None
+        there = (
+            f" It is in the checkout {clean_path(where)}: run this command there." if where else ""
+        )
+        raise Refused(f"--held-by {rel!r} {problem}. Name the repo file that holds it.{there}")
+    return disk_spelling(memory.project.root, rel)
+
+
+def _checkout_with(memory: Memory, rel: str) -> Path | None:
+    """Another checkout of the project that holds the file rel: an agent of a later session
+    can run a pending promotion in a checkout where the draft is not."""
+    root = memory.project.root.resolve()
+    for checkout in memory.project.checkouts:
+        if checkout.resolve() == root or repo_path_problem(checkout, memory.dir, rel):
+            continue
+        if (checkout / rel).is_file():
+            return checkout
+    return None
 
 
 def _held_by_problem(memory: Memory, rel: str) -> str | None:
     """Why the repo path rel is no file for held_by, or None. The check uses the real path, so a
     link cannot lead out of the repo, into .git or into the memory."""
-    root = memory.project.root.resolve()
+    problem = repo_path_problem(memory.project.root, memory.dir, rel)
+    if problem:
+        return problem
     try:
-        real = (root / rel).resolve()
-    except (OSError, RuntimeError):
-        return "cannot be read"
-    memory_dir = memory.dir.resolve()
-    if PurePosixPath(rel).parts[0] == LINK_NAME or memory_dir in (real, *real.parents):
-        return "is in the memory folder"
-    if root not in real.parents:
-        return "leads outside the repo"
-    if ".git" in (*PurePosixPath(rel).parts, *real.relative_to(root).parts):
-        return "is in .git"
-    try:
-        mode = os.stat(real).st_mode
+        mode = os.stat(memory.project.root / rel).st_mode
     except OSError:
         return "does not exist"
     if stat.S_ISDIR(mode):
@@ -922,7 +947,7 @@ def _held_by_notes(memory: Memory, rel: str, states: list[dict]) -> list[str]:
     project, notes = memory.project, []
     if project.is_git and not is_tracked(project, rel):
         notes.append(
-            f"note: git does not track {rel}. Commit it, or other checkouts do not have the rule."
+            f"note: git does not track {rel}. Commit it, or other checkouts do not have it."
         )
     words = _file_words(project.root / rel)
     lost = [(s["id"], t) for s in states if (t := _key_terms(s)) and not _holds(words, t)]
@@ -936,7 +961,7 @@ def _held_by_notes(memory: Memory, rel: str, states: list[dict]) -> list[str]:
         if got > score:
             best, score = peer, got
     hint = (
-        f"{best} holds them. If it holds the rule, run: memory change {ids} --status promoted "
+        f"{best} holds them. If it holds the fact, run: memory change {ids} --status promoted "
         f'--held-by {best} --reason "..."'
         if best
         else "Check the path."

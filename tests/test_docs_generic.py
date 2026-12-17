@@ -288,6 +288,56 @@ def test_a_typescript_app_follows_relative_and_alias_imports(mem: Path, repo: Pa
         assert not any(banned in path for path in sources), banned
 
 
+def component_rows(repo: Path, **files: str) -> str:
+    """The page of a planted `components` folder, with one file for each keyword."""
+    write(repo / "web" / "package.json", '{"name": "web"}')
+    write(repo / "web" / "src" / "main.tsx", 'import "./components/x";\n')
+    for name, text in files.items():
+        write(repo / "web" / "src" / "components" / f"{name}.tsx", text)
+    assert main(["docs", "--force"]) == 0
+    return page(repo, "components/web-src-components.md")
+
+
+def test_a_component_takes_the_comment_above_its_export(repo: Path):
+    text = component_rows(
+        repo,
+        WayBack='import { useState } from "react";\n\n// WayBack shows the way back.\n'
+        "export function WayBack() {}\n",
+        HostMode='import React from "react";\n\n/**\n * The host\'s own view.\n */\n'
+        "export default function HostMode() {}\n",
+    )
+    assert "| `WayBack.tsx` | WayBack shows the way back. |" in text
+    assert "| `HostMode.tsx` | The host's own view. |" in text
+
+
+def test_a_tool_directive_above_the_export_is_skipped(repo: Path):
+    text = component_rows(
+        repo,
+        Lint="import x from 'y';\n// eslint-disable-next-line\nexport function Lint() {}\n",
+        Both="import x from 'y';\n// Both shows both.\n// eslint-disable-next-line\n"
+        "export function Both() {}\n",
+    )
+    assert "| `Lint.tsx` | - |" in text
+    assert "| `Both.tsx` | Both shows both. |" in text
+
+
+def test_a_comment_above_another_export_is_no_summary(repo: Path):
+    # A guard: it passes before and after the fix.
+    text = component_rows(
+        repo,
+        Card="import x from 'y';\n\n// Other text.\nexport function Other() {}\n"
+        "export function Card() {}\n",
+        Gap="import x from 'y';\n\n// Gap text.\n\nexport function Gap() {}\n",
+        Code="import x from 'y';\nconst a = 1; /* Not a summary. */\nexport function Code() {}\n",
+        Head="// Head is the head comment.\nimport x from 'y';\n\n// Not this.\n"
+        "export function Head() {}\n",
+    )
+    assert "| `Card.tsx` | - |" in text
+    assert "| `Gap.tsx` | - |" in text
+    assert "| `Code.tsx` | - |" in text
+    assert "| `Head.tsx` | Head is the head comment. |" in text
+
+
 def test_a_plain_python_package_maps_its_modules(mem: Path, repo: Path):
     write(
         repo / "pyproject.toml",

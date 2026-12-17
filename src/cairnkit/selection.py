@@ -266,6 +266,8 @@ def render(state: dict, with_files: bool = True) -> str:
         extra += f"; enforced by {name(state['enforced_by'])}"
     if state.get("kind") == "rule" and state.get("author"):
         extra += f"; by {name(state['author'])}"
+    if state.get("unlanded"):  # the load's copy of a promoted decision (load.unlanded)
+        extra += f"; promoted to {name(state.get('held_by'))}, not on a landing branch"
     extra += files_label(state) if with_files else ""
     return clean(
         f"- [{state['id']}] {load_text(state)} "

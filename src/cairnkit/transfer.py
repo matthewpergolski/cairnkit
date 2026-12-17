@@ -503,7 +503,7 @@ def _kind(entry: Entry, project: str) -> tuple[str | None, str]:
 
 def _args(entry: Entry, kind: str, source: str) -> Namespace:
     return Namespace(
-        text=entry.text, kind=kind, area="general", basis="seen", source=source, tag=None,
+        text=entry.text, kind=kind, area=None, basis="seen", source=source, tag=None,
         happened_at=entry.date, link=None, pinned=False, enforced_by=None, supersedes=None,
         reason=None, short=False, expires=None, until_merged=None, summary=None, author="import",
         files=list(entry.files) or None,

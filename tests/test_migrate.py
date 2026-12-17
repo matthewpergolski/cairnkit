@@ -462,3 +462,44 @@ def test_migrate_edits_no_project_doc_and_gives_the_agent_a_task(repo, capsys):
     task = (repo.parent / "proj.memory" / "proposals" / "migrate-followups.md").read_text()
     assert "CONTRIBUTING.md:1" in task
     assert "memory-bank/notes/status.md" in task
+
+
+@pytest.mark.parametrize("command", [["init"], ["migrate", "--yes"]])
+@pytest.mark.parametrize("target", ["backup", "backup-child", "source-alias", "file-parent"])
+def test_invalid_destination_preserves_legacy_notes(repo, command, target):
+    old_repo(repo)
+    backup = sibling(repo, ".memory-old")
+    if target == "backup":
+        dest = backup
+    elif target == "backup-child":
+        dest = backup / "new"
+    elif target == "source-alias":
+        alias = repo.parent / "alias"
+        alias.symlink_to(repo / "memory-bank")
+        dest = alias / "new"
+    else:
+        occupied = repo.parent / "occupied"
+        occupied.write_text("in use")
+        dest = occupied / "new"
+    before = snapshot(repo.parent)
+    assert main([*command, "--path", str(dest)]) == 1
+    assert snapshot(repo.parent) == before
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_init_after_interruption_requires_recovery(repo, capsys, linked):
+    old_repo(repo)
+    src = repo / "memory-bank"
+    backup = sibling(repo, ".memory-old")
+    src.rename(backup)
+    mem = sibling(repo, ".memory")
+    if linked:
+        (mem / "facts").mkdir(parents=True)
+        src.symlink_to(mem)
+    before = snapshot(repo.parent)
+    assert main(["init"]) == 1
+    assert "memory migrate --yes" in capsys.readouterr().err
+    assert snapshot(repo.parent) == before
+    assert run_migrate() == 0
+    assert (mem / "notes/decisions.md").read_text() == OLD_FILES["decisions.md"]
+    assert main(["init"]) == 0

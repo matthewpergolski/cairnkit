@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-hooks", action="store_true", help="do not connect the agent tools and git hooks"
     )
+    p.add_argument(
+        "--no-skills", action="store_true", help="skip user-level pstack and Scrum setup"
+    )
     p.add_argument("--verbose", action="store_true", help="print each step")
     p.add_argument(
         "--refresh",
@@ -157,18 +160,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     h.add_argument("--dry-run", action="store_true", help="show the rules; change nothing")
 
-    p = sub.add_parser("skills", help="check or install the pstack skills for your agent tools")
+    p = sub.add_parser("skills", help="check pstack or install skills for your agent tools")
     skills_sub = p.add_subparsers(dest="skills_command", metavar="ACTION", required=True)
     skills_sub.add_parser("status", help="say which tools have pstack, and which version")
     h = skills_sub.add_parser(
-        "install", help="install or update pstack at user level (shows the plan without --yes)"
+        "install", help="install pstack or scrum at user level (plan without --yes)"
     )
-    h.add_argument("name", choices=("pstack",))
+    h.add_argument("name", choices=("pstack", "scrum"))
     h.add_argument(
         "--tool",
         choices=("claude", "codex", "cursor", "opencode", "pi", "grok", "all"),
-        help="add or update one tool, or all that are found (default: update only the "
-        "tools that already have pstack)",
+        help="add or update one tool, or all that are found (default: all detected "
+        "tools for scrum, existing installs for pstack)",
     )
     h.add_argument(
         "--adopt",
@@ -217,7 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--kind", choices=KINDS, default="fact")
     p.add_argument(
-        "--area", default="general", help="one area of the work, for example deploy or a module"
+        "--area",
+        help="one area of the work, for example deploy or a module (default: general)",
     )
     p.add_argument(
         "--basis",
@@ -265,7 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--status", choices=STATUSES)
     p.add_argument("--reason", help="why (required with --status)")
     p.add_argument("--superseded-by", metavar="ID")
-    p.add_argument("--held-by", metavar="PATH", help="tracked file that now holds the rule")
+    p.add_argument("--held-by", metavar="PATH", help="tracked file that now holds the fact")
     p.add_argument("--link", action="append", help="<rel>:<id> to add")
     p.add_argument("--unlink", action="append", help="<rel>:<id> to remove")
     group = p.add_mutually_exclusive_group()
@@ -524,15 +528,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("name", nargs="?", metavar="NAME", help="a story name or a subject id")
     s.add_argument("--subject", metavar="ID", help="the subject of a story with another name")
+    s.add_argument(
+        "--kind",
+        choices=("process",),
+        help="process, for a story whose sources are files",
+    )
     s.add_argument("--all", action="store_true", help="list every subject, not only the ranked")
     s = docs_sub.add_parser(
         "save",
         parents=[story_common],
         help="check a story against the shape and record its fingerprint",
         description="Check <memory>/docs/stories/NAME.md: the Nessa front matter, one Mermaid "
-        "block, the diagramDetails targets, no long dash, and that each write site, outcome, "
-        "schedule and state of the subject is cited in a `Code:` line or listed under `Not "
-        "shown` with a reason. On success, record the fingerprint, commit, agent and time in "
+        "block, a `card=` on its fence that Nessa knows and that fits the chart, the "
+        "diagramDetails targets, no long dash, and that each write site, outcome, schedule and "
+        "state of the subject is cited in a `Code:` line or listed under `Not shown` with a "
+        "reason. It notes, and does not refuse, a class that is no state role and no classDef: "
+        "Nessa gives it no color. On success, record the fingerprint, commit, agent and time in "
         "<memory>/docs/index.json, which only the tool writes.",
     )
     s.add_argument("name", metavar="NAME", help="the story name")
@@ -569,7 +580,7 @@ def run(args) -> int:
     from cairnkit.instructions import write_instructions
     from cairnkit.load import run_load
     from cairnkit.memory import MemoryMissing
-    from cairnkit.migrate import run_migrate
+    from cairnkit.migrate import needs_migration, run_migrate
     from cairnkit.paths import copy_line_once, find_project, resolve_memory_dir
     from cairnkit.reading import run_search, run_show
     from cairnkit.refresh import run_refresh
@@ -588,7 +599,7 @@ def run(args) -> int:
         if args.docs_command == "story":
             from cairnkit.docs_story import run_story
 
-            return run_story(project, args.path, args.name, args.subject, args.all)
+            return run_story(project, args.path, args.name, args.subject, args.all, args.kind)
         if args.docs_command == "save":
             from cairnkit.docs_story import run_save
 
@@ -607,7 +618,7 @@ def run(args) -> int:
             return fail("--check cannot be combined with --dry-run or --force")
         if args.check:
             return run_docs_check(project)
-        return run_docs(project, args.path, args.dry_run, args.force)
+        return run_docs(project, args.dry_run, args.force)
     if args.command == "instructions":
         if args.write_instructions:
             return write_instructions(
@@ -618,6 +629,12 @@ def run(args) -> int:
     if args.command == "skills":
         if args.skills_command == "status":
             return skills_module.run_status()
+        if args.name == "scrum":
+            from cairnkit.scrum import run_scrum
+
+            if args.adopt:
+                return fail("--adopt and --all apply only to pstack")
+            return run_scrum(args.tool, args.yes)
         return skills_module.run_install(args.tool, args.yes, adopt=args.adopt)
     if args.command == "preset":
         if args.preset_command == "list":
@@ -655,7 +672,12 @@ def run(args) -> int:
                 chosen,
                 args.untrack,
             )
-        code = run_init(project, args.path, args.dry_run, chosen, verbose=args.verbose)
+        if needs_migration(project):
+            code = run_migrate(
+                project, args.path, "memory-bank", args.dry_run, chosen, initializing=True
+            )
+        else:
+            code = run_init(project, args.path, args.dry_run, chosen, verbose=args.verbose)
         if code == 0 and hooks_cmd.INSTALL_ON_INIT and not args.no_hooks:
             code = run_install(
                 project,
@@ -670,12 +692,9 @@ def run(args) -> int:
             code = write_instructions(
                 project, args.write_instructions, args.instructions_file, args.dry_run
             )
-        line = None
-        if code == 0:
+        if code == 0 and not args.no_skills:
             memdir, _ = resolve_memory_dir(project, args.path)
-            line = skills_module.once_line(memdir, record=not args.dry_run)
-        if line:
-            print(line)
+            skills_module.setup_on_init(memdir, args.dry_run)
         return code
     if args.command == "status":
         return run_status(project, args.path)

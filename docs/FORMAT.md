@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.4.0. It also includes the changes under
+language. It describes version 0.5.0. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -107,8 +107,8 @@ stops before the home folder and the file system root.
   proposals/old-copies/**              copies that lost to a note; an agent compares, then deletes each one
   board/<id>.json               one open card of the board (section 2, Cards); never removed
   board/done/<id>.json          one done or dropped card; a reopen moves it back to board/
-  docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched
-  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines
+  docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched. `kind: process` is a story about files. Its body has one flowchart and one or more `scenario` fences
+  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines. A process story has `kind` `process`, key `process <name>`, and one `items` line per source: `source <path> sha256:<hex of the file bytes>`
   docs/index.json.bad-<time>    an index.json that could not be read; a save moved it aside and kept the records it could read
   docs/view.html                built by `memory docs --open` (safe to delete)
   docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
@@ -121,7 +121,7 @@ stops before the home folder and the file system root.
   .sessions/{before,asked,stash}-<hash>.json  what a session heard once, written under a lock: facts before a command, stop events, the stash refusal of each agent (safe to delete)
   .sessions/live/<session>-<checkout>  a session in a turn in that checkout: holds its path, and the file time is the last event (safe to delete)
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
-  .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys]}]}: each change of a stated fact that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; a row goes after 14 days (safe to delete: the asks are lost)
+  .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys], "start": true (optional)}]}: each change of a stated fact, or promotion of a private decision record, that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; one row for each promotion of a fact, whatever its path; `start` marks a promotion to the first project ADR of the project, and a no to it holds for the project; a row goes after 14 days, a declined promotion after 365 days (safe to delete: the asks are lost)
   .usage/<writer>.log           lookups for the rank: one line per lookup, a time and a fact id (safe to delete)
   .auto-tidy-state.json         the state of `auto_tidy = "auto"` (safe to delete)
   .auto-tidy.lock               the lock for a retire
@@ -133,7 +133,7 @@ stops before the home folder and the file system root.
   .loop-breaker.lock            the lock for that file
   .native-memory.json           the Claude Code native notes that the session start already named (safe to delete)
   .older-instructions.json      the lines of older repo docs that the session start already named (safe to delete)
-  .skills-advisory.json         whether init or migrate named pstack once (safe to delete)
+  .skills-advisory.json         whether migrate named pstack once (safe to delete)
   .agents-seen.json             the agent tools seen at setup and since; a tool not in it is new
   .rule-notices                 ids of rules that an agent changed; the next load names each once
   .owner-notes-told             {hash of a note on a state that only the owner can end: the session whose load named it} (safe to delete)
@@ -309,8 +309,8 @@ hex characters. A new id must not exist in any fact file.
 | `happened_at` | yes | When it happened or became true. A date (`2026-10-03`) or a date-time. |
 | `learned_at` | yes | When it was written. A date-time with an offset. |
 | `source` | yes | Where it came from, as `<kind>:<value>`: `commit:<hash>`, `pr:<n>`, `file:<path>`, `session:<date>`, `person:<role>`. `memory add` writes `session:<today>` when no source is given. The rules of the `commits` preset use `default`. Other preset rules use `preset:<name>`, for example `preset:dev`. A rule from a preset file uses the prefix of its key as the name. `memory import` writes `import:<name>:<date>`: the file name with each run of white space as `-` (`paste` for stdin), and the date of the import. |
-| `basis` | yes | `seen` (observed), `told` (a person said so) or `guess` (inferred). It is the writer's own claim. `memory add` writes `guess` when no basis is given. An exact repeat with no basis keeps the basis of the older fact. `memory add --supersedes` and `memory tidy` never retire a fact that a person stated (a confirmed `told` fact, or a rule with no `author`) with a fact that a person did not state, and an agent's replacement of such a fact also needs the owner's approval in that session (`owner_evidence.gate`). A clean copy of a fact with a built-in secret shape keeps its basis, its scope, its end and its `enforced_by`. |
-| `confirmed` | no | Only `false`, only with basis `told`: an agent claimed that a person said it, and the owner's words in that session did not match (see `owner_evidence.py`). The owner's words are only what the owner typed, with one exception: a paste that Claude Code wraps in `<pasted_content id="...">` confirms a plain fact (`owner_words.via` is `pasted`), never a rule. Not the owner's words: a fenced block, a quoted line (it starts with `> ` or is only `>`), a notification, the note of a side agent, and a quoted sentence (a sentence end and six words or more in quote marks) with the sentence or line that holds it do not count. The reply below a side agent's note and the words after a paste do count. A message that the owner typed while the agent worked counts as typed: Claude Code runs the prompt hook for it between tool calls and records it in the transcript as a `queued_command` attachment, and only one with the origin `human` and no meta, rewritten, relayed or forwarded mark counts. The label that the owner picked in an agent question counts, each label of a multi-select too (Claude Code joins them with `, ` and puts a label that holds `, ` or `"` in JSON quotes); an answer that holds the text of a label in another shape counts as a pick, never as typed words; the answer of a dialog that closed while the owner was away, or of a question that Claude Code marks as unanswered, does not. The words that the owner types in an agent question instead of a pick (Claude Code's `response`) count as a free answer. A claim can hold the dialog's question before the label (`Q? LABEL.`), and the transcript must then hold the pair `"QUESTION"="LABEL"`; a claim of only a label of fewer than four words writes nothing. A `Yes` to a dialog question that is a save ask (`Shall I save the rule: ...?`) approves that ask. A pick or a yes counts until the next prompt with words that the owner typed, also words that name a command of this tool; a notification or another prompt with no owner words does not end the turn and adds nothing. A short quoted sentence, and a paste that Claude Code does not wrap, read as typed: a short paste is not known to be wrapped, and a session that does not fetch feature flags wraps no paste. Such a fact loads as `told (via agent, not confirmed)` data, a rule among the rules an agent wrote, and it does not outrank a fact with another basis. An agent confirms it by adding it again with `--supersedes` in the turn where the owner's words match, for example after the owner's yes to the closing question that the add output gives ("Shall I save the rule: TEXT?"). The owner can also state the same text at a terminal. Absent otherwise, and in older facts. |
+| `basis` | yes | `seen` (observed), `told` (a person said so) or `guess` (inferred). It is the writer's own claim. `memory add` writes `guess` when no basis is given. An exact repeat with no basis keeps the basis of the older fact. A repeat of an active fact that a person stated writes nothing when it adds no area, pin, summary, end, tag, file or link (a repeat with no `--area` adds none). `memory add --supersedes` and `memory tidy` never retire a fact that a person stated (a confirmed `told` fact, or a rule with no `author`) with a fact that a person did not state, and an agent's replacement of such a fact also needs the owner's approval in that session (`owner_evidence.gate`). A clean copy of a fact with a built-in secret shape keeps its basis, its scope, its end and its `enforced_by`. An agent's `told` claim of only an answer (`3`, `both`, `Yes, every one`, `option B`; see `told_match.bare_answer`) writes nothing, also with `--link`, and an active `told` fact of only such an answer stays out of the load. |
+| `confirmed` | no | Only `false`, only with basis `told`: an agent claimed that a person said it, and the owner's words in that session did not match (see `owner_evidence.py`). The owner's words are only what the owner typed, with one exception: a paste that Claude Code wraps in `<pasted_content id="...">` confirms a plain fact (`owner_words.via` is `pasted`), never a rule. Not the owner's words: a fenced block, a quoted line (it starts with `> ` or is only `>`), a notification, the note of a side agent, and a quoted sentence (a sentence end and six words or more in quote marks) with the sentence or line that holds it do not count. A quote that copies whole items of the numbered list that ends the agent's last message (a run of `>` lines, a closed paste, or double quotes alone on a line or after the reply; line breaks, indents, `**` and backticks ignored) points at those items: it is neither the owner's words nor text beside the reply, and the reply approves or declines only those items (`owner_evidence.pointers`). The reply below a side agent's note and the words after a paste do count. A message that the owner typed while the agent worked counts as typed: Claude Code runs the prompt hook for it between tool calls and records it in the transcript as a `queued_command` attachment, and only one with the origin `human` and no meta, rewritten, relayed or forwarded mark counts. The label that the owner picked in an agent question counts, each label of a multi-select too (Claude Code joins them with `, ` and puts a label that holds `, ` or `"` in JSON quotes); an answer that holds the text of a label in another shape counts as a pick, never as typed words; the answer of a dialog that closed while the owner was away, or of a question that Claude Code marks as unanswered, does not. The words that the owner types in an agent question instead of a pick (Claude Code's `response`) count as a free answer. A claim can hold the dialog's question before the label (`Q? LABEL.`), and the transcript must then hold the pair `"QUESTION"="LABEL"`; a claim of only a label of fewer than four words writes nothing. A `Yes` to a dialog question that is a save ask (`Shall I save the rule: ...?`) approves that ask. A pick or a yes counts until the next prompt with words that the owner typed, also words that name a command of this tool; a notification or another prompt with no owner words does not end the turn and adds nothing. A short quoted sentence, and a paste that Claude Code does not wrap, read as typed: a short paste is not known to be wrapped, and a session that does not fetch feature flags wraps no paste. Such a fact loads as `told (via agent, not confirmed)` data, a rule among the rules an agent wrote, and it does not outrank a fact with another basis. An agent confirms it by adding it again with `--supersedes` in the turn where the owner's words match, for example after the owner's yes to the closing question that the add output gives ("Shall I save the rule: TEXT?"). The owner can also state the same text at a terminal. Absent otherwise, and in older facts. |
 | `owner_words` | no | `{"via": VIA, "words": TEXT}`, VIA one of `prompt`, `pasted` (text that the owner pasted; such a fact is not under the owner gate), `choice`, `approval` or `recs` (a yes to the recommendations), on a told fact that an agent wrote and the owner's words confirmed: the owner's sentence (or the picked label, or the approved question) that the claim copies, masked. On the told copy that an approved replacement writes, the approved question or the typed request. Data for a reader (`memory show`); it never loads. The guard stops a confused agent and a naive injection, not a determined forger: any process of the user can write the evidence and the transcript. Absent otherwise, and in older facts. |
 | `author` | no | `agent:<tool>` (`claude`, `codex`, `cursor`, `opencode`, `pi` or `grok`) when the tool could tell that an agent wrote the fact. Two tools' markers give `agent:claude+cursor`. `memory import` writes `import`, with basis `seen`, so an imported rule loads as data. Absent otherwise, and in older facts. |
 | `status` | yes | Always `active` in a fact record. Changes set other values. |
@@ -336,7 +336,7 @@ A change does not edit the fact. It adds a new state.
 | `status` | no | The new status. |
 | `reason` | with `status` | Why. |
 | `superseded_by` | with `superseded` | The id of the newer fact. |
-| `held_by` | with `promoted` | The path of the tracked file that now holds the rule (a rule file, doc, test or lint check). It must be a regular file in the repo (its real path too, after links), not in `.git` or the memory folder, and exist when the change is written. `memory change` stores it as a repo path with `/`. Later, `memory check` accepts a path that exists here or in the history of any branch. |
+| `held_by` | with `promoted` | The path of the tracked file that now holds the fact (a rule file, doc, project ADR, test or lint check). It must be a regular file in the repo (its real path too, after links), not in `.git` or the memory folder, and exist when the change is written. `memory change` stores it as a repo path with `/`. Later, `memory check` accepts a path that exists here or in the history of any branch. |
 | `scope` | no | `long` or `short`. `memory keep` writes `"scope": "long"`. |
 | `add_links` | no | Links to add. |
 | `remove_links` | no | Links to remove, each one the fact holds. A build before this field keeps the link, and its `memory check` names the record. |
@@ -446,7 +446,7 @@ such field, it loads when `writer` is the current writer.
 ```toml
 auto_tidy = "auto"            # "auto", "report" (only say), "on" (retire) or "off"
 docs_stories = "auto"         # "auto" (the stop asks), "board" (a card) or "off"
-skills_check = true           # false: no line about the pstack skills (status, init, migrate)
+skills_check = true           # false: skip pstack setup on init and advisory on status and migrate
 skills_auto_update = false    # true: session start updates pstack where it is installed (user level)
                               # (adds no tool; does not --adopt same-named folders)
 
@@ -461,7 +461,7 @@ A file that cannot be parsed, a bad `auto_tidy` value and a key close to `auto_t
 off, the safest behavior. `memory check` names each bad setting, and `memory repair` drops it.
 
 `docs_stories` says what a stop does when the session's own code changes reach a behavior story
-(`memory docs story`). `auto`: one line in the stop's block asks the agent to update each saved
+(`memory docs story`). A process story is not part of that ask. `auto`: one line in the stop's block asks the agent to update each saved
 story whose shape moved, and to write at most one new story for each session. `board`: no ask;
 the stop puts one card for each subject in the backlog (section 2, Cards). `off`: neither. A
 file that cannot be parsed, a bad value and a key close to `docs_stories` (such as
@@ -606,7 +606,7 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
 | Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. |
-| Grok Build | `.grok/hooks/cairnkit.json` | The same shape as Claude Code, with no `PreToolUse`. |
+| Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
 | Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 
 A JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
@@ -652,8 +652,8 @@ or hook raises the version.
 ## 7. The hook commands
 
 `memory hook EVENT --agent AGENT` reads a JSON object on stdin (or nothing).
-The session key is `session_id`, else `conversation_id`, else `default`. When the
-environment holds `GROK_HOOK_EVENT`, the agent is `grok`, because Grok Build also runs
+The session key is `session_id`, else `sessionId`, else `conversation_id`, else `default`.
+When the environment holds `GROK_HOOK_EVENT`, the agent is `grok`, because Grok Build also runs
 a project's Claude Code and Cursor hooks. With no memory folder, each event does
 nothing and exits 0, except that `pre-commit` still refuses a private memory path.
 
@@ -666,8 +666,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   prints `{"systemMessage": "Project memory is ready."}`, and the next `after-shell`
   gives the text. A payload with `source: compact` keeps the same session. It always
   exits 0.
-- `stop`: when `stop_hook_active` is true or `loop_count` is above 0, it says
-  nothing more. Else it runs auto-tidy when the last tidy is more than one day old.
+- `stop`: when `stop_hook_active` or `stopHookActive` is true, or `loop_count` or `loopCount`
+  is above 0, it says nothing more. Else it runs auto-tidy when the last tidy is more than one
+  day old.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
@@ -735,7 +736,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   breaker and for the events of `stop`. Then they add the same news as
   `prompt`, and the load that `grok` holds. The third identical failure adds the nudge. The output is
   `{"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": TEXT}}` for
-  `claude`, `codex` and `grok`, `{"additional_context": TEXT}`
+  `claude`, `codex` and `grok`, where EVENT is `hook_event_name`, else `hookEventName`.
+  It is `{"additional_context": TEXT}`
   for `cursor`, and TEXT on stdout for `pi` and `opencode`. A payload with no command, or
   a command and no outcome, is not counted. The hook always exits 0.
 - `subagent-start`: prints `{"hookSpecificOutput": {"hookEventName": "SubagentStart",
@@ -866,7 +868,7 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   counted its commits), `tool` (the tool that the card names, or `""`), `session` (the session id
   of the card's holder or of the helper's parent, or `""`) and `state` (the stored state of the
   card, or `""`).
-- `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
+- `pre-compact`: holds a load for the next tool result or stop. Cursor and Grok Build run it.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches
   the staged files on stderr, each on one line labelled as data, and exits 0. A problem in the
@@ -968,10 +970,15 @@ User-level skill markers (not in the memory folder; under
 - `install.json`: written by a Codex/Cursor/OpenCode/Pi/Grok Build copy
   install. Fields include `name`, `version`, `commit`, `source`, `skills`
   (every skill folder this install owns), `catalog` (how many skills the
-  source had), and `installed_at`. A same-named folder that was skipped stays
+  source had), and `installed_at`. A Codex or OpenCode install also records
+  `agents` (the agent names it owns) and `harness` (`codex.md` or
+  `opencode.md`). A same-named folder that was skipped stays
   off `skills` until `memory skills install pstack --adopt` (or `--all`)
-  replaces it.
+  replaces it. These flags never replace an agent file outside the install.
 - `LICENSE`: a copy of the pstack license from the source.
+- `codex.md` or `opencode.md`: the translation doc for Codex or OpenCode.
+  Agents for those tools live in `~/.codex/agents/` or the OpenCode config
+  `agents/` folder. Codex uses `$CODEX_HOME` in place of `~/.codex` when set.
 
 ## 9. Checks
 

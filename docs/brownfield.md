@@ -9,9 +9,13 @@ refuses, merges, or adds a marked block.
 1. Install the tool:
    `uv tool install git+https://github.com/matthewpergolski/cairnkit`.
 2. Go to the project and look at the plan: `memory init --dry-run`.
-3. **If you have a real `memory-bank` folder**, `memory init` refuses and
-   lists the files. Use `memory migrate`. It folds the old notes into the new
-   memory, and it deletes nothing.
+3. Run `memory init` from the main checkout. For untracked notes in a real
+   `memory-bank` folder, it keeps the original folder as a backup, copies the
+   notes and finishes setup. Run it again to repair missing skills or hooks.
+   It never stages a removal. A linked memory uses normal setup.
+   If the notes are tracked, another memory or backup exists, or the layout
+   needs review, use the explicit migration steps below. These steps also
+   describe what automatic migration does with the notes.
    1. Run `memory migrate` (add `--preset dev` for a codebase). **It changes
       nothing.** It shows the plan: which checkout it acts on, every step, the
       counts of candidate facts, each check of the old tooling, and what the

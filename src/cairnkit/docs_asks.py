@@ -29,7 +29,7 @@ from cairnkit.docs_story import (
     read_story,
 )
 from cairnkit.docs_story_page import PageError, read_page
-from cairnkit.docs_subjects import Subject, ranked, short_name
+from cairnkit.docs_subjects import NeedKind, Process, Subject, ranked, short_name
 from cairnkit.memory import Memory
 from cairnkit.selection import clean
 
@@ -121,8 +121,13 @@ def find_asks(ws: Workspace, changes: CodeChanges, asked: set[str], seeded: bool
 def parts(subject: Subject) -> list[tuple[str, str]]:
     """The dotted names that make up a subject, each with its file: its fields and writers, or
     its handler or function and each project function that it reaches. A seed needs a change
-    to one of these, so a new field of another model in the same file is no reason."""
+    to one of these, so a new field of another model in the same file is no reason.
+
+    A process story returns no pairs. The stop does not ask about one. A pair of (path, path)
+    would match a cited Python file when the change has no named definition."""
     origin = subject.origin
+    if isinstance(origin, Process):
+        return []
     if isinstance(origin, StateGroup):
         found = [(f"{f.model}.{f.field}", f.source.path) for f in origin.fields]
         found += [(write.function, write.source.path) for write in origin.writes]
@@ -162,7 +167,10 @@ def why(ask: Ask) -> str:
     found = said[:SAID]
     if other:
         found.append(f"{other} more change{'s' if other > 1 else ''}")
-    gaps = [f"`{short_name(gap.name)}`" for gap in ask.state.gaps[:NAMED]]
+    gaps = [
+        f"`{gap.name if gap.kind is NeedKind.SOURCE else short_name(gap.name)}`"
+        for gap in ask.state.gaps[:NAMED]
+    ]
     if gaps:
         found.append("it does not cite " + ", ".join(gaps))
     line = clean("; ".join(found) or "its shape changed")

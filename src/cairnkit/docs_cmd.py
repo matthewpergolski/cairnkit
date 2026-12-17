@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cairnkit import plainfile
-from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import Project
 from cairnkit.selection import clean_path
 from cairnkit.writing import fail
@@ -246,12 +245,7 @@ def run_docs_check(project: Project) -> int:
     return 0
 
 
-def run_docs(project: Project, path: str | None, dry_run: bool, force: bool) -> int:
-    try:
-        Memory.open(project, path)
-    except MemoryMissing as exc:
-        return fail(str(exc))
-
+def run_docs(project: Project, dry_run: bool, force: bool) -> int:
     from cairnkit.docs_inventory import ListingFailed
 
     root = project.root

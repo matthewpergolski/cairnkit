@@ -86,6 +86,31 @@ def leading_comment(text: str) -> str | None:
     return None if _TOOL_COMMENT.match(text) else first_sentence(text)
 
 
+def export_comment(text: str, stem: str) -> str | None:
+    """The first sentence of the comment directly above `export ... STEM`: a component file opens
+    with its imports, so its comment sits above its export and not at its head."""
+    export = re.search(
+        rf"^export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class)\s+"
+        rf"{re.escape(stem)}\b",
+        text,
+        re.MULTILINE,
+    )
+    if not export:
+        return None
+    above = text[: export.start()].splitlines()
+    lines: list[str] = []
+    if above and above[-1].rstrip().endswith("*/"):
+        block = "\n".join(above).rstrip()
+        start = block.rfind("/*")
+        if start < 0 or block[block.rfind("\n", 0, start) + 1 : start].strip():
+            return None
+        lines = [line.strip().lstrip("*").strip() for line in block[start + 2 : -2].splitlines()]
+    else:
+        while above and above[-1].strip().startswith("//"):
+            lines.insert(0, above.pop().strip()[2:].strip())
+    return first_sentence("\n".join(line for line in lines if not _TOOL_COMMENT.match(line)))
+
+
 def _strip_jsonc(text: str) -> str:
     """Drop // and /* */ comments and trailing commas, outside strings."""
     out: list[str] = []

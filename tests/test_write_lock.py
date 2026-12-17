@@ -124,7 +124,7 @@ def test_an_add_reads_a_repeat_that_landed_after_the_memory_opened(mem, repo, ca
     memory = Memory.open(find_project(), None)
     write_facts(mem, [make_fact(TARGET, text)])
     args = Namespace(
-        text=text, kind="fact", area="general", basis="seen", source="session:x", summary=None,
+        text=text, kind="fact", area=None, basis="seen", source="session:x", summary=None,
         tag=None, link=None, pinned=False, enforced_by=None, expires=None, short=False,
         until_merged=None, supersedes=None, reason=None, happened_at=None,
     )  # fmt: skip

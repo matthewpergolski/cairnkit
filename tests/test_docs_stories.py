@@ -3,6 +3,7 @@ folder, held to the code's shape by a fingerprint."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -222,7 +223,10 @@ def test_story_prints_the_shape_with_lines_and_a_brief(party: Path, repo: Path, 
     assert "Not shown" in out and "Simplified Technical English" in out
     assert str(party / "docs" / "stories" / "address.md") in out
     assert "memory docs save address --subject party-reply-to" in out
+    assert "\n  ```mermaid card=lifecycle\n" in out and "uncertain" in out
     assert not (party / "docs" / "index.json").exists(), "story only reads"
+    assert main(["docs", "story", "post-api-reply"]) == 0
+    assert "\n  ```mermaid card=map\n" in capsys.readouterr().out
 
 
 def test_story_brief_names_the_glossary_when_the_project_has_one(party, repo, capsys):
@@ -281,6 +285,8 @@ def test_save_writes_index_json_and_leaves_the_story_as_it_is(party, repo, monke
             "put a value with a colon in quotes",
         ),
         (("```mermaid", "```mermaid\nstateDiagram-v2\n```\n\n```mermaid"), "2 Mermaid blocks"),
+        (("```mermaid", "```mermaid card=lifecycel"), "names card `lifecycel`"),
+        (("```mermaid", "```mermaid card=handoff"), "is for a `sequenceDiagram`"),
     ],
 )
 def test_save_refuses_a_page_with_a_gap(party: Path, repo: Path, capsys, change, said):
@@ -355,6 +361,21 @@ def test_a_new_writer_moves_the_story_and_names_it(party: Path, repo: Path, caps
     out = capsys.readouterr().out
     assert "State: Moved with a gap" in out
     assert "+ party.cleanup.forget writes party.models.Party(reply_to=None)" in out
+
+
+def test_a_variable_write_moves_no_story(party: Path, repo: Path):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    write(
+        repo / "backend" / "party" / "bulk.py",
+        'from .models import Party\n\nFIELDS = ("reply_to",)\n\n\n'
+        "def wipe(changed: dict) -> None:\n    Party.objects.filter(pk=1).update(**changed)\n",
+    )
+    assert isinstance(workspace(repo, party).freshness("address"), Current)
+    assert main(["docs", "--force"]) == 0
+    page = (repo / "docs" / "state" / "how-it-behaves.md").read_text(encoding="utf-8")
+    row = next(line for line in page.splitlines() if line.startswith("| `reply_to"))
+    assert row.endswith("maybe through a variable: `backend/party/bulk.py` |")
 
 
 def test_a_deep_change_moves_a_flow(party: Path, repo: Path):
@@ -471,6 +492,7 @@ def test_a_save_on_a_broken_index_keeps_a_copy_and_the_records_it_can_read(party
     out = capsys.readouterr().out
     assert "cannot be read" in out and "moves it aside" in out
     assert "Story files with no saved record (2): address, guest-reply" in out
+    assert "--subject ID" in out
     assert save("guest-reply", "post-api-reply") == 0
     assert "moved it to" in capsys.readouterr().err
     [aside] = (party / "docs").glob("index.json.bad-*")
@@ -766,6 +788,78 @@ def test_save_takes_a_page_with_compact_mermaid_and_an_empty_label(party, repo, 
     assert save("guest-reply", "post-api-reply") == 0, capsys.readouterr().err
 
 
+def test_save_notes_a_class_that_is_no_role(party: Path, repo: Path, capsys):
+    page = STATECHART.replace(
+        "    Waiting --> NoAddress: the owner says no\n",
+        "    Waiting --> NoAddress: the owner says no\n    class Waiting pending\n",
+    )
+    story(party, "address", page)
+    assert save("address", "party-reply-to") == 0
+    assert "note: class `pending` is no state role" in capsys.readouterr().err
+
+
+def test_save_refuses_a_card_that_is_a_field_of_a_project_card(party: Path, repo: Path, capsys):
+    write(
+        repo / "docs" / "state" / "nessa-docs.yaml",
+        "version: 1\ncards:\n  phases:\n    look: lifecycle\n",
+    )
+    story(party, "address", STATECHART.replace("```mermaid", "```mermaid card=look"))
+    assert save("address", "party-reply-to") == 1
+    assert "names card `look`" in capsys.readouterr().err
+
+
+def test_save_takes_roles_a_classdef_and_a_card(party: Path, repo: Path, capsys):
+    # A guard: it passes before and after the card check and the class note.
+    page = STATECHART.replace("```mermaid", '```mermaid card=lifecycle title="Address"').replace(
+        "    Waiting --> NoAddress: the owner says no\n",
+        "    Waiting --> NoAddress: the owner says no\n    class NoAddress start\n"
+        "    Waiting:::waiting\n    classDef hot,cold fill:#f00\n    class Waiting cold\n",
+    )
+    story(party, "address", page)
+    assert save("address", "party-reply-to") == 0
+    assert "note:" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("config", "fence"),
+    [
+        ("version: 1\ncards: { phases: { look: lifecycle, label: Phases } }\n", "card=phases"),
+        ("version: 1\ncards:\n  handoff: { look: lifecycle }\n", "card=handoff"),
+        ("version: 1\ncards:   # mine\n  phases:\n    look: lifecycle\n", "card=phases"),
+        ('version: 1\n"cards":\n  phases:\n    look: lifecycle\n', "card=phases"),
+        ("version: 1\n'cards':\n  phases:\n    look: lifecycle\n", "card=phases"),
+        ('{"version": 1, "cards": {"phases": {"look": "lifecycle"}}}\n', "card=phases"),
+        (None, 'card=""'),
+        (None, "card=handoff card=lifecycle"),
+    ],
+)
+def test_save_takes_what_nessa_takes(party: Path, repo: Path, capsys, config, fence):
+    # A guard: Nessa takes each of these cards, so save must too.
+    if config:
+        write(repo / "docs" / "state" / "nessa-docs.yaml", config)
+    story(party, "address", STATECHART.replace("```mermaid", f"```mermaid {fence}"))
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+
+
+def test_save_help_names_the_card_check_and_the_class_note_as_the_readme_does(capsys):
+    with pytest.raises(SystemExit):
+        main(["docs", "save", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    readme = " ".join((Path(__file__).parents[1] / "README.md").read_text("utf-8").split())
+    for words in (
+        "a `card=` on its fence that Nessa knows and that fits the chart",
+        "It notes, and does not refuse, a class that is no state role and no classDef",
+    ):
+        assert words in out and words in readme
+
+
+def test_a_label_with_three_colons_is_no_class(party: Path, repo: Path, capsys):
+    # A guard: `:::` inside a label tags no node.
+    story(party, "guest-reply", FLOW.replace("Saved[Reply saved]", 'Saved["a:::b"]'))
+    assert save("guest-reply", "post-api-reply") == 0
+    assert "note:" not in capsys.readouterr().err
+
+
 DEEP = "sources:\n" + "".join(" " * n + "-\n" for n in range(2, 6000, 2))
 
 
@@ -862,3 +956,366 @@ def test_view_lists_the_files_once(party: Path, repo: Path, monkeypatch):
     monkeypatch.setattr(docs_inventory, "inventory", lambda root: calls.append(root) or real(root))
     assert "Subjects worth a story" in view(party)
     assert len(calls) == 1
+
+
+def _yaml(value: str) -> str:
+    if any(char in value for char in ":#<>") or value[:1] in "\"'[]{}&*!|>@`":
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return value
+
+
+def _step(step: dict) -> str:
+    lines = [
+        f"  - id: {step['id']}",
+        f"    title: {_yaml(step['title'])}",
+        f"    source: {_yaml(step['source'])}",
+        f"    text: {_yaml(step['text'])}",
+    ]
+    if "actor" in step:
+        lines.append(f"    actor: {_yaml(step['actor'])}")
+    return "\n".join(lines)
+
+
+def process_text(
+    name: str, sources: list[str], scenarios: list[dict], mermaid: str | None = None
+) -> str:
+    chart = "flowchart TD\n  A --> B" if mermaid is None else mermaid
+    listed = "\n".join(f"  - {path}" for path in sources)
+    codes = "\n".join(f"Code: `{path}`." for path in sources)
+    fences = "\n\n".join(
+        "```scenario\n"
+        f"id: {item['id']}\n"
+        f"title: {_yaml(item['title'])}\n"
+        "steps:\n" + "\n".join(_step(step) for step in item["steps"]) + "\n```"
+        for item in scenarios
+    )
+    return (
+        "---\n"
+        f"id: {name}\n"
+        f"title: {name}\n"
+        "kind: process\n"
+        "status: implemented\n"
+        "summary: The files hold the steps.\n"
+        "parent: null\n"
+        "sources:\n"
+        f"{listed}\n"
+        "diagramLinks: {}\n"
+        "---\n\n"
+        f"# {name}\n\n"
+        "The files hold the steps.\n\n"
+        f"{codes}\n\n"
+        f"{fences}\n\n"
+        "```mermaid\n"
+        f"{chart}\n"
+        "```\n"
+    )
+
+
+def _two_walks(sources: list[str]) -> list[dict]:
+    first, second = sources[0], sources[-1]
+    return [
+        {
+            "id": "one",
+            "title": "First walk",
+            "steps": [
+                {
+                    "id": "start",
+                    "title": "Start here",
+                    "source": first,
+                    "text": "Open the file.",
+                    "actor": "lead",
+                },
+                {
+                    "id": "next",
+                    "title": "Read the next file",
+                    "source": second,
+                    "text": "<script>",
+                    "actor": "lead",
+                },
+            ],
+        },
+        {
+            "id": "two",
+            "title": "Second walk",
+            "steps": [
+                {
+                    "id": "end",
+                    "title": "Stop there",
+                    "source": first,
+                    "text": "Close the file.",
+                    "actor": "lead",
+                }
+            ],
+        },
+    ]
+
+
+def _plant_notes(repo: Path) -> list[str]:
+    paths = ["notes/a.md", "notes/b.md", "notes/c.md"]
+    for path in paths:
+        write(repo / path, f"# {path}\n\nA line.\n")
+    return paths
+
+
+def _record(mem: Path, name: str) -> dict:
+    data = json.loads((mem / "docs" / "index.json").read_text(encoding="utf-8"))
+    assert data["version"] == 1
+    return data["stories"][name]
+
+
+def _source_line(repo: Path, path: str) -> str:
+    digest = hashlib.sha256((repo / path).read_bytes()).hexdigest()
+    return f"source {path} sha256:{digest}"
+
+
+def test_an_empty_shape_offers_a_process_story(mem: Path, repo: Path, capsys):
+    _plant_notes(repo)
+    assert main(["docs", "story"]) == 0
+    out = capsys.readouterr().out
+    assert "memory docs story NAME --kind process" in out
+    assert "A story needs one." not in out
+
+
+def test_an_unsaved_process_file_omits_subject(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert main(["docs", "story"]) == 0
+    out = capsys.readouterr().out
+    assert "Process story files with no saved record (1): walk" in out
+    assert "memory docs save NAME" in out
+    assert "--subject" not in out
+
+
+def test_kind_process_prints_the_path_and_writes_no_file(mem: Path, repo: Path, capsys):
+    assert main(["docs", "story", "walk", "--kind", "process"]) == 0
+    out = capsys.readouterr().out
+    assert "walk.md" in out
+    assert "sources" in out and "scenario" in out and "flowchart" in out
+    assert not (mem / "docs" / "stories" / "walk.md").exists()
+
+
+def test_kind_process_refuses_a_code_subject(party: Path, capsys):
+    assert main(["docs", "story", "party-reply-to", "--kind", "process"]) == 1
+    assert "party-reply-to" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("mutate", "said"),
+    [
+        ("no-scenario", "scenario"),
+        ("short-source", "sources entry"),
+        ("missing", "names no file"),
+        ("directory", "names no file"),
+        ("state", "flowchart"),
+        ("root-name", "folder"),
+    ],
+)
+def test_save_refuses_a_bad_process_story(mem: Path, repo: Path, capsys, mutate, said):
+    paths = _plant_notes(repo)
+    scenarios = _two_walks(paths)
+    sources = list(paths)
+    mermaid = None
+    if mutate == "no-scenario":
+        scenarios = []
+    elif mutate == "short-source":
+        scenarios[0]["steps"][0]["source"] = "a.md"
+    elif mutate == "missing":
+        sources = ["notes/missing.md", *paths]
+        scenarios = _two_walks(sources)
+    elif mutate == "directory":
+        folder = repo / "notes" / "folder"
+        folder.mkdir()
+        sources = ["notes/folder", *paths]
+        scenarios = _two_walks(sources)
+    elif mutate == "state":
+        mermaid = "stateDiagram-v2\n  [*] --> Idle"
+    elif mutate == "root-name":
+        sources = ["README.md", *paths]
+        scenarios = _two_walks(sources)
+    story(mem, "walk", process_text("walk", sources, scenarios, mermaid))
+    assert save("walk") == 1
+    assert said in capsys.readouterr().err
+
+
+def test_save_records_the_raw_bytes_of_each_source(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    path = story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    before = path.read_bytes()
+    assert save("walk") == 0, capsys.readouterr().err
+    assert path.read_bytes() == before
+    record = _record(mem, "walk")
+    assert record["kind"] == "process"
+    assert record["key"] == "process walk"
+    assert record["items"] == sorted(_source_line(repo, item) for item in paths)
+
+
+def test_a_byte_change_and_a_comment_move_the_story(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert save("walk") == 0, capsys.readouterr().err
+    first = _record(mem, "walk")["written"]["fingerprint"]
+    target = repo / paths[0]
+    original = target.read_bytes()
+    target.write_bytes(original + b"x")
+    assert main(["docs", "story", "walk"]) == 0
+    out = capsys.readouterr().out
+    assert "Moved" in out and paths[0] in out
+    assert "the file `" in out and "changed" in out
+    target.write_bytes(original)
+    assert main(["docs", "story", "walk"]) == 0
+    assert "Current" in capsys.readouterr().out
+    target.write_bytes(original + b"<!-- note -->\n")
+    assert main(["docs", "story", "walk"]) == 0
+    moved = capsys.readouterr().out
+    assert "Moved" in moved and paths[0] in moved
+    assert save("walk") == 0, capsys.readouterr().err
+    assert _record(mem, "walk")["written"]["fingerprint"] != first
+
+
+def test_an_edit_of_a_step_sentence_stays_current(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    page = story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert save("walk") == 0, capsys.readouterr().err
+    page.write_text(page.read_text(encoding="utf-8").replace("Open the file.", "Open it again."))
+    assert main(["docs", "story", "walk"]) == 0
+    assert "Current" in capsys.readouterr().out
+
+
+def test_a_deleted_source_is_moved_and_save_fails(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert save("walk") == 0, capsys.readouterr().err
+    (repo / paths[1]).unlink()
+    assert main(["docs", "story", "walk"]) == 0
+    out = capsys.readouterr().out
+    assert "Moved" in out and paths[1] in out
+    assert "gone" in out
+    assert save("walk") == 1
+    assert "names no file" in capsys.readouterr().err
+
+
+def test_open_plays_both_scenarios_without_a_fetch(mem: Path, repo: Path):
+    from cairnkit.docs_view import MERMAID_URL
+
+    paths = _plant_notes(repo)
+    story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert save("walk") == 0
+    page = view(mem)
+    assert "First walk" in page and "Second walk" in page
+    assert page.count("<details") == 4  # three steps, plus the shape table
+    for word in ("Back", "Next", "Play", "Pause"):
+        assert f">{word}</button>" in page
+    assert "&lt;script&gt;" in page
+    pres = re.findall(r"<pre\b[^>]*>.*?</pre>", page, re.DOTALL)
+    assert all("id: one" not in block for block in pres)
+    sources = re.findall(r'<script[^>]+src="([^"]+)"', page)
+    assert sources == [MERMAID_URL]
+    assert page.count("<script") == 2
+    inline = re.search(r"<script>(.*?)</script>", page, re.DOTALL).group(1)
+    assert "fetch(" not in inline
+    assert inline.find('getAttribute("data-act")') < inline.find("if (!window.mermaid) return;")
+    assert "What the cited files show" in page
+    assert "same bytes" in page
+    assert "What the code shows" not in page
+
+
+def test_a_code_story_still_saves_and_names_the_code(party: Path, repo: Path, capsys):
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+    page = view(party)
+    assert "What the code shows" in page
+    assert "same shape" in page
+
+
+def test_a_stop_asks_about_the_code_story_and_not_the_process_story(
+    party: Path, repo: Path, capsys, monkeypatch
+):
+    from test_stop_replay import Session
+
+    paths = _plant_notes(repo)
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+    story(party, "note-walk", process_text("note-walk", paths, _two_walks(paths)))
+    assert save("note-walk") == 0, capsys.readouterr().err
+    session = Session("claude", repo, capsys, monkeypatch)
+    session.begin()
+    session.hook("prompt", prompt="edit a note")
+    (repo / paths[0]).write_text("# changed\n", encoding="utf-8")
+    said = session.stop_text(session.hook("stop")) or ""
+    assert "note-walk" not in said
+    session.hook("prompt", prompt="add a cleanup")
+    write(
+        repo / "backend" / "party" / "cleanup.py",
+        "from .models import Party\n\n\ndef forget(party: Party) -> None:\n"
+        "    Party.objects.filter(pk=party.pk).update(reply_to=None)\n",
+    )
+    said = session.stop_text(session.hook("stop")) or ""
+    assert "address" in said and "party-reply-to" in said
+    assert "note-walk" not in said
+
+
+def test_a_cited_python_file_with_no_named_change_does_not_ask(
+    party: Path, repo: Path, capsys, monkeypatch
+):
+    from test_stop_replay import Session
+
+    write(repo / "pkg" / "note.py", 'print("a")\n')
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0, capsys.readouterr().err
+    source = "pkg/note.py"
+    story(party, "byte-note", process_text("byte-note", [source], _two_walks([source])))
+    assert save("byte-note") == 0, capsys.readouterr().err
+    session = Session("claude", repo, capsys, monkeypatch)
+    session.begin()
+    session.hook("prompt", prompt="change the note and add a cleanup")
+    (repo / source).write_text('print("b")\n', encoding="utf-8")
+    write(
+        repo / "backend" / "party" / "cleanup.py",
+        "from .models import Party\n\n\ndef forget(party: Party) -> None:\n"
+        "    Party.objects.filter(pk=party.pk).update(reply_to=None)\n",
+    )
+    said = session.stop_text(session.hook("stop")) or ""
+    assert "address" in said and "party-reply-to" in said
+    assert "byte-note" not in said
+
+
+def test_a_dropped_citation_is_a_gap(mem: Path, repo: Path, capsys):
+    paths = _plant_notes(repo)
+    page = story(mem, "walk", process_text("walk", paths, _two_walks(paths)))
+    assert save("walk") == 0, capsys.readouterr().err
+    text = page.read_text(encoding="utf-8")
+    text = text.replace(f"Code: `{paths[2]}`.\n", "")
+    text = text.replace(f"source: {paths[2]}\n", f"source: {paths[0]}\n")
+    page.write_text(text, encoding="utf-8")
+    assert main(["docs", "story", "walk"]) == 0
+    assert "Gap" in capsys.readouterr().out
+    page = view(mem)
+    assert f"This story does not cite 1 file: <code>{paths[2]}</code>." in page
+    assert "The code has" not in page
+    assert save("walk") == 1
+    assert paths[2] in capsys.readouterr().err
+
+
+def test_scenario_buttons_jump_to_distinct_sections_across_stories(mem: Path, repo: Path):
+    paths = _plant_notes(repo)
+    for name in ("first", "second"):
+        story(mem, name, process_text(name, paths, _two_walks(paths)))
+        assert save(name) == 0
+    page = view(mem)
+    targets = re.findall(r'data-jump="([^"]+)"', page)
+    assert len(targets) == len(set(targets)) == 4
+    for target in targets:
+        assert page.count(f'id="{target}"') == 1
+
+
+@pytest.mark.parametrize("name", ["address", "party-reply-to"])
+def test_process_save_preserves_code_story_and_subject_names(party: Path, repo: Path, name: str):
+    paths = _plant_notes(repo)
+    story(party, "address", STATECHART)
+    assert save("address", "party-reply-to") == 0
+    index = party / "docs/index.json"
+    before = index.read_bytes()
+    story(party, name, process_text(name, paths, _two_walks(paths)))
+    assert save(name) == 1
+    assert index.read_bytes() == before

@@ -3,7 +3,10 @@
 # Usage: scripts/e2e.sh   (uses `uv run memory` from this checkout)
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-memory() { uv run --project "$here" -q memory "$@"; }
+memory() {
+  if [[ "${1:-}" == init ]]; then set -- "$@" --no-skills; fi
+  uv run --project "$here" -q memory "$@"
+}
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1

@@ -72,10 +72,10 @@ def test_an_exact_repeat_with_a_stated_basis_uses_that_basis(mem, capsys):
 
 def test_a_default_does_not_replace_what_a_person_said(mem, capsys):
     told, _ = _add(capsys, "Ship on Fridays.", "--basis", "told", "--source", "person:owner")
-    fact, out = _add(capsys, "Ship on Fridays.")
-    assert _memory().fact(told)["status"] == "active"
-    assert _memory().fact(fact)["basis"] == "guess"
-    assert "not superseded" in out
+    before = len(_memory().states)
+    assert main(["add", "Ship on Fridays."]) == 0
+    assert f"already exists: {told} says this. Nothing written." in capsys.readouterr().out
+    assert _memory().fact(told)["status"] == "active" and len(_memory().states) == before
 
 
 def test_auto_tidy_does_not_let_a_near_repeat_guess_retire_a_seen_fact(mem, capsys):

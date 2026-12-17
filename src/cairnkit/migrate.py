@@ -60,7 +60,7 @@ from cairnkit.migrate_refs import (
     stray_files,
     stub_text,
 )
-from cairnkit.paths import LINK_NAME, Project, resolve_memory_dir, run_git
+from cairnkit.paths import LINK_NAME, Project, inside_git_folder, resolve_memory_dir, run_git
 from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import find_secrets
 from cairnkit.selection import clean, clean_path, shell_word
@@ -606,6 +606,56 @@ def _close(project: Project, path_flag: str | None, memdir: Path, source: Path, 
     return code
 
 
+def needs_migration(project: Project) -> bool:
+    """Only explicit init at the main checkout can move a legacy notes directory."""
+    root = project.main_root
+    if project.root != root or inside_git_folder(Path.cwd()):
+        return False
+    if not project.is_git and Path.cwd() != root:
+        return False
+    if _has_content(root / LINK_NAME):
+        return True
+    holder = root.parent / f"{root.name}{OLD_SUFFIX}"
+    return (
+        holder.is_dir() and not (root / LINK_NAME / CANDIDATES).is_file() and _has_content(holder)
+    )
+
+
+def _destination_problem(memdir: Path, protected: list[Path]) -> str | None:
+    try:
+        target = memdir.resolve()
+        for folder in protected:
+            if target.is_relative_to(folder.resolve()):
+                return f"the memory folder {memdir} is inside the old folder {folder}"
+        for parent in (memdir, *memdir.parents):
+            if os.path.lexists(parent) and not parent.is_dir():
+                return f"{parent} is not a directory"
+    except (OSError, RuntimeError) as exc:
+        return f"cannot resolve the migration destination: {exc}"
+    return None
+
+
+def _check_init_move(project: Project, memdir: Path, src: Path, holder: Path) -> str | None:
+    if (src / "facts").is_dir():
+        return "the folder already looks like a Cairnkit memory"
+    if os.path.lexists(memdir) or os.path.lexists(holder):
+        return "a memory or backup path already exists"
+    if any(os.path.lexists(c / LINK_NAME) for c in project.checkouts if c != project.main_root):
+        return "another checkout has its own memory-bank"
+    if src == Path.cwd() or src in Path.cwd().parents:
+        return "run setup from outside memory-bank"
+    for path in src.rglob("*"):
+        if path.name == ".git" or path.is_symlink() or not (path.is_file() or path.is_dir()):
+            return "the old folder contains a repository, link or special file"
+    if project.is_git:
+        tracked = run_git(project.main_root, "ls-files", "--", LINK_NAME)
+        if tracked is None:
+            return "git could not check the index"
+        if tracked:
+            return "git tracks the old notes"
+    return None
+
+
 def run_migrate(
     project: Project,
     path_flag: str | None,
@@ -613,6 +663,8 @@ def run_migrate(
     dry_run: bool = False,
     presets: list[str] | None = None,
     untrack: bool = False,
+    *,
+    initializing: bool = False,
 ) -> int:
     root = project.main_root
     memdir, _ = resolve_memory_dir(project, path_flag)
@@ -625,6 +677,16 @@ def run_migrate(
 
     real = _has_content(src)
     resume = not real and _has_content(holder)
+    if initializing:
+        if resume:
+            return _fail(
+                f"Old notes remain at {holder} without a completed migration. "
+                "Review `memory migrate`, then run `memory migrate --yes` to recover the notes"
+            )
+        reason = _check_init_move(project, memdir, src, holder)
+        if reason:
+            return _fail(f"{reason}. Review the plan with `memory migrate`")
+        print(f"Found old notes in {LINK_NAME}. The backup goes to {clean_path(holder)}.")
     if not real and not resume:
         if src.is_symlink() and src.resolve() == memdir.resolve():
             if (memdir / TASK).is_file() or (memdir / OLD_COPIES).is_dir() or stray_files(memdir):
@@ -659,6 +721,10 @@ def run_migrate(
                 return _fail(f"{aside} exists (the old notes of the checkout {checkout})")
             extras.append((link, aside, checkout))
     moves = main_move + extras
+    protected = [holder, *(path for path, _, _ in moves), *(aside for _, aside, _ in extras)]
+    problem = _destination_problem(memdir, protected)
+    if problem:
+        return _fail(problem)
     moved = frozenset(m[0] for m in moves)
 
     problems = [p for c in project.checkouts for p in [plan_link(c, memdir, moved)[1]] if p]
@@ -685,7 +751,7 @@ def run_migrate(
             "Add --untrack: it takes them out of the index and commits nothing"
         )
 
-    _say_where(project, dry_run)
+    _say_where(project, dry_run and not initializing)
     work = memdir / CANDIDATES
     if not moves and not tracked and work.is_file():
         return _close(project, path_flag, memdir, source_dir, dry_run)
@@ -810,6 +876,8 @@ def run_migrate(
     elif tracked:
         print("git still tracks the old folder. Run again with --untrack to stage its removal.")
 
+    if dry_run and initializing:
+        return 0
     if dry_run:
         _say_install(project, "would ")
         print()
@@ -819,11 +887,11 @@ def run_migrate(
             print(line)
         return 0
     code = run_check(project, path_flag)
-    line = skills.once_line(memdir)
+    line = None if initializing else skills.once_line(memdir)
     if line:
         print(line)
     print()
-    if hooks_cmd.INSTALL_ON_INIT:
+    if hooks_cmd.INSTALL_ON_INIT and not initializing:
         _say_install(project, "")
         code = code or run_install(
             project, "auto", False, True, None, path_flag, quiet=True, this_checkout=True

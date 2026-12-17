@@ -11,12 +11,10 @@ def state_dir(repo: Path) -> Path:
     return repo / "docs" / "state"
 
 
-def test_docs_refuses_without_init(repo: Path, capsys):
-    code = main(["docs"])
-    assert code == 1
-    err = capsys.readouterr().err
-    assert "memory init" in err
-    assert not state_dir(repo).exists()
+def test_docs_writes_the_atlas_with_no_memory_folder(repo: Path):
+    assert main(["docs"]) == 0
+    assert (state_dir(repo) / "README.md").is_file()
+    assert not (repo.parent / "proj.memory").exists()
 
 
 def test_docs_dry_run_writes_nothing(mem: Path, repo: Path, capsys):

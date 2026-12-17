@@ -9,6 +9,7 @@ never loads into a session and never shows in `memory search`.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -32,8 +33,27 @@ from cairnkit.docs_shape import (
     StateGroup,
     Verb,
 )
-from cairnkit.docs_story_page import PageError, StoryPage, check, read_page, valid_name
-from cairnkit.docs_subjects import Kind, Need, NeedKind, Subject, ranked, short_name, subjects
+from cairnkit.docs_story_page import (
+    PageError,
+    StoryPage,
+    check,
+    front_matter,
+    read_page,
+    role_notes,
+    valid_name,
+)
+from cairnkit.docs_subjects import (
+    Kind,
+    Need,
+    NeedKind,
+    Process,
+    Subject,
+    process_subject,
+    ranked,
+    short_name,
+    split_source,
+    subjects,
+)
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import Project
 from cairnkit.selection import clean, clean_path, shell_word
@@ -269,6 +289,105 @@ def story_names(memdir: Path) -> list[str]:
     )
 
 
+def source_items(root: Path, paths: tuple[str, ...]) -> tuple[str, ...]:
+    """One fingerprint line per source. The digest is the raw file bytes."""
+    found = []
+    for path in paths:
+        file = root / path
+        if file.is_file():
+            digest = "sha256:" + hashlib.sha256(plainfile.read_bytes(file)).hexdigest()
+        else:
+            digest = "missing"
+        found.append(f"source {path} {digest}")
+    return tuple(found)
+
+
+def source_changes(added: tuple[str, ...], removed: tuple[str, ...]) -> list[str] | None:
+    """Plain words for a process diff. None when the lines are not all source lines."""
+    lines = [*added, *removed]
+    if not lines or any(split_source(line) is None for line in lines):
+        return None
+    gone: set[str] = set()
+    changed: set[str] = set()
+    for line in added:
+        path, digest = split_source(line)  # type: ignore[misc]
+        if digest == "missing":
+            gone.add(path)
+        else:
+            changed.add(path)
+    for line in removed:
+        path, _ = split_source(line)  # type: ignore[misc]
+        if path not in gone:
+            changed.add(path)
+    changed -= gone
+    return [
+        *(f"the file `{path}` is gone" for path in sorted(gone)),
+        *(f"the file `{path}` changed" for path in sorted(changed)),
+    ]
+
+
+def _page_paths(page: StoryPage) -> tuple[str, ...]:
+    raw = page.front.get("sources")
+    if not isinstance(raw, list):
+        return ()
+    return tuple(item for item in raw if isinstance(item, str))
+
+
+def _page_title(page: StoryPage, name: str) -> str:
+    title = page.front.get("title")
+    if isinstance(title, str) and title.strip():
+        return title.strip()
+    return name
+
+
+def process_of(ws: Workspace, name: str) -> Subject:
+    """The process subject of a story file. A file that does not parse still returns one,
+    so freshness can say Unreadable instead of Gone."""
+    record = ws.records.get(name)
+    text = read_story(ws.memdir, name)
+    if text:
+        try:
+            page = read_page(text)
+        except PageError:
+            page = None
+        if page is not None and (
+            page.front.get("kind") == "process"
+            or (record is not None and record.key.startswith("process "))
+        ):
+            paths = _page_paths(page)
+            return process_subject(
+                name,
+                _page_title(page, name),
+                paths,
+                source_items(ws.root, paths),
+                page.scenarios,
+            )
+    title = record.title if record is not None else name
+    return process_subject(name, title, (), ())
+
+
+def _is_process(ws: Workspace, name: str, kind: str | None) -> bool:
+    if kind == "process":
+        return True
+    record = ws.records.get(name)
+    if record is not None and (record.kind == "process" or record.key.startswith("process ")):
+        return True
+    text = read_story(ws.memdir, name)
+    if not text:
+        return False
+    try:
+        front, _ = front_matter(text)
+    except PageError:
+        return False
+    return front.get("kind") == "process"
+
+
+def _gap_name(need: Need) -> str:
+    if need.kind is NeedKind.SOURCE:
+        return need.name
+    return short_name(need.name)
+
+
 def freshness(record: Record | None, subject: Subject | None, text: str | None) -> Freshness:
     """How a saved story compares with the shape now. The gaps come from the story file as it
     is now, so an edit after the save shows."""
@@ -339,7 +458,10 @@ class Workspace:
 
     def subject_for(self, record: Record) -> Subject | None:
         """The subject of a saved story, by its key. A route whose handler was only renamed
-        keeps its story when it is the one route with that method and path."""
+        keeps its story when it is the one route with that method and path. A process story
+        is built from its file, not from the code."""
+        if record.kind == "process" or record.key.startswith("process "):
+            return process_of(self, record.name)
         by_key = {subject.key: subject for subject in self.subjects.values()}
         found = by_key.get(record.key)
         if found is None and record.key.startswith("route "):
@@ -484,10 +606,17 @@ def _list(ws: Workspace, show_all: bool) -> int:
             if fix := fix_line(name, state):
                 print(f"    {clean(fix)}")
     unsaved = [name for name in story_names(ws.memdir) if name not in ws.records]
-    if unsaved:
+    process = [name for name in unsaved if _is_process(ws, name, None)]
+    other = [name for name in unsaved if name not in process]
+    if other:
         print(
-            f"Story files with no saved record ({len(unsaved)}): {', '.join(unsaved)}. Save each "
+            f"Story files with no saved record ({len(other)}): {', '.join(other)}. Save each "
             "with `memory docs save NAME --subject ID`."
+        )
+    if process:
+        print(
+            f"Process story files with no saved record ({len(process)}): {', '.join(process)}. "
+            "Save each with `memory docs save NAME`."
         )
     told = ws.told()
     rest = [s for s in ranked(list(ws.subjects.values())) if s.key not in told]
@@ -504,8 +633,9 @@ def _list(ws: Workspace, show_all: bool) -> int:
     if not ws.subjects:
         print(
             "The shape has no subject: no API route, no state field group with a writer, and no "
-            "state function. A story needs one."
+            "state function."
         )
+        print("Write one about files: `memory docs story NAME --kind process`.")
         return 0
     print(
         "Write one: `memory docs story ID` prints its shape and a brief. Edit the file it names, "
@@ -520,9 +650,17 @@ def _at(source: object) -> str:
 
 
 def shape_lines(ws: Workspace, subject: Subject) -> list[str]:
-    """The subject's shape with `file:line`, for the agent. It is printed, never stored."""
+    """The subject's shape with `file:line`, for the agent. It is printed, never stored.
+    A process subject lists each cited file and the hash of its bytes."""
     origin = subject.origin
     lines = []
+    if isinstance(origin, Process):
+        for item in subject.items:
+            found = split_source(item)
+            if found:
+                path, digest = found
+                lines.append(f"File: {path} {digest}")
+        return [clean_keep(line) for line in lines]
     if isinstance(origin, Route):
         lines.append(f"Handler: {origin.handler}{_at(origin.source)}")
         before = ", ".join(origin.before) or "nothing"
@@ -581,6 +719,8 @@ def _needs_lines(subject: Subject) -> list[str]:
             lines.append(f"  schedule `{need.name}`{_at(need.source)}")
         elif need.kind is NeedKind.STATE:
             lines.append(f"  state `{short_name(need.name)}`")
+        elif need.kind is NeedKind.SOURCE:
+            lines.append(f"  file `{need.name}`")
         else:
             lines.append(f"  write site `{short_name(need.name)}`{_at(need.source)}")
     return [clean_keep(line) for line in lines]
@@ -598,7 +738,14 @@ SAID = 4  # changes that matter most to a story, said in words before the rest a
 
 def _said(line: str, added: bool, old_functions: set[str]) -> str | None:
     """One shape line in plain words for a person, when it is a change that matters most to
-    the story: a write site, an outcome, a state, a schedule or a field. Code is in backticks."""
+    the story: a write site, an outcome, a state, a schedule, a field or a cited file. Code
+    is in backticks."""
+    found = split_source(line)
+    if found:
+        path, digest = found
+        if digest == "missing":
+            return f"the file `{path}` is gone"
+        return f"the file `{path}` changed"
     if match := _WRITE_LINE.match(line):
         function, model, sets = match.groups()
         fields = [part.partition("=") for part in sets.split(", ") if part]
@@ -631,7 +778,11 @@ def _said(line: str, added: bool, old_functions: set[str]) -> str | None:
 
 def change_summary(state: Moved) -> tuple[list[str], int]:
     """The changes that matter most to the story in plain words, at most SAID of them, and how
-    many other changes there are. `memory docs story NAME` lists each change."""
+    many other changes there are. `memory docs story NAME` lists each change. A process diff
+    says each file once: changed, or gone."""
+    words = source_changes(state.added, state.removed)
+    if words is not None:
+        return words[:SAID], max(0, len(words) - SAID)
     old_functions = {line.split(" ", 1)[0] for line in state.record.items}
     said, other = [], 0
     for line, added in [*((x, True) for x in state.added), *((x, False) for x in state.removed)]:
@@ -643,9 +794,39 @@ def change_summary(state: Moved) -> tuple[list[str], int]:
     return said, other
 
 
+def _process_brief(ws: Workspace, name: str) -> list[str]:
+    path = story_path(ws.memdir, name)
+    return [
+        "Write a story about files, for a person who reads no code.",
+        "Front matter, these fields only (Nessa Docs):",
+        f"  id: {name}",
+        "  title: what a person calls it",
+        "  kind: process",
+        "  status: implemented (or mixed, and say which part is not built)",
+        "  summary: one sentence",
+        "  parent: null",
+        "  sources: the repo paths of the files this story is about. Each path has a slash "
+        "and names a file.",
+        "  diagramLinks: {}",
+        "Cite each source in a `Code:` line of that full path, as a step source, or under a "
+        "`Not shown` heading with a reason.",
+        "Add one or more scenario fences. Each scenario has id, title and steps. A step has "
+        "id, title, source and text. actor is optional. A step source is the same string as "
+        "one sources entry.",
+        "Add one Mermaid block that starts with `flowchart TD`.",
+        "The tool checks the bytes of the cited files. It does not check the words. A stop "
+        "does not ask about this story.",
+        f"Edit: {shell_word(path)}",
+        f"Then run: memory docs save {name}",
+    ]
+
+
 def brief(ws: Workspace, subject: Subject, name: str) -> list[str]:
+    if subject.kind is Kind.PROCESS:
+        return _process_brief(ws, name)
     path = story_path(ws.memdir, name)
     flow = subject.kind is Kind.FLOW
+    card = "map" if flow else "lifecycle"
     save = f"memory docs save {name}" + ("" if name == subject.id else f" --subject {subject.id}")
     lines = [
         f"Write the story of this {subject.kind} in plain words, for a person who reads no code.",
@@ -669,6 +850,12 @@ def brief(ws: Workspace, subject: Subject, name: str) -> list[str]:
         + ", then one Mermaid block that starts with "
         + ("`flowchart TD`" if flow else "`stateDiagram-v2`")
         + ", then one heading for each part that needs more words.",
+        f"Open the Mermaid block with this line, so that Nessa draws it as a {card} card:",
+        f"  ```mermaid card={card}",
+        f"You can tag each {'step' if flow else 'state'} with one role, as "
+        + ("`class Saved done`" if flow else "`class Waiting waiting`")
+        + ": start, working, waiting, done, refused, uncertain or ended. Tag only what the code "
+        "makes true: `done` means the outcome is final in the code you read.",
         "Words: Simplified Technical English. Short sentences, one idea each, active voice. "
         "Name each state and step as a person sees it, not as the code names it. No long dash.",
         "Cite each write site and each outcome with a `Code:` line (Code: `host_email.ask`; an "
@@ -702,17 +889,23 @@ def _detail(ws: Workspace, name: str, subject: Subject) -> int:
             f"Saved at {_commit(record.written.commit)} by {record.written.by or 'an agent'} "
             f"on {record.written.at}."
         )
-    print(f"\n## The shape, from the code, no model, at {_commit(ws.revision)}")
+    heading = (
+        "The cited files" if isinstance(subject.origin, Process) else "The shape, from the code"
+    )
+    print(f"\n## {heading}, no model, at {_commit(ws.revision)}")
     print("\n".join(shape_lines(ws, subject)))
     print("\nCite each of these, or list it under Not shown with a reason:")
     print("\n".join(_needs_lines(subject)) or "  nothing")
     if isinstance(state, (Moved, Gap)) and state.gaps:
-        print("Not cited now: " + ", ".join(f"`{short_name(g.name)}`" for g in state.gaps))
+        print("Not cited now: " + ", ".join(f"`{_gap_name(g)}`" for g in state.gaps))
     print("\n## What changed in the shape since the story was saved")
-    changes = change_lines(state)
+    words = source_changes(state.added, state.removed) if isinstance(state, Moved) else None
     if record is None:
         print("No story saved yet.")
+    elif words is not None:
+        print("\n".join(words) if words else "Nothing.")
     else:
+        changes = change_lines(state)
         print("\n".join(clean_keep(line) for line in changes) if changes else "Nothing.")
     print("\n## The story now")
     print(text.rstrip() if text is not None else "No story file yet.")
@@ -721,18 +914,49 @@ def _detail(ws: Workspace, name: str, subject: Subject) -> int:
     return 0
 
 
+def _process_problem(ws: Workspace, name: str, subject: str | None) -> str | None:
+    record = ws.records.get(name)
+    if record is not None and not record.key.startswith("process "):
+        return f"{name} is saved as {record.kind}. A process story needs another name."
+    if name in ws.subjects:
+        return f"{name} is a subject in the code. A process story needs another name."
+    if subject and subject != name:
+        return "--subject must be the story name for a process story"
+    return None
+
+
 def run_story(
-    project: Project, path: str | None, name: str | None, subject: str | None, show_all: bool
+    project: Project,
+    path: str | None,
+    name: str | None,
+    subject: str | None,
+    show_all: bool,
+    kind: str | None = None,
 ) -> int:
     ws = _workspace(project, path)
     if isinstance(ws, int):
         return ws
     if name is None:
+        if kind:
+            return fail("--kind goes with a NAME")
         if subject:
             return fail("--subject goes with a NAME")
         return _list(ws, show_all)
     if not valid_name(name):
         return fail(f"{name!r} is not a story name; use lowercase kebab-case, such as guest-reply")
+    if kind not in (None, "process"):
+        return fail("--kind process is the only kind this command starts")
+    record = ws.records.get(name)
+    if _is_process(ws, name, kind):
+        problem = _process_problem(ws, name, subject)
+        if problem:
+            return fail(problem)
+        saved = record is not None and record.key.startswith("process ")
+        if read_story(ws.memdir, name) is None and not saved:
+            print(f"Story file: {shell_word(story_path(ws.memdir, name))}")
+            print("\n".join(_process_brief(ws, name)))
+            return 0
+        return _detail(ws, name, process_of(ws, name))
     found, why = _resolve(ws, name, subject)
     if found is None:
         return fail(why)
@@ -747,9 +971,15 @@ def run_save(project: Project, path: str | None, name: str, subject: str | None)
     ws = _workspace(project, path)
     if isinstance(ws, int):
         return ws
-    found, why = _resolve(ws, name, subject)
-    if found is None:
-        return fail(why)
+    if _is_process(ws, name, None):
+        problem = _process_problem(ws, name, subject)
+        if problem:
+            return fail(problem)
+        found: Subject | None = process_of(ws, name)
+    else:
+        found, why = _resolve(ws, name, subject)
+        if found is None:
+            return fail(why)
     file = story_path(ws.memdir, name)
     text = read_story(ws.memdir, name)
     if text is None:
@@ -763,10 +993,20 @@ def run_save(project: Project, path: str | None, name: str, subject: str | None)
     except PageError as exc:
         page, problems = None, [str(exc)]
     if page is not None:
+        for note in role_notes(page):
+            print(f"note: {clean(note)}", file=sys.stderr)
         problems = check(page, name=name, kind=found.kind.value, root=ws.root, known=ws.known)
         problems += [
-            f"not cited: {need.kind.value} `{short_name(need.name)}`{_at(need.source)}. Cite it "
-            "in a `Code:` line, or list it under a `Not shown` heading with a reason"
+            f"not cited: {need.kind.value} `{_gap_name(need)}`{_at(need.source)}. "
+            + (
+                "Cite it in a `Code:` line, as a step source, or list it under a `Not shown` "
+                "heading with a reason"
+                if need.kind is NeedKind.SOURCE
+                else (
+                    "Cite it in a `Code:` line, or list it under a `Not shown` "
+                    "heading with a reason"
+                )
+            )
             for need in found.gaps(page.tokens)
         ]
     if problems:

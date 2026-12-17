@@ -61,7 +61,7 @@ record format.
 | `event` | episodic | Something that happened, and its result. `happened_at` is the date of the event. | By score |
 | `lesson` | semantic | The reusable part of one or more events. Link it to the event with `--link caused_by:ID`. | By score |
 | `rule` | semantic | What an agent must or must not do. Enforced or advisory (see below). | First, all of them |
-| `decision` | semantic | A choice and its reason. | By score |
+| `decision` | semantic | A choice and its reason: a private decision record. A project ADR in the repo can hold it later (`promoted`). A promoted decision still loads, with a marker, until a landing branch holds its project ADR, for at most 90 days. See [Decision records](../README.md#decision-records). | By score |
 | `trap` | semantic | Something that looks right and is wrong. | By score, with a small extra weight |
 | `preference` | semantic | How the owner wants the work done. | By score, with a small extra weight |
 | `fact` | semantic | Any other true statement. This is the default kind. | By score |
@@ -163,7 +163,7 @@ flowchart TB
 
 | Step | Command | Notes |
 |---|---|---|
-| Extract | `memory add` | The agent writes the fact. The tool does not extract facts from a transcript or a commit. It names events to the agent (see [the goal](../README.md#the-goal)). The tool refuses text that looks like a secret. |
+| Extract | `memory add` | The agent writes the fact. The tool does not extract facts from a transcript or a commit. It names events to the agent (see [the goal](goals.md#the-goal)). The tool refuses text that looks like a secret. |
 | Store | (automatic) | One JSON line per record, in `facts/<writer>.jsonl`. Append only. |
 | Retrieve | `memory load`, `memory search`, `memory show` | `memory load` is the session-start step. `memory search` ranks facts by BM25 over any word of the query (`--strict`: every word). When no whole word matches, it tries the start of longer words (`deploy` finds "deployment") and says so. It also finds lines in `notes/`, after the facts. `memory search --all` also finds facts that ended. |
 | Update | `memory add --supersedes ID`, `memory change ID`, `memory keep ID` | Each adds a change record. The old state stays in the archive. `memory add` never refuses a repeat. It supersedes an exact repeat by itself, and it links a near repeat to the old fact with `similar_to`. It names up to 3 facts in the same area that may now be stale, and it ends none. An exact repeat of a rule or a pinned fact writes nothing. A `told` fact is never superseded by a fact with another basis; the new fact is written beside it. The same words as a retired fact are written with a `similar_to` link and a note. |

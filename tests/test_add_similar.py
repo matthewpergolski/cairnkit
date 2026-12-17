@@ -2,6 +2,8 @@
 
 import pytest
 from conftest import make_fact, read_jsonl, write_facts
+from test_owner_gate import as_agent
+from test_told_claims import added, prompt, transcripts  # noqa: F401
 
 from cairnkit.cli import main
 from cairnkit.memory import Memory
@@ -120,6 +122,93 @@ def test_an_ordinary_difference_is_still_flagged(mem, capsys):
     write_facts(mem, [make_fact(OLD, RETRY)])
     _, out, _ = add(capsys, RETRY.replace("short", "brief"))
     assert {"rel": "similar_to", "id": OLD} in state(new_id(out))["links"]
+
+
+# --- a repeat of a fact that a person stated -----------------------------------
+
+TOLD = "Ship the invites release after the smoke test passes."
+
+
+def agent_add(monkeypatch, capsys, *extra, session="s", text=TOLD):
+    code, out = as_agent(monkeypatch, capsys, "add", text, *extra, session=session)
+    assert code == 0, out
+    return out
+
+
+def stated_fact(monkeypatch, capsys, *extra):
+    """The owner types TOLD, and the agent saves it as a confirmed told fact in area x."""
+    prompt(capsys, monkeypatch, TOLD)
+    out = agent_add(monkeypatch, capsys, "--basis", "told", "--area", "x", *extra)
+    assert "told: confirmed" in out, out
+    return added(out)
+
+
+def records(mem):
+    return [r for path in sorted((mem / "facts").glob("*.jsonl")) for r in read_jsonl(path)]
+
+
+@pytest.mark.parametrize(
+    ("session", "area"),
+    [("s", ("--area", "x")), ("other", ("--area", "x")), ("s", ())],
+    ids=["same-session", "helper-session", "no-area"],
+)
+def test_a_told_repeat_that_adds_nothing_writes_nothing(mem, capsys, monkeypatch, session, area):
+    old = stated_fact(monkeypatch, capsys)
+    before = records(mem)
+    out = agent_add(monkeypatch, capsys, "--basis", "told", *area, session=session)
+    assert f"already exists: {old} says this. Nothing written." in out
+    assert records(mem) == before
+    assert state(old)["status"] == "active"
+
+
+def test_a_seen_repeat_of_a_stated_fact_writes_nothing(mem, capsys, monkeypatch):
+    old = stated_fact(monkeypatch, capsys)
+    before = records(mem)
+    out = agent_add(monkeypatch, capsys, "--basis", "seen", "--area", "x")
+    assert f"already exists: {old}" in out and "Replace" not in out
+    assert records(mem) == before
+
+
+@pytest.mark.parametrize(
+    ("extra", "field", "value"),
+    [
+        (("--area", "deploy"), "area", "deploy"),
+        (("--area", "general"), "area", "general"),
+        (("--pinned",), "pinned", True),
+        (("--short", "--expires", "2027-01-10"), "expires_at", "2027-01-10"),
+        (("--summary", "Ship after the smoke test."), "summary", "Ship after the smoke test."),
+        (("--link", "related:LINK"), "links", [{"rel": "related", "id": "LINK"}]),
+    ],
+    ids=["area", "area-general", "pinned", "expires", "summary", "link"],
+)
+def test_a_told_repeat_with_a_new_field_supersedes(mem, capsys, monkeypatch, extra, field, value):
+    write_facts(mem, [make_fact(OLD, "The smoke test runs in CI.")])
+    first = ("--short", "--expires", "2026-12-20") if field == "expires_at" else ()
+    old = stated_fact(monkeypatch, capsys, *first)
+    extra = tuple(word.replace("LINK", OLD) for word in extra)
+    value = [{"rel": "related", "id": OLD}] if field == "links" else value
+    area = () if field == "area" else ("--area", "x")
+    prompt(capsys, monkeypatch, f"{TOLD} Ship after the smoke test.")  # a summary is told too
+    new = added(agent_add(monkeypatch, capsys, "--basis", "told", *area, *extra))
+    assert state(old)["status"] == "superseded" and state(old)["superseded_by"] == new
+    assert state(new)[field] == value
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("seen", "told"), ("told", "told"), ("seen", "seen")],
+    ids=["seen-then-told", "unconfirmed-then-told", "seen-then-seen"],
+)
+def test_a_repeat_of_a_fact_that_no_person_stated_supersedes(
+    mem, capsys, monkeypatch, first, second
+):
+    prompt(capsys, monkeypatch, "go on")
+    old = added(agent_add(monkeypatch, capsys, "--basis", first, "--area", "x"))
+    assert state(old).get("confirmed", True) is (first == "seen")
+    prompt(capsys, monkeypatch, TOLD)
+    new = added(agent_add(monkeypatch, capsys, "--basis", second, "--area", "x"))
+    assert state(old)["status"] == "superseded" and state(old)["superseded_by"] == new
+    assert state(new)["basis"] == second and "confirmed" not in state(new)
 
 
 # --- the rule and the instructions that tell an agent to look first ---------

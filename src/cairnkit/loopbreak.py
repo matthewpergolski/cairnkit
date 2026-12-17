@@ -7,6 +7,7 @@ failure the hook returns a short nudge: stop, check memory, or ask.
 Each agent reports a failure in its own way (checked against its public docs):
 
 - Claude Code: `PostToolUse` fires only on success. `PostToolUseFailure` fires on a failure.
+- Grok Build: tool events use `hookEventName`, `toolName` and `toolInput`.
 - Cursor: `postToolUse` fires on a success. `postToolUseFailure` fires on a failure.
 - Codex: `PostToolUse` fires for each result. The exit code is in the text of the result.
 - Pi and OpenCode: the generated adapter names the event from the exit status, with an empty
@@ -97,10 +98,11 @@ EXIT_TEXT = re.compile(r"(?i)exit(?:ed)?(?: with)?(?: code)?[: ]+(-?\d+)")
 
 def shell_command(payload: dict) -> str:
     """The shell command in a hook payload, or an empty string for any other tool."""
+    tool_input = payload.get("tool_input") or payload.get("toolInput")
     return normalize_command(
         payload.get("command")
         or payload.get("cmd")
-        or (payload.get("tool_input") or {}).get("command")
+        or (tool_input.get("command") if isinstance(tool_input, dict) else None)
         or (payload.get("input") or {}).get("command")
         or ""
     )
@@ -111,12 +113,14 @@ def command_from_payload(payload: dict) -> tuple[str, bool] | None:
     if not isinstance(payload, dict):
         return None
     shell = shell_command(payload)
-    command = shell or normalize_command(payload.get("tool_name") or "")
+    command = shell or normalize_command(payload.get("tool_name") or payload.get("toolName") or "")
     if not command:
         return None
-    event = str(payload.get("hook_event_name") or "")
-    if event in ("PostToolUseFailure", "postToolUseFailure"):
-        return None if payload.get("is_interrupt") else (command, False)
+    event = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
+    if event in ("PostToolUseFailure", "postToolUseFailure", "post_tool_use_failure"):
+        return (
+            None if payload.get("is_interrupt") or payload.get("isInterrupt") else (command, False)
+        )
     if "exit_code" in payload:
         return command, int(payload.get("exit_code") or 0) == 0
     status = str(payload.get("status") or payload.get("tool_response_status") or "").lower()
@@ -138,7 +142,7 @@ def command_from_payload(payload: dict) -> tuple[str, bool] | None:
     # A success from another tool must not reset the streak of the failing command.
     # Pi and OpenCode send an empty response, because their event name holds the outcome.
     if (
-        event in ("PostToolUse", "postToolUse")
+        event in ("PostToolUse", "postToolUse", "post_tool_use")
         and shell
         and (isinstance(result, dict) or not result)
     ):

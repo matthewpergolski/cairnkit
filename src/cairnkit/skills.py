@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from cairnkit import plainfile
+from cairnkit import plainfile, pstack_bundle
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.config import load_config
 from cairnkit.selection import clean_path
@@ -177,6 +177,10 @@ def tool_home(tool: str) -> Path:
     Pi uses ``~/.pi`` (or the ``PI_CODING_AGENT_DIR`` agent folder when set).
     Grok Build uses ``~/.grok`` or ``GROK_HOME``. The others use ``~/.{name}``.
     """
+    if tool == "claude":
+        return _expand_env_path("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    if tool == "codex":
+        return _expand_env_path("CODEX_HOME") or Path.home() / ".codex"
     if tool == "opencode":
         return _opencode_home()
     if tool == "pi":
@@ -199,6 +203,17 @@ def skills_dir(tool: str) -> Path:
     if tool == "pi":
         return _pi_agent_dir() / "skills"
     return tool_home(tool) / "skills"
+
+
+def user_install_path(path: Path) -> bool:
+    """Never install into a project through a home override or a symlink."""
+    if not path.is_absolute():
+        return False
+    for target in (path, path.resolve()):
+        for folder in (target, *target.parents):
+            if (folder / ".git").exists() or (folder / "memory-bank").is_symlink():
+                return False
+    return True
 
 
 def detected(tool: str) -> bool:
@@ -243,7 +258,7 @@ def source_skill_names(source: Path) -> list[str]:
 
 
 def _claude_install_path() -> Path | None:
-    data = _read_json(Path.home() / ".claude" / "plugins" / "installed_plugins.json") or {}
+    data = _read_json(tool_home("claude") / "plugins" / "installed_plugins.json") or {}
     entries = (data.get("plugins") or {}).get(PLUGIN) or []
     entries = sorted(
         (e for e in entries if isinstance(e, dict)), key=lambda e: e.get("scope") != "user"
@@ -284,7 +299,7 @@ def installed_version(tool: str) -> str | None:
             version = (_read_json(name) or {}).get("version")
             if isinstance(version, str):
                 return version
-    data = _read_json(Path.home() / ".claude" / "plugins" / "installed_plugins.json") or {}
+    data = _read_json(tool_home("claude") / "plugins" / "installed_plugins.json") or {}
     entries = (data.get("plugins") or {}).get(PLUGIN) or []
     entries = sorted(
         (e for e in entries if isinstance(e, dict)), key=lambda e: e.get("scope") != "user"
@@ -296,7 +311,7 @@ def installed_version(tool: str) -> str | None:
 
 
 def _marketplace_known() -> bool:
-    data = _read_json(Path.home() / ".claude" / "plugins" / "known_marketplaces.json") or {}
+    data = _read_json(tool_home("claude") / "plugins" / "known_marketplaces.json") or {}
     return MARKETPLACE in data
 
 
@@ -324,6 +339,10 @@ class Row:
             and self.skills is not None
             and self.tool != "claude"
             and self.skills < available
+        ):
+            return "partial"
+        if self.tool in pstack_bundle.BUNDLE_TOOLS and not pstack_bundle.bundle_ready(
+            self.tool, tool_home(self.tool), skills_dir(self.tool), _marker(self.tool)
         ):
             return "partial"
         return "current"
@@ -432,7 +451,7 @@ def _save(memdir: Path, state: dict) -> None:
 
 
 def once_line(memdir: Path, record: bool = True) -> str | None:
-    """For `init` and `migrate`: the advisory for every tool found, once per memory folder."""
+    """For `migrate`: the advisory for every tool found, once per memory folder."""
     try:
         if not load_config(memdir)["skills_check"]:
             return None
@@ -492,24 +511,41 @@ def _remove(path: Path) -> None:
 
 
 def copy_skills(
-    tool: str, source: Path, version: str, commit: str, adopt: bool = False
-) -> tuple[list[str], list[str], list[str]]:
+    tool: str, source: Path, version: str, commit: str, adopt: bool = False, *, repair: bool = False
+) -> tuple[list[str], list[str], list[str], list[str]]:
     """Copy the pstack skills into the user skills folder.
 
-    Return (installed, adopted, skipped). With `adopt`, same-named folders that
+    Return (installed, adopted, skipped, agents skipped).
+    With `adopt`, same-named folders that
     cairnkit does not own are replaced and listed in `adopted`. Without it they
     are left alone and listed in `skipped`. The marker records every skill we
     own after the copy (catalog minus skipped), not only the ones written this
     run.
     """
     base = skills_dir(tool)
+    if not user_install_path(base):
+        raise OSError("a user skill folder must be outside the project")
+    meta = plainfile.inside(base, base / MARKER_DIR)
+    marker = _marker(tool)
     top = source / "pstack"
     names = source_skill_names(source)
     if not names:
         raise OSError(f"no skills found in {top / 'skills'}")
+    if tool in pstack_bundle.BUNDLE_TOOLS:
+        pstack_bundle.prepare_agents(tool, source)
+        agents = pstack_bundle.agents_dir(tool, tool_home(tool))
+        if not user_install_path(agents) or agents.is_symlink():
+            raise OSError("agents must use a user folder outside the project")
+        agents.mkdir(parents=True, exist_ok=True)
+        guide = plainfile.inside(meta, meta / pstack_bundle.HARNESS[tool])
+        if guide.exists() and not guide.is_file():
+            raise OSError(f"{guide} is not a file")
+    meta.mkdir(parents=True, exist_ok=True)
+    plainfile.inside(meta, meta / MARKER)
     record_catalog(len(names), names)
     owned = {str(n) for n in _marker(tool).get("skills", []) if isinstance(n, str)}
-    base.mkdir(parents=True, exist_ok=True)
+    if any(Path(n).name != n or n in {"", "..", MARKER_DIR} for n in owned):
+        raise OSError("invalid skill names in the pstack marker")
     installed, adopted, skipped = [], [], []
     for name in names:
         dest = base / name
@@ -519,20 +555,35 @@ def copy_skills(
             continue
         if exists and name not in owned and adopt:
             adopted.append(name)
+        if exists and repair:
+            skill = plainfile.inside(base, dest / "SKILL.md")
+            original = top / "skills" / name / "SKILL.md"
+            if not skill.exists():
+                shutil.copyfile(original, skill)
+            elif plainfile.read_bytes(skill, follow=False) != plainfile.read_bytes(original):
+                continue
+            installed.append(name)
+            continue
         _remove(dest)
         shutil.copytree(top / "skills" / name, dest, symlinks=True)
         installed.append(name)
-    for gone in sorted(owned - set(names)):
-        _remove(base / gone)
-    meta = base / MARKER_DIR
-    meta.mkdir(exist_ok=True)
+    if not repair:
+        for gone in sorted(owned - set(names)):
+            _remove(base / gone)
     for name in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
+        license_file = plainfile.inside(meta, meta / "LICENSE")
+        if repair and license_file.exists():
+            break
         if (top / name).is_file() or (source / name).is_file():
             shutil.copyfile(
                 top / name if (top / name).is_file() else source / name, meta / "LICENSE"
             )
             break
     owned_now = [n for n in names if n not in skipped]
+    if repair and marker.get("version"):
+        version = marker["version"]
+        commit = marker.get("commit", "")
+        owned_now.extend(sorted(owned - set(names)))
     record = {
         "name": "pstack",
         "version": version,
@@ -542,8 +593,18 @@ def copy_skills(
         "catalog": len(names),
         "installed_at": stamp(now()),
     }
+    agents_skipped: list[str] = []
+    if tool in pstack_bundle.BUNDLE_TOOLS:
+        owned_agents = {str(n) for n in _marker(tool).get("agents", []) if isinstance(n, str)}
+        agents_skipped = pstack_bundle.write_bundle(
+            tool, source, tool_home(tool), base, installed, owned_agents, repair=repair
+        )
+        record["agents"] = [
+            name for name in pstack_bundle.AGENT_NAMES if name not in agents_skipped
+        ]
+        record["harness"] = pstack_bundle.HARNESS[tool]
     plainfile.write_text(meta / MARKER, json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    return installed, adopted, skipped
+    return installed, adopted, skipped, agents_skipped
 
 
 def _claude_steps(row: Row) -> list[list[str]]:
@@ -557,6 +618,9 @@ def _claude_steps(row: Row) -> list[list[str]]:
 
 
 def _install_claude(row: Row, yes: bool) -> bool:
+    if not user_install_path(tool_home("claude") / "plugins"):
+        print("error: use a Claude Code home outside the project")
+        return False
     steps = _claude_steps(row)
     verb = "install" if row.installed is None else "update"
     print(f"{row.label}: {verb} pstack (user scope)")
@@ -592,8 +656,21 @@ def _copy_needed(tool: str, source: Path, commit: str, adopt: bool) -> bool:
         exists = os.path.lexists(base / name)
         if not exists:
             return True
+        if name in owned and not (base / name / "SKILL.md").is_file():
+            return True
         if name not in owned and adopt:
             return True
+    if tool in pstack_bundle.BUNDLE_TOOLS:
+        home = tool_home(tool)
+        if not (base / MARKER_DIR / pstack_bundle.HARNESS[tool]).is_file():
+            return True
+        owned_agents = {str(n) for n in marker.get("agents", []) if isinstance(n, str)}
+        for name in pstack_bundle.AGENT_NAMES:
+            dest = pstack_bundle.agents_dir(tool, home) / pstack_bundle.agent_filename(tool, name)
+            if not dest.is_file():
+                return True
+            if name not in owned_agents or dest.is_symlink():
+                return True
     return False
 
 
@@ -603,14 +680,28 @@ def _unowned_names(tool: str, names: list[str]) -> list[str]:
     return [n for n in names if os.path.lexists(base / n) and n not in owned]
 
 
-def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: bool) -> bool:
+def _install_copy(
+    row: Row, latest: str | None, yes: bool, cloned: list, adopt: bool, *, repair: bool = False
+) -> bool:
     verb = "install" if row.installed is None else "update"
     if adopt and row.installed is not None:
         verb = "adopt"
     target = skills_dir(row.tool)
+    if not user_install_path(target):
+        print(f"error: use a {row.label} home outside the project")
+        return False
     shown = f" {latest}" if latest else ""
     note = " (replace same-named folders)" if adopt else ""
-    print(f"{row.label}: {verb} pstack{shown}: copy the skills to {clean_path(target)}{note}")
+    extra = ""
+    if row.tool in pstack_bundle.BUNDLE_TOOLS:
+        extra = (
+            ", the two agents to "
+            f"{clean_path(pstack_bundle.agents_dir(row.tool, tool_home(row.tool)))}"
+            f", and {pstack_bundle.HARNESS[row.tool]}"
+        )
+    print(
+        f"{row.label}: {verb} pstack{shown}: copy the skills to {clean_path(target)}{extra}{note}"
+    )
     if not yes:
         return True
     try:
@@ -636,7 +727,9 @@ def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: 
                 )
                 print(f"  to replace them: {COMMAND} --tool {row.tool} --adopt --yes")
             return True
-        installed, adopted, skipped = copy_skills(row.tool, source, version, commit, adopt=adopt)
+        installed, adopted, skipped, agents_skipped = copy_skills(
+            row.tool, source, version, commit, adopt=adopt, repair=repair
+        )
     except Exception as exc:
         print(f"error: {row.label}: cannot fetch the pstack skills: {exc}")
         return False
@@ -652,6 +745,12 @@ def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: 
             f"{', '.join(skipped)}"
         )
         print(f"  to replace them: {COMMAND} --tool {row.tool} --adopt --yes")
+    if agents_skipped:
+        print(
+            f"  skipped {len(agents_skipped)}: kept your own agent(s) with the same name: "
+            f"{', '.join(agents_skipped)}"
+        )
+        print(f"  move the conflicting agents aside, then run: {COMMAND} --tool {row.tool} --yes")
     return True
 
 
@@ -743,3 +842,32 @@ def update_note() -> str:
         return f"pstack auto-update failed ({why}).\n\n"
     except Exception:
         return ""
+
+
+def setup_on_init(memdir: Path, dry_run: bool) -> None:
+    """Provision missing skills only on explicit init. Memory remains usable offline."""
+    from cairnkit.adapters import BINARIES
+    from cairnkit.scrum import run_scrum
+
+    failed = False
+    try:
+        pstack = load_config(memdir)["skills_check"]
+        cloned: list = []
+        for row in rows():
+            if not row.found and not _which(BINARIES[row.tool]):
+                continue
+            if run_scrum(row.tool, not dry_run, initializing=True):
+                failed = True
+            if not pstack or row.state(None, catalog_count()) == "current":
+                continue
+            if row.tool == "claude":
+                ok = _install_claude(row, not dry_run)
+            else:
+                ok = _install_copy(row, None, not dry_run, cloned, False, repair=True)
+            if not ok:
+                failed = True
+    except (OSError, ValueError) as exc:
+        print(f"Skill setup failed: {exc}")
+        failed = True
+    if failed:
+        print("Memory is ready. Run `memory init` again to retry skill setup.")

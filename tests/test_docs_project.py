@@ -249,12 +249,11 @@ def test_docs_unparseable_module_does_not_crash(mem: Path, repo: Path):
     "flag",
     [["docs"], ["docs", "--force"]],
 )
-def test_docs_still_refuses_without_init_for_a_generic_tree(repo: Path, capsys, flag):
+def test_docs_writes_a_generic_atlas_with_no_memory_folder(repo: Path, flag):
     plant_docsearch(repo)
-    code = main(flag)
-    assert code == 1
-    assert "memory init" in capsys.readouterr().err
-    assert not state_dir(repo).exists()
+    assert main(flag) == 0
+    assert (state_dir(repo) / "README.md").is_file()
+    assert not (repo.parent / "proj.memory").exists()
 
 
 @pytest.mark.parametrize("plant", [plant_docsearch, plant_cairnkit])

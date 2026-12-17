@@ -238,7 +238,7 @@ def test_held_by_cannot_lead_out_of_the_repo_or_into_git_or_the_memory(mem, repo
     fid = add(capsys, "Deploys need a clean tree.")
     promote = ("--status", "promoted", "--held-by", where, "--reason", "r")
     code, out = run(capsys, "change", fid, *promote)
-    assert code == 1 and "Name the repo file that holds the rule" in out, out
+    assert code == 1 and "Name the repo file that holds it" in out, out
     assert status(mem, fid) == ("active", None)
 
 

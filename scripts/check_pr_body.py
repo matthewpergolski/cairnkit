@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when a pull-request body is not the six-section STE shape.
 
-Required headings, in order, each exactly once:
+Required nonempty H2 sections, in order, each exactly once:
 
   ## TL;DR
   ## How it works
@@ -17,6 +17,7 @@ Canonical body (Option A — prevents two visible copies):
   Markers alone do not fail. Two marker pairs, or required headings both
   inside and outside the marker block, fail as a duplicate body.
 
+Explicit authorship credits fail in PR_TITLE and the full PR description.
 Also requires a ```mermaid fence under How it works. Fails on
 "Generated with", model names/ids, and Co-authored-by / Signed-off-by
 trailers in the canonical body. Bare product names (Claude, Cursor,
@@ -62,10 +63,9 @@ REQUIRED_HEADINGS = [
     "Review",
 ]
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.M)
-_H2 = re.compile(r"^##\s+(.+?)\s*$", re.M)
+_H2 = re.compile(r"^ {0,3}##(?:[ \t]+(.*?))?[ \t]*$", re.M)
 _MERMAID = re.compile(r"^```mermaid\s*$", re.M | re.I)
-_FENCE = re.compile(r"^```")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 _BEGIN = re.compile(r"<!--\s*CURSOR_AGENT_PR_BODY_BEGIN\s*-->", re.I)
@@ -143,16 +143,13 @@ def canonical_pr_body(text: str) -> tuple[str, list[str]]:
     inside = text[begin.end() : end.start()]
     outside = text[: begin.start()] + text[end.end() :]
 
-    # Required headings outside the marker block mean a second visible copy.
     outside_titles = []
-    for match in _HEADING.finditer(outside):
-        title = match.group(2).strip()
-        if title in REQUIRED_HEADINGS:
-            outside_titles.append(title)
+    for match in _H2.finditer(_outside_fences(_strip_comments(outside))):
+        outside_titles.append((match.group(1) or "").strip())
     if outside_titles:
-        shown = ", ".join(sorted(set(outside_titles), key=REQUIRED_HEADINGS.index))
+        shown = ", ".join(sorted(set(outside_titles)))
         errors.append(
-            "duplicate PR body: required heading(s) appear outside the "
+            "duplicate PR body: heading(s) appear outside the "
             f"CURSOR_AGENT marker block ({shown}). "
             "Fix: keep one six-section body inside the markers only."
         )
@@ -161,8 +158,7 @@ def canonical_pr_body(text: str) -> tuple[str, list[str]]:
 
 
 def _section(text: str, title: str) -> str | None:
-    pattern = re.compile(rf"^##\s+{re.escape(title)}\s*$", re.M)
-    match = pattern.search(text)
+    match = next((m for m in _H2.finditer(text) if m.group(1) == title), None)
     if match is None:
         return None
     rest = text[match.end() :]
@@ -172,6 +168,32 @@ def _section(text: str, title: str) -> str | None:
 
 def _strip_comments(text: str) -> str:
     return _HTML_COMMENT.sub("", text)
+
+
+_WRITER = (
+    r"(?:AI|an? AI(?: agent| assistant)?|(?:a |the )?(?:language )?model|Claude|Codex|"
+    r"(?:GitHub )?Copilot|ChatGPT|OpenAI|OpenCode|GPT-?\d[\w.-]*|Cursor|Gemini|Grok|Devin|Aider)"
+)
+_WORK = r"(?:code|changes?|patch|PR|pull request|commit|fix|implementation)"
+_MADE = r"(?:co-?)?(?:generated|written|authored|created|implemented|drafted|assisted|made|built)"
+_CREDIT = re.compile(
+    rf"(?:^\W*|[.!?] +|\b{_WORK} (?:(?:was|is|were|are|has been) )?)"
+    rf"(?:{_MADE}[- ](?:by|with)(?:: *| +)(?:the )?{_WRITER}\b"
+    rf"|AI[- ]{_MADE}(?=[.!?]|$| {_WORK}\b))"
+    rf"|\bAI[- ]{_MADE} {_WORK}\b"
+    rf"|\b{_WRITER}(?: Code)?(?: and)? "
+    r"(?:wrote|authored|implemented|generated|created|drafted|made)"
+    rf" (?:this(?=[.!?]|$)|(?:this|the|these|my|our) {_WORK})\b",
+    re.I | re.M,
+)
+
+
+def has_attribution(text: str) -> bool:
+    """Match contribution credits, leaving descriptions of tool output alone."""
+    prose = re.sub(r"[*_\[\]`]", "", _outside_fences(text))
+    return bool(
+        _CREDIT.search(re.sub(r"[ \t]+", " ", prose)) or _CREDIT.search(" ".join(prose.split()))
+    )
 
 
 def _check_markers(text: str, errors: list[str]) -> None:
@@ -200,19 +222,19 @@ def _check_markers(text: str, errors: list[str]) -> None:
             "(Claude, Cursor, Codex) are fine."
         )
 
-    if _TRAILER.search(text):
-        errors.append(
-            "AI/co-author trailer found in the PR body. "
-            "Fix: remove Co-authored-by / Signed-off-by trailers from the PR body."
-        )
-
 
 def _check_headings(text: str, errors: list[str]) -> None:
     found: list[str] = []
-    for match in _HEADING.finditer(text):
-        title = match.group(2).strip()
-        if title in REQUIRED_HEADINGS:
-            found.append(title)
+    matches = list(_H2.finditer(text))
+    for index, match in enumerate(matches):
+        title = (match.group(1) or "").strip()
+        if title not in REQUIRED_HEADINGS:
+            errors.append(f"unexpected heading {title!r}. Fix: use only the six required sections.")
+            continue
+        found.append(title)
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        if not text[match.end() : end].strip():
+            errors.append(f"empty heading {title!r}. Fix: add content to this section.")
 
     for title in REQUIRED_HEADINGS:
         count = found.count(title)
@@ -249,17 +271,24 @@ def _check_mermaid(text: str, errors: list[str]) -> None:
         )
 
 
-def _outside_fences(text: str) -> str:
-    """Return text with fenced code blocks removed (same toggle as STE)."""
+def _outside_fences(text: str, *, keep_blocks: bool = False) -> str:
+    """Represent nonempty fenced examples by their opening marker for section checks."""
     out: list[str] = []
-    in_fence = False
+    fence = ""
+    opening = ""
     for line in text.splitlines():
-        if _FENCE.match(line.strip()):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        out.append(line)
+        match = _FENCE.match(line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = ""
+            elif keep_blocks and opening and line.strip():
+                out.append(opening)
+                opening = ""
+        elif match:
+            fence = match[1]
+            opening = line
+        else:
+            out.append(line)
     return "\n".join(out)
 
 
@@ -344,13 +373,7 @@ def _check_how_to_test(text: str, errors: list[str]) -> None:
 
 def _prose_regions(text: str) -> str:
     out: list[str] = []
-    in_fence = False
-    for line in text.splitlines():
-        if _FENCE.match(line.strip()):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
+    for line in _outside_fences(text).splitlines():
         stripped = line.strip()
         if stripped.startswith("|"):
             continue
@@ -432,15 +455,24 @@ def check_body(text: str) -> list[str]:
     """Return problem lines for one PR body (empty when clean)."""
     canonical, errors = canonical_pr_body(text)
     # Packaging errors still allow shape checks on the best-effort body.
+    title = os.environ.get("PR_TITLE", "")
+    if has_attribution(title) or has_attribution(text):
+        errors.append(
+            "AI attribution found. Fix: remove authorship claims from the title and body."
+        )
     _check_markers(canonical, errors)
-    _check_headings(canonical, errors)
-    _check_mermaid(canonical, errors)
-
+    if _TRAILER.search(title) or _TRAILER.search(text):
+        errors.append(
+            "AI/co-author trailer found. Fix: remove Co-authored-by / Signed-off-by trailers."
+        )
     visible = _strip_comments(canonical)
+    sections = _outside_fences(visible, keep_blocks=True)
+    _check_headings(sections, errors)
+    _check_mermaid(sections, errors)
     _check_placeholders(visible, errors)
-    _check_how_to_test(canonical, errors)
+    _check_how_to_test(sections, errors)
     _check_ste(visible, errors)
-    _check_review(canonical, errors)
+    _check_review(sections, errors)
     return errors
 
 

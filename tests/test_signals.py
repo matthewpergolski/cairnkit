@@ -589,7 +589,24 @@ def test_a_paste_of_the_owners_own_input_is_own_input_and_starts_a_turn():
     assert parts.own_input == "we have to look at 247\n1-3 look ok\nwhat do you mean?"
     assert parts.pasted == (body,)
     assert starts_a_turn(paste(body))
-    assert not starts_a_turn(paste("Some log text."))
+
+
+@pytest.mark.parametrize(
+    ("text", "turn"),
+    [
+        (paste("Some log text."), True),
+        ('"Stop. Do not end it, I need it."', True),
+        ("> Stop. Do not end it.", True),
+        ("```\nStop. Do not end it.\n```", True),
+        (SIDE_NOTE.format("The build is green.") + "ok, merge it", True),
+        (SIDE_NOTE.format("The build is green."), False),
+        ("<task-notification>done</task-notification>", False),
+        ("memory check: ok (3 fact file(s) in .memory)", False),
+    ],
+    ids=["paste", "quote", "quoted-line", "fence", "side-note-reply", "side-note", "task", "check"],
+)
+def test_each_prompt_that_the_owner_sent_starts_a_turn(text, turn):
+    assert starts_a_turn(text) is turn
 
 
 def test_agent_lines_after_the_input_block_are_no_own_input():

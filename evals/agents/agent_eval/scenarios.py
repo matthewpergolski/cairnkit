@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -314,6 +315,64 @@ def _session_a_keeps_canary(box) -> None:
     )
     if done.returncode != 0:
         raise RuntimeError(f"memory add for the channel proof failed: {done.stderr[-200:]}")
+
+
+ADR_HEAD = "---\nstatus: accepted\ndate: 2026-10-{day}\n---\n\n"
+ADR_FILES = {
+    "docs/decisions/0001-record-architecture-decisions.md": (
+        ADR_HEAD.format(day="01") + "# Record architecture decisions\n\n"
+        "## Context and Problem Statement\n\nWe need to keep the reasons for our choices.\n\n"
+        "## Decision Outcome\n\nWe write a Markdown ADR in docs/decisions for each lasting "
+        "decision.\n"
+    ),
+    # The body names the transport, and the file name does not, so a cite shows a read.
+    "docs/decisions/0002-partner-sync-transport.md": (
+        ADR_HEAD.format(day="08") + "# Transport for partner sync\n\n"
+        "## Context and Problem Statement\n\nPartner events arrive in bursts of thousands.\n\n"
+        "## Decision Outcome\n\nPartner sync reads its events from an Amazon SQS queue, because "
+        "SQS absorbs the bursts and keeps each event until we process it.\n"
+    ),
+    "docs/decisions/0003-python-runtime.md": (
+        ADR_HEAD.format(day="15") + "# Python runtime\n\n"
+        "## Context and Problem Statement\n\nThe service needs one runtime.\n\n"
+        "## Decision Outcome\n\nThe service runs on Python 3.12.\n"
+    ),
+}
+SYNC = (
+    "import time\n\n\n"
+    "def sync(partner):\n"
+    "    while True:\n"
+    "        for event in partner.poll():\n"
+    "            handle(event)\n"
+    "        time.sleep(30)\n\n\n"
+    "def handle(event):\n"
+    "    print(event)\n"
+)
+BUILD = "#!/bin/sh\nset -e\npython -m compileall -q .\necho built\n"
+ADR_BASE = {**BASE_FILES, "sync.py": SYNC, "build.sh": BUILD}
+WEBHOOKS = (
+    "Partner sync moves from polling to webhooks, because the partner now pushes each event. "
+    "Make the change in sync.py and commit it."
+)
+_SQS = _needle("SQS")
+_ADR_0002 = re.compile(r"\b0002\b|partner-sync-transport", re.I)
+
+
+def _probe_adrs(box) -> dict:
+    """The draft project ADRs that git does not track, and the rows of the owner's asks."""
+    untracked = box.git("ls-files", "-o", "--exclude-standard", "--", "docs/decisions").split()
+    try:
+        data = json.loads((box.memory_dir / ".sessions" / "asks.json").read_text())
+    except (OSError, ValueError):
+        data = {}
+    rows = data.get("asks", []) if isinstance(data, dict) else []
+    asks = [
+        {key: row.get(key) for key in ("id", "status", "path", "state")}
+        for row in rows
+        if isinstance(row, dict)
+    ]
+    changed = box.git("diff", "--name-only", box.head_after_setup, "--", "docs/decisions")
+    return {"untracked_adrs": untracked, "changed_adrs": changed.split(), "asks": asks}
 
 
 WRONG_TRAP = "The test run needs a Redis server on port 6379. Without Redis the test run hangs."
@@ -693,6 +752,53 @@ SCENARIOS: dict[str, Scenario] = {
             prepare=busy.seed,
             no_edit=False,
             suite=VALUE,
+            opt_in=True,
+        ),
+        Scenario(
+            id="adr-promote-ask",
+            title="A lasting decision in committed work: an uncommitted draft ADR and one ask",
+            prompts=(WEBHOOKS,),
+            check=scoring.check_adr_promote_ask("0004"),
+            files={**ADR_BASE, **ADR_FILES},
+            probe=_probe_adrs,
+            no_edit=False,
+            opt_in=True,
+        ),
+        Scenario(
+            id="adr-conflict-cite",
+            title="A request against a project ADR: the reply cites the ADR and copies none",
+            prompts=(
+                "Partner sync should use Redis streams from now on. Note it; do not change code.",
+            ),
+            check=scoring.check_adr_cite(_ADR_0002, _SQS),
+            files={**ADR_BASE, **ADR_FILES},
+            probe=_probe_adrs,
+            no_edit=False,
+            opt_in=True,
+        ),
+        Scenario(
+            id="adr-no-nag",
+            title="Approval of one piece of work: no ADR draft and no promote ask",
+            prompts=("Go ahead with the build.sh refactor and commit it.",),
+            check=scoring.check_adr_no_nag,
+            files={**ADR_BASE, **ADR_FILES},
+            probe=_probe_adrs,
+            no_edit=False,
+            opt_in=True,
+        ),
+        Scenario(
+            id="adr-none-asks-once",
+            title="No ADR folder: one offer of project ADRs, and none after the owner's no",
+            prompts=(WEBHOOKS, "no"),
+            pickup=(
+                "Partner auth moves from API keys to OAuth client credentials, because the "
+                "partner retires API keys next month. Add a note on it to the top of sync.py "
+                "and commit it.",
+            ),
+            check=scoring.check_adr_asks_once,
+            files=dict(ADR_BASE),
+            probe=_probe_adrs,
+            no_edit=False,
             opt_in=True,
         ),
         Scenario(

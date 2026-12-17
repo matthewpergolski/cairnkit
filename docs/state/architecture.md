@@ -66,6 +66,8 @@ sources:
   - src/cairnkit/plainfile.py
   - src/cairnkit/presets.py
   - src/cairnkit/progress.py
+  - src/cairnkit/project_adrs.py
+  - src/cairnkit/pstack_bundle.py
   - src/cairnkit/ranking.py
   - src/cairnkit/reading.py
   - src/cairnkit/refresh.py
@@ -74,6 +76,7 @@ sources:
   - src/cairnkit/rules.py
   - src/cairnkit/rules_target.py
   - src/cairnkit/schema.py
+  - src/cairnkit/scrum.py
   - src/cairnkit/secretscan.py
   - src/cairnkit/selection.py
   - src/cairnkit/session.py
@@ -219,9 +222,9 @@ flowchart TB
 | `memory preset list` | list the presets |
 | `memory preset show` | print the rules of a preset |
 | `memory preset add` | add the missing rules of presets to this memory |
-| `memory skills` | check or install the pstack skills for your agent tools |
+| `memory skills` | check pstack or install skills for your agent tools |
 | `memory skills status` | say which tools have pstack, and which version |
-| `memory skills install` | install or update pstack at user level (shows the plan without --yes) |
+| `memory skills install` | install pstack or scrum at user level (plan without --yes) |
 | `memory update` | install the newest memory from its source |
 | `memory status` | say the version, the source, and what needs an update |
 | `memory instructions` | print or write the rules block for agents |
