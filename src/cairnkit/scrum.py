@@ -44,7 +44,7 @@ def _install(path: Path, content: bytes, yes: bool) -> str:
 
 def run_scrum(tool: str | None, yes: bool, *, initializing: bool = False) -> int:
     """An explicit tool may be new. Otherwise install only in detected homes."""
-    content = _stamp(Path(__file__).with_name("scrum.md").read_bytes())
+    content = _stamp(plainfile.read_bytes(Path(__file__).with_name("scrum.md")))
     if not yes and not initializing:
         print("Scrum plan only. Add --yes to install.")
     failed = False

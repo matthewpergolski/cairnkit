@@ -560,7 +560,7 @@ def copy_skills(
             original = top / "skills" / name / "SKILL.md"
             if not skill.exists():
                 shutil.copyfile(original, skill)
-            elif skill.read_bytes() != original.read_bytes():
+            elif plainfile.read_bytes(skill, follow=False) != plainfile.read_bytes(original):
                 continue
             installed.append(name)
             continue
