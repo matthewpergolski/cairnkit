@@ -336,16 +336,19 @@ def test_update_check_shows_commit_subjects_between_refs(machine, monkeypatch, c
 def test_update_prints_commit_subjects_after_a_successful_install(machine, monkeypatch, capsys):
     assert main(["update"]) == 0
     monkeypatch.setattr(install_source, "current_version", lambda: "0.2.0")
+    for index in range(6):
+        git(machine.source, "commit", "-q", "--allow-empty", "-m", f"Change {index}")
     git(machine.source, "commit", "-q", "--allow-empty", "-m", "Record the installed ref.")
     capsys.readouterr()
     assert main(["update"]) == 0
     out = capsys.readouterr().out
     assert "Record the installed ref." in out
+    assert "Change 2" in out and "Change 1" not in out
+    assert "earlier commits" in out
     assert "memory updated:" in out
 
 
-def test_update_drips_changelog_notes_instead_of_commit_subjects(machine, monkeypatch, capsys):
-    """When CHANGELOG has the new section, drip those lines and skip commit subjects."""
+def test_update_summarizes_changelog_instead_of_commit_subjects(machine, monkeypatch, capsys):
     assert main(["update"]) == 0
     monkeypatch.setattr(install_source, "current_version", lambda: "0.2.0")
     (machine.source / "pyproject.toml").write_text(
@@ -355,7 +358,12 @@ def test_update_drips_changelog_notes_instead_of_commit_subjects(machine, monkey
         "# Changelog\n\n"
         "## [0.3.0] - 2026-11-03\n\n"
         "### Added\n\n"
-        "- Cairn drip line.\n\n"
+        "- Run `memory init` to\n  set up [skills](guide.md). More detail follows.\n"
+        "- **Updated** process stories track cited files and play scenarios "
+        "with `memory docs --open`.\n"
+        "- " + "long " * 50 + "\n"
+        "### Fixed\n"
+        "- Fourth fix.\n- Fifth fix.\n- Sixth fix.\n- Seventh fix.\n\n"
         "## [0.2.0] - 2026-10-26\n\n"
         "Baseline.\n",
         encoding="utf-8",
@@ -366,10 +374,34 @@ def test_update_drips_changelog_notes_instead_of_commit_subjects(machine, monkey
     capsys.readouterr()
     assert main(["update"]) == 0
     out = capsys.readouterr().out
-    assert "Cairn drip line." in out
-    assert "### Added" in out
+    assert "What changed" in out
+    assert "Run memory init to set up skills." in out
+    assert "More detail" not in out and "###" not in out
+    assert "Updated process stories" in out and "**" not in out
+    assert "memory docs --open" in out
+    assert "Fifth fix." in out and "Sixth fix." not in out
+    assert "2 more" in out and str(machine.source / "CHANGELOG.md") in out
+    wrapped = [line for line in out.splitlines() if "long " in line]
+    assert len(wrapped) == 2 and max(map(len, wrapped)) <= 76
+    assert wrapped[-1].endswith("…")
     assert "Bump to 0.3.0 with notes." not in out
     assert "memory updated:" in out
+
+
+def test_update_links_to_the_installed_github_revision(machine, monkeypatch, capsys):
+    url = "https://github.com/example/cairnkit"
+    (machine.source / "CHANGELOG.md").write_text(
+        "## [0.2.0]\n\nA small release. More details here.\n"
+    )
+    git(machine.source, "add", "CHANGELOG.md")
+    git(machine.source, "commit", "-qm", "Add notes")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{machine.source.as_uri()}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", url)
+    assert main(["update", "--source", url]) == 0
+    out = capsys.readouterr().out
+    assert "A small release." in out and "More details" not in out
+    assert f"Full notes: {url}/blob/{head(machine.source)}/CHANGELOG.md" in out
 
 
 def test_update_check_shows_a_github_compare_url(machine, monkeypatch, capsys):
