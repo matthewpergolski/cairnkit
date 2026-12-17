@@ -160,7 +160,9 @@ def rank_random(facts: list[dict], question: str, rng: random.Random) -> list[st
 
 def rank_inverted(facts: list[dict], question: str, rng: random.Random) -> list[str]:
     """Control: every fact, the lowest cairnkit score first."""
-    scores = ranking.bm25([ranking.fact_text(s) for s in facts], ranking.query_terms(question))
+    scores = ranking.bm25(
+        [ranking.fact_text(s) for s in facts], ranking.query_terms(question), facts=True
+    )
     return [
         s["id"]
         for _, s in sorted(zip(scores, facts, strict=True), key=lambda p: (p[0], p[1]["id"]))

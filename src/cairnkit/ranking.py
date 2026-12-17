@@ -20,7 +20,9 @@ PREFIX_MIN = 4  # a query word needs this many letters to match the start of a l
 SHORT_ENDINGS = frozenset({"", "s", "es", "d", "ed", "er", "ers", "ing"})  # for a 4-letter start
 
 ID = r"f-\d{8}-[0-9a-f]+"
-WORD = re.compile(rf"{ID}|[^\W_]+")  # a fact id is one word
+# A release is one word. Do not take a three-part slice of an IPv4 address.
+VERSION = r"(?<!\d\.)(?<![^\W_])v?\d+\.\d+\.\d+(?![^\W_]|\.\d)"
+WORD = re.compile(rf"{ID}|{VERSION}|[^\W_]+")
 FILLER = (
     "a about again all an and any are as at be been but by can could did do does for from "
     "had has have how i if in into is it its my of on or our should so than that the their "
@@ -58,6 +60,8 @@ def forms(word: str) -> list[str]:
     the rule for `-s`, so the word itself stays a form: `aliases` also gives `alias`. Both
     sides of a match use every form, so a singular finds its plural and a plural its singular.
     """
+    if "." in word:
+        return [word.removeprefix("v")]
     found = [stem(word)]
     if word in ALWAYS_SINGULAR or word.startswith("f-"):
         return found
@@ -81,9 +85,20 @@ def words(text: str) -> list[str]:
     return [stem(w) for w in WORD.findall(text.lower())]
 
 
+def index_forms(word: str) -> list[str]:
+    """A number can find a release, but a release query never searches its digits."""
+    if "." in word:
+        version = word.removeprefix("v")
+        aliases = [version, *version.split(".")]
+        if word.startswith("v"):
+            aliases.append(word.partition(".")[0])
+        return aliases
+    return forms(word)
+
+
 def index_words(text: str) -> list[str]:
     """The words of a text for matching: every form of each word, repeats kept."""
-    return [form for w in WORD.findall(text.lower()) for form in forms(w)]
+    return [form for w in WORD.findall(text.lower()) for form in index_forms(w)]
 
 
 def word_counts(text: str) -> tuple[Counter, int]:
@@ -92,7 +107,7 @@ def word_counts(text: str) -> tuple[Counter, int]:
     A word with two forms (`movies`) adds to both counts but is one word of the text.
     """
     found = WORD.findall(text.lower())
-    return Counter(form for w in found for form in forms(w)), len(found)
+    return Counter(form for w in found for form in index_forms(w)), len(found)
 
 
 def query_terms(query: str) -> list[str]:
@@ -133,7 +148,7 @@ def prefix_terms(query: str) -> list[str]:
 
     They are not stemmed: `squas` is the start of `squash`, not the plural of `squa`.
     """
-    raw = [w for w in WORD.findall(query.lower()) if not w.startswith("f-")]
+    raw = [w for w in WORD.findall(query.lower()) if not w.startswith("f-") and "." not in w]
     return list(dict.fromkeys(w for w in raw if len(w) >= PREFIX_MIN and w not in STOPWORDS))
 
 
@@ -149,7 +164,9 @@ def starts(term: str, word: str) -> bool:
     return len(term) >= PREFIX_MIN + 1 or word[len(term) :] in SHORT_ENDINGS
 
 
-def bm25(texts: list[str], terms: list[str], prefix: bool = False) -> list[float]:
+def bm25(
+    texts: list[str], terms: list[str], prefix: bool = False, *, facts: bool = False
+) -> list[float]:
     """The BM25 score of each text for the terms. A text with none of them scores 0.
 
     With `prefix`, a term also counts at the start of a longer word: `deploy` in `deployment`.
@@ -161,6 +178,9 @@ def bm25(texts: list[str], terms: list[str], prefix: bool = False) -> list[float
         return [0.0] * size
     lengths = [n for _, n in measured]
     average = (sum(lengths) / size) or 1.0
+    # Ordinary facts with equal term counts tie, so the newer answer wins.
+    # Only the longest quarter pays a length penalty. Note lines keep full BM25.
+    floor = sorted(lengths)[(3 * size - 1) // 4] if facts else 0
     idf = {}
     for term in terms:
         holders = sum(1 for c in counts if _tf(c, term, prefix))
@@ -168,10 +188,11 @@ def bm25(texts: list[str], terms: list[str], prefix: bool = False) -> list[float
     scores = []
     for count, length in zip(counts, lengths, strict=True):
         score = 0.0
+        scale = K1 * (1 - B + B * max(length, floor) / average)
         for term in terms:
             tf = _tf(count, term, prefix)
             if tf:
-                score += idf[term] * tf * (K1 + 1) / (tf + K1 * (1 - B + B * length / average))
+                score += idf[term] * tf * (K1 + 1) / (tf + scale)
         scores.append(score)
     return scores
 
@@ -200,7 +221,7 @@ def rank_facts(
     An equal score goes to the newer fact, then to the lower id, so the order never changes
     between runs.
     """
-    scores = bm25([fact_text(s) for s in states], terms, prefix)
+    scores = bm25([fact_text(s) for s in states], terms, prefix, facts=True)
     found = [(s, round(score, 9)) for s, score in zip(states, scores, strict=True) if score > 0]
     found.sort(key=lambda pair: pair[0].get("id", ""))
     found.sort(key=lambda pair: pair[0].get("learned_at", ""), reverse=True)

@@ -134,6 +134,12 @@ It is not:
   every contributor belong there. See
   [How memory fits with CLAUDE.md and AGENTS.md](#how-memory-fits-with-claudemd-and-agentsmd).
 
+Search treats a three-part version as one word. For example,
+`memory search 0.5.1` finds `v0.5.1` and skips `0.5.10`. Other words in
+the same query can still match on their own. Among facts with equal word
+counts for the query, only the longest quarter can get a length penalty.
+The newer fact wins a tie. Use `--all` to include superseded answers.
+
 ## How updates work
 
 ```sh
