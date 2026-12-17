@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.4.1. It also includes the changes under
+language. It describes version 0.5.0. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -107,8 +107,8 @@ stops before the home folder and the file system root.
   proposals/old-copies/**              copies that lost to a note; an agent compares, then deletes each one
   board/<id>.json               one open card of the board (section 2, Cards); never removed
   board/done/<id>.json          one done or dropped card; a reopen moves it back to board/
-  docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched
-  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines
+  docs/stories/<name>.md        a behavior story that an agent wrote (Nessa Docs Markdown); never loaded, never searched. `kind: process` is a story about files. Its body has one flowchart and one or more `scenario` fences
+  docs/index.json               written only by `memory docs save` and `forget`: each story's subject key, fingerprint, commit, agent, time, citations and shape lines. A process story has `kind` `process`, key `process <name>`, and one `items` line per source: `source <path> sha256:<hex of the file bytes>`
   docs/index.json.bad-<time>    an index.json that could not be read; a save moved it aside and kept the records it could read
   docs/view.html                built by `memory docs --open` (safe to delete)
   docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
@@ -461,7 +461,7 @@ A file that cannot be parsed, a bad `auto_tidy` value and a key close to `auto_t
 off, the safest behavior. `memory check` names each bad setting, and `memory repair` drops it.
 
 `docs_stories` says what a stop does when the session's own code changes reach a behavior story
-(`memory docs story`). `auto`: one line in the stop's block asks the agent to update each saved
+(`memory docs story`). A process story is not part of that ask. `auto`: one line in the stop's block asks the agent to update each saved
 story whose shape moved, and to write at most one new story for each session. `board`: no ask;
 the stop puts one card for each subject in the backlog (section 2, Cards). `off`: neither. A
 file that cannot be parsed, a bad value and a key close to `docs_stories` (such as
@@ -606,7 +606,7 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
 | Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. |
-| Grok Build | `.grok/hooks/cairnkit.json` | The same shape as Claude Code, with no `PreToolUse`. |
+| Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
 | Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 
 A JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
@@ -652,8 +652,8 @@ or hook raises the version.
 ## 7. The hook commands
 
 `memory hook EVENT --agent AGENT` reads a JSON object on stdin (or nothing).
-The session key is `session_id`, else `conversation_id`, else `default`. When the
-environment holds `GROK_HOOK_EVENT`, the agent is `grok`, because Grok Build also runs
+The session key is `session_id`, else `sessionId`, else `conversation_id`, else `default`.
+When the environment holds `GROK_HOOK_EVENT`, the agent is `grok`, because Grok Build also runs
 a project's Claude Code and Cursor hooks. With no memory folder, each event does
 nothing and exits 0, except that `pre-commit` still refuses a private memory path.
 
@@ -666,8 +666,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   prints `{"systemMessage": "Project memory is ready."}`, and the next `after-shell`
   gives the text. A payload with `source: compact` keeps the same session. It always
   exits 0.
-- `stop`: when `stop_hook_active` is true or `loop_count` is above 0, it says
-  nothing more. Else it runs auto-tidy when the last tidy is more than one day old.
+- `stop`: when `stop_hook_active` or `stopHookActive` is true, or `loop_count` or `loopCount`
+  is above 0, it says nothing more. Else it runs auto-tidy when the last tidy is more than one
+  day old.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
@@ -735,7 +736,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   breaker and for the events of `stop`. Then they add the same news as
   `prompt`, and the load that `grok` holds. The third identical failure adds the nudge. The output is
   `{"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": TEXT}}` for
-  `claude`, `codex` and `grok`, `{"additional_context": TEXT}`
+  `claude`, `codex` and `grok`, where EVENT is `hook_event_name`, else `hookEventName`.
+  It is `{"additional_context": TEXT}`
   for `cursor`, and TEXT on stdout for `pi` and `opencode`. A payload with no command, or
   a command and no outcome, is not counted. The hook always exits 0.
 - `subagent-start`: prints `{"hookSpecificOutput": {"hookEventName": "SubagentStart",
@@ -866,7 +868,7 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   counted its commits), `tool` (the tool that the card names, or `""`), `session` (the session id
   of the card's holder or of the helper's parent, or `""`) and `state` (the stored state of the
   card, or `""`).
-- `pre-compact`: holds a load for the next tool result or stop. Only Cursor needs this.
+- `pre-compact`: holds a load for the next tool result or stop. Cursor and Grok Build run it.
 - `pre-commit`: exits 1 only when a staged path is `memory-bank`, `.memory-path`
   or inside the memory folder. Else it prints each stored trap (up to 3) that matches
   the staged files on stderr, each on one line labelled as data, and exits 0. A problem in the

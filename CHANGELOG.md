@@ -7,16 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
+
+- Process stories track cited files and play scenarios with `memory docs --open`.
 
 - `memory init` migrates untracked legacy notes and keeps the original folder as a backup.
 - `memory init` sets up Scrum and pstack for detected tools. Use `--no-skills` to skip.
 - Codex and OpenCode receive native pstack agent files and a tool guide.
 - `memory skills install scrum` offers the bundled standup skill for all six agent tools.
-
-## [0.4.1] - 2026-12-04
-
-### Added
 
 - README section "Decision records": the two levels (a private decision record in the memory,
   a project ADR in the repo), the shape of a private decision record, how its status maps to an
@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colors, and Nessa reads only `docs/state`. They make a story ready for Nessa.
 
 ### Changed
+
+- The README opens with installation and supported agents. See [the goal](docs/goals.md).
 
 - Each promotion of a private decision record (`memory change ID --status promoted` of a decision)
   needs the owner's yes, also a record that an agent saved as `seen` or `guess`, and whatever its
@@ -82,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stop the save.
 
 ### Fixed
+
+- Grok Build handles session starts, saved sessions, compaction and camelCase tool events.
 
 - A take-back beside a quote ends the yes of the turn before. After a yes to `1. End ID?`, the
   prompt `no, "Do not end it, I still need this rule."` started no turn: the quoted sentence
@@ -1711,8 +1715,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Baseline before the 0.3.0 work above.
 
-[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.1...HEAD
-[0.4.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...v0.4.1
+[Unreleased]: https://github.com/matthewpergolski/cairnkit/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matthewpergolski/cairnkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matthewpergolski/cairnkit/compare/v0.2.0...v0.3.0

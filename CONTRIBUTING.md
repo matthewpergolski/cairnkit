@@ -27,7 +27,7 @@ channel would take it. An install on the `dev` channel takes the newest commit o
 
 ## Rules
 
-Read [the goal](README.md#the-goal) before you change or review anything. It is
+Read [the goal](docs/goals.md#the-goal) before you change or review anything. It is
 the standard for each change. A manual step in the code or the docs does not
 show that the step is intended.
 

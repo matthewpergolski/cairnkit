@@ -130,7 +130,7 @@ These commands write the rules block:
     itself.
   - Any cairnkit block already in tracked `CLAUDE.md` or `AGENTS.md` is moved
     out into `CLAUDE.local.md`. Hand-written text outside the markers stays. This
-    edit of a tracked file is a [known gap](../README.md#where-it-falls-short-today).
+    edit of a tracked file is a [known gap](goals.md#where-it-falls-short-today).
     It changes the working tree only.
   - `--write-instructions=shared` is refused. Cloning never needs cairnkit for
     instruction files; the only committed cairnkit output is optional Nessa
@@ -190,7 +190,7 @@ Memory records what happened and what is true now.
 | Claude Code | `.claude/settings.local.json` | `CLAUDE.local.md` | Built. Checked against the public docs. A real run answered from memory, and its failure hook fired. |
 | Codex | `.codex/hooks.json` | None. The session-start hook gives the rules. | Built, **experimental**. Needs its own trust step. No verified real run. |
 | Cursor | `.cursor/hooks.json` | `.cursor/rules/cairnkit.mdc` | Built, **experimental**. Cloud agents do not run `sessionStart`. No real run in this record. |
-| Grok Build | `.grok/hooks/cairnkit.json` | `CLAUDE.local.md` (also listed in Grok's discovery names) | Built, **experimental**. `SessionStart` cannot add context, so the memory reaches the model at the first tool result. No verified real run. Docs also say gitignored files are skipped during discovery while recommending `CLAUDE.local.md` in `.gitignore`; cairnkit uses `.git/info/exclude` instead. |
+| Grok Build | `.grok/hooks/cairnkit.json` | `CLAUDE.local.md` (also listed in Grok's discovery names) | Built, **experimental**. On Grok Build 1.0.104 a session starts with source `new` or `load`. The sources `startup`, `resume`, `clear` and `compact` never match, so the adapter omits the matcher. SessionStart reads only a top-level `systemMessage`, so the load waits for the first tool result, or for stop when no tool runs. Compaction fires `PostCompact`, not `SessionStart`. No verified real run. `grok -p` exits with "Not signed in" before a hook runs when nobody is signed in. Docs also say gitignored files are skipped during discovery while recommending `CLAUDE.local.md` in `.gitignore`; cairnkit uses `.git/info/exclude` instead. |
 | Pi | `.pi/extensions/cairnkit.ts` | `.pi/APPEND_SYSTEM.md` | Built, **experimental**. `session-start` ran in the real tool. No model reply was possible. |
 | OpenCode | `.opencode/plugins/cairnkit.js` | **Gap:** no stable untracked project rules file without a tracked `opencode.json` `instructions` entry. The plugin gives the short rules. | Built, **experimental**. `session-start` ran in the real tool. No model reply was possible. |
 | Any other tool | None. `memory hooks install --agent generic` prints the commands to connect by hand. | Connect by hand. | Manual. |

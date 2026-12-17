@@ -1,147 +1,6 @@
 # cairnkit
 
-cairnkit gives any coding agent a private memory for a project, and the memory
-is meant to run by itself. It is a command-line tool that you install once. It
-is not a template to fork.
-
-The memory lives **outside** the project, in a sibling folder. The project
-holds only a link to it, and git ignores the link. You cannot commit or push
-the memory by mistake.
-
-Each fact is one short, dated line in a JSON Lines file. The tool never edits
-or deletes a fact. To change a fact, it adds a new record. Old facts stay as
-history.
-
-## The goal
-
-Read this section first. It is the standard for each feature, review and
-proposal. The other sections describe what the tool does today. When one of
-them disagrees with this section, that is a gap. It is not a reason to change
-the goal.
-
-cairnkit must just work with any coding agent, and it must be pleasant for the
-agent and the developer. The developer talks to the agent and uses their
-skills, such as pstack. The tool brings the memory and makes the agent use it.
-Things are remembered, forgotten and tidied with no work from the developer.
-If the developer must do this work, there is no reason to use the tool.
-
-The memory is personal. It belongs to one developer, and each project has its
-own memory, which the developer can move wherever they want. The tool does not
-share a memory, or an enforcement of a memory, with other contributors. The tool
-does not write either one to a tracked file.
-
-### How memory must work
-
-1. **Capture.** The agent writes a fact with `memory add` when something
-   significant happens: a decision, a mistake, a correction, a surprise, or a
-   failure and what fixed it. It does not capture routine steps or text that git
-   or the code already holds. Each fact stays in the history. The tool sees
-   events, such as a failed command or a revert, and names the event to the
-   agent. The tool writes no text that loads.
-2. **Load.** Rules and pinned facts always load. All other facts compete for a
-   word budget. A fact about the work in progress ranks higher, and a newer fact
-   ranks before an older one. With no signal about the work, one third of the
-   budget keeps one place for each area. The oldest fact of the area holds that
-   place, so a busy area cannot crowd it out. It can still miss the load when there
-   are many areas (the places run out, and they go in rank order, newest first) or when
-   the area has a trap (the trap holds the place). A fact that
-   does not fit is not forgotten. It stays searchable, and it comes back when its
-   area is in use.
-3. **Refine.** The agent replaces, ends, links or pins a fact when it learns more.
-   This is never a required step. A fact that nobody refines stays eligible.
-4. **Forget.** A fact stops loading only because of a recorded event, or because it
-   loses its place in the word budget. These are the events: a newer fact replaced
-   it, the agent marked it wrong or ended it, its end date passed because the agent
-   set one, its branch is confirmed merged, or it is a short-term note and its source
-   file is gone. A long-term fact whose source file is gone does not end. The load
-   names it to the agent, and the agent decides. The clock alone ends nothing, and
-   neither does silence from the agent, so a vacation changes nothing. The archive
-   keeps each ended fact. Only `memory purge` deletes data.
-
-Each step must also work inside a long session, because good memory makes
-sessions longer. Do not assume a session start or a session end comes soon. The
-agent writes and refines during the session. Memory survives a compaction, and
-the agent hears what changed in the memory since it last loaded.
-
-[The test record](docs/forgetting-tests.md) holds the evidence for these steps and
-its limits. The tool supports each type of memory in
-[Memory types](#memory-types): archive, long-term, short-term, episodic and
-semantic.
-
-### How to judge a change
-
-**If the developer must act, the feature is not finished.** Also:
-
-- Setup is one step, once per project.
-- The agent decides the judgment cases. A queue that a person must review is not
-  a fix.
-- Capture must be selective, and it must not lose what is important. Do not fix
-  bad memory by turning capture off. Fix what the agent is prompted to capture,
-  or fix what loads.
-- Do not end a fact because of its age. Do not add a clock in another form, such
-  as active days or a count of loads.
-- Each agent gets the same result. A feature for only some agents is not
-  finished.
-- A problem in the memory must not stop unrelated work, such as a commit.
-- Look for secrets at capture, because only `memory purge` can remove one.
-- A rule in memory can only ask. A behavior that must never happen needs a
-  check that fails, such as a git hook.
-
-Forgetting needs no approval, because a retired fact stays in the archive and
-can come back. A value that looks secret is masked at each read, and the rest of
-the fact stays readable. The agent can replace that fact and purge the old record
-by itself. The agent asks the developer only when a decision is consequential: a
-purge of anything else,
-because it deletes data for good, or overruling a stated fact in a way that
-changes what an agent does. A new fact that only disagrees stays beside the
-old one.
-
-The tool cannot force a model to obey. It has four controls:
-
-- It puts the memory in the session at the start.
-- It adds news during the session, where the agent tool allows this.
-- It can send the agent back once at the end.
-- A git hook can refuse what a script can check.
-
-### Where it falls short today
-
-Each row is a defect, not a design choice. Do not use a section below to argue
-that a manual step is intended. This list holds the known gaps and may not be
-complete. Remove a row in the change that fixes it.
-
-| Goal | What happens today |
-|---|---|
-| Setup is one step | Codex asks for its own trust step. The developer approves the hooks once with `/hooks`. `memory init` and `memory status` say so only after Codex has run a session. Codex does not record the approval in a place the tool reads, so `memory status` keeps the line while Codex is in use. |
-| Setup is one step | When git tracks an adapter file, the tool writes nothing there and prints the commands to add by hand. When `core.hooksPath` names a folder outside the repo's git folder and git is older than 2.54, the git hooks do not run, and `memory check` says so. An older git ignores `hook.*` config, so a repo connected under a newer git also runs no memory hook when an older git makes the commit, and the tool cannot see that. |
-| Any agent | A tool with no adapter gets the memory only when someone connects it by hand with the commands of `memory hooks install --agent generic`, or tells the agent to run `memory load`. |
-| Any agent | Real-agent behavior is not tested beyond this: a real Claude Code run answered from memory, and its failure hook fired. Pi and OpenCode ran `session-start` in the real tools, but no model reply was possible because of account errors. Codex and Grok Build had no verified real run, because of the trust step and account errors. This record holds no real run for Cursor. See [Supported agents](#supported-agents). |
-| Each agent gets the same result | Grok Build reads only `systemMessage` from `SessionStart`, so a hook cannot add the memory to the context there. The memory reaches the model at the first tool result. A reply before the first tool has no memory. |
-| Each agent gets the same result | On a tool whose transcript memory cannot read (Cursor), a yes to "Promote ID to DRAFT?" approves nothing. The owner types `promote ID to DRAFT` instead, and the pending ask names those words. |
-| Each agent gets the same result | Cursor adds no text at a prompt. News waits for its next `Shell`, `Write` or `Delete` tool result. The load after a compaction waits for that result or its next stop. This comes from its public docs. No real Cursor run tested it. |
-| Each agent gets the same result | A subagent gets a load at its start on Claude Code and Codex. The hook is also written for Grok Build, but nobody tested it. These stay unwired, so a subagent misses the memory unless its brief says to run `memory load`: Cursor, because its docs let `subagentStart` only allow or deny; Pi, because it has no built-in subagents; OpenCode, because its docs name child sessions and no plugin event for them. |
-| Each agent gets the same result | The prompt that names new native memory notes reads only Claude Code's store. OpenCode has no per-prompt news. It hears news after a `bash` tool. |
-| Stored text is data | The tool knows that an agent wrote a rule only from the agent tool's environment markers. An agent tool with no marker still writes a rule that prints as an instruction. An agent's `told` claim binds when it is a near-verbatim copy of one sentence the owner typed, the label the owner picked (with the last sentence of its question), or an ask the owner approved in that session; for Claude Code, Codex, Grok Build, OpenCode and Pi the session's transcript must hold that evidence. Text that the owner pastes confirms a plain fact, so text that someone planted in the paste confirms a fact too; a rule from a paste needs one yes. A paste of the owner's own input (`❯ yes`) can approve an ask. A yes to a numbered list of asks approves each item, also an item that injected text put in the agent's message, up to 9 items. A change that waits for the owner's yes shows in each session of the memory until the owner answers it, for at most 14 days. A declined promotion stays declined for 365 days. The before-shell hook refuses an agent shell command that runs a hook by hand, changes an agent marker before `memory`, or writes into `facts/` or `.sessions/`. A same-user process, the agent's Edit or Write tool, or a command built to hide its shape can still forge the evidence, and an owner who says yes to a closing question that quotes injected text still gets a rule that binds. A `told` rule from an agent names that agent. An agent can end or replace a rule that binds, because the tool cannot prove what the owner said in the session. The tool prints a line at once and names the rule once in the next load, and the agent must tell the owner. A hand-edited fact file can claim anything. |
-| Capture | A fact that the agent never writes is lost. A stop can make the agent answer, and it cannot make the agent write: "nothing is worth a fact" ends the check. This is an accepted risk in [the test record](docs/forgetting-tests.md#accepted-risks). Pi in print mode has no later turn, so its check waits for the next run of that session. A Grok Build stop may not reach the model: its hook docs call `Stop` passive and no real run has tested it. So the check also waits for its next tool result. A session that ends first never hears it. |
-| Capture | The check for what the owner stated reads English words in a prompt: Claude Code, Codex, Cursor, Pi and OpenCode. On a labelled set of 182 ordinary prompts and 60 statements, it gave 2 false fires and 1 miss. One author wrote the set. Grok Build and the generic adapter give no prompt, so they get only the check for changed work, once in a session. A statement after 600 characters of a prompt is not read. |
-| Hands-off | A stop that carries no event can still block once, to give the load to Grok Build when no tool ran, or to Cursor after a compaction when no tool ran. These tools have no other way to add it. The generic adapter has only stop, so its news also arrives there. A health warning blocks like a health error, once, because `--strict` fails on it. A secret warning about a file that the session did not write does not block. The file time says which file the session wrote, so a file copied with its old time counts as old. A secret in a stored fact blocks once, also an old one, because a new shape can catch it. |
-| Capture | Stop names a correction only when a hook sees the prompt: Claude Code, Codex, Cursor, Pi and OpenCode. The Grok Build hook docs name no prompt field, so it hears only about a lost file, and a file that the owner asked to remove costs it one block. The test reads English words in the prompt. It reads a request to remove a file from one clause, and the words must match the path: `remove scratch files` covers `scratch.txt` and not `.env.local`. A request in other words, such as `remove temp files` for `tmp.txt`, costs one block. A lost file is found by comparing the disk with the session start, so each agent hears it. A file inside a folder that git does not know at all is not seen, and neither is that whole folder, because it is most often build output. |
-| Forget correctly | A wrong trap that nobody corrects keeps loading. An old trap with no signal can stay out of the load. Both are accepted risks in [the test record](docs/forgetting-tests.md#accepted-risks). |
-| Forget correctly | A rebase-merged or fetched branch with a local copy reads as open until that copy is deleted. A rebased or fast-forwarded branch with no local copy and a remote copy reads as open until the remote copy is gone. A squash that differs from the branch in any changed line, or that is older than the last 30 commits on those files, reads as open too. A branch in another integration branch than the default branch, `dev` or `develop` reads as open. The tool does not ask the forge: a load has no network. A branch that came after its note and left before tidy saw it reads as unknown, and tidy names the note. So does a branch deleted with work that did not land. So does an old fact whose branch is already gone. A stale note on such a branch stays. A false end would be worse. Two false ends remain, both for a note written before the branch had a commit of its own: a branch deleted with work that did not land, and a memory moved to a new clone where the branch was never pushed. |
-| No clock in another form | `auto_tidy = "auto"` only reports for the first 3 session starts and 7 days, the later of the two. This is a time gate on tidy. It does not read the age of a fact. A short-term note past its end date, or with a merged branch, leaves the load at once, because a reader computes that. A repeat of the same text and a short-term note whose source file is gone keep loading until the gate opens, because only tidy ends them. |
-| A repo with notes before the tool | A tracked file that teaches the old layout keeps teaching it until an agent edits it, and a hook keeps running the old checker. The tool names each line and never edits it. A session start names a line in `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` once and says which one wins, so an agent that reads only the load still hears it. It reads no other file for this, and it knows the old paths and the old checker, not an old habit in other words. The worklist marks a repeat only when the words match. It does not mark the same rule in other words. |
-| Forget correctly | A repeat in other words, in another case or with a plural loads twice until an agent settles the pair, because auto-tidy retires only the same text byte for byte. On the labelled set it catches 3 of 29 repeats with 0 false retires of 51, and 62 pairs go to the agent task, 24 of them repeats. The task lists at most 20 at a time and leaves out a pair with one swapped word or a change in numbers alone, so 1 labelled repeat of the 25 is not shown. A scan of a large memory gives each fact an equal share of 30000 comparisons, so it can miss a pair whose shared words are all common. See [the test record](docs/forgetting-tests.md#results-near-repeats). |
-| Forget correctly | A fact that the 0.3.1 miner wrote and that a later gate run accepted stays, because nothing proves who accepted it. |
-| Load | Rules past 1000 words do not load, against "rules always load". The limit fills with rules that a person stands behind, then with agent data rules, so an owner rule is never held while a data rule prints. Inside a class, a rule with no check goes first, and then the newest. The load names up to 5 held ids and the command that prints them all (`memory load --budget 0`). `memory check` warns at 500 words, and all the presets together hold 368. The limit stops a pile of rules from filling each session. |
-| The load never blocks | Under a git that does not answer, a load reads the branch from the git folder. With a HEAD that names no branch, it holds back the notes of other writers and says how many. Merged state and changed files are not read, so an ended note can still show and the rank has no signal about the work. A write stays under 5 seconds. Its similar and conflict checks are skipped, and it says so. |
-| The load never blocks | With `skills_auto_update = true`, an update of pstack runs inside the session start and can pass the budget. A disk that hangs on a read is not covered: the budget limits git and locks. |
-| Look for secrets | A bare word after `password is`, with no quote and no digit, reads as English, so it is stored unless a `.env*` file holds it. A phrase with spaces after a label has only its first word masked, unless it is in quotes. The tool reads `.env*` files only near the checkout root. A value that only a `.env*` file makes secret prints in clear in a clone with no such file, or after the file is removed, because the tool keeps no record of a value: a stored hash of a secret is a new risk. A value with a hard catch ends at the first load that sees it, if the agent follows the load's line: write a clean fact with `--supersedes`, then purge the old one. A plain word stays, and it prints in clear there too. Under a name such as `AWS_REGION`, `APP_VERSION` or `CLIENT_ID` that says what the value is, no value counts. A secret stays on disk until `memory purge` removes it, and `memory check` says so. A plain `.env` word in a fact is a warning, because no shape tells a secret from a word, and the fact can stay masked. A hit in `notes/`, `branches/`, `<repo>.memory-old` or `proposals/` is a warning too, and these files have no purge. One plain word under a label or from a `.env*` file is only a `note:` line in these files, so a real password that is one plain word in a note does not fail `--strict`. Git history keeps what was committed: `memory check` says so, and the tool does not rewrite history. The tool names a value in Claude Code's own memory and never edits that store. A token cut short by a torn line matches no shape, so `memory repair` prints only plain words from a torn line. |
-| Enforce what must never happen | A standing wish, such as "Every PR must attach a demo video", has no "did this still happen" check. `--enforced-by githook:pre-push` reads as enforced because of the tool's own block, which never looks at the wish. `--enforced-by test:PATH` looks only for the file, and nothing runs it. `memory check` looks for the check of a `ci:`, `lint:`, `test:` or `githook:` rule by name. It does not prove that the check fails when the rule is broken. Another type of `enforced_by` stays as written. With a Python that is gone, the hooks do nothing else, and a memory folder inside the repo at a custom path is not refused. The attribution guard installs only when the memory holds a rule against AI attribution. Plain `memory init` adds no such rule. A git hook cannot see a pull request body, so a pull request footer has no check here. `git commit --no-verify` and `git push --no-verify` skip the guard, as git does for each hook. An AI commit from before the guard goes out with a count, and a trailer that another person committed is named, because the guard must not trap a person. The tool lists known names, so a new tool passes until it has a known shape, such as a dotted version. |
-| No work for the developer | A memory moved away from both the project and its old place needs `memory init --path NEW_PLACE`, because the tool does not search the disk. A memory renamed to a name that is not its recorded name or the project's name needs the same command, and so do several copies with its id, because a copy can be an old backup. The load names each one for the agent. A memory or project moved before the first load of this version has no record, so the tool can only name a likely folder beside the project. The same holds for a plain folder with no git. |
-| Each project has its own memory | A copied repo uses the first repo's memory until it takes a memory of its own. It hears this once, at its first load or add, and `memory check` says it each time. With the owner's old path gone, a move and a copy look alike, so a load gives the memory to neither. Each repo that sees the other on its record hears the memory's name, and `memory init` in one of them takes it. A copy moved away from both parent folders is not seen, so such a pair hears nothing and both write there. A new clone at the owner's old path reads as the owner. |
-| Each project has its own memory | A project with no record and no `origin` that names an earlier place has no proof of an earlier name, so a memory left beside it under that name is not named. |
-| A personal tool the owner can roll back | Under 0.3.1 a torn line stops each commit, also after a dev repair, because a repair keeps the bytes. So does a `repair` record or a `branch_tip`-only change that an earlier dev build wrote. The owner removes the line by hand. See [docs/update.md](docs/update.md#after-a-roll-back-to-031). |
-| A repo with notes before the tool | `memory migrate --yes --untrack` stages the removal only in the checkout where it runs, and all checkouts share one memory, so the move changes each. From a worktree, the main checkout shows ` D memory-bank/status.md` until you run the printed `git -C MAIN rm -r --cached memory-bank`. The plan and the run print that command. |
-| No work for the developer | When a newer tool exists, the load says "Tell the owner" once per version pair, and `memory status` always says it. Nothing installs the update by itself. |
+cairnkit gives a coding agent a private memory for one project. You install the command once. The memory lives in a sibling folder. The project holds only a link, and git ignores that link. Each fact is one dated line. To change a fact, the tool adds a new line. It never edits or deletes a fact.
 
 ## Install
 
@@ -152,15 +11,13 @@ uv tool install git+https://github.com/matthewpergolski/cairnkit
 cairnkit --version
 ```
 
-This installs two commands: `cairnkit` and `memory`. They are the same
-program. `memory` is the short name. This README uses `memory`.
+This installs `cairnkit` and `memory`. They are the same program. This README uses `memory`.
 
-If the shell does not find the command, run `uv tool update-shell` and open a
-new terminal.
+If the shell does not find the command, run `uv tool update-shell` and open a new terminal.
 
 ## Quick start
 
-Run this in a new, empty folder. It takes about two minutes.
+Run this in a new, empty folder.
 
 ```sh
 git init demo
@@ -169,9 +26,41 @@ memory init
 memory add "The test suite needs Docker running." --kind trap --area tests --basis seen --source session:2026-10-25
 memory load
 memory search docker
-memory check
-memory status
 ```
+
+`memory init` creates `../demo.memory` and links it as `memory-bank`. `memory load` prints what an agent sees at session start. `memory search docker` prints the fact.
+
+![Quick start: init, add, load, and search](docs/quickstart.gif)
+
+## Supported agents
+
+`memory init` writes one untracked adapter file for each agent tool that it finds.
+It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
+`.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
+`grok`, `pi`, `opencode`). Grok Build also runs a project's Claude Code and Cursor
+hooks, so the tool writes the Grok adapter only when neither of those is found.
+
+| Agent | Adapter file | Status |
+|---|---|---|
+| Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
+| Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. No verified real run, because of the trust step and account errors. |
+| Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
+| Grok Build | `.grok/hooks/cairnkit.json` | **Experimental.** Hooks checked against Grok Build 1.0.104 (2026-12-06). A signed-in recall was not run. |
+| Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
+| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
+| Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
+
+`memory instructions --write-instructions` is optional. It writes the rules block
+only to untracked files: `CLAUDE.local.md`, plus the copies
+`.cursor/rules/cairnkit.mdc` and `.pi/APPEND_SYSTEM.md`, all through
+`.git/info/exclude`. It never writes a cairnkit block into tracked `CLAUDE.md` or
+`AGENTS.md`. Codex and OpenCode get the rules from their session-start hook.
+
+Details: [Agent hooks](#agent-hooks) and [docs/layering.md](docs/layering.md).
+The standard for a change is [the goal](docs/goals.md#the-goal).
+Known gaps are in [Where it falls short today](docs/goals.md#where-it-falls-short-today).
+
+## What the commands do
 
 - `memory init` is the one setup step. It makes the memory folder `../demo.memory`
   and the link `memory-bank`, and it adds the link to `.git/info/exclude`, so git
@@ -244,32 +133,6 @@ It is not:
 - A replacement for `AGENTS.md`, `CLAUDE.md`, docs or tests. Instructions for
   every contributor belong there. See
   [How memory fits with CLAUDE.md and AGENTS.md](#how-memory-fits-with-claudemd-and-agentsmd).
-
-## Supported agents
-
-`memory init` writes one untracked adapter file for each agent tool that it finds.
-It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
-`.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
-`grok`, `pi`, `opencode`). Grok Build also runs a project's Claude Code and Cursor
-hooks, so the tool writes the Grok adapter only when neither of those is found.
-
-| Agent | Adapter file | Status |
-|---|---|---|
-| Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
-| Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. No verified real run, because of the trust step and account errors. |
-| Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
-| Grok Build | `.grok/hooks/cairnkit.json` | **Experimental.** No verified real run, because of account errors. |
-| Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
-| Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
-
-`memory instructions --write-instructions` is optional. It writes the rules block
-only to untracked files: `CLAUDE.local.md`, plus the copies
-`.cursor/rules/cairnkit.mdc` and `.pi/APPEND_SYSTEM.md`, all through
-`.git/info/exclude`. It never writes a cairnkit block into tracked `CLAUDE.md` or
-`AGENTS.md`. Codex and OpenCode get the rules from their session-start hook.
-
-Details: [Agent hooks](#agent-hooks) and [docs/layering.md](docs/layering.md).
 
 ## How updates work
 
@@ -1332,6 +1195,10 @@ agent reads its skill list only at startup.
 
 ## pstack skills
 
+To delegate work, ask the agent to use Poteto mode and dispatch workers.
+Installation makes the skills available. Each agent tool decides when to
+load a skill and whether it can start a worker.
+
 pstack is a set of agent skills (MIT, from `github.com/cursor/plugins`). The
 memory tool does not need it. It checks for it and keeps it current, at user
 level only. It writes nothing into a repo.
@@ -1361,7 +1228,7 @@ level only. It writes nothing into a repo.
   those shared folders, so it does not double-install. The command output says
   how many skill(s) were installed and how many were skipped and why. By
   default it keeps a skill of yours that has the same name. `--adopt` (also
-  `--all`) replaces those same-named folders so every pstack skill is
+  `--all`) replaces those same-named skill folders so every pstack skill is
   installed, and prints which ones it adopted.
 - pstack is optional and not about memory, so no session start or `memory
   check` names it. `memory status` prints one line when a tool that has pstack
@@ -1403,7 +1270,7 @@ level only. It writes nothing into a repo.
 | `memory migrate [--yes] [--from DIR] [--path DIR] [--preset NAME ...] [--no-default-rules] [--untrack]` | you, once, for a project with a prose `memory-bank` | Without `--yes`, shows the plan and changes nothing (`--dry-run` is the same; with `--yes` it is refused). With `--yes`: moves the old folder to `<repo>.memory-old`, runs `init`, copies the old files into `notes/`, writes `proposals/migrate-candidates.jsonl` (candidate facts, no fact written, with the lines that only a worktree's own old notes have, without the lines that `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` already hold), runs `check`, and connects the hooks. `--untrack` stages the removal of a tracked old folder; nothing is committed. Lines that name the old layout, old checker hooks and older copies go to `proposals/migrate-followups.md`, a task for an agent; `memory load` reminds the agent until it is done. The plan and the run say which checkout it acts on, what it installs, and each old check, once. A rerun reads only the task, installs nothing, and removes the task when nothing is left. |
 | `memory preset list`, `memory preset show NAME [--detect]`, `memory preset add [NAME ...] [--file PATH ...] [--dry-run]` | you, sometimes | Lists the rule presets, prints their rules, adds the missing ones to a memory. `--file` adds the rules of a preset file that the project owns. |
 | `memory skills status`, `memory skills install pstack [--tool NAME] [--adopt\|--all] [--yes]` | you, once; the hook, if `skills_auto_update` is on | Shows or installs the pstack skills at user level. Status includes installed/available skill counts. Plan by default; `--yes` acts. `--adopt` (or `--all`) replaces same-named folders so every pstack skill is installed. |
-| `memory update [--check\|--dry-run] [--source PATH\|URL] [--channel stable\|dev]`, `memory status` | you, when a line says so | Installs the newest `memory` from its source, step by step. Shows the subjects (or a GitHub compare URL) between the installed ref and the new one. `--channel` saves the channel for a git source. `status` prints the version, the installed short commit, the source, the channel and the update lines. A release has the same version number as the dev builds after it, so `memory --version` adds the channel and commit for a dev build, a checkout or a folder build: `memory 0.4.1 (dev @85b0cd0)`. |
+| `memory update [--check\|--dry-run] [--source PATH\|URL] [--channel stable\|dev]`, `memory status` | you, when a line says so | Installs the newest `memory` from its source, step by step. Shows the subjects (or a GitHub compare URL) between the installed ref and the new one. `--channel` saves the channel for a git source. `status` prints the version, the installed short commit, the source, the channel and the update lines. A release has the same version number as the dev builds after it, so `memory --version` adds the channel and commit for a dev build, a checkout or a folder build: `memory 0.5.0 (dev @85b0cd0)`. |
 | `memory init --refresh [--dry-run]` | an agent, when the session start says so | Rewrites the rules block, agent hooks and git hooks that memory wrote, in place. Removes a `post-commit` block from 0.3.1, as a session start also does by itself. Never adds a second block. |
 | `memory hooks install [--agent auto\|claude\|codex\|cursor\|grok\|pi\|opencode\|generic] [--dry-run] [--no-git-hook] [--commit-msg-guard[=local]]`, `memory hooks uninstall [--dry-run]` | you, for repair or for one agent | `memory init` already runs the install. It connects the agent tool and git, and it prints each step. `--no-git-hook` skips every git hook. `--commit-msg-guard` adds the guard when no rule asks for it. `memory hooks uninstall` removes only what it added. |
 | `memory tidy`, `memory tidy --apply ID ...` | an agent | Lists exact repeats, pinned short-term notes that ended, chains of superseded facts, rules that a newer fact says it replaces, and one-time approvals whose work landed (with the commit and the `memory change` command). Writes a report to `proposals/<date>.md`, and refreshes the agent task. `--apply` writes only the chosen changes. |
@@ -1415,7 +1282,7 @@ level only. It writes nothing into a repo.
 | `memory check --advisory` | you, sometimes | Also lists the rules that no check enforces. |
 | `memory instructions [--write-instructions[=local\|shared]] [--instructions-file PATH]` | anyone | Prints the rules block for agents. With `--write-instructions`, writes it to the same files as `memory init`. `shared` is refused. |
 | `memory docs [--dry-run] [--force] [--check]` | you; you or CI for `--check` | Writes a Nessa Docs atlas under `docs/state`. No model and no network. In cairnkit itself: the system map, the agent session flow, the fact lifecycle and the package architecture. In any other project: one system page (`README.md`) and one page for each component under `components/`. A component is a top-level package or folder of a source root. A Python source root is the folder that its imports resolve from, such as `backend/` with `manage.py` or `src/`. A TypeScript or JavaScript source root is a folder with `package.json` or `tsconfig.json`, with its `src/` folders as components. The pages show which component imports which, the imports between the files of a component (relative imports, and `tsconfig` `paths` and `baseUrl`), entry points (`manage.py`, `[project.scripts]`, `__main__` blocks, `package.json` `main`, `bin` and `scripts`, and the scripts that `index.html` loads), and HTTP routes (Django `urlpatterns` through each `include()`, and `@app.get("/path")` style routes of FastAPI, Flask and Django Ninja, under their `urls.py` mount). When the code shows behavior, it also writes `how-it-behaves.md` with three tables. "What a person can do" lists each Django Ninja and FastAPI route by what the framework runs before it: `auth=` of the route, its router (through `add_router`) or its API for Django Ninja, and `dependencies=` of the app, the router and `include_router`, and `Depends(...)` or `Security(...)` parameters, also inside `Annotated`, for FastAPI. It says "Nothing runs before" only when the code shows it, such as `auth=None`, and "Unknown" when a router is mounted where it cannot see or a gate is not a literal. Each row has the route's `summary=` or docstring cut to its first sentence, its declared status codes (also from a `response=` dict in a module constant), the project functions that it calls, and the TypeScript or JavaScript files that write its full path as a literal (a path of two or more parts, under a mount that it found). "What runs by itself" lists the `crons` of each `vercel.json`, with the GET handler of each path, and each Django management command. "What can change a thing" lists each Django model field that may hold a state (a field with `choices`, also from a `TextChoices` or `IntegerChoices` class, a `BooleanField`, or a text or date field such as `CharField`, `TextField`, `EmailField` or `DateTimeField` with `null=True`), also from an abstract base in another module, and each function that sets it with a literal field name on a row whose model the code shows (`self` in a model's method, a parameter or local typed or bound as a model, or `Model.objects`), also through `setattr(row, "field", value)` and `update(**{"field": value})`. A module that writes the model through a variable and holds the field name as a string is named as "maybe through a variable"; it may not write that field. It also lists each function whose return type is a union of the project's classes or a `Literal`. A field joins a shorter field of its model when its name starts with that name and one statement sets both. Names are full import paths, shown as the shortest ending that no other name has. It does not read Celery tasks, Django signals or django-fsm transitions yet. It reads no frontend state, such as React state or a reducer: from TypeScript and JavaScript files it reads only the API paths that they write as a literal. The pages say what can happen, not in what order or under which conditions, and they give no line numbers, so an edit that only moves code does not change them. A component page and the component table then give these counts, such as "35 API routes (...), 5 commands, 11 models", in place of a file count. It reads only files that git does not ignore, and it skips tests, migrations, build output, `node_modules`, `vendor` and generated files. A diagram shows at most 30 files, and the table lists all of them. The summary of a TypeScript or JavaScript file is the first sentence of the comment that opens it or, with none, of the comment directly above the export of its own name (`export function WayBack` in `WayBack.tsx`). It reads at most 6000 code files, in path order. Refuses an existing atlas unless `--force`. `--force` rewrites only the atlas pages, and it removes an atlas page that no longer has a source. An atlas page is a page with the exact front matter that this command writes. All other Markdown in that folder stays and never counts as stale, and a file at an atlas path stays too, with a `keep` line. A hand-written page with that same front matter, line for line, counts as an atlas page. An atlas page whose front matter was changed counts as hand-written. No hook runs it, because the folder may be tracked. `memory status` shows one line when the pages differ from the code. A load and `memory check` do not, because no session can act on it. `--check` compares `docs/state` to a fresh atlas and writes nothing. That atlas maps the tracked files and the untracked files that git does not ignore, so a global ignore on one machine can make it differ from another machine. Run it in CI on a clean checkout. Neither a write nor `--check` needs `memory init`. Exit 0 and no output when the folder holds no atlas page or the pages match. Exit 1 and one repo-relative path per line when an atlas page differs, is missing, or has no source now. `sourceRevision` lines are ignored. Combining `--check` with `--force` or `--dry-run` is an error. Browse the folder with [Nessa Docs](https://github.com/nessalabs/nessa-docs). |
-| `memory docs story [NAME [--subject ID]] [--all]`, `memory docs save NAME [--subject ID]`, `memory docs forget NAME`, `memory docs --open` | an agent, when the owner asks for a story; you, to read | Behavior stories in the memory folder, never in the repo. No model and no network. A subject is what one story is about: an API route (a flow), or a state field group or a state function (a statechart), each with a short kebab-case id to type. Other code with the same short name can change an id, so a saved story keeps the subject's key: for a route its method, path and full handler name, for a field group its full model name and first field, and for a state function its full name. A route whose handler only gets a new name keeps its story (Moved) when it is the one route at that method and path. A route whose path changes is Gone. `story` with no NAME lists each saved story with its freshness and ranks the subjects worth a story (field groups with 3 or more writers, state functions, and routes with 4 or more outcomes or 2 or more write sites); `--all` lists every subject. `story NAME` prints the subject's shape with `file:line`, the story file now, what changed in the shape since it was saved, and a brief: the Nessa page rules for `kind: flow` or `kind: statechart`, the card to name and the state roles to tag, Simplified Technical English, plain names, the project's `GLOSSARY.md` words when it has one, and the path to edit (`<memory>/docs/stories/NAME.md`). A NAME that is no subject id takes `--subject ID` the first time. `save NAME` checks the page: the Nessa front matter fields and no other, `kind` that fits the subject, one Mermaid block, a `card=` on its fence that Nessa knows and that fits the chart (a card under `cards:` in `docs/state/nessa-docs.yaml` counts as known, with no fit check; a config that a line scan cannot read makes every card known), `diagramDetails` nodes, edges and headings that exist, no long dash, code spans that name something in the code, and coverage: each write site, outcome, schedule and state of the subject is cited in a `Code:` line or listed under a `Not shown` heading with a reason. It notes, and does not refuse, a class that is no state role and no classDef: Nessa gives it no color. A citation names at least `module.function`; a bare last part such as `stop` counts only when no other need of the subject ends in `stop`. It exits 1 and names each gap, or writes `<memory>/docs/index.json` with the subject key, fingerprint, commit, agent (as `memory add` names it) and time. Only the tool writes that file, through a temp file, and never through a link. The tool never writes into a story. When index.json, or a record in it, cannot be read, `story` says so, and the next save moves it to `index.json.bad-<time>` and keeps each record it could read; `story` then lists the story files with no record. `forget NAME` drops one record and leaves the story file. The fingerprint is a SHA-256 of the subject's shape lines with no line numbers: for a route, everything that the project functions reached from its handler (at most 400) call, raise, write, save or send, with its gate, status codes and schedules; for a field group, its fields and their writes. A line move, a comment, a format change or a new name for a local that holds an exception keeps it. The step lines name each function, so a private helper that is pulled out or gets a new name moves the story too: the agent reads what changed with `story NAME`, and saves again when the words still hold. Freshness is computed on each run, never stored: NoStory, Current, Moved (the shape changed; it lists what was added or removed), Gap (the shape has something that the story does not cite), Gone (the subject left the code), Missing (the story file is gone; save it again or `forget` it) and Unreadable (the story file is empty or its front matter cannot be read). The deep shape does not see a new condition inside a function, so Current does not prove the words right. `--open` writes `<memory>/docs/view.html`: the stories first, each with a tool line ("An agent (claude) wrote this at abc1234. cairnkit checks that the code still has the same shape. It does not check the words."), an out-of-date or gap line, and a "What the code shows" table, then where things live. The out-of-date line says in words first what matters most to the story, such as "the code added `cleanup._forget_address`, which clears `reply_to` of `Event`", then counts the other changes; `story NAME` lists each one. All text is escaped, and story Markdown renders through a small safe subset. Mermaid 12.2.0 loads from jsdelivr with an integrity hash, and the page's policy allows only that file and its own start script. The diagram takes the page's colors, in light and in dark mode. Offline the words stay readable. It opens a browser only at a terminal, and on Linux only with `DISPLAY` or `WAYLAND_DISPLAY`. `memory check` scans stories for secrets as it scans notes. A stop asks for stories by itself, by the switch `docs_stories` in `config.toml`: `auto` (the default) asks the agent in the stop's block, `board` puts a card in the backlog, and `off` does neither; see **Behavior stories at stop** under [Agent hooks](#agent-hooks). `memory export` carries facts only, so stories move with the memory folder. |
+| `memory docs story [NAME [--subject ID]] [--all]`, `memory docs save NAME [--subject ID]`, `memory docs forget NAME`, `memory docs --open` | an agent, when the owner asks for a story; you, to read | Behavior stories in the memory folder, never in the repo. No model and no network. A subject is what one story is about: an API route (a flow), a state field group or a state function (a statechart), or, with `--kind process`, the files the story lists. Each code subject has a short kebab-case id to type. `--kind process` starts a story whose sources are files, and `--open` plays its scenarios. Other code with the same short name can change an id, so a saved story keeps the subject's key: for a route its method, path and full handler name, for a field group its full model name and first field, and for a state function its full name. A route whose handler only gets a new name keeps its story (Moved) when it is the one route at that method and path. A route whose path changes is Gone. `story` with no NAME lists each saved story with its freshness and ranks the subjects worth a story (field groups with 3 or more writers, state functions, and routes with 4 or more outcomes or 2 or more write sites); `--all` lists every subject. `story NAME` prints the subject's shape with `file:line`, the story file now, what changed in the shape since it was saved, and a brief: the Nessa page rules for `kind: flow` or `kind: statechart`, Simplified Technical English, plain names, the project's `GLOSSARY.md` words when it has one, and the path to edit (`<memory>/docs/stories/NAME.md`). A NAME that is no subject id takes `--subject ID` the first time. `save NAME` checks the page: the Nessa front matter fields and no other, `kind` that fits the subject, one Mermaid block, `diagramDetails` nodes, edges and headings that exist, no long dash, code spans that name something in the code, and coverage: each write site, outcome, schedule and state of the subject is cited in a `Code:` line or listed under a `Not shown` heading with a reason. A citation names at least `module.function`; a bare last part such as `stop` counts only when no other need of the subject ends in `stop`. It exits 1 and names each gap, or writes `<memory>/docs/index.json` with the subject key, fingerprint, commit, agent (as `memory add` names it) and time. Only the tool writes that file, through a temp file, and never through a link. The tool never writes into a story. When index.json, or a record in it, cannot be read, `story` says so, and the next save moves it to `index.json.bad-<time>` and keeps each record it could read; `story` then lists the story files with no record. `forget NAME` drops one record and leaves the story file. The fingerprint is a SHA-256 of the subject's shape lines with no line numbers: for a route, everything that the project functions reached from its handler (at most 400) call, raise, write, save or send, with its gate, status codes and schedules; for a field group, its fields and their writes. A line move, a comment, a format change or a new name for a local that holds an exception keeps it. The step lines name each function, so a private helper that is pulled out or gets a new name moves the story too: the agent reads what changed with `story NAME`, and saves again when the words still hold. Freshness is computed on each run, never stored: NoStory, Current, Moved (the shape changed; it lists what was added or removed), Gap (the shape has something that the story does not cite), Gone (the subject left the code), Missing (the story file is gone; save it again or `forget` it) and Unreadable (the story file is empty or its front matter cannot be read). The deep shape does not see a new condition inside a function, so Current does not prove the words right. `--open` writes `<memory>/docs/view.html`: the stories first, each with a tool line ("An agent (claude) wrote this at abc1234. cairnkit checks that the code still has the same shape. It does not check the words."), an out-of-date or gap line, and a "What the code shows" table, then where things live. The out-of-date line says in words first what matters most to the story, such as "the code added `cleanup._forget_address`, which clears `reply_to` of `Event`", then counts the other changes; `story NAME` lists each one. All text is escaped, and story Markdown renders through a small safe subset. Mermaid 12.2.0 loads from jsdelivr with an integrity hash, and the page's policy allows only that file and its own start script. The diagram takes the page's colors, in light and in dark mode. Offline the words stay readable. It opens a browser only at a terminal, and on Linux only with `DISPLAY` or `WAYLAND_DISPLAY`. `memory check` scans stories for secrets as it scans notes. A stop asks for stories by itself, by the switch `docs_stories` in `config.toml`: `auto` (the default) asks the agent in the stop's block, `board` puts a card in the backlog, and `off` does neither; see **Behavior stories at stop** under [Agent hooks](#agent-hooks). `memory export` carries facts only, so stories move with the memory folder. |
 | `memory export [--output PATH [--force]] [--all]` | you, to paste the memory into another assistant or to keep a copy | Prints this project's active facts as `[YYYY-MM-DD] - text` lines, oldest first, under the headings Instructions (owner-confirmed rules, then rules that load as data), Decisions, Traps and lessons, Project state (short-term notes, events and the head of `notes/status.md`), Preferences and Other. The text is verbatim, with each secret masked as the load masks it. A line at the top tells the reader what to do with the notes, and `--output` prints it too. The last line says the set is complete, or what it left out. `--all` adds ended facts under `Ended (STATUS)`. No model and no network. `--output` writes a file with mode 600. It refuses a path inside a checkout that git does not ignore, and it replaces a file only with `--force`. |
 | `memory import FILE\|-\|--native [--yes]`, `memory import --prompt` | you | See [Move memory in and out](#move-memory-in-and-out). Without `--yes`, prints the plan and changes nothing. |
 | `memory repair` | an agent, when a stop or `memory check` names it | Settles a bad line with an appended record, and the bytes stay. It prints only plain words and masks. It does not settle a value that looks secret. Drops a bad setting from `config.toml` (a bad `auto_tidy` becomes `"off"`, a bad `docs_stories` or a key close to it becomes `"board"`, or stays `"off"`), masks each value, and keeps a copy in the next free `config.toml.bad` name. It deletes no fact. |
@@ -1532,7 +1399,7 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 | Claude Code | `SessionStart`: stdout goes into the context | `Stop`: `{"decision": "block"}` makes the agent continue once | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse`, `PostToolUseFailure` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Codex | `SessionStart`: stdout goes into the context | `Stop`: JSON `{"decision": "block"}` | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Cursor | `sessionStart`: `additional_context` | `stop`: `followup_message`, `loop_limit: 1` | `beforeSubmitPrompt` reads the prompt. `postToolUse` for `Shell`, `Write` and `Delete` adds `additional_context`, and `postToolUseFailure` counts failures. | `preCompact` holds a load for the next of those tool results, or for stop | None |
-| Grok Build | `SessionStart`: reads only `systemMessage`, so the load waits for the first tool result | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `SessionStart` with `compact`; the load waits for the next tool result | `SubagentStart` hook is written, not tested |
+| Grok Build | `SessionStart` has no matcher. A session starts with source `new` or `load`, so `startup`, `resume`, `clear` and `compact` never match. It reads only `systemMessage`, so the load waits for the first tool result | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
 | Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` and `tool_result` for `bash` | `session_compact`; the load goes out at the next `before_agent_start` | None |
 | OpenCode | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` and `tool.execute.after` for `bash` | `session.compacted` reloads | None |
 | Generic | `python -P -m cairnkit hook session-start` prints text | `... hook stop` exits 1 with a message on stderr | None | None | None |
@@ -1620,7 +1487,7 @@ replay these.
 
 **Behavior stories at stop.** Stories (`memory docs story`) stay current with no step by the
 owner. At a stop, the tool compares the Python files that this session changed with the shape of
-each subject. A change of this session is one that the session made: work that was uncommitted
+each subject. A process story is not part of that ask. A change of this session is one that the session made: work that was uncommitted
 or untracked at its start is compared with its content then (kept as a git blob at the start), and
 a pull, merge, switch, reset or rebase in the session moves the compare base of each file that it
 changed to the commit after it. The reflog tells those moves from a commit or an amend of the
@@ -1730,6 +1597,8 @@ Then `memory update` installs from that folder. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## More
+
+- [docs/goals.md](docs/goals.md): the standard for a change, and where the tool falls short.
 
 - [docs/greenfield.md](docs/greenfield.md) and [docs/brownfield.md](docs/brownfield.md): step by step.
 - [docs/memory-types.md](docs/memory-types.md): memory types, lifecycle, and where it works.

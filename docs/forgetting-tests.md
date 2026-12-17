@@ -1,6 +1,6 @@
 # Forgetting tests
 
-This page records the tests behind [how memory must work](../README.md#how-memory-must-work).
+This page records the tests behind [how memory must work](goals.md#how-memory-must-work).
 Read the limits before you use a number.
 
 ## Question
