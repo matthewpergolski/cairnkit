@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
 ### Changed
 
 - `memory update` shows up to five highlights and points to the full release notes.
+
+### Fixed
+
+- Search for a version such as `0.5.1` without matching unrelated digits.
+- A shorter, older answer gets less advantage over an equally relevant update.
+- Slow Git checks keep the last complete reminder list until a refresh succeeds.
 
 ## [0.5.0] - 2026-12-17
 
