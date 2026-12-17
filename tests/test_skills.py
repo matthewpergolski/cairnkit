@@ -1053,3 +1053,70 @@ def test_a_full_codex_bundle_rerun_changes_nothing(world, capsys):
     _, status = run(capsys, "skills", "status")
     line = next(x for x in status.splitlines() if "Codex" in x)
     assert "up to date" in line and "partial" not in line
+
+
+def test_init_repairs_only_missing_files(world, repo, capsys):
+    world.find("codex")
+    assert run(capsys, "init")[0] == 0
+    base = world.home / ".codex"
+    custom = [
+        base / path
+        for path in (
+            "skills/poteto-mode/SKILL.md",
+            "skills/.pstack/codex.md",
+            "agents/poteto-agent.toml",
+            "skills/tdd/extra.md",
+        )
+    ]
+    for path in custom:
+        path.write_text("my edits")
+    for path in [base / "agents/comment-sicko.toml", base / "skills/tdd/SKILL.md"]:
+        path.unlink()
+        assert run(capsys, "init")[0] == 0
+        assert path.is_file()
+        assert all(p.read_text() == "my edits" for p in custom)
+    assert world.clones == 3
+    assert run(capsys, "init")[0] == 0
+    assert world.clones == 3
+
+
+def test_init_legacy_conversion_preserves_edits(world, repo, capsys):
+    world.find("codex")
+    world.mark("codex", "0.15.30", bundle=False)
+    custom = world.home / ".codex/skills/poteto-mode/SKILL.md"
+    custom.write_text("my edits")
+    assert run(capsys, "init")[0] == 0
+    assert custom.read_text() == "my edits"
+    assert (world.home / ".codex/agents/poteto-agent.toml").is_file()
+    assert skills.installed_version("codex") == "0.15.30"
+
+
+def test_init_recovers_after_agent_directory_collision(world, repo, capsys):
+    world.find("codex")
+    path = world.home / ".codex/agents"
+    path.write_text("mine")
+    assert run(capsys, "init")[0] == 0
+    assert path.read_text() == "mine"
+    path.unlink()
+    assert run(capsys, "init")[0] == 0
+    assert skills.installed_skill_count("codex") == len(SKILLS)
+
+
+@pytest.mark.parametrize("mode", ["relative", "absolute", "linked"])
+def test_keep_skill_installs_out_of_projects(world, repo, capsys, monkeypatch, mode):
+    home = repo / ".codex"
+    doc = home / "skills/.pstack/codex.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("mine")
+    git(repo, "add", "-f", ".codex")
+    alias = world.home / "alias"
+    alias.symlink_to(home)
+    monkeypatch.setenv(
+        "CODEX_HOME", {"relative": ".codex", "absolute": str(home), "linked": str(alias)}[mode]
+    )
+    assert run(capsys, "init", "--no-hooks")[0] == 0
+    for kind in ("scrum", "pstack"):
+        run(capsys, "skills", "install", kind, "--tool", "codex", "--yes")
+    assert doc.read_text() == "mine"
+    assert not (home / "agents").exists()
+    assert not (home / "skills/scrum").exists()
