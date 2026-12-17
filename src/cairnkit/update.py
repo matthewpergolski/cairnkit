@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 
@@ -42,6 +44,7 @@ BRANCHES = "+refs/heads/*:refs/remotes/origin/*"
 LOCK_WAIT = 300.0  # seconds to wait for another update
 LOCK_POLL = 0.2
 AFTER = "Each repo catches up when it is next used. Its session start says what to run."
+HIGHLIGHTS = 5
 
 
 def _run(argv: list[str], timeout: float = 900, cwd: Path | None = None) -> tuple[int, str]:
@@ -210,10 +213,7 @@ def _checked_update(
     arrow = "→" if bar.live else "->"
     short = f" ({found.commit[:7]})" if found.commit else ""
     bar.finish(f"memory updated: {old} {arrow} {new}{short}.")
-    if notes:
-        bar.drip(notes)
-    else:
-        _say_changes(bar, source, commit, found.commit)
+    bar.drip(_highlights(notes, source, commit, found.commit))
     bar.say(AFTER)
     if source.kind == "git" and "--channel" not in _run([src.entrypoint(), "update", "--help"])[1]:
         bar.say(
@@ -458,6 +458,52 @@ def _verify(bar: Progress, source, found: Latest) -> str:
         )
     bar.done()
     return new
+
+
+def _note_entries(notes: list[str]) -> list[str]:
+    """Join wrapped list items. A release with no list can have a short paragraph."""
+    items: list[list[str]] = []
+    prose = []
+    for line in notes:
+        if line.startswith(("- ", "* ", "+ ")):
+            items.append([line[2:]])
+        elif line.startswith(" ") and items:
+            items[-1].append(line.strip())
+        elif not line.startswith("#"):
+            prose.append(line)
+    return [" ".join(item) for item in items] or prose
+
+
+def _highlights(
+    notes: list[str], source: src.Source, old: str | None, new: str | None
+) -> list[str]:
+    highlights = _note_entries(notes)
+    entries = highlights or src.change_lines(source, old, new)
+    if not entries or (not highlights and src.github_repo_url(source.spec)):
+        return entries
+    lines = ["What changed"]
+    for entry in entries[:HIGHLIGHTS]:
+        text = "".join(c for c in entry if c.isprintable() or c.isspace())
+        if highlights:
+            text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+            # Keep inline commands together through shortening and wrapping.
+            text = re.sub(r"`([^`]+)`", lambda m: m[1].replace(" ", "\0"), text)
+            text = text.replace("**", "")
+            text = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
+        brief = textwrap.shorten(text, width=96, placeholder="…")
+        wrapped = textwrap.wrap(brief, width=76, initial_indent="  · ", subsequent_indent="    ")
+        lines.extend(line.replace("\0", " ") for line in wrapped)
+    if len(entries) > HIGHLIGHTS:
+        extra = f"{len(entries) - HIGHLIGHTS} more" if highlights else "earlier commits"
+        lines.append(f"  + {extra}")
+    if highlights:
+        path = "CHANGELOG.md"
+        if source.kind == "folder":
+            path = str(Path(source.spec) / path)
+        elif new and (repo := src.github_repo_url(source.spec)):
+            path = f"{repo}/blob/{new}/{path}"
+        lines.append(f"Full notes: {path}")
+    return lines
 
 
 def _say_changes(bar: Progress, source, old: str | None, new: str | None) -> None:
