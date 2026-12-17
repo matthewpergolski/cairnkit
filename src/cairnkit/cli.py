@@ -528,6 +528,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("name", nargs="?", metavar="NAME", help="a story name or a subject id")
     s.add_argument("--subject", metavar="ID", help="the subject of a story with another name")
+    s.add_argument(
+        "--kind",
+        choices=("process",),
+        help="process, for a story whose sources are files",
+    )
     s.add_argument("--all", action="store_true", help="list every subject, not only the ranked")
     s = docs_sub.add_parser(
         "save",
@@ -594,7 +599,7 @@ def run(args) -> int:
         if args.docs_command == "story":
             from cairnkit.docs_story import run_story
 
-            return run_story(project, args.path, args.name, args.subject, args.all)
+            return run_story(project, args.path, args.name, args.subject, args.all, args.kind)
         if args.docs_command == "save":
             from cairnkit.docs_story import run_save
 

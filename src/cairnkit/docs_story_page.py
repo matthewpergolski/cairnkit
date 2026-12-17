@@ -15,10 +15,21 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from cairnkit.docs_inventory import read_file
+from cairnkit.docs_subjects import Scenario, Step
 
 REQUIRED = ("id", "title", "kind", "status", "summary", "parent", "sources", "diagramLinks")
 OPTIONAL = ("diagramDetails", "sourceRevision")
-KINDS = ("system", "service", "feature", "flow", "statechart", "operation", "contract", "guide")
+KINDS = (
+    "system",
+    "service",
+    "feature",
+    "flow",
+    "statechart",
+    "operation",
+    "contract",
+    "guide",
+    "process",
+)
 STATUSES = ("implemented", "mixed", "fixture", "proposed", "reference")
 LONG_DASHES = "—―⸺⸻"
 NOT_SHOWN = "not shown"
@@ -344,31 +355,116 @@ class StoryPage:
     cited: tuple[str, ...]  # the code spans of each `Code:` line
     not_shown: tuple[tuple[str, str], ...]  # (code span, reason) under `Not shown`
     long_dashes: tuple[int, ...] = field(default=())  # line numbers
+    scenarios: tuple[Scenario, ...] = ()
 
     @property
     def tokens(self) -> list[str]:
-        return [*self.cited, *(token for token, _ in self.not_shown)]
+        steps = [step.source for scenario in self.scenarios for step in scenario.steps]
+        return [*self.cited, *(token for token, _ in self.not_shown), *steps]
+
+
+def _point_at_scenario(exc: PageError, name: str | None) -> PageError:
+    """`_block` and `_scalar` say "front matter line". A scenario fence is not front matter."""
+    who = f"scenario {name}" if name else "scenario"
+    text = re.sub(
+        r"front matter line (\d+)",
+        lambda match: f"{who}, line {match.group(1)}",
+        str(exc),
+    )
+    if text == str(exc) and not text.startswith("scenario"):
+        text = f"{who}: {text}"
+    return PageError(text)
+
+
+def _content_lines(text: str, start: int) -> list[tuple[int, int, str]]:
+    found = []
+    for offset, raw in enumerate(text.splitlines()):
+        number = start + offset
+        if "\t" in raw[: len(raw) - len(raw.lstrip())]:
+            raise PageError(f"scenario, line {number}: use spaces, not tabs, to indent")
+        stripped = raw.strip()
+        if stripped and not stripped.startswith("#"):
+            found.append((number, len(raw) - len(raw.lstrip(" ")), stripped))
+    return found
+
+
+def _one_line(value: object, key: str, name: str | None, line: int) -> str:
+    who = f"scenario {name}" if name else "scenario"
+    if not isinstance(value, str) or not value.strip() or "\n" in value:
+        raise PageError(f"{who}, line {line}: `{key}` must be one line of text")
+    return value.strip()
+
+
+def _scenario_fields(data: dict, name: str | None, line: int) -> Scenario:
+    scenario_id = _one_line(data.get("id"), "id", name, line)
+    title = _one_line(data.get("title"), "title", scenario_id, line)
+    raw = data.get("steps")
+    if not isinstance(raw, list) or not raw:
+        raise PageError(f"scenario {scenario_id}, line {line}: `steps` must list one or more steps")
+    steps = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise PageError(f"scenario {scenario_id}, line {line}: a step must be a map")
+        actor = item.get("actor")
+        actor = _one_line(actor, "actor", scenario_id, line) if "actor" in item else None
+        steps.append(
+            Step(
+                id=_one_line(item.get("id"), "id", scenario_id, line),
+                title=_one_line(item.get("title"), "title", scenario_id, line),
+                source=_one_line(item.get("source"), "source", scenario_id, line),
+                text=_one_line(item.get("text"), "text", scenario_id, line),
+                actor=actor,
+            )
+        )
+    return Scenario(scenario_id, title, tuple(steps))
+
+
+def _scenario(body: str, start: int) -> Scenario:
+    try:
+        lines = _content_lines(body, start)
+    except PageError as exc:
+        raise _point_at_scenario(exc, None) from None
+    if not lines:
+        raise PageError(f"scenario, line {start}: it needs id, title and steps")
+    try:
+        data, end = _block(lines, 0, lines[0][1])
+    except PageError as exc:
+        raise _point_at_scenario(exc, None) from None
+    if not isinstance(data, dict) or end != len(lines):
+        raise PageError(f"scenario, line {start}: it must be one map")
+    raw_id = data.get("id")
+    name = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else None
+    try:
+        return _scenario_fields(data, name, lines[0][0])
+    except PageError as exc:
+        raise _point_at_scenario(exc, name) from None
 
 
 def read_page(text: str) -> StoryPage:
-    """Raises PageError when the front matter cannot be read."""
+    """Raises PageError when the front matter or a scenario fence cannot be read."""
     front, body = front_matter(text)
+    body_line = text[: len(text) - len(body)].count("\n") + 1
     mermaid: list[str] = []
     cards: list[str | None] = []
     headings: list[str] = []
     cited: list[str] = []
     not_shown: list[tuple[str, str]] = []
+    scenarios: list[Scenario] = []
     fence: str | None = None
     fence_lang, fence_card = "", None
+    fence_at = 0
     block: list[str] = []
     in_not_shown: int | None = None
-    for raw in body.splitlines():
+    for index, raw in enumerate(body.splitlines()):
+        number = body_line + index
         opened = _FENCE.match(raw)
         if fence is not None:
             if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
                 if fence_lang == "mermaid":
                     mermaid.append("\n".join(block))
                     cards.append(fence_card)
+                elif fence_lang == "scenario":
+                    scenarios.append(_scenario("\n".join(block), fence_at))
                 fence, block = None, []
             else:
                 block.append(raw)
@@ -376,6 +472,7 @@ def read_page(text: str) -> StoryPage:
         if opened:
             fence, fence_lang, block = opened.group(1), opened.group(2), []
             fence_card = _card(opened.group(3))
+            fence_at = number + 1
             continue
         heading = _HEADING.match(raw)
         if heading:
@@ -410,6 +507,7 @@ def read_page(text: str) -> StoryPage:
         tuple(cited),
         tuple(not_shown),
         dashes,
+        tuple(scenarios),
     )
 
 
@@ -419,7 +517,7 @@ def _source_problem(root: Path, value: object) -> str | None:
     path = PurePosixPath(value)
     if path.is_absolute() or ".." in path.parts or "\\" in value:
         return "must be a path inside the repo, with no `..`"
-    if not (root / value).exists():
+    if not (root / value).is_file():
         return "names no file in the repo"
     return None
 
@@ -645,12 +743,36 @@ def check(
         for token, why in page.not_shown
         if not why
     ]
+    if kind == "process":
+        found += _process_problems(page)
     unknown = sorted({token for token in page.tokens if not known(token)})  # type: ignore[operator]
     found += [
         f"`{token}` names nothing that the tool finds in the code (a Python function or class, "
         "a status code, a schedule, a state, or a repo file)"
         for token in unknown
     ]
+    return found
+
+
+def _process_problems(page: StoryPage) -> list[str]:
+    found = []
+    if not page.scenarios:
+        found.append("a process story needs one or more scenario fences")
+    sources = page.front.get("sources")
+    listed = (
+        [item for item in sources if isinstance(item, str)] if isinstance(sources, list) else []
+    )
+    for value in listed:
+        if "/" not in value:
+            found.append(f"front matter: source {value!r} must name a file in a folder")
+    known = set(listed)
+    for scenario in page.scenarios:
+        for step in scenario.steps:
+            if step.source not in known:
+                found.append(
+                    f"scenario {scenario.id}, step {step.id}: source {step.source!r} "
+                    "is not a sources entry"
+                )
     return found
 
 
