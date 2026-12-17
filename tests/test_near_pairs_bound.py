@@ -3,6 +3,8 @@
 import io
 import json
 import os
+import subprocess
+import time
 
 import pytest
 from conftest import make_fact, write_facts
@@ -176,3 +178,48 @@ def test_a_group_of_few_words_stays_inside_the_comparison_limit(monkeypatch):
     words = {fid(i): {"a", "b", "c", "d", "e", "f", "g", str(i)} for i in range(5000)}
     similar.similar_pairs(words)
     assert len(calls) <= similar.MAX_COMPARISONS
+
+
+@pytest.mark.parametrize("fault", ["slow", "missing"])
+def test_git_interruption_keeps_last_complete_task_until_next_refresh(mem, monkeypatch, fault):
+    words = "alpha beta gamma delta epsilon zeta eta theta iota"
+    write_facts(mem, [make_fact(fid(1), words), make_fact(fid(2), f"{words} kappa")])
+    followups.refresh(opened())
+    task = mem / TASK
+    previous = task.read_bytes()
+    write_facts(
+        mem,
+        [
+            make_fact(fid(3), f"{words} lambda"),
+            make_fact(fid(4), "Branch-only note.", scope="short", until_branch_merged="side"),
+        ],
+    )
+    facts = mem / "facts/main.jsonl"
+    saved = facts.read_bytes()
+    memory = opened()
+    calls = []
+    clock = time.monotonic()
+
+    def unavailable(command, **kwargs):
+        nonlocal clock
+        calls.append(command)
+        if fault == "slow":
+            clock += kwargs["timeout"]
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        raise FileNotFoundError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "monotonic", lambda: clock)
+        patch.setattr(subprocess, "run", unavailable)
+        followups.refresh(memory)
+    assert calls
+    if fault == "slow":
+        assert len(calls) == 1
+    assert task.read_bytes() == previous
+
+    followups.refresh(opened())
+    recovered = task.read_text()
+    assert fid(3) in recovered
+    followups.refresh(opened())
+    assert task.read_text() == recovered
+    assert facts.read_bytes() == saved
