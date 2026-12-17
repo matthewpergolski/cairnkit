@@ -133,7 +133,7 @@ stops before the home folder and the file system root.
   .loop-breaker.lock            the lock for that file
   .native-memory.json           the Claude Code native notes that the session start already named (safe to delete)
   .older-instructions.json      the lines of older repo docs that the session start already named (safe to delete)
-  .skills-advisory.json         whether init or migrate named pstack once (safe to delete)
+  .skills-advisory.json         whether migrate named pstack once (safe to delete)
   .agents-seen.json             the agent tools seen at setup and since; a tool not in it is new
   .rule-notices                 ids of rules that an agent changed; the next load names each once
   .owner-notes-told             {hash of a note on a state that only the owner can end: the session whose load named it} (safe to delete)
@@ -446,7 +446,7 @@ such field, it loads when `writer` is the current writer.
 ```toml
 auto_tidy = "auto"            # "auto", "report" (only say), "on" (retire) or "off"
 docs_stories = "auto"         # "auto" (the stop asks), "board" (a card) or "off"
-skills_check = true           # false: no line about the pstack skills (status, init, migrate)
+skills_check = true           # false: skip pstack setup on init and advisory on status and migrate
 skills_auto_update = false    # true: session start updates pstack where it is installed (user level)
                               # (adds no tool; does not --adopt same-named folders)
 
@@ -968,10 +968,15 @@ User-level skill markers (not in the memory folder; under
 - `install.json`: written by a Codex/Cursor/OpenCode/Pi/Grok Build copy
   install. Fields include `name`, `version`, `commit`, `source`, `skills`
   (every skill folder this install owns), `catalog` (how many skills the
-  source had), and `installed_at`. A same-named folder that was skipped stays
+  source had), and `installed_at`. A Codex or OpenCode install also records
+  `agents` (the agent names it owns) and `harness` (`codex.md` or
+  `opencode.md`). A same-named folder that was skipped stays
   off `skills` until `memory skills install pstack --adopt` (or `--all`)
-  replaces it.
+  replaces it. These flags never replace an agent file outside the install.
 - `LICENSE`: a copy of the pstack license from the source.
+- `codex.md` or `opencode.md`: the translation doc for Codex or OpenCode.
+  Agents for those tools live in `~/.codex/agents/` or the OpenCode config
+  `agents/` folder. Codex uses `$CODEX_HOME` in place of `~/.codex` when set.
 
 ## 9. Checks
 

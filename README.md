@@ -176,7 +176,8 @@ memory status
 - `memory init` is the one setup step. It makes the memory folder `../demo.memory`
   and the link `memory-bank`, and it adds the link to `.git/info/exclude`, so git
   ignores it. It connects the agent tools that it finds and adds personal git
-  hooks. It prints a short result. `--verbose` prints each step.
+  hooks. It sets up Scrum and pstack in the user folders of detected tools.
+  Use `--no-skills` to skip this step. It prints a short result. `--verbose` prints each step.
 - `memory add` writes one fact. It prints the new fact id.
 - `memory load` prints what an agent sees at session start.
 - `memory search` finds facts by words or by a question. You do not need quotes
@@ -229,15 +230,15 @@ It is not:
     folder is read with local git only.
   - `memory update`: fetches the checked commit from that git URL. Its
     `uv build` can download build tools from PyPI.
-  - The pstack skills check (`memory status`, `memory init`,
+  - The pstack skills check (`memory status`,
     `memory migrate`, `memory skills status`): reads `pstack/plugin.json`
     from `github.com/cursor/plugins`, at most once a day (once an hour after
     a failure). It runs only when Claude Code, Codex, Cursor, OpenCode, Pi or
     Grok Build is found on the computer. `skills_check = false` in
     `config.toml` turns it off, except in `memory skills status`, which you
     run on purpose.
-  - `memory skills install pstack --yes`: reads `pstack/plugin.json`, runs
-    `git clone` of `github.com/cursor/plugins`, and for Claude Code runs
+  - `memory init` for missing or partial installs and `memory skills install pstack --yes` can run
+    `git clone` of `github.com/cursor/plugins`, and for Claude Code can run
     `claude plugin marketplace add` and `claude plugin install`.
 - A vector database or a model. Search is plain word matching, ranked with BM25.
 - A replacement for `AGENTS.md`, `CLAUDE.md`, docs or tests. Instructions for
@@ -1311,6 +1312,24 @@ to load both.
 What memory adds to a project, what each agent tool reads, three examples,
 and what is planned: [docs/layering.md](docs/layering.md).
 
+## Scrum updates
+
+Ask your agent for a scrum or a standup. The bundled `scrum` skill checks
+`memory board`, the project queue, git, pull requests and active workers.
+It reports what landed, what runs now, what comes next, later work,
+blockers and any action you need to take. It flags missing evidence.
+
+```sh
+memory skills install scrum       # preview the targets
+memory skills install scrum --yes # install or update the bundled skill
+```
+
+The installer works offline. It uses the user skills folders of detected
+tools. To select one tool, add `--tool claude`, `--tool codex`,
+`--tool opencode`, `--tool cursor`, `--tool pi` or `--tool grok`.
+It keeps custom skills and edited copies. Start a new session if the
+agent reads its skill list only at startup.
+
 ## pstack skills
 
 pstack is a set of agent skills (MIT, from `github.com/cursor/plugins`). The
@@ -1347,11 +1366,15 @@ level only. It writes nothing into a repo.
 - pstack is optional and not about memory, so no session start or `memory
   check` names it. `memory status` prints one line when a tool that has pstack
   is behind. The line names the command that updates only those tools.
-- `memory init` and `memory migrate` print one line at the end, once per memory
-  folder. It names what is behind, and the tools with no pstack and the command
-  to add one. The end of a migration does not
-  depend on skills. `memory skills status` always lists every tool.
-- `skills_check = false` in `config.toml` turns the line off.
+- `memory init` installs missing skills for tools it finds by user folder or
+  command. It repairs partial pstack installs. Codex and OpenCode also get
+  `poteto-agent`, `comment-sicko` and a guide to each tool. Custom agent
+  files stay in place, even with `--adopt`. Codex uses `CODEX_HOME` when set.
+  If a download fails, memory still works. Run `memory init` again to retry.
+  Use `memory init --dry-run` to preview or `--no-skills` to skip skills.
+- `memory migrate` only reports missing or outdated pstack installations.
+  Run `memory init` after migration for skill setup.
+- `skills_check = false` turns off the advisory and pstack setup during init.
   `skills_auto_update = true` makes the session-start hook update what is
   installed, and print one line that it did. It adds no tool. The default is off.
 
@@ -1360,14 +1383,14 @@ level only. It writes nothing into a repo.
 - **Greenfield** (a new project, or one with no agent memory yet):
   `memory init`. Step by step: [docs/greenfield.md](docs/greenfield.md).
 - **Brownfield** (a project that already has agent notes, hooks or rules):
-  - A real `memory-bank` folder with files is refused by `memory init`. Use
-    `memory migrate`. It shows the plan and changes nothing. Read it, then run
-    `memory migrate --yes`. It moves the old folder aside, runs `init`, copies
-    the notes into `notes/`, writes a worklist of candidate facts, and connects the
-    hooks. It writes no fact and it edits no project doc. The lines that name the
-    old layout go to a task file for an agent. A rerun reads only that task, and it
-    removes the task when nothing is left. Steps and the manual fallback:
-    [docs/brownfield.md](docs/brownfield.md).
+  - Run `memory init` at the main checkout. It detects untracked notes in a
+    real `memory-bank` folder. It keeps the original folder at
+    `../<project>.memory-old`, copies the notes into the private memory and
+    creates a worklist. It does not turn notes into facts or edit project docs.
+    Use `memory init --dry-run` to preview the move.
+  - If Git tracks the notes or another memory or backup exists, setup stops
+    before moving files. Review `memory migrate` and the
+    [brownfield guide](docs/brownfield.md) for those cases.
   - Existing hook settings are merged, never replaced. A tracked hook config is
     left alone, and the tool prints the lines to add by hand.
   - Existing rules files keep their hand-written text.
@@ -1376,7 +1399,7 @@ level only. It writes nothing into a repo.
 
 | Command | Who | What it does |
 |---|---|---|
-| `memory init [--path DIR] [--dry-run] [--no-hooks] [--verbose] [--preset NAME ...] [--no-default-rules] [--write-instructions[=local]] [--instructions-file PATH]` | you, once | The one setup step. Makes the memory folder, links it into every checkout and worktree, ignores the link, adds the preset rules, connects the agent tools it finds and adds the git hooks. `--no-hooks` skips the agent tools and the git hooks. `--verbose` prints each step. With `--write-instructions`, writes the rules block to untracked `CLAUDE.local.md` (and harness copies) and moves any cairnkit block out of tracked `CLAUDE.md` / `AGENTS.md`. `shared` is refused. |
+| `memory init [--path DIR] [--dry-run] [--no-hooks] [--no-skills] [--verbose] [--preset NAME ...] [--no-default-rules] [--write-instructions[=local]] [--instructions-file PATH]` | you, once | The one setup step. Makes the memory folder, links it into every checkout and worktree, ignores the link, adds the preset rules, connects the agent tools it finds and adds the git hooks. `--no-hooks` skips hooks. `--no-skills` skips user skill installation. `--verbose` prints each step. With `--write-instructions`, writes the rules block to untracked `CLAUDE.local.md` (and harness copies) and moves any cairnkit block out of tracked `CLAUDE.md` / `AGENTS.md`. `shared` is refused. |
 | `memory migrate [--yes] [--from DIR] [--path DIR] [--preset NAME ...] [--no-default-rules] [--untrack]` | you, once, for a project with a prose `memory-bank` | Without `--yes`, shows the plan and changes nothing (`--dry-run` is the same; with `--yes` it is refused). With `--yes`: moves the old folder to `<repo>.memory-old`, runs `init`, copies the old files into `notes/`, writes `proposals/migrate-candidates.jsonl` (candidate facts, no fact written, with the lines that only a worktree's own old notes have, without the lines that `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md` already hold), runs `check`, and connects the hooks. `--untrack` stages the removal of a tracked old folder; nothing is committed. Lines that name the old layout, old checker hooks and older copies go to `proposals/migrate-followups.md`, a task for an agent; `memory load` reminds the agent until it is done. The plan and the run say which checkout it acts on, what it installs, and each old check, once. A rerun reads only the task, installs nothing, and removes the task when nothing is left. |
 | `memory preset list`, `memory preset show NAME [--detect]`, `memory preset add [NAME ...] [--file PATH ...] [--dry-run]` | you, sometimes | Lists the rule presets, prints their rules, adds the missing ones to a memory. `--file` adds the rules of a preset file that the project owns. |
 | `memory skills status`, `memory skills install pstack [--tool NAME] [--adopt\|--all] [--yes]` | you, once; the hook, if `skills_auto_update` is on | Shows or installs the pstack skills at user level. Status includes installed/available skill counts. Plan by default; `--yes` acts. `--adopt` (or `--all`) replaces same-named folders so every pstack skill is installed. |

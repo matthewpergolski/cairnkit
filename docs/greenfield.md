@@ -12,6 +12,8 @@ no agent hooks and no agent rules.
 4. Run the one setup step: `memory init`.
    - It makes `../my-app.memory/`, links it as `memory-bank` in each checkout
      and worktree, and adds the ignore lines to `.git/info/exclude`.
+   - It installs Scrum and missing pstack skills for detected tools at user level.
+     Use `--no-skills` to skip this step.
    - It connects each agent tool that it finds. The adapter files stay untracked.
    - It adds personal git hooks: `pre-commit`, `post-checkout`, `pre-push` and
      `post-merge`. They stay in this clone. They are not committed. A teammate never

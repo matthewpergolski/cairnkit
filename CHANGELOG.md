@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `memory init` migrates untracked legacy notes and keeps the original folder as a backup.
+- `memory init` sets up Scrum and pstack for detected tools. Use `--no-skills` to skip.
+- Codex and OpenCode receive native pstack agent files and a tool guide.
+- `memory skills install scrum` offers the bundled standup skill for all six agent tools.
+
 ## [0.4.1] - 2026-12-04
 
 ### Added

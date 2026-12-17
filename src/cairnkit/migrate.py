@@ -60,7 +60,7 @@ from cairnkit.migrate_refs import (
     stray_files,
     stub_text,
 )
-from cairnkit.paths import LINK_NAME, Project, resolve_memory_dir, run_git
+from cairnkit.paths import LINK_NAME, Project, inside_git_folder, resolve_memory_dir, run_git
 from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import find_secrets
 from cairnkit.selection import clean, clean_path, shell_word
@@ -606,6 +606,37 @@ def _close(project: Project, path_flag: str | None, memdir: Path, source: Path, 
     return code
 
 
+def needs_migration(project: Project) -> bool:
+    """Only explicit init at the main checkout can move a legacy notes directory."""
+    return (
+        project.root == project.main_root
+        and not inside_git_folder(Path.cwd())
+        and (project.is_git or Path.cwd() == project.root)
+        and _has_content(project.main_root / LINK_NAME)
+    )
+
+
+def _check_init_move(project: Project, memdir: Path, src: Path, holder: Path) -> str | None:
+    if (src / "facts").is_dir():
+        return "the folder already looks like a Cairnkit memory"
+    if os.path.lexists(memdir) or os.path.lexists(holder):
+        return "a memory or backup path already exists"
+    if any(os.path.lexists(c / LINK_NAME) for c in project.checkouts if c != project.main_root):
+        return "another checkout has its own memory-bank"
+    if src == Path.cwd() or src in Path.cwd().parents:
+        return "run setup from outside memory-bank"
+    for path in src.rglob("*"):
+        if path.name == ".git" or path.is_symlink() or not (path.is_file() or path.is_dir()):
+            return "the old folder contains a repository, link or special file"
+    if project.is_git:
+        tracked = run_git(project.main_root, "ls-files", "--", LINK_NAME)
+        if tracked is None:
+            return "git could not check the index"
+        if tracked:
+            return "git tracks the old notes"
+    return None
+
+
 def run_migrate(
     project: Project,
     path_flag: str | None,
@@ -613,6 +644,8 @@ def run_migrate(
     dry_run: bool = False,
     presets: list[str] | None = None,
     untrack: bool = False,
+    *,
+    initializing: bool = False,
 ) -> int:
     root = project.main_root
     memdir, _ = resolve_memory_dir(project, path_flag)
@@ -623,6 +656,11 @@ def run_migrate(
     if memdir == src or src in memdir.parents:
         return _fail(f"the memory folder {memdir} is inside the old folder {src}")
 
+    if initializing:
+        reason = _check_init_move(project, memdir, src, holder)
+        if reason:
+            return _fail(f"{reason}. Review the plan with `memory migrate`")
+        print(f"Found old notes in {LINK_NAME}. The backup goes to {clean_path(holder)}.")
     real = _has_content(src)
     resume = not real and _has_content(holder)
     if not real and not resume:
@@ -685,7 +723,7 @@ def run_migrate(
             "Add --untrack: it takes them out of the index and commits nothing"
         )
 
-    _say_where(project, dry_run)
+    _say_where(project, dry_run and not initializing)
     work = memdir / CANDIDATES
     if not moves and not tracked and work.is_file():
         return _close(project, path_flag, memdir, source_dir, dry_run)
@@ -810,6 +848,8 @@ def run_migrate(
     elif tracked:
         print("git still tracks the old folder. Run again with --untrack to stage its removal.")
 
+    if dry_run and initializing:
+        return 0
     if dry_run:
         _say_install(project, "would ")
         print()
@@ -819,11 +859,11 @@ def run_migrate(
             print(line)
         return 0
     code = run_check(project, path_flag)
-    line = skills.once_line(memdir)
+    line = None if initializing else skills.once_line(memdir)
     if line:
         print(line)
     print()
-    if hooks_cmd.INSTALL_ON_INIT:
+    if hooks_cmd.INSTALL_ON_INIT and not initializing:
         _say_install(project, "")
         code = code or run_install(
             project, "auto", False, True, None, path_flag, quiet=True, this_checkout=True

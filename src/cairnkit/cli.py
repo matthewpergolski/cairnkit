@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-hooks", action="store_true", help="do not connect the agent tools and git hooks"
     )
+    p.add_argument(
+        "--no-skills", action="store_true", help="skip user-level pstack and Scrum setup"
+    )
     p.add_argument("--verbose", action="store_true", help="print each step")
     p.add_argument(
         "--refresh",
@@ -157,18 +160,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     h.add_argument("--dry-run", action="store_true", help="show the rules; change nothing")
 
-    p = sub.add_parser("skills", help="check or install the pstack skills for your agent tools")
+    p = sub.add_parser("skills", help="check pstack or install skills for your agent tools")
     skills_sub = p.add_subparsers(dest="skills_command", metavar="ACTION", required=True)
     skills_sub.add_parser("status", help="say which tools have pstack, and which version")
     h = skills_sub.add_parser(
-        "install", help="install or update pstack at user level (shows the plan without --yes)"
+        "install", help="install pstack or scrum at user level (plan without --yes)"
     )
-    h.add_argument("name", choices=("pstack",))
+    h.add_argument("name", choices=("pstack", "scrum"))
     h.add_argument(
         "--tool",
         choices=("claude", "codex", "cursor", "opencode", "pi", "grok", "all"),
-        help="add or update one tool, or all that are found (default: update only the "
-        "tools that already have pstack)",
+        help="add or update one tool, or all that are found (default: all detected "
+        "tools for scrum, existing installs for pstack)",
     )
     h.add_argument(
         "--adopt",
@@ -572,7 +575,7 @@ def run(args) -> int:
     from cairnkit.instructions import write_instructions
     from cairnkit.load import run_load
     from cairnkit.memory import MemoryMissing
-    from cairnkit.migrate import run_migrate
+    from cairnkit.migrate import needs_migration, run_migrate
     from cairnkit.paths import copy_line_once, find_project, resolve_memory_dir
     from cairnkit.reading import run_search, run_show
     from cairnkit.refresh import run_refresh
@@ -621,6 +624,12 @@ def run(args) -> int:
     if args.command == "skills":
         if args.skills_command == "status":
             return skills_module.run_status()
+        if args.name == "scrum":
+            from cairnkit.scrum import run_scrum
+
+            if args.adopt:
+                return fail("--adopt and --all apply only to pstack")
+            return run_scrum(args.tool, args.yes)
         return skills_module.run_install(args.tool, args.yes, adopt=args.adopt)
     if args.command == "preset":
         if args.preset_command == "list":
@@ -658,7 +667,12 @@ def run(args) -> int:
                 chosen,
                 args.untrack,
             )
-        code = run_init(project, args.path, args.dry_run, chosen, verbose=args.verbose)
+        if needs_migration(project):
+            code = run_migrate(
+                project, args.path, "memory-bank", args.dry_run, chosen, initializing=True
+            )
+        else:
+            code = run_init(project, args.path, args.dry_run, chosen, verbose=args.verbose)
         if code == 0 and hooks_cmd.INSTALL_ON_INIT and not args.no_hooks:
             code = run_install(
                 project,
@@ -673,12 +687,9 @@ def run(args) -> int:
             code = write_instructions(
                 project, args.write_instructions, args.instructions_file, args.dry_run
             )
-        line = None
-        if code == 0:
+        if code == 0 and not args.no_skills:
             memdir, _ = resolve_memory_dir(project, args.path)
-            line = skills_module.once_line(memdir, record=not args.dry_run)
-        if line:
-            print(line)
+            skills_module.setup_on_init(memdir, args.dry_run)
         return code
     if args.command == "status":
         return run_status(project, args.path)
