@@ -57,9 +57,9 @@ def _resolved(memory: Memory) -> set[frozenset]:
     }
 
 
-def _returned(memory: Memory) -> list[str]:
+def _returned(memory: Memory, active: dict[str, dict]) -> list[str]:
     """Tasks for active facts that repeat the words of a fact that was ended as wrong or expired."""
-    active, resolved, items = _active(memory), _resolved(memory), []
+    resolved, items = _resolved(memory), []
     for fid, state in sorted(active.items()):
         for link in state.get("links", []):
             old = memory.states.get(link["id"]) if link.get("rel") == "similar_to" else None
@@ -82,9 +82,12 @@ def _returned(memory: Memory) -> list[str]:
     return items
 
 
-def open_pairs(memory: Memory) -> list[tuple[dict, dict, float, str]]:
+def open_pairs(
+    memory: Memory, active: dict[str, dict] | None = None
+) -> list[tuple[dict, dict, float, str]]:
     """Return (older, newer, score, how found) for up to MAX_PAIRS, the likeliest repeats first."""
-    active = _active(memory)
+    if active is None:
+        active = _active(memory)
     resolved = _resolved(memory)
     words: dict[str, set[str]] = {}
     groups: dict[tuple, dict[str, set[str]]] = {}
@@ -130,7 +133,7 @@ def _line(state: dict) -> str:
     )
 
 
-def open_items(memory: Memory) -> list[str]:
+def open_items(memory: Memory, active: dict[str, dict] | None = None) -> list[str]:
     """Other work for the agent: undone auto-retires to review, and new preset rules."""
     items = []
     for undo in autotidy.open_undos(memory):
@@ -147,7 +150,7 @@ def open_items(memory: Memory) -> list[str]:
             "  4. Run `memory tidy --release` so that the auto mode counts a new window. "
             "If you cannot decide, leave it held and say so."
         )
-    items += _returned(memory)
+    items += _returned(memory, _active(memory) if active is None else active)
     with contextlib.suppress(Exception):
         used, missing = presets.available(memory.project, memory.dir)
         if missing:
@@ -228,13 +231,16 @@ def render(pairs: list[tuple[dict, dict, float, str]], items: list[str]) -> str:
 
 
 def refresh(memory: Memory) -> int:
-    """Write or remove the task file. Return the number of open pairs and items."""
+    """Publish a complete scan. Return its task count, or zero if the scan was interrupted."""
     with deadline.within(SCAN_SECONDS):
-        pairs = open_pairs(memory)
-        whole = deadline.has_time()
-    items = open_items(memory)
-    if not whole:
-        return len(pairs) + len(items)  # what is on disk is the last whole answer, so it stays
+        cuts = deadline.git_cuts()
+        active = _active(memory)
+        if not deadline.has_time() or deadline.git_cuts() != cuts:
+            return 0
+        pairs = open_pairs(memory, active)
+        items = open_items(memory, active)
+        if not deadline.has_time() or deadline.git_cuts() != cuts:
+            return 0
     path = plainfile.inside(memory.dir, memory.dir / TASK_PATH)
     if not pairs and not items:
         path.unlink(missing_ok=True)
