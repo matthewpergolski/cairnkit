@@ -168,6 +168,80 @@ def test_a_continued_grok_stop_keeps_the_held_load(repo, mem, capsys, monkeypatc
     assert "A stored fact." in _grok_hook(capsys, monkeypatch, "stop", {"session_id": "s"})
 
 
+def test_the_installed_grok_file_omits_the_session_start_matcher(repo, mem):
+    _install(repo, "grok")
+    hooks = json.loads((repo / ".grok" / "hooks" / "cairnkit.json").read_text())["hooks"]
+    assert {"SessionStart", "Stop", "PostToolUse", "PostToolUseFailure"} <= set(hooks)
+    assert "matcher" not in hooks["SessionStart"][0]
+    compact = hooks["PostCompact"][0]
+    assert "matcher" not in compact
+    command = compact["hooks"][0]["command"]
+    assert "pre-compact" in command and "--agent grok" in command
+
+
+def test_a_grok_saved_session_keeps_its_start(repo, mem, capsys, monkeypatch):
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "new"})
+    path = mem / ".sessions" / "s.json"
+    state = json.loads(path.read_text())
+    state["kept"] = "yes"
+    path.write_text(json.dumps(state))
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "load"})
+    assert json.loads(path.read_text())["kept"] == "yes"
+
+
+@pytest.mark.parametrize("source", ["new", "load"])
+def test_grok_delivers_a_camel_case_session_on_the_first_tool_result(
+    repo, mem, capsys, monkeypatch, source
+):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": source})
+    assert (mem / ".sessions" / "s.json").is_file()
+    assert not (mem / ".sessions" / "default.json").exists()
+    first = {
+        "sessionId": "s",
+        "source": source,
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+    }
+    out = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", first))
+    assert "A stored fact." in out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_camel_case_only_grok_tool_event_returns_context(repo, mem, capsys, monkeypatch):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "new"})
+    payload = {"sessionId": "s", "hookEventName": "post_tool_use", "toolName": "Read"}
+    assert "hook_event_name" not in payload
+    out = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", payload))
+    assert "A stored fact." in out["hookSpecificOutput"]["additionalContext"]
+    assert "decision" not in out
+
+
+def test_a_camel_case_continued_grok_stop_keeps_the_held_load(repo, mem, capsys, monkeypatch):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s"})
+    active = {"sessionId": "s", "stopHookActive": True}
+    assert _grok_hook(capsys, monkeypatch, "stop", active) == ""
+    assert "A stored fact." in _grok_hook(capsys, monkeypatch, "stop", {"sessionId": "s"})
+    assert _grok_hook(capsys, monkeypatch, "stop", {"sessionId": "s"}) == ""
+
+
+def test_a_grok_compaction_holds_the_load_for_the_next_tool(repo, mem, capsys, monkeypatch):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    _grok_hook(capsys, monkeypatch, "session-start", {"sessionId": "s", "source": "new"})
+    tool = {"sessionId": "s", "hook_event_name": "PostToolUse", "tool_name": "Read"}
+    first = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", tool))
+    assert "A stored fact." in first["hookSpecificOutput"]["additionalContext"]
+    assert _grok_hook(capsys, monkeypatch, "after-shell", tool) == ""
+    assert _grok_hook(capsys, monkeypatch, "pre-compact", {"sessionId": "s"}) == ""
+    again = json.loads(_grok_hook(capsys, monkeypatch, "after-shell", tool))
+    assert "A stored fact." in again["hookSpecificOutput"]["additionalContext"]
+
+
 def test_grok_prompt_news_waits_for_a_channel_that_reaches_the_model(
     repo, mem, capsys, monkeypatch
 ):
@@ -334,3 +408,30 @@ def test_pi_in_print_mode_holds_stop_for_the_next_prompt(repo, mem):
 def test_pi_in_print_mode_delivers_a_held_stop_after_a_continued_run(repo, mem):
     assert "README.md" not in _drive_pi(repo, "print", "first-run")["first"]
     assert "README.md" in _drive_pi(repo, "print", "resume")["first"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "success"),
+    [("PostToolUseFailure", "PostToolUse"), ("post_tool_use_failure", "post_tool_use")],
+)
+def test_grok_counts_each_shell_command_and_resets_on_success(
+    mem, capsys, monkeypatch, failure, success
+):
+    def run(event, command):
+        payload = {
+            "sessionId": "s",
+            "hookEventName": event,
+            "toolName": "Bash",
+            "toolInput": {"command": command},
+        }
+        return _grok_hook(capsys, monkeypatch, "after-shell", payload)
+
+    assert "Stop retrying" not in run(failure, "make test")
+    assert "Stop retrying" not in run(failure, "make test")
+    assert "Stop retrying" not in run(failure, "make lint")
+    assert "Stop retrying" not in run(failure, "make lint")
+    assert "Stop retrying" not in run(success, "make lint")
+    assert "Stop retrying" not in run(failure, "make lint")
+    assert "Stop retrying" not in run(failure, "make lint")
+    out = json.loads(run(failure, "make lint") or "{}")
+    assert "Stop retrying" in out.get("hookSpecificOutput", {}).get("additionalContext", "")
