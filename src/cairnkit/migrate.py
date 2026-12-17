@@ -608,12 +608,31 @@ def _close(project: Project, path_flag: str | None, memdir: Path, source: Path, 
 
 def needs_migration(project: Project) -> bool:
     """Only explicit init at the main checkout can move a legacy notes directory."""
+    root = project.main_root
+    if project.root != root or inside_git_folder(Path.cwd()):
+        return False
+    if not project.is_git and Path.cwd() != root:
+        return False
+    if _has_content(root / LINK_NAME):
+        return True
+    holder = root.parent / f"{root.name}{OLD_SUFFIX}"
     return (
-        project.root == project.main_root
-        and not inside_git_folder(Path.cwd())
-        and (project.is_git or Path.cwd() == project.root)
-        and _has_content(project.main_root / LINK_NAME)
+        holder.is_dir() and not (root / LINK_NAME / CANDIDATES).is_file() and _has_content(holder)
     )
+
+
+def _destination_problem(memdir: Path, protected: list[Path]) -> str | None:
+    try:
+        target = memdir.resolve()
+        for folder in protected:
+            if target.is_relative_to(folder.resolve()):
+                return f"the memory folder {memdir} is inside the old folder {folder}"
+        for parent in (memdir, *memdir.parents):
+            if os.path.lexists(parent) and not parent.is_dir():
+                return f"{parent} is not a directory"
+    except (OSError, RuntimeError) as exc:
+        return f"cannot resolve the migration destination: {exc}"
+    return None
 
 
 def _check_init_move(project: Project, memdir: Path, src: Path, holder: Path) -> str | None:
@@ -656,13 +675,18 @@ def run_migrate(
     if memdir == src or src in memdir.parents:
         return _fail(f"the memory folder {memdir} is inside the old folder {src}")
 
+    real = _has_content(src)
+    resume = not real and _has_content(holder)
     if initializing:
+        if resume:
+            return _fail(
+                f"Old notes remain at {holder} without a completed migration. "
+                "Review `memory migrate`, then run `memory migrate --yes` to recover the notes"
+            )
         reason = _check_init_move(project, memdir, src, holder)
         if reason:
             return _fail(f"{reason}. Review the plan with `memory migrate`")
         print(f"Found old notes in {LINK_NAME}. The backup goes to {clean_path(holder)}.")
-    real = _has_content(src)
-    resume = not real and _has_content(holder)
     if not real and not resume:
         if src.is_symlink() and src.resolve() == memdir.resolve():
             if (memdir / TASK).is_file() or (memdir / OLD_COPIES).is_dir() or stray_files(memdir):
@@ -697,6 +721,10 @@ def run_migrate(
                 return _fail(f"{aside} exists (the old notes of the checkout {checkout})")
             extras.append((link, aside, checkout))
     moves = main_move + extras
+    protected = [holder, *(path for path, _, _ in moves), *(aside for _, aside, _ in extras)]
+    problem = _destination_problem(memdir, protected)
+    if problem:
+        return _fail(problem)
     moved = frozenset(m[0] for m in moves)
 
     problems = [p for c in project.checkouts for p in [plan_link(c, memdir, moved)[1]] if p]

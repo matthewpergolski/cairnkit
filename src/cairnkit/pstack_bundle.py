@@ -162,6 +162,8 @@ def write_bundle(
     skills: Path,
     owned_skills: list[str],
     owned_agents: set[str],
+    *,
+    repair: bool,
 ) -> list[str]:
     """Write agents and the translation doc. Return names of skipped agents."""
     folder = agents_dir(tool, home)
@@ -172,7 +174,8 @@ def write_bundle(
         if dest.is_symlink() or (dest.exists() and name not in owned_agents):
             skipped.append(name)
             continue
-        plainfile.write_text(dest, rendered, encoding="utf-8")
+        if not repair or not dest.exists():
+            plainfile.write_text(dest, rendered, encoding="utf-8")
     for skill in owned_skills:
         skill_file = skills / skill / "SKILL.md"
         if skill_file.is_file():
@@ -183,5 +186,7 @@ def write_bundle(
             )
     meta = skills / ".pstack"
     meta.mkdir(parents=True, exist_ok=True)
-    plainfile.write_text(meta / HARNESS[tool], harness_doc(tool), encoding="utf-8")
+    guide = meta / HARNESS[tool]
+    if not guide.exists():
+        plainfile.write_text(guide, harness_doc(tool), encoding="utf-8")
     return skipped

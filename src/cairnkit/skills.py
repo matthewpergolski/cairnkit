@@ -205,6 +205,17 @@ def skills_dir(tool: str) -> Path:
     return tool_home(tool) / "skills"
 
 
+def user_install_path(path: Path) -> bool:
+    """Never install into a project through a home override or a symlink."""
+    if not path.is_absolute():
+        return False
+    for target in (path, path.resolve()):
+        for folder in (target, *target.parents):
+            if (folder / ".git").exists() or (folder / "memory-bank").is_symlink():
+                return False
+    return True
+
+
 def detected(tool: str) -> bool:
     return tool_home(tool).is_dir()
 
@@ -500,7 +511,7 @@ def _remove(path: Path) -> None:
 
 
 def copy_skills(
-    tool: str, source: Path, version: str, commit: str, adopt: bool = False
+    tool: str, source: Path, version: str, commit: str, adopt: bool = False, *, repair: bool = False
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     """Copy the pstack skills into the user skills folder.
 
@@ -512,15 +523,29 @@ def copy_skills(
     run.
     """
     base = skills_dir(tool)
+    if not user_install_path(base):
+        raise OSError("a user skill folder must be outside the project")
+    meta = plainfile.inside(base, base / MARKER_DIR)
+    marker = _marker(tool)
     top = source / "pstack"
     names = source_skill_names(source)
     if not names:
         raise OSError(f"no skills found in {top / 'skills'}")
     if tool in pstack_bundle.BUNDLE_TOOLS:
         pstack_bundle.prepare_agents(tool, source)
+        agents = pstack_bundle.agents_dir(tool, tool_home(tool))
+        if not user_install_path(agents) or agents.is_symlink():
+            raise OSError("agents must use a user folder outside the project")
+        agents.mkdir(parents=True, exist_ok=True)
+        guide = plainfile.inside(meta, meta / pstack_bundle.HARNESS[tool])
+        if guide.exists() and not guide.is_file():
+            raise OSError(f"{guide} is not a file")
+    meta.mkdir(parents=True, exist_ok=True)
+    plainfile.inside(meta, meta / MARKER)
     record_catalog(len(names), names)
     owned = {str(n) for n in _marker(tool).get("skills", []) if isinstance(n, str)}
-    base.mkdir(parents=True, exist_ok=True)
+    if any(Path(n).name != n or n in {"", "..", MARKER_DIR} for n in owned):
+        raise OSError("invalid skill names in the pstack marker")
     installed, adopted, skipped = [], [], []
     for name in names:
         dest = base / name
@@ -530,20 +555,35 @@ def copy_skills(
             continue
         if exists and name not in owned and adopt:
             adopted.append(name)
+        if exists and repair:
+            skill = plainfile.inside(base, dest / "SKILL.md")
+            original = top / "skills" / name / "SKILL.md"
+            if not skill.exists():
+                shutil.copyfile(original, skill)
+            elif skill.read_bytes() != original.read_bytes():
+                continue
+            installed.append(name)
+            continue
         _remove(dest)
         shutil.copytree(top / "skills" / name, dest, symlinks=True)
         installed.append(name)
-    for gone in sorted(owned - set(names)):
-        _remove(base / gone)
-    meta = base / MARKER_DIR
-    meta.mkdir(exist_ok=True)
+    if not repair:
+        for gone in sorted(owned - set(names)):
+            _remove(base / gone)
     for name in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
+        license_file = plainfile.inside(meta, meta / "LICENSE")
+        if repair and license_file.exists():
+            break
         if (top / name).is_file() or (source / name).is_file():
             shutil.copyfile(
                 top / name if (top / name).is_file() else source / name, meta / "LICENSE"
             )
             break
     owned_now = [n for n in names if n not in skipped]
+    if repair and marker.get("version"):
+        version = marker["version"]
+        commit = marker.get("commit", "")
+        owned_now.extend(sorted(owned - set(names)))
     record = {
         "name": "pstack",
         "version": version,
@@ -557,7 +597,7 @@ def copy_skills(
     if tool in pstack_bundle.BUNDLE_TOOLS:
         owned_agents = {str(n) for n in _marker(tool).get("agents", []) if isinstance(n, str)}
         agents_skipped = pstack_bundle.write_bundle(
-            tool, source, tool_home(tool), base, owned_now, owned_agents
+            tool, source, tool_home(tool), base, installed, owned_agents, repair=repair
         )
         record["agents"] = [
             name for name in pstack_bundle.AGENT_NAMES if name not in agents_skipped
@@ -578,6 +618,9 @@ def _claude_steps(row: Row) -> list[list[str]]:
 
 
 def _install_claude(row: Row, yes: bool) -> bool:
+    if not user_install_path(tool_home("claude") / "plugins"):
+        print("error: use a Claude Code home outside the project")
+        return False
     steps = _claude_steps(row)
     verb = "install" if row.installed is None else "update"
     print(f"{row.label}: {verb} pstack (user scope)")
@@ -613,6 +656,8 @@ def _copy_needed(tool: str, source: Path, commit: str, adopt: bool) -> bool:
         exists = os.path.lexists(base / name)
         if not exists:
             return True
+        if name in owned and not (base / name / "SKILL.md").is_file():
+            return True
         if name not in owned and adopt:
             return True
     if tool in pstack_bundle.BUNDLE_TOOLS:
@@ -635,11 +680,16 @@ def _unowned_names(tool: str, names: list[str]) -> list[str]:
     return [n for n in names if os.path.lexists(base / n) and n not in owned]
 
 
-def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: bool) -> bool:
+def _install_copy(
+    row: Row, latest: str | None, yes: bool, cloned: list, adopt: bool, *, repair: bool = False
+) -> bool:
     verb = "install" if row.installed is None else "update"
     if adopt and row.installed is not None:
         verb = "adopt"
     target = skills_dir(row.tool)
+    if not user_install_path(target):
+        print(f"error: use a {row.label} home outside the project")
+        return False
     shown = f" {latest}" if latest else ""
     note = " (replace same-named folders)" if adopt else ""
     extra = ""
@@ -678,7 +728,7 @@ def _install_copy(row: Row, latest: str | None, yes: bool, cloned: list, adopt: 
                 print(f"  to replace them: {COMMAND} --tool {row.tool} --adopt --yes")
             return True
         installed, adopted, skipped, agents_skipped = copy_skills(
-            row.tool, source, version, commit, adopt=adopt
+            row.tool, source, version, commit, adopt=adopt, repair=repair
         )
     except Exception as exc:
         print(f"error: {row.label}: cannot fetch the pstack skills: {exc}")
@@ -813,7 +863,7 @@ def setup_on_init(memdir: Path, dry_run: bool) -> None:
             if row.tool == "claude":
                 ok = _install_claude(row, not dry_run)
             else:
-                ok = _install_copy(row, None, not dry_run, cloned, False)
+                ok = _install_copy(row, None, not dry_run, cloned, False, repair=True)
             if not ok:
                 failed = True
     except (OSError, ValueError) as exc:

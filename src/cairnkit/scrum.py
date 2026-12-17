@@ -59,6 +59,9 @@ def run_scrum(tool: str | None, yes: bool, *, initializing: bool = False) -> int
         found = True
         path = base / "scrum" / "SKILL.md"
         try:
+            if not skills.user_install_path(base):
+                print(f"{label}: kept project path to avoid changing tracked files")
+                continue
             result = _install(path, content, yes)
             if initializing and result == "current":
                 continue
