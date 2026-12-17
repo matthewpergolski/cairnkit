@@ -235,8 +235,10 @@ def _retired_match(memory: Memory, args, moment, is_merged) -> tuple[dict, str, 
     for state in memory.states.values():
         if state.get("status") == "purged" or state.get("kind", "fact") != args.kind:
             continue
+        if key != repeat_key(state["text"]):
+            continue
         status, reason = effective_status(state, moment, is_merged)
-        if status not in ("expired", "wrong", "superseded") or key != repeat_key(state["text"]):
+        if status not in ("expired", "wrong", "superseded"):
             continue
         if best is None or (state.get("learned_at", ""), state["id"]) > best[0]:
             best = ((state.get("learned_at", ""), state["id"]), state, status, reason)
