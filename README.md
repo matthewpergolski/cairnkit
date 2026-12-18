@@ -134,6 +134,12 @@ It is not:
   every contributor belong there. See
   [How memory fits with CLAUDE.md and AGENTS.md](#how-memory-fits-with-claudemd-and-agentsmd).
 
+Search treats a three-part version as one word. For example,
+`memory search 0.5.1` finds `v0.5.1` and skips `0.5.10`. Other words in
+the same query can still match on their own. Among facts with equal word
+counts for the query, only the longest quarter can get a length penalty.
+The newer fact wins a tie. Use `--all` to include superseded answers.
+
 ## How updates work
 
 ```sh
@@ -150,7 +156,9 @@ tags. On the `dev` channel, it takes the newest commit of the `dev` branch. An
 install pinned to `@dev` follows that branch with no choice. A saved `--channel`
 wins over a pin. For a local folder, it takes the current commit. It reads the
 source from the uv receipt. It shows each step and prints the old and the new
-version. A failed build leaves the installed tool as it was. When nothing is
+version. After an upgrade, **What changed** shows up to five highlights.
+See [the changelog](CHANGELOG.md) for the full notes.
+A failed build leaves the installed tool as it was. When nothing is
 newer, it changes nothing. One exception: the first `memory update` after a
 fresh install has no record of the installed commit, so it installs once
 more to write that record. A local folder must have no uncommitted changes,

@@ -42,10 +42,10 @@ never installs an older commit last. After 5 minutes it stops and installs
 nothing. `--check` and `--dry-run` take no lock. Windows has no lock.
 
 It prints the old and the new version. When `CHANGELOG.md` has a section for
-the new version, it prints that section. When it does not, and the source
-moved on, it prints the commit subjects between the installed ref and the
-new one for a local git folder, or a GitHub compare URL for a GitHub git
-URL. On a failure it stops, exits 1 and says how to fix it. When nothing is
+the new version, **What changed** shows up to five short highlights and
+points to the full notes. With no release notes, a local checkout shows
+up to five recent commit subjects. A GitHub source shows a compare link.
+On a failure it stops, exits 1 and says how to fix it. When nothing is
 newer, it says "Already up to date" and changes nothing. So it is safe to run
 twice.
 

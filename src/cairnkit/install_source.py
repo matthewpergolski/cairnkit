@@ -741,15 +741,17 @@ _GITHUB_SPEC = re.compile(
 )
 
 
+def github_repo_url(spec: str) -> str | None:
+    match = _GITHUB_SPEC.match(spec.strip())
+    return f"https://github.com/{match[1]}/{match[2]}" if match else None
+
+
 def github_compare_url(spec: str, old: str, new: str) -> str | None:
     """A GitHub compare link for two commits, or None when the source is not GitHub."""
-    if not old or not new:
+    repo = github_repo_url(spec)
+    if not repo or not old or not new:
         return None
-    match = _GITHUB_SPEC.match(spec.strip())
-    if not match:
-        return None
-    owner, repo = match.group(1), match.group(2)
-    return f"https://github.com/{owner}/{repo}/compare/{old[:7]}...{new[:7]}"
+    return f"{repo}/compare/{old[:7]}...{new[:7]}"
 
 
 def local_git_path(source: Source) -> Path | None:

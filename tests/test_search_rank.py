@@ -492,3 +492,59 @@ def test_no_match_line_names_word_starts_only_when_they_were_tried(mem, capsys):
     assert "no match" in out and "word starts" not in out and "whole words were tried" in out
     _, out = run(capsys, "search", "kubernetes")
     assert "whole words and word starts were tried" in out
+
+
+def test_equal_coverage_does_not_favor_a_stale_short_answer(mem, capsys):
+    write_facts(
+        mem,
+        [
+            make_fact(
+                "f-20261001-0001",
+                "Rotate signing keys monthly.",
+                learned_at="2026-10-01T12:00:00+00:00",
+            ),
+            make_fact(
+                "f-20261001-0002",
+                "Rotate signing keys weekly after the audit.",
+                learned_at="2026-10-05T12:00:00+00:00",
+            ),
+            make_fact(
+                "f-20261001-0003",
+                "Signing keys need review.",
+                learned_at="2026-10-07T12:00:00+00:00",
+            ),
+            make_fact(
+                "f-20261001-0004",
+                "Rotate signing keys. " + "Log entry. " * 30,
+                learned_at="2026-10-08T12:00:00+00:00",
+            ),
+        ],
+    )
+    _, out = run(capsys, "search", "rotate signing keys")
+    assert fact_ids(out)[:2] == ["f-20261001-0002", "f-20261001-0001"]
+
+
+def test_release_search_distinguishes_versions_from_digit_matches(mem, capsys):
+    write_facts(
+        mem,
+        [
+            make_fact("f-20261001-0001", "Installed v3.12.7."),
+            make_fact("f-20261001-0002", "Try 3.12.70 or 3.12.8."),
+            make_fact("f-20261001-0003", "The test IP is 3.12.7.1."),
+            make_fact("f-20261001-0004", "Split 12 tasks over 3 days with 7 people."),
+        ],
+    )
+    (mem / "notes" / "release.md").write_text("other 3.12.70\n" + "filler " * 80 + "v3.12.7\n")
+    for query in ("3.12.7", "v3.12.7"):
+        _, out = run(capsys, "search", query)
+        assert fact_ids(out) == ["f-20261001-0001"]
+        assert "release.md:2:" in out and "3.12.7" in out.split("release.md:2:")[1]
+        assert "release.md:1:" not in out
+    _, missing = run(capsys, "search", "3.12.0")
+    assert "no match" in missing
+    _, digits = run(capsys, "search", "12")
+    assert len(fact_ids(digits)) == 4
+    assert "v3.12.7" in digits.split("release.md:2:")[1]
+    _, major = run(capsys, "search", "v3")
+    assert fact_ids(major) == ["f-20261001-0001"]
+    assert "v3.12.7" in major.split("release.md:2:")[1]
