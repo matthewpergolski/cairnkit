@@ -45,7 +45,7 @@ hooks, so the tool writes the Grok adapter only when neither of those is found.
 | Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
 | Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. No verified real run, because of the trust step and account errors. |
 | Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
-| Grok Build | `.grok/hooks/cairnkit.json` | **Experimental.** Hooks checked against Grok Build 1.0.104 (2026-12-06). A signed-in recall was not run. |
+| Grok Build | `.grok/hooks/cairnkit.json` | Hooks checked against Grok Build 1.0.104 (2026-12-06). A live Grok Build CLI test worked. |
 | Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
 | OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
