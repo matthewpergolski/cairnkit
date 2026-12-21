@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from datetime import date, timedelta
 
 import pytest
 from conftest import make_fact, write_facts
@@ -724,8 +725,10 @@ def test_a_review_mark_on_an_active_stated_fact_needs_no_question(mem, capsys, m
 
 def test_keep_of_a_told_short_note_needs_no_question(mem, capsys, monkeypatch):
     capsys.readouterr()
+    # Still open on the real clock. A fixed day would expire and change this case.
+    end = (date.today() + timedelta(days=40)).isoformat()
     assert main(["add", "The cache lives in tmp.", "--kind", "fact", "--basis", "told", "--area",
-                 "x", "--short", "--expires", "2026-12-22"]) == 0  # fmt: skip
+                 "x", "--short", "--expires", end]) == 0  # fmt: skip
     a = added(capsys.readouterr().out)
     prompt(capsys, monkeypatch, "Fix the lint.")
     code, out = as_agent(monkeypatch, capsys, "keep", a)
