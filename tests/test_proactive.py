@@ -118,6 +118,7 @@ def test_one_time_permission_never_comes_back_as_a_hint(mem, replay):
         [
             dict(FACT, text="Yes to invoice rounding.", files=["bill.py"]),
             dict(FACT, id="f-20261001-0151", text="Approved to merge invoice rounding."),
+            dict(FACT, id="f-20261001-0153", summary="Approved to deploy invoice rounding."),
             dict(FACT, id="f-20261001-0152", owner_words={"via": "approval"}),
         ],
     )
