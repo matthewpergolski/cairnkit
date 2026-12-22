@@ -527,6 +527,16 @@ def _new_problems(project: Project, flag: str | None, problems: list[str]) -> li
     return [problem for problem, key in keys.items() if key not in seen]
 
 
+def _take_startup(memory: Memory, key: str, agent: str) -> str | None:
+    held = take_load(memory, key)
+    if held and agent == "grok":
+        with contextlib.suppress(Exception):
+            line = signals.take_early(memory, key)
+            if line:
+                return held + "\n\n" + line
+    return held
+
+
 def _quiet_lines(memory: Memory, key: str) -> list[str]:
     """What the agent hears with no turn: news, and what a stop held."""
     news, heard = signals.news(memory, key), take_heard(memory, key)
@@ -592,7 +602,7 @@ def _stop_message(project: Project, flag: str | None, agent: str, payload: dict)
         memory = None
     if memory is not None:
         with contextlib.suppress(Exception):
-            held = take_load(memory, key)
+            held = _take_startup(memory, key, agent)
             if held:
                 parts.append(held)
         with contextlib.suppress(Exception):
@@ -846,7 +856,7 @@ def after_shell(project: Project, flag: str | None, agent: str, payload: dict) -
             cards.on_result(memory, payload, records)
         with contextlib.suppress(Exception):
             owner_evidence.note_answer(memory, key, payload)
-        held = take_load(memory, key)
+        held = _take_startup(memory, key, agent)
         if held:
             parts.append(held)
         parsed = loopbreak.command_from_payload(payload)
@@ -949,7 +959,11 @@ def prompt(project: Project, flag: str | None, agent: str, payload: dict) -> int
         asks: list[str] = []
         with contextlib.suppress(Exception):
             asks = owner_evidence.note_prompt(memory, key, agent, payload)
-        signals.note_prompt(memory, key, str(payload.get("prompt") or ""))
+        text = str(payload.get("prompt") or "")
+        if agent == "grok":
+            with contextlib.suppress(Exception):
+                signals.early_prompt(memory, key, text)
+        signals.note_prompt(memory, key, text)
         if asks and agent in DROPS_PROMPT_OUTPUT:
             hold_heard(memory, key, "\n\n".join(asks))
         lines = [] if agent in DROPS_PROMPT_OUTPUT else [*asks, *_quiet_lines(memory, key)]

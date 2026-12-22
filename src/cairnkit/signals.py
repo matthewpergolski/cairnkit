@@ -7,13 +7,14 @@ session file (see session.py). Each event is reported once.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from cairnkit import landed, loopbreak, ranking
+from cairnkit import landed, loopbreak, plainfile, ranking
 from cairnkit.beforeshell import added_in_front, take_once
 from cairnkit.clock import now, parse_time
 from cairnkit.load import active_states, changed_paths
@@ -37,7 +38,9 @@ from cairnkit.session import (
     load_state,
     loop_nudge,
     save_state,
+    state_path,
     tracked_files_gone,
+    write_state,
 )
 from cairnkit.similar import analyze
 from cairnkit.state import effective_status
@@ -421,6 +424,44 @@ def _newest(old: list[str], new: list[str]) -> list[str]:
     """`old` then `new`, each once, with only the newest NAMED_LIMIT kept."""
     kept = [word for word in old if word not in new] + list(dict.fromkeys(new))
     return kept[-NAMED_LIMIT:]
+
+
+def early_prompt(memory: Memory, key: str, prompt: str) -> None:
+    """A prompt can arrive while startup is still building the session file."""
+    path = state_path(memory, key).with_suffix(".early@.json")
+    if path.exists():
+        plainfile.inside(memory.dir, path).unlink(missing_ok=True)
+    if key == "default" or not memory.config.get("proactive_recall"):
+        return
+    state = load_state(memory, key) or {}
+    if not state.get("loaded_at"):
+        match = _prompt_match(memory, state, owner_typed(prompt))
+        if match:
+            write_state(memory, path, match)
+
+
+def take_early(memory: Memory, key: str) -> str | None:
+    path = state_path(memory, key).with_suffix(".early@.json")
+    if not path.exists():
+        return None
+    path = plainfile.inside(memory.dir, path)
+    queued = path.stat().st_mtime
+    match = json.loads(plainfile.read_text(path))
+    path.unlink()
+    state = load_state(memory, key)
+    if not state or not state.get("loaded_at") or state.get("prompt_match"):
+        return None
+    # SessionStart has a ten-second deadline. Ignore leftovers from a prior launch.
+    if abs(state["clock"] - queued) > 10:
+        return None
+    state["prompt_match"] = match
+    line = _take_match(memory, state)
+    if not line:
+        return None
+    save_state(memory, key, state)
+    return "\n".join(
+        [FRAME_HEADER, "Possible context for this prompt (no approval):", line, FRAME_FOOTER]
+    )
 
 
 def note_prompt(memory: Memory, key: str, prompt: str) -> None:
