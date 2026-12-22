@@ -69,9 +69,11 @@ If a decision about invoice rounding missed the startup budget, asking
 The hook shows at most one unseen active decision or trap per prompt.
 It skips long prompts and pools above 256 eligible notes. The default is off.
 
-Claude Code, Codex and Pi can receive the reminder at the prompt. Cursor,
-OpenCode 1 and Grok Build need prompt text and a later tool result. A new
-prompt cancels a pending match. The queue holds a fact ID and branch only.
+Claude Code, Codex and Pi can receive the reminder at the prompt. Cursor
+and OpenCode 1 need prompt text and a later tool result. Grok Build 1.0.116
+can deliver the reminder with the first tool result after startup. If the
+initial load is still waiting at stop, the reminder can ride with that load.
+A new prompt cancels a pending match. The queue holds a fact ID and branch only.
 OpenCode 2 looks up notes on each model request and can repeat the same
 hint. It has no capture, shell guard, owner verification or stop checks.
 The existing owner evidence rules still apply to supported hooks. Antigravity gets session

@@ -531,7 +531,7 @@ def _take_startup(memory: Memory, key: str, agent: str) -> str | None:
     held = take_load(memory, key)
     if held and agent == "grok":
         with contextlib.suppress(Exception):
-            line = signals.take_early(memory, key)
+            line = signals.take_startup_hint(memory, key)
             if line:
                 return held + "\n\n" + line
     return held

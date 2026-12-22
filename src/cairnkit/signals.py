@@ -440,25 +440,23 @@ def early_prompt(memory: Memory, key: str, prompt: str) -> None:
             write_state(memory, path, match)
 
 
-def take_early(memory: Memory, key: str) -> str | None:
-    path = state_path(memory, key).with_suffix(".early@.json")
-    if not path.exists():
-        return None
-    path = plainfile.inside(memory.dir, path)
-    queued = path.stat().st_mtime
-    match = json.loads(plainfile.read_text(path))
-    path.unlink()
+def take_startup_hint(memory: Memory, key: str) -> str | None:
     state = load_state(memory, key)
-    if not state or not state.get("loaded_at") or state.get("prompt_match"):
+    if not state or not state.get("loaded_at"):
         return None
-    # SessionStart has a ten-second deadline. Ignore leftovers from a prior launch.
-    if abs(state["clock"] - queued) > 10:
+    path = state_path(memory, key).with_suffix(".early@.json")
+    if path.exists():
+        path = plainfile.inside(memory.dir, path)
+        # SessionStart has a ten-second deadline. Ignore leftovers from a prior launch.
+        if not state.get("prompt_match") and abs(state["clock"] - path.stat().st_mtime) <= 10:
+            state["prompt_match"] = json.loads(plainfile.read_text(path))
+        path.unlink(missing_ok=True)
+    if not state.get("prompt_match"):
         return None
-    state["prompt_match"] = match
     line = _take_match(memory, state)
+    save_state(memory, key, state)
     if not line:
         return None
-    save_state(memory, key, state)
     return "\n".join(
         [FRAME_HEADER, "Possible context for this prompt (no approval):", line, FRAME_FOOTER]
     )

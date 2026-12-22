@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Grok Build keeps a matching reminder when a prompt arrives before startup finishes.
+- Antigravity CLI recognizes an absolute alias for the same checkout on macOS.
 - OpenCode 2 receives project context and optional prompt recall. It supports lookup only.
 - The OpenCode evaluation uses the project working directory so OpenCode 2 can start.
 
