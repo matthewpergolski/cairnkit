@@ -21,6 +21,7 @@ DEFAULTS = {
     "docs_stories": "auto",
     "skills_check": True,
     "skills_auto_update": False,
+    "proactive_recall": False,
     "guard_patterns": DEFAULT_GUARD_PATTERNS,
     "guard_identity_patterns": DEFAULT_IDENTITY_PATTERNS,
 }
@@ -29,6 +30,7 @@ KNOWN_KEYS = {
     "docs_stories",
     "skills_check",
     "skills_auto_update",
+    "proactive_recall",
     "areas",
     "commit_msg_guard",
 }
@@ -79,7 +81,7 @@ def _read_data(data: dict) -> tuple[dict, list[str], list[str], bool]:
         modes = ", ".join(DOCS_STORIES_MODES)
         errors.append(f"docs_stories = {stories!r} is not one of {modes}; {BOARD_NOTE}")
         config["docs_stories"] = DOCS_STORIES_FALLBACK
-    for key in ("skills_check", "skills_auto_update"):
+    for key in ("skills_check", "skills_auto_update", "proactive_recall"):
         if isinstance(data.get(key), bool):
             config[key] = data[key]
         elif key in data:
@@ -154,7 +156,7 @@ def _bad_keys(data: dict) -> set[str]:
         bad.add("auto_tidy")
     if "docs_stories" in data and not _stories_ok(data["docs_stories"]):
         bad.add("docs_stories")
-    for key in ("skills_check", "skills_auto_update"):
+    for key in ("skills_check", "skills_auto_update", "proactive_recall"):
         if key in data and not isinstance(data[key], bool):
             bad.add(key)
     if "areas" in data and not isinstance(data["areas"], dict):
