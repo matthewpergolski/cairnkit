@@ -518,3 +518,17 @@ def test_cli_dry_run_builds_nothing_and_spends_nothing(capsys, tmp_path):
     out = capsys.readouterr().out
     assert "not possible" in out
     assert "skipped" in out
+
+
+def test_opencode_runs_in_the_runner_working_directory(tmp_path):
+    call = CallContext("hello", tmp_path, tmp_path, "local/model", True, None)
+    assert AGENTS["opencode"].argv(call) == [
+        "opencode",
+        "run",
+        "--format",
+        "json",
+        "-m",
+        "local/model",
+        "--continue",
+        "hello",
+    ]
