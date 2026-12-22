@@ -81,7 +81,7 @@ LIFECYCLES = (FACT_LIFECYCLE, CARD_LIFECYCLE)
 # Each area of the package and the module stems it claims: an exact stem, or a prefix and `*`.
 # The first area in this order that claims a module wins. A module that none claims is Unsorted.
 AREAS = (
-    ("cli", ("cli",)),
+    ("cli", ("cli", "mcp_server")),
     ("docs", ("docs_*",)),
     ("hooks", ("hookrun", "hooks_cmd", "adapters", "githook", "session", "helpers")),
     ("guards", ("beforeshell", "forgery", "loopbreak", "branchgate", "rule_notices")),

@@ -127,9 +127,9 @@ Not covered:
   the numbers here are from the paper's summary, not checked by us.
 - End-to-end agent runs, with and without `memory load`. The benchmark never
   asks a model anything, so it does not show that an agent does better work.
-- A per-prompt recall hook (inject a few notes for each prompt). The prompt hook sends
-  news only. `memory load` ignores the question, so the load numbers only say whether
-  the standing set already holds the answer.
+- Measure opt-in prompt recall with live agents. Check whether the reminder
+  arrives before the first edit and changes the outcome. Count false matches
+  and measure the time added to unrelated prompts.
 - Real project notes. The fixture is synthetic, small and written by one
   author, and the questions are not held out.
 - Stale facts in search. A stale fact that nobody superseded ranks above its newer

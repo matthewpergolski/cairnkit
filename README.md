@@ -37,7 +37,7 @@ memory search docker
 `memory init` writes one untracked adapter file for each agent tool that it finds.
 It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
 `.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
-`grok`, `pi`, `opencode`). Grok Build also runs a project's Claude Code and Cursor
+`grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code and Cursor
 hooks, so the tool writes the Grok adapter only when neither of those is found.
 
 | Agent | Adapter file | Status |
@@ -48,6 +48,7 @@ hooks, so the tool writes the Grok adapter only when neither of those is found.
 | Grok Build | `.grok/hooks/cairnkit.json` | Hooks checked against Grok Build 1.0.104 (2026-12-06). A live Grok Build CLI test worked. |
 | Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
 | OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
+| Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. Tested with [documented hook payloads](https://antigravity.google/docs/hooks/?tab=cli). Check `/hooks` in a trusted workspace. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
 
 `memory instructions --write-instructions` is optional. It writes the rules block
@@ -59,6 +60,46 @@ only to untracked files: `CLAUDE.local.md`, plus the copies
 Details: [Agent hooks](#agent-hooks) and [docs/layering.md](docs/layering.md).
 The standard for a change is [the goal](docs/goals.md#the-goal).
 Known gaps are in [Where it falls short today](docs/goals.md#where-it-falls-short-today).
+
+## Recall during a task
+
+Set `proactive_recall = true` in the private `memory-bank/config.toml` to try it.
+If a decision about invoice rounding missed the startup budget, asking
+“Check invoice rounding” can bring it back. Two meaningful words must match.
+The hook shows at most one unseen active decision or trap per prompt.
+It skips long prompts and pools above 256 eligible notes. The default is off.
+
+Claude Code, Codex and Pi can receive the reminder at the prompt. Cursor,
+OpenCode and Grok Build need prompt text and a later tool result. A new
+prompt cancels a pending match. The queue holds a fact ID and branch only.
+The existing owner evidence rules still apply. Antigravity gets session
+startup only, with no prompt recall, stop checks or owner confirmation.
+The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
+Antigravity shell reliably, so it cannot enforce this limit on direct CLI writes.
+A reminder is context. It cannot grant permission or prevent a command.
+
+## Read project memory from an MCP client
+
+Run `memory init` in the project first. Register this local stdio server
+with a trusted client. Replace the example path with the absolute checkout root.
+
+```json
+{
+  "mcpServers": {
+    "cairnkit": {
+      "command": "memory",
+      "args": ["mcp", "--project", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+Use `cairnkit_search` with a `query` for up to five matches, then
+`cairnkit_recall` with an `id` for one note. Both read active notes visible
+on the checkout branch. Each call checks the project binding. Tools cannot
+switch folders or write facts. The server skips recognized approvals and
+marks results as untrusted data. A client can pass results to a hosted
+model. Use a local client and model to keep the whole path local.
 
 ## What the commands do
 
@@ -122,8 +163,8 @@ It is not:
   - The pstack skills check (`memory status`,
     `memory migrate`, `memory skills status`): reads `pstack/plugin.json`
     from `github.com/cursor/plugins`, at most once a day (once an hour after
-    a failure). It runs only when Claude Code, Codex, Cursor, OpenCode, Pi or
-    Grok Build is found on the computer. `skills_check = false` in
+    a failure). It runs only when Claude Code, Codex, Cursor, OpenCode, Pi,
+    Grok Build or Antigravity CLI is found on the computer. `skills_check = false` in
     `config.toml` turns it off, except in `memory skills status`, which you
     run on purpose.
   - `memory init` for missing or partial installs and `memory skills install pstack --yes` can run
@@ -217,7 +258,7 @@ These stay, and you can remove them by hand:
 - the user cache `~/.cache/cairnkit/`;
 - the pstack skills, if you installed them: they are at user level, in
   Claude Code and in `~/.codex/skills`, `~/.cursor/skills`,
-  `~/.config/opencode/skills`, `~/.pi/agent/skills` and `~/.grok/skills`.
+  `~/.config/opencode/skills`, `~/.pi/agent/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
 
 Then remove the tool:
 
@@ -1211,8 +1252,8 @@ pstack is a set of agent skills (MIT, from `github.com/cursor/plugins`). The
 memory tool does not need it. It checks for it and keeps it current, at user
 level only. It writes nothing into a repo.
 
-- `memory skills status` says, for Claude Code, Codex, Cursor, OpenCode, Pi
-  and Grok Build, whether pstack is installed and which version. It also says
+- `memory skills status` says, for Claude Code, Codex, Cursor, OpenCode, Pi,
+  Grok Build and Antigravity CLI, whether pstack is installed and which version. It also says
   the latest version, and for each tool the installed skill count versus the
   available count (so a partial install is visible). The latest version comes
   from `pstack/plugin.json` on the `main` branch of `cursor/plugins`. The
@@ -1220,15 +1261,15 @@ level only. It writes nothing into a repo.
 - `memory skills install pstack` shows the plan. `--yes` does it. With no
   `--tool`, it updates only the tools that already have pstack. A rerun with
   nothing to do says so. To add pstack to a new tool, name it: `--tool NAME`
-  (`claude`, `codex`, `cursor`, `opencode`, `pi`, `grok`, or `all`). For
+  (`claude`, `codex`, `cursor`, `opencode`, `pi`, `grok`, `antigravity`, or `all`). For
   Claude Code it runs `claude plugin marketplace add cursor/plugins` and
   `claude plugin install pstack@cursor-plugins --scope user` (Claude loads
   the plugin's `skills/` as a unit; it does not copy into `~/.claude/skills`).
-  For Codex, Cursor, OpenCode, Pi and Grok Build it copies the skill folders
+  For Codex, Cursor, OpenCode, Pi, Grok Build and Antigravity CLI it copies the skill folders
   into that tool's native user skills directory (`~/.codex/skills`,
   `~/.cursor/skills`, `~/.config/opencode/skills` or `$OPENCODE_CONFIG_DIR/skills`,
   `~/.pi/agent/skills` or `$PI_CODING_AGENT_DIR/skills`, `~/.grok/skills` or
-  `$GROK_HOME/skills`), with the LICENSE and a marker file
+  `$GROK_HOME/skills`, and `~/.gemini/config/skills`), with the LICENSE and a marker file
   (`.pstack/install.json`: the version, the source commit, and every skill it
   owns). OpenCode also discovers `~/.claude/skills` and `~/.agents/skills`; Pi
   also discovers `~/.agents/skills`; Grok Build also discovers
