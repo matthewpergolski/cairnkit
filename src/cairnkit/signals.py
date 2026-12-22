@@ -6,18 +6,19 @@ session file (see session.py). Each event is reported once.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from cairnkit import landed, loopbreak
+from cairnkit import landed, loopbreak, ranking
 from cairnkit.beforeshell import added_in_front, take_once
 from cairnkit.clock import now, parse_time
 from cairnkit.load import active_states, changed_paths
 from cairnkit.memory import Memory
-from cairnkit.paths import current_branch, run_git, writer_name
+from cairnkit.paths import current_branch, merged_checker, run_git, writer_name
 from cairnkit.secretscan import find_secrets
 from cairnkit.selection import (
     DATA_LABEL,
@@ -39,6 +40,7 @@ from cairnkit.session import (
     tracked_files_gone,
 )
 from cairnkit.similar import analyze
+from cairnkit.state import effective_status
 
 FIX_MIN_FAILS = 2
 MAX_LINES = 5
@@ -424,7 +426,11 @@ def _newest(old: list[str], new: list[str]) -> list[str]:
 def note_prompt(memory: Memory, key: str, prompt: str) -> None:
     """Keep what a stop needs from a prompt: a correction, and the names of files the owner used."""
     state = load_state(memory, key)
-    if state is None or not prompt.strip():
+    if state is None:
+        return
+    if state.pop("prompt_match", None):
+        save_state(memory, key, state)
+    if not prompt.strip():
         return
     # A helper's report or a notification also arrives as a prompt. Its names are not the owner's.
     own = owner_typed(prompt)
@@ -440,6 +446,11 @@ def note_prompt(memory: Memory, key: str, prompt: str) -> None:
         flat = clean(own)
         text = "" if find_secrets(flat, memory.env) else flat[:PROMPT_WIDTH]
         state["correction"] = {"writes": agent_writes(memory), "text": text}
+    if own and state.get("loaded_at") and memory.config.get("proactive_recall", False):
+        with contextlib.suppress(Exception):
+            match = _prompt_match(memory, state, own)
+            if match:
+                state["prompt_match"] = match
     save_state(memory, key, state)
 
 
@@ -631,6 +642,94 @@ def _now_relevant(memory: Memory, state: dict) -> tuple[list[str], list[str]]:
     return _capped(lines, [fact["id"] for fact in facts], HINT_LINES), sorted(known | areas)
 
 
+# A prompt hook has a short deadline. Skip long pastes and bound the BM25 index.
+MAX_QUERY_CHARS = 2048
+MAX_QUERY_TERMS = 16
+MAX_CANDIDATES = 256
+MATCH_WIDTH = 480
+TASK_WORDS = frozenset(
+    [
+        "please",
+        "help",
+        "check",
+        "fix",
+        "update",
+        "change",
+        "make",
+        "add",
+        "remove",
+        "run",
+        "test",
+        "tests",
+    ]
+)
+
+
+def _unseen(memory: Memory, state: dict, only: str | None = None):
+    shown = set(state.get("shown", []))
+    shown.update(token[4:] for token in state.get("heard", []) if token.startswith("new:"))
+    visible = _for_this_branch(memory)
+    facts = memory.states.values() if only is None else [memory.states[only]]
+    merged = merged_checker(memory.project.root)
+    moment = now()
+    for fact in facts:
+        if (
+            fact["id"] not in shown
+            and fact.get("kind") in {"decision", "trap"}
+            # A one-time yes could already have landed, even with a cold landing cache.
+            and not landed.is_approval(fact)
+            and visible(fact)
+            and effective_status(fact, moment, merged)[0] == "active"
+        ):
+            yield fact
+
+
+def _prompt_match(memory: Memory, state: dict, prompt: str) -> dict | None:
+    if len(prompt) > MAX_QUERY_CHARS:
+        return None
+    terms = [
+        word
+        for word in ranking.query_terms(prompt)
+        if len(word) >= 3 and word not in ranking.STOPWORDS and word not in TASK_WORDS
+    ]
+    if not 2 <= len(terms) <= MAX_QUERY_TERMS:
+        return None
+    branch = current_branch(memory.project.root)
+    candidates = []
+    for fact in _unseen(memory, state):
+        if len(candidates) == MAX_CANDIDATES:
+            return None
+        # Match what the agent can see, never an old change reason or an internal id.
+        candidates.append(
+            {
+                "fact_id": fact["id"],
+                "text": clean(load_text(fact))[:MATCH_WIDTH],
+                "learned_at": fact["learned_at"],
+                "history": [],
+            }
+        )
+    for fact, _ in ranking.rank_facts(candidates, terms):
+        if len(ranking.matched(fact, terms)) >= 2:
+            return {"id": fact["fact_id"], "branch": branch}
+    return None
+
+
+def _take_match(memory: Memory, state: dict) -> str | None:
+    match = state.pop("prompt_match", None)
+    if not match or not memory.config.get("proactive_recall", False):
+        return None
+    if current_branch(memory.project.root) != match["branch"]:
+        return None
+    fact = next(_unseen(memory, state, match["id"]), None)
+    if not fact:
+        return None
+    text = clean(load_text(fact))
+    if len(text) > MATCH_WIDTH:
+        text = text[:MATCH_WIDTH] + "…"
+    state.setdefault("shown", []).append(fact["id"])
+    return clean(f"- [{fact['id']}] {text}")
+
+
 def news(memory: Memory, key: str) -> str | None:
     """What changed in the memory or in the work since this session last heard. Once each."""
     state = load_state(memory, key)
@@ -645,6 +744,10 @@ def news(memory: Memory, key: str) -> str | None:
     state["areas"] = areas
     if relevant:
         stored += ["These stored facts match the files you changed:", *relevant]
+    with contextlib.suppress(Exception):
+        match = _take_match(memory, state)
+        if match:
+            stored += ["Possible context for this prompt (no approval):", match]
     if stored:
         parts.append("\n".join([FRAME_HEADER, *stored, FRAME_FOOTER]))
     save_state(memory, key, state)

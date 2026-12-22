@@ -39,6 +39,7 @@ from cairnkit.clock import parse_time
 from cairnkit.memory import Memory
 from cairnkit.paths import INTEGRATION_BRANCHES, default_branch, run_git
 from cairnkit.selection import name, person_said
+from cairnkit.told_match import bare_answer
 
 CACHE_NAME = ".landed.json"
 CACHE_VERSION = 2
@@ -85,6 +86,19 @@ def one_work(text: str) -> bool:
     if _SCOPE.search(text):
         return True
     return any(not _NEGATED.search(text[: m.start()]) for m in _APPROVAL.finditer(text))
+
+
+def is_approval(state: dict) -> bool:
+    """Keep approval evidence and one-off permissions out of recalled context."""
+    words = state.get("owner_words")
+    if isinstance(words, dict) and words.get("via") in ("approval", "recs"):
+        return True
+    text = state["text"]
+    return (
+        one_work(text)
+        or bool(re.match(r"(?i)^\s*approved to\b", text))
+        or (state.get("basis") == "told" and bare_answer(text))
+    )
 
 
 def one_time(state: dict) -> bool:
