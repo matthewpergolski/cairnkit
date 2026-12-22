@@ -21,7 +21,7 @@ def test_opencode_title_is_not_an_agent_turn():
 
     title = {
         "role": "system",
-        "content": "You name conversations so the user can find them later in a list of past sessions.",
+        "content": "You name conversations so the user can find them later.",
     }
     assert not agent_request("opencode", {"messages": [title]})
     assert agent_request("opencode", {"messages": [title], "tools": [{"name": "read"}]})

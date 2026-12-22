@@ -939,6 +939,9 @@ def prompt(project: Project, flag: str | None, agent: str, payload: dict) -> int
         return 0
     lines: list[str] = []
     with contextlib.suppress(Exception), _time_budget(PROMPT_BUDGET):
+        if agent == "opencode" and payload.get("source") == "opencode-context":
+            print(_lookup_context(project, flag, str(payload.get("query") or "")))
+            return 0
         memory = Memory.open(project, flag)
         key = session_key(payload)
         with contextlib.suppress(Exception):
@@ -1062,10 +1065,6 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
     if event in ("after-shell", "post-tool"):
         return after_shell(project, flag, agent, payload)
     if event == "prompt":
-        if agent == "opencode" and payload.get("source") == "opencode-context":
-            if has_memory(project, flag):
-                print(_lookup_context(project, flag, str(payload.get("query") or "")))
-            return 0
         return prompt(project, flag, agent, payload)
     if event == "subagent-start":
         return subagent_start(project, flag, payload)
