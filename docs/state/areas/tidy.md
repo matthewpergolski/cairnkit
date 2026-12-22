@@ -21,7 +21,7 @@ diagramLinks: {}
 |---|---|
 | `autotidy` | load, facts, core |
 | `followups` | load, facts, rules, core |
-| `landed` | load, core |
+| `landed` | load, trust, core |
 | `legacy` | core |
 | `repair` | load, facts, trust, core |
 | `tidy` | load, facts, trust, setup, core |

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `proactive_recall = true` brings back one relevant decision or trap during a task.
+- `memory mcp --project /absolute/path` serves read-only search and lookup over stdio.
+- Antigravity CLI gets an experimental session-start hook and native Scrum and pstack skills.
+
+### Fixed
+
+- The OpenCode evaluation uses the project working directory so OpenCode 2 can start.
+
 ### Changed
 
 - The Grok Build row in Supported agents records hooks checked against Grok Build 1.0.104 and a live Grok Build CLI test that worked.
