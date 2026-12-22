@@ -123,3 +123,21 @@ def test_one_time_permission_never_comes_back_as_a_hint(mem, replay):
         ],
     )
     assert not replay("prompt", prompt=QUESTION)
+
+
+@pytest.mark.parametrize("delivery", ["stop", "after-shell"])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_grok_prompt_before_startup(mem, replay, monkeypatch, delivery, cancel):
+    enable(mem)
+    write_facts(mem, [FACT])
+    monkeypatch.setattr("cairnkit.hookrun.fitted_load", lambda *args, **kwargs: "short startup")
+    replay("prompt", "grok", prompt=QUESTION)
+    if cancel:
+        replay("prompt", "grok", prompt="new topic")
+    replay("session-start", "grok")
+    text = replay(
+        delivery, "grok", hookEventName="PostToolUse" if delivery == "after-shell" else "Stop"
+    )
+    assert "short startup" in text
+    assert text.count(FACT["text"]) == (0 if cancel else 1)
+    assert FACT["text"] not in replay("after-shell", "grok", hookEventName="PostToolUse")
