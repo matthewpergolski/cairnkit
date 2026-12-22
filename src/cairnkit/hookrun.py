@@ -441,7 +441,10 @@ def session_start(project: Project, flag: str | None, agent: str, payload: dict)
             if not has_memory(project, flag) and lost:
                 event = {"hook_event_name": "SessionStart", **payload}
                 _context(agent, event, f"memory: not loaded: {lost_note(lost)}")
+                return 0
         if not has_memory(project, flag):
+            if agent == "antigravity":
+                print("{}")
             return 0
     key = session_key(payload)
     fresh = payload.get("source") not in SAME_SESSION
@@ -450,13 +453,14 @@ def session_start(project: Project, flag: str | None, agent: str, payload: dict)
     text = work + _session_text(project, flag, key, same_process=same_process, reserve=len(work))
     with contextlib.suppress(Exception):  # the session must start anyway
         memory = Memory.open(project, flag)
-        with contextlib.suppress(Exception):
-            owner_evidence.note_start(memory, key, agent, payload)
+        if agent != "antigravity":
+            with contextlib.suppress(Exception):
+                owner_evidence.note_start(memory, key, agent, payload)
         if fresh:
             start_session(memory, key)
         mark_loaded(memory, key, text)
-    if agent == "cursor":
-        print(json.dumps({"additional_context": text}))
+    if agent in ("cursor", "antigravity"):
+        _context(agent, payload, text)
     elif agent == "grok":
         with contextlib.suppress(Exception):
             hold_load(Memory.open(project, flag), session_key(payload), text)
@@ -775,6 +779,8 @@ def _context(agent: str, payload: dict, text: str) -> None:
     event = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
     if agent == "cursor":
         print(json.dumps({"additional_context": text}))
+    elif agent == "antigravity":
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
     elif agent in TEXT_AGENTS:
         print(text)
     elif agent in ("claude", "codex", "grok") and event:
@@ -989,6 +995,22 @@ def pre_compact(project: Project, flag: str | None, payload: dict) -> int:
 
 
 def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
+    if agent == "antigravity":
+        payload = read_payload()
+        conversation = payload.get("conversationId")
+        workspaces = payload.get("workspacePaths")
+        if (
+            event != "session-start"
+            or payload.get("hookEventName") != "SessionStart"
+            or not isinstance(conversation, str)
+            or not conversation.strip()
+            or not isinstance(workspaces, list)
+            or str(project.root) not in workspaces
+        ):
+            print("{}")
+            return 0
+        # A start has no owner evidence, even when it includes lastUserInput.
+        return session_start(project, flag, agent, {"session_id": conversation})
     if os.environ.get("GROK_HOOK_EVENT"):
         agent = "grok"  # Grok also runs the hooks that a project keeps for other tools.
     if event in ("pre-push", "post-merge", "post-commit"):  # post-commit: a hook from 0.3.1

@@ -157,6 +157,8 @@ def _print_summary(
             print(clean_path(step))
     if "codex" in names and adapters.codex_in_use():
         print(adapters.CODEX_TRUST)
+    if "antigravity" in names:
+        print(adapters.ANTIGRAVITY_TRUST)
     if "generic" in names:
         print("For any other agent, run: memory hooks install --agent generic")
 
@@ -324,7 +326,9 @@ def run_install(
     for name in names:
         if name == "generic":
             print(adapters.generic_help())
-        if name in adapters.EXPERIMENTAL:
+        if name == "antigravity":
+            print(adapters.ANTIGRAVITY_TRUST)
+        elif name in adapters.EXPERIMENTAL:
             print(f"Note: the {name} adapter is experimental. Check it once in the tool.")
         if name == "codex" and (agent != "auto" or adapters.codex_in_use()):
             print("Codex runs project hooks only in a trusted project. Review them in /hooks.")

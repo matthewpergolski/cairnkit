@@ -14,6 +14,8 @@ breaker events rechecked 2026-10-30):
   on exit 0. Project hooks run only in a trusted project, after review in `/hooks`. `PreToolUse`
   denies as in Claude Code, and its `additionalContext` adds context that the model reads and
   does not block the call (https://learn.chatgpt.com/docs/hooks, checked 2026-11-13).
+- Antigravity CLI: `.agents/hooks.json`, a named group with a direct `SessionStart` list.
+  It reads `injectSteps` before the first model call (https://antigravity.google/docs/hooks/).
 - Cursor: `.cursor/hooks.json` (`version: 1`), events `sessionStart` (JSON `additional_context`),
   `stop` (JSON `followup_message`, capped by `loop_limit`), `postToolUse` and `postToolUseFailure`
   (JSON `additional_context`), `beforeSubmitPrompt` (JSON `continue`, no text) and `preCompact`
@@ -60,7 +62,11 @@ from cairnkit.paths import Project
 MARK = "cairnkit hook"
 # What a hook command held before the rename. Install replaces it; uninstall removes it.
 MARKS = (MARK, "project_memory hook")
-EXPERIMENTAL = {"codex", "cursor", "grok", "pi", "opencode"}
+ANTIGRAVITY_TRUST = (
+    "Antigravity CLI (experimental): review the SessionStart hook in /hooks. "
+    "Only enable hooks in workspaces you trust."
+)
+EXPERIMENTAL = {"antigravity", "codex", "cursor", "grok", "pi", "opencode"}
 CODEX_TRUST = "Codex: approve the hooks once with /hooks, because Codex asks for trust itself."
 
 
@@ -216,6 +222,41 @@ class NestedAdapter(Adapter):
             hooks.setdefault(event, []).append(group)
         for event, groups in self._tool_groups().items():
             hooks.setdefault(event, []).extend(groups)
+        return data
+
+
+class AntigravityAdapter(Adapter):
+    """Native .agents/hooks.json maps names to events with direct command handlers."""
+
+    def remove(self, data: dict) -> dict:
+        if "cairnkit" not in data:
+            return data
+        group = data["cairnkit"]
+        handlers = group.get("SessionStart", [])
+        if not isinstance(handlers, list):
+            raise TypeError
+        kept = [
+            h
+            for h in handlers
+            if not str(h.get("command", "")).endswith(
+                " -m cairnkit hook session-start --agent antigravity"
+            )
+        ]
+        if len(kept) == len(handlers):
+            return data
+        if kept:
+            group["SessionStart"] = kept
+        else:
+            del group["SessionStart"]
+        if not group:
+            del data["cairnkit"]
+        return data
+
+    def add(self, data: dict) -> dict:
+        group = self.remove(data).setdefault("cairnkit", {})
+        group.setdefault("SessionStart", []).append(
+            {"type": "command", "command": hook_command("session-start", self.name), "timeout": 10}
+        )
         return data
 
 
@@ -510,6 +551,7 @@ ADAPTERS: dict[str, Adapter] = {
     "codex": NestedAdapter(
         "codex", ".codex/hooks.json", "startup|resume|clear|compact", before_shell=True
     ),
+    "antigravity": AntigravityAdapter("antigravity", ".agents/hooks.json"),
     "cursor": CursorAdapter("cursor", ".cursor/hooks.json"),
     # Grok Build also runs a project's Claude Code and Cursor hooks. See detect().
     "grok": NestedAdapter(
@@ -525,6 +567,7 @@ ADAPTERS: dict[str, Adapter] = {
 BINARIES = {
     "claude": "claude",
     "codex": "codex",
+    "antigravity": "agy",
     "cursor": "cursor-agent",
     "grok": "grok",
     "pi": "pi",
@@ -535,6 +578,14 @@ BINARIES = {
 def detect(project: Project) -> list[str]:
     found = []
     for name in ADAPTERS:
+        if name == "antigravity":
+            rel = ADAPTERS[name].rel
+            if shutil.which(BINARIES[name]) or any(
+                not behind_link(root, rel) and holds_ours(root / rel)
+                for root in {project.main_root, project.root}
+            ):
+                found.append(name)
+            continue
         folder = "." + name
         if (
             (project.main_root / folder).is_dir()
@@ -713,7 +764,7 @@ def stale_hooks(project: Project, matches: Callable[[str], object]) -> list[Stal
                 data = _read(project.root / rel)
             except BadConfig:
                 continue
-            hooks = data.get("hooks")
+            hooks = data.get("cairnkit" if adapter.name == "antigravity" else "hooks")
             for event, groups in hooks.items() if isinstance(hooks, dict) else []:
                 for command in _commands(groups):
                     if matches(command):
