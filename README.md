@@ -1463,7 +1463,9 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 | Cursor | `sessionStart`: `additional_context` | `stop`: `followup_message`, `loop_limit: 1` | `beforeSubmitPrompt` reads the prompt. `postToolUse` for `Shell`, `Write` and `Delete` adds `additional_context`, and `postToolUseFailure` counts failures. | `preCompact` holds a load for the next of those tool results, or for stop | None |
 | Grok Build | `SessionStart` has no matcher. A session starts with source `new` or `load`, so `startup`, `resume`, `clear` and `compact` never match. It reads only `systemMessage`, so the load waits for the first tool result | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
 | Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` and `tool_result` for `bash` | `session_compact`; the load goes out at the next `before_agent_start` | None |
-| OpenCode | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` and `tool.execute.after` for `bash` | `session.compacted` reloads | None |
+| Antigravity CLI | `SessionStart` supplies lookup context | None | None | None | None |
+| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request | Next request | Session directory must match |
+| OpenCode 1 | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` and `tool.execute.after` for `bash` | `session.compacted` reloads | None |
 | Generic | `python -P -m cairnkit hook session-start` prints text | `... hook stop` exits 1 with a message on stderr | None | None | None |
 
 **Long sessions.** News covers facts from other branches, auto-tidy changes, and
@@ -1476,13 +1478,13 @@ So when a stored fact holds the same command behind a setting or a wrapper that 
 such as `REPORT_LOCALE=C sh report.sh` for `sh report.sh`, the hook stops that call once and gives
 the fact as the reason. A fact that only names the file does not count. Each fact stops one call
 in a session, and the next call runs, whatever it is. The hook never allows a call, so the
-person's own approval still applies. Claude Code, Codex, Pi and OpenCode have this hook. Cursor
+person's own approval still applies. Claude Code, Codex, Pi and OpenCode 1 have this hook. Cursor
 blocks a call on a reply that its schema does not know, and Grok Build reads another reply shape,
 so neither gets it. A context line is no answer: Claude Code adds it with the tool result, after
 the command ran.
 
 **The shared git stash.** All checkouts of a repo share one stash list, so a `git stash pop` in one
-worktree can take the entry of another. On Claude Code, Codex, Pi and OpenCode, the first `git stash`
+worktree can take the entry of another. On Claude Code, Codex, Pi and OpenCode 1, the first `git stash`
 command of each agent in a session that can take or lose an entry of other work is refused, while
 another session or a helper in another checkout is live (the markers of **Live work**). That is
 `clear`, a `pop`, `apply` or `drop` of the top entry, and a push with no message, which a bare pop
@@ -1618,7 +1620,7 @@ A repeated failing command is a loop. After the same command fails 3 times, the
 hook tells the agent to stop retrying it, find the cause, search the memory, or ask
 the person. Claude Code, Cursor and Grok Build report a failure with
 `PostToolUseFailure` or `postToolUseFailure`. Codex reports the exit code in the
-text of `PostToolUse`. Pi and OpenCode report `bash` results from their adapters. The
+text of `PostToolUse`. Pi and OpenCode 1 report `bash` results from their adapters. The
 generic adapter cannot see a command. `stop` still shows the nudge when something
 else recorded the streak.
 

@@ -610,7 +610,13 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 | Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
 | Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 
-A JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
+Antigravity CLI uses a named `cairnkit` group in `.agents/hooks.json`.
+Its `SessionStart` list contains the command directly. A start needs a
+conversation ID and a workspace path matching the checkout root. The reply
+places lookup context in `injectSteps[].systemMessage.systemMessage`.
+The adapter ignores `lastUserInput` and records no owner evidence.
+
+For the table above, a JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
 CMD, "timeout": N}]}`, except in Cursor, where an entry is `{"command": CMD, "timeout":
 N}`. A hook entry belongs to the tool when its command holds `cairnkit hook`, or the
 old `project_memory hook`. Install first removes the entries that belong to the tool,
@@ -623,7 +629,8 @@ changed.
 | Agent | File | Tool events and hook events |
 |---|---|---|
 | Pi | `.pi/extensions/cairnkit.ts` | `session_start` and `session_compact`: `session-start`, held until the next prompt. `before_agent_start`: `prompt`, then returns a hidden message with the held load and the news. `tool_call` for `bash`: `before-shell`, and a reply returns `{ block: true, reason }`. `tool_result` for `bash`: `after-shell`. `agent_end`: `stop`, sent once as a follow-up that starts a turn. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | `session.created` and `session.compacted`: `session-start`, sent with `noReply`. `session.idle`: `stop`, sent once as a prompt. `tool.execute.before` for `bash`: `before-shell`, and a reply is thrown as an error, which stops the call. `tool.execute.after` for `bash`: `after-shell`, sent with `noReply`. |
+| OpenCode 2 | `.opencode/plugins/cairnkit.js` | The default export registers a `context` hook. It checks the session directory and calls `prompt` with source `opencode-context` for lookup only. |
+| OpenCode 1 | `.opencode/plugins/cairnkit.js` | `session.created` and `session.compacted`: `session-start`, sent with `noReply`. `session.idle`: `stop`, sent once as a prompt. `tool.execute.before` for `bash`: `before-shell`, and a reply is thrown as an error, which stops the call. `tool.execute.after` for `bash`: `after-shell`, sent with `noReply`. |
 
 ### `tool-version.json`
 
