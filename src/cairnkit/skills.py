@@ -227,7 +227,12 @@ def detected(tool: str) -> bool:
 
 def looked_for() -> str:
     """Short list of home folders status/install search for."""
-    return ", ".join(str(tool_home(t)).replace(str(Path.home()), "~") for t in TOOLS)
+    return ", ".join(
+        "agy or ~/.gemini/antigravity-cli"
+        if t == "antigravity"
+        else str(tool_home(t)).replace(str(Path.home()), "~")
+        for t in TOOLS
+    )
 
 
 def _marker(tool: str) -> dict:

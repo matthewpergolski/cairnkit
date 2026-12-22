@@ -127,7 +127,10 @@ class World:
     def find(self, *tools):
         """Create the user-level home folder that means each tool is present."""
         for tool in tools:
-            skills.tool_home(tool).mkdir(parents=True, exist_ok=True)
+            folder = skills.tool_home(tool)
+            if tool == "antigravity":
+                folder = self.home / ".gemini" / "antigravity-cli"
+            folder.mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture
