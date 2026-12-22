@@ -8,13 +8,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cairnkit import __version__, plainfile
-from cairnkit.landed import is_approval
-from cairnkit.load import active_states
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import Project, find_project, project_key, read_identity, resolve_memory_dir
 from cairnkit.ranking import query_terms, rank_facts
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean
-from cairnkit.signals import _for_this_branch
+from cairnkit.signals import lookup_facts
 from cairnkit.store import fact_files
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -74,8 +72,7 @@ def _notes(binding: Binding, key: str, value: str) -> dict:
     ):
         raise MemoryMissing
     memory = Memory.open(project, str(folder))
-    visible = _for_this_branch(memory)
-    states = [s for s in active_states(memory) if visible(s) and not is_approval(s)]
+    states = lookup_facts(memory)
     if key == "query":
         notes = [s for s, _ in rank_facts(states, query_terms(value))[:5]]
         limit = 400

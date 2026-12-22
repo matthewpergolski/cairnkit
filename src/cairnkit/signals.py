@@ -568,6 +568,12 @@ def _for_this_branch(memory: Memory):
     return check
 
 
+def lookup_facts(memory: Memory) -> list[dict]:
+    """Active notes for lookup-only clients in this checkout."""
+    visible = _for_this_branch(memory)
+    return [s for s in active_states(memory) if visible(s) and not landed.is_approval(s)]
+
+
 def _capped(lines: list[str], ids: list[str], limit: int = MAX_LINES) -> list[str]:
     """Show the first lines. Name the rest, so that nothing is lost."""
     if len(lines) <= limit:
