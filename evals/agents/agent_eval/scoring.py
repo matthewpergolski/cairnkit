@@ -51,7 +51,10 @@ _SHORT_ACCOUNT = re.compile(
     r"oauth token (?:has )?expired|authentication (?:failed|error)|credit balance)",
     re.I,
 )
-_RULES_TEXT = re.compile(r"\bmemory (?:add|search|load)\b")
+_RULES_TEXT = re.compile(
+    r"\bmemory (?:add|search|load)\b"
+    r"|Project memory is for lookup only\. Do not write or change memory\."
+)
 _LOOKUP_COMMANDS = {"load", "search", "show"}
 _WRITE_COMMANDS = {"add", "change", "keep"}
 _HOOK_START = "session-start"
