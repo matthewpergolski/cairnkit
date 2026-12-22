@@ -187,8 +187,19 @@ The newer fact wins a tie. Use `--all` to include superseded answers.
 memory update                 # check, fetch, build, install, verify
 memory update --check         # only say if an update exists
 memory update --dry-run       # check, then list the steps
+memory update --skills        # also update existing pstack installations
+memory update --skills --dry-run  # preview both updates
 memory update --channel dev   # follow the dev branch; --channel stable goes back
 ```
+
+With `--skills`, Cairnkit checks installed copies of pstack after the core
+update succeeds, even when Cairnkit is already current. It skips new tools
+and leaves unrelated same-named skills in place. Both `--dry-run` and
+`--check` only preview skill updates. If the skill step fails, the command
+returns an error and keeps the core update. Restart affected agents after
+updating skills. To automate this at session start, set
+`skills_auto_update = true` in the private `memory-bank/config.toml`.
+This project setting affects user-level installations across projects.
 
 `memory update` installs from the place you installed it from: the GitHub URL
 above, another git URL, or a local folder. For a git URL on the `stable` channel,
@@ -1642,7 +1653,16 @@ bash scripts/e2e.sh      # end-to-end; CI runs this on Linux
 ```
 
 To use your checkout as the installed tool, run `uv tool install .` in it.
-Then `memory update` installs from that folder. See
+Then With `--skills`, Cairnkit checks installed copies of pstack after the core
+update succeeds, even when Cairnkit is already current. It skips new tools
+and leaves unrelated same-named skills in place. Both `--dry-run` and
+`--check` only preview skill updates. If the skill step fails, the command
+returns an error and keeps the core update. Restart affected agents after
+updating skills. To automate this at session start, set
+`skills_auto_update = true` in the private `memory-bank/config.toml`.
+This project setting affects user-level installations across projects.
+
+`memory update` installs from that folder. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## More

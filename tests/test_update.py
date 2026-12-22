@@ -1425,5 +1425,5 @@ def test_combined_update_checks_skills_even_when_memory_is_current(machine, monk
 
 def test_combined_update_stops_on_bad_source(machine, monkeypatch):
     monkeypatch.setattr("cairnkit.skills.run_install", lambda *args: pytest.fail("touched skills"))
-    (machine.source / "dirty").write_text("local changes")
+    (machine.source / "pyproject.toml").write_text("local changes")
     assert main(["update", "--skills"]) == 1

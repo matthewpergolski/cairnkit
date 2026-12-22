@@ -183,6 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--yes", action="store_true", help="do it; without this, only show the plan")
 
     p = sub.add_parser("update", help="install the newest memory from its source")
+    p.add_argument("--skills", action="store_true", help="also update existing pstack installs")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="only say if an update exists")
     mode.add_argument("--dry-run", action="store_true", help="check, then list the steps")
@@ -593,7 +594,10 @@ def run(args) -> int:
     from cairnkit.writing import Refused, add_fact, change_fact, fail, keep_fact, purge_fact
 
     if args.command == "update":
-        return run_update(args.source, args.check, args.dry_run, args.channel, plain=args.plain)
+        code = run_update(args.source, args.check, args.dry_run, args.channel, plain=args.plain)
+        if code or not args.skills:
+            return code
+        return skills_module.run_install(None, not (args.check or args.dry_run))
     if args.command == "mcp":
         from cairnkit.mcp_server import run_mcp
 
