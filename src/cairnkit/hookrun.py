@@ -1041,7 +1041,13 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
             or not isinstance(conversation, str)
             or not conversation.strip()
             or not isinstance(workspaces, list)
-            or str(project.root) not in workspaces
+            or not any(
+                isinstance(path, str)
+                and os.path.isabs(path)
+                and os.path.isdir(path)
+                and project.root.samefile(path)
+                for path in workspaces
+            )
         ):
             print("{}")
             return 0

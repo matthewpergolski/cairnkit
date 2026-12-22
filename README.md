@@ -48,7 +48,7 @@ hooks, so the tool writes the Grok adapter only when neither of those is found.
 | Grok Build | `.grok/hooks/cairnkit.json` | Hooks checked against Grok Build 1.0.104 (2026-12-06). A live Grok Build CLI test worked. |
 | Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
 | OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider. Version 1 keeps the original hooks. |
-| Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. Tested with [documented hook payloads](https://antigravity.google/docs/hooks/?tab=cli). Check `/hooks` in a trusted workspace. |
+| Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. A signed-in CLI 1.6.2 run recalled a synthetic decision on macOS. Check `/hooks` in a trusted workspace. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
 
 `memory instructions --write-instructions` is optional. It writes the rules block
