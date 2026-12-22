@@ -141,3 +141,12 @@ def test_grok_prompt_before_startup(mem, replay, monkeypatch, delivery, cancel):
     assert "short startup" in text
     assert text.count(FACT["text"]) == (0 if cancel else 1)
     assert FACT["text"] not in replay("after-shell", "grok", hookEventName="PostToolUse")
+
+
+def test_grok_prompt_after_start_before_first_stop(mem, replay):
+    enable(mem)
+    replay("session-start", "grok")
+    write_facts(mem, [FACT])
+    replay("prompt", "grok", prompt=QUESTION)
+    assert FACT["text"] in replay("stop", "grok", hookEventName="Stop")
+    assert FACT["text"] not in replay("after-shell", "grok", hookEventName="PostToolUse")
