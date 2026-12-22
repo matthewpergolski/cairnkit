@@ -605,8 +605,8 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 
 | Agent | File | Events and hook events |
 |---|---|---|
-| Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
-| Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. |
+| Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact\|new\|load`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
+| Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. The start matcher omits the Grok sources `new` and `load`. |
 | Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
 | Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 

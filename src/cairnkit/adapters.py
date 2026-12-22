@@ -559,7 +559,7 @@ ADAPTERS: dict[str, Adapter] = {
     "claude": NestedAdapter(
         "claude",
         ".claude/settings.local.json",
-        "startup|resume|clear|compact",
+        "startup|resume|clear|compact|new|load",
         shared=(".claude/settings.json",),
         failure_events=("PostToolUseFailure",),
         before_shell=True,

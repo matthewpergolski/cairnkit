@@ -45,7 +45,7 @@ hooks, so the tool writes the Grok adapter only when neither of those is found.
 | Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
 | Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. No verified real run, because of the trust step and account errors. |
 | Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
-| Grok Build | `.grok/hooks/cairnkit.json` | Hooks checked against Grok Build 1.0.104 (2026-12-06). A live Grok Build CLI test worked. |
+| Grok Build | `.grok/hooks/cairnkit.json` | Grok Build 1.0.116 received a reminder through the shared Claude Code hook with a local test provider. |
 | Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
 | OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider. Version 1 keeps the original hooks. |
 | Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. A signed-in CLI 1.6.2 run recalled a synthetic decision on macOS. Check `/hooks` in a trusted workspace. |
@@ -1463,7 +1463,7 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 | Claude Code | `SessionStart`: stdout goes into the context | `Stop`: `{"decision": "block"}` makes the agent continue once | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse`, `PostToolUseFailure` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Codex | `SessionStart`: stdout goes into the context | `Stop`: JSON `{"decision": "block"}` | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Cursor | `sessionStart`: `additional_context` | `stop`: `followup_message`, `loop_limit: 1` | `beforeSubmitPrompt` reads the prompt. `postToolUse` for `Shell`, `Write` and `Delete` adds `additional_context`, and `postToolUseFailure` counts failures. | `preCompact` holds a load for the next of those tool results, or for stop | None |
-| Grok Build | `SessionStart` has no matcher. A session starts with source `new` or `load`, so `startup`, `resume`, `clear` and `compact` never match. It reads only `systemMessage`, so the load waits for the first tool result | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
+| Grok Build | The native start has no matcher. The shared Claude Code start accepts `new` and `load`. The load waits for a tool result or stop | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
 | Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` and `tool_result` for `bash` | `session_compact`; the load goes out at the next `before_agent_start` | None |
 | Antigravity CLI | `SessionStart` supplies lookup context | None | None | None | None |
 | OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request | Next request | Session directory must match |
