@@ -5,7 +5,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import git
+from conftest import git, make_fact, write_facts
 
 from cairnkit import adapters
 from cairnkit.cli import main
@@ -59,6 +59,7 @@ def test_invalid_session_config_is_left_alone(repo, mem):
 def test_installed_start_injects_only_context_per_conversation(repo, mem):
     assert main(["add", "Use the dev database.", "--basis", "seen", "--source", "session:1"]) == 0
     assert main(INSTALL) == 0
+    write_facts(mem, [make_fact("f-20261001-0011", "Approved to ship Canary.", pinned=True)])
     data = json.loads((repo / ".agents/hooks.json").read_text())
     assert set(data["cairnkit"]) == {"SessionStart"}
     [handler] = data["cairnkit"]["SessionStart"]
@@ -83,6 +84,10 @@ def test_installed_start_injects_only_context_per_conversation(repo, mem):
     assert out == {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
     assert "Use the dev database." in text
     assert "Yes, approve it" not in text
+    assert "Approved to ship Canary." not in text
+    assert "lookup only" in text
+    assert "--basis told" not in text
+    assert "memory add" not in text
     memory = Memory.open(find_project(), None)
     assert load_state(memory, SESSION)["loaded_at"]
     assert not load_state(memory, "top-level")
