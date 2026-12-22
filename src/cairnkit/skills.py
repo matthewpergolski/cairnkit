@@ -811,6 +811,9 @@ def run_install(tool: str | None, yes: bool, adopt: bool = False) -> int:
         if row.tool in wanted and _row_needs_install(row, latest, available, adopt)
     ]
     if not todo:
+        if latest is None:
+            print("error: latest pstack version unknown. Retry when online.")
+            return 1
         names = ", ".join(TOOLS[t] for t in wanted)
         print(f"Nothing to do. pstack is up to date for: {names}.")
         return 0

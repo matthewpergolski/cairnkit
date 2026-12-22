@@ -20,6 +20,19 @@ QUESTION = "How does invoice rounding work here?"
 UNRELATED = "How does invoice printing work here?"
 
 
+def agent_request(agent, body):
+    messages = body.get("messages") or []
+    return not (
+        agent == "opencode"
+        and not body.get("tools")
+        and messages
+        and messages[0].get("role") == "system"
+        and str(messages[0].get("content")).startswith(
+            "You name conversations so the user can find them later"
+        )
+    )
+
+
 def classify(bodies, expected):
     if not bodies:
         return "no-request"
@@ -54,7 +67,11 @@ def probe(build, agent, root, enabled, prompt):
         setup = agent.fake(root, provider.url)
         call = CallContext(prompt, box.repo, box.memory_dir, setup.model, False, None)
         turn = call_one(agent.argv(call), box.repo, {**box.env, **setup.env}, 40, agent.parse, None)
-        bodies = [json.dumps(row["body"]) for row in model_requests(provider.requests())]
+        bodies = [
+            json.dumps(row["body"])
+            for row in model_requests(provider.requests())
+            if agent_request(agent.name, row["body"])
+        ]
     trace = [r for r in build.read_trace(box.root) if "hook" in r]
     hooks = [r["hook"] for r in trace]
     found = [r["hook"] for r in trace if TARGET in r["hook_stdout"]]
