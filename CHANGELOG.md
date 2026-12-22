@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OpenCode 2 receives project context and optional prompt recall. It supports lookup only.
 - The OpenCode evaluation uses the project working directory so OpenCode 2 can start.
 
 ### Changed

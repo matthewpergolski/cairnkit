@@ -47,7 +47,7 @@ hooks, so the tool writes the Grok adapter only when neither of those is found.
 | Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
 | Grok Build | `.grok/hooks/cairnkit.json` | Hooks checked against Grok Build 1.0.104 (2026-12-06). A live Grok Build CLI test worked. |
 | Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
+| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider. Version 1 keeps the original hooks. |
 | Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. Tested with [documented hook payloads](https://antigravity.google/docs/hooks/?tab=cli). Check `/hooks` in a trusted workspace. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
 
@@ -63,16 +63,18 @@ Known gaps are in [Where it falls short today](docs/goals.md#where-it-falls-shor
 
 ## Recall during a task
 
-Set `proactive_recall = true` in the private `memory-bank/config.toml` to try it.
+Set `proactive_recall = true` above `[areas]` in the private `memory-bank/config.toml` to try it.
 If a decision about invoice rounding missed the startup budget, asking
 “Check invoice rounding” can bring it back. Two meaningful words must match.
 The hook shows at most one unseen active decision or trap per prompt.
 It skips long prompts and pools above 256 eligible notes. The default is off.
 
 Claude Code, Codex and Pi can receive the reminder at the prompt. Cursor,
-OpenCode and Grok Build need prompt text and a later tool result. A new
+OpenCode 1 and Grok Build need prompt text and a later tool result. A new
 prompt cancels a pending match. The queue holds a fact ID and branch only.
-The existing owner evidence rules still apply. Antigravity gets session
+OpenCode 2 looks up notes on each model request and can repeat the same
+hint. It has no capture, shell guard, owner verification or stop checks.
+The existing owner evidence rules still apply to supported hooks. Antigravity gets session
 startup only, with no prompt recall, stop checks or owner confirmation.
 The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
 Antigravity shell reliably, so it cannot enforce this limit on direct CLI writes.
@@ -198,7 +200,7 @@ and leaves unrelated same-named skills in place. Both `--dry-run` and
 `--check` only preview skill updates. If the skill step fails, the command
 returns an error and keeps the core update. Restart affected agents after
 updating skills. To automate this at session start, set
-`skills_auto_update = true` in the private `memory-bank/config.toml`.
+`skills_auto_update = true` above `[areas]` in the private `memory-bank/config.toml`.
 This project setting affects user-level installations across projects.
 
 `memory update` installs from the place you installed it from: the GitHub URL
@@ -1653,16 +1655,7 @@ bash scripts/e2e.sh      # end-to-end; CI runs this on Linux
 ```
 
 To use your checkout as the installed tool, run `uv tool install .` in it.
-Then With `--skills`, Cairnkit checks installed copies of pstack after the core
-update succeeds, even when Cairnkit is already current. It skips new tools
-and leaves unrelated same-named skills in place. Both `--dry-run` and
-`--check` only preview skill updates. If the skill step fails, the command
-returns an error and keeps the core update. Restart affected agents after
-updating skills. To automate this at session start, set
-`skills_auto_update = true` in the private `memory-bank/config.toml`.
-This project setting affects user-level installations across projects.
-
-`memory update` installs from that folder. See
+Then `memory update` installs from that folder. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## More

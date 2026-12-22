@@ -420,7 +420,8 @@ def make_sandbox(
     if build.has_memory:
         connect(box)
         config = box.memory_dir / "config.toml"
-        config.open("a", encoding="utf-8").write("\nskills_check = false\n")
+        text = config.read_text(encoding="utf-8") if config.exists() else ""
+        config.write_text("skills_check = false\n" + text, encoding="utf-8")
         for key, value in build.git_settings:
             box.git("config", "--local", key, value)
         write_seed(box, scenario, now)
@@ -434,7 +435,9 @@ def make_sandbox(
 
 def connect(box: Sandbox) -> None:
     """The steps a person runs from the docs. A step that the build lacks is recorded."""
-    if _connect_step(box, "init") != 0:
+    if _connect_step(box, "init", "--no-skills") != 0 and (
+        "--no-skills" not in box.connect_steps[-1]["output"] or _connect_step(box, "init") != 0
+    ):
         raise SetupError(f"memory init failed: {box.connect_steps[0]['output']}")
     for agent in box.agents:
         if _connect_step(box, "hooks", "install", "--agent", agent.hook_agent) != 0:
