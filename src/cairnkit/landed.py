@@ -38,7 +38,7 @@ from cairnkit import deadline, plainfile
 from cairnkit.clock import parse_time
 from cairnkit.memory import Memory
 from cairnkit.paths import INTEGRATION_BRANCHES, default_branch, run_git
-from cairnkit.selection import name, person_said
+from cairnkit.selection import load_text, name, person_said
 from cairnkit.told_match import bare_answer
 
 CACHE_NAME = ".landed.json"
@@ -93,11 +93,11 @@ def is_approval(state: dict) -> bool:
     words = state.get("owner_words")
     if isinstance(words, dict) and words.get("via") in ("approval", "recs"):
         return True
-    text = state["text"]
-    return (
+    return any(
         one_work(text)
         or bool(re.match(r"(?i)^\s*approved to\b", text))
         or (state.get("basis") == "told" and bare_answer(text))
+        for text in {state["text"], load_text(state)}
     )
 
 
