@@ -1399,3 +1399,31 @@ def test_sha_refusal_retries_the_tag_ref(machine, monkeypatch, capsys, tmp_path)
     assert machine.record()["commit"] == shas["B"]
     built = (machine.log.parent / "uv.log.built").read_text().split()
     assert "only-on-b.txt" in built and "only-on-c.txt" not in built
+
+
+@pytest.mark.parametrize("flag", ["--dry-run", "--check"])
+def test_combined_update_previews_installed_skills(machine, monkeypatch, flag):
+    calls = []
+    monkeypatch.setattr(
+        "cairnkit.skills.run_install", lambda tool, yes: calls.append((tool, yes)) or 0
+    )
+    assert main(["update", "--skills", flag]) == 0
+    assert calls == [(None, False)]
+    assert not machine.uv_calls()
+
+
+def test_combined_update_checks_skills_even_when_memory_is_current(machine, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "cairnkit.skills.run_install", lambda tool, yes: calls.append((tool, yes)) or 1
+    )
+    assert main(["update"]) == 0
+    assert calls == []
+    assert main(["update", "--skills"]) == 1
+    assert calls == [(None, True)]
+
+
+def test_combined_update_stops_on_bad_source(machine, monkeypatch):
+    monkeypatch.setattr("cairnkit.skills.run_install", lambda *args: pytest.fail("touched skills"))
+    (machine.source / "dirty").write_text("local changes")
+    assert main(["update", "--skills"]) == 1
