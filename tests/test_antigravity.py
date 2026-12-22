@@ -119,3 +119,16 @@ def test_prompt_cannot_record_approvals(repo, mem, capsys, monkeypatch):
     assert main(["hook", "prompt", "--agent", "antigravity"]) == 0
     assert json.loads(capsys.readouterr().out) == {}
     assert not evidence_path(Memory.open(find_project(), None), SESSION).exists()
+
+
+def test_workspace_alias_resolves_to_checkout_root(repo, mem, monkeypatch, capsys):
+    alias = repo.parent / "alias"
+    alias.symlink_to(repo, target_is_directory=True)
+    for path in (repo.parent, ".", alias):
+        event = dict(
+            hookEventName="SessionStart", conversationId=SESSION, workspacePaths=[str(path)]
+        )
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+        capsys.readouterr()
+        assert main(["hook", "session-start", "--agent", "antigravity"]) == 0
+        assert ("injectSteps" in json.loads(capsys.readouterr().out)) == (path == alias)
