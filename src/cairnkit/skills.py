@@ -38,6 +38,7 @@ TOOLS = {
     "opencode": "OpenCode",
     "pi": "Pi",
     "grok": "Grok Build",
+    "antigravity": "Antigravity CLI",
 }
 FRESH = timedelta(days=1)
 FRESH_AFTER_FAILURE = timedelta(hours=1)
@@ -187,6 +188,8 @@ def tool_home(tool: str) -> Path:
         if os.environ.get("PI_CODING_AGENT_DIR"):
             return _pi_agent_dir()
         return Path.home() / ".pi"
+    if tool == "antigravity":
+        return Path.home() / ".gemini" / "config"
     if tool == "grok":
         return _grok_home()
     return Path.home() / f".{tool}"
@@ -217,6 +220,8 @@ def user_install_path(path: Path) -> bool:
 
 
 def detected(tool: str) -> bool:
+    if tool == "antigravity":
+        return _which("agy") is not None or (Path.home() / ".gemini" / "antigravity-cli").is_dir()
     return tool_home(tool).is_dir()
 
 
