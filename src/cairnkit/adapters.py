@@ -534,6 +534,24 @@ export const CairnkitMemory = async ({ client, directory }) => {
     },
   };
 };
+
+export default {
+  id: "cairnkit",
+  server: CairnkitMemory,
+  async setup(ctx) {
+    const directory = ctx.location.directory;
+    await ctx.session.hook("context", async (event) => {
+      const session = await ctx.session.get({ sessionID: event.sessionID }).catch(() => null);
+      if (!directory || session?.location?.directory !== directory) return;
+      const last = event.messages.at(-1);
+      const query = last?.role === "user" && Array.isArray(last.content)
+        ? last.content.filter((part) => part.type === "text").map((part) => part.text).join("\\n")
+        : "";
+      const text = hook("prompt", { source: "opencode-context", query }, directory);
+      if (text) event.system.push({ type: "text", text });
+    });
+  },
+};
 """
 
 

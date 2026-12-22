@@ -720,6 +720,15 @@ def _prompt_match(memory: Memory, state: dict, prompt: str) -> dict | None:
     return None
 
 
+def lookup_hint(memory: Memory, shown: list[dict], query: str) -> str | None:
+    """A stateless lookup never records the prompt as owner evidence."""
+    if not query or not memory.config.get("proactive_recall"):
+        return None
+    state = {"shown": [fact["id"] for fact in shown]}
+    state["prompt_match"] = _prompt_match(memory, state, owner_typed(query))
+    return _take_match(memory, state)
+
+
 def _take_match(memory: Memory, state: dict) -> str | None:
     match = state.pop("prompt_match", None)
     if not match or not memory.config.get("proactive_recall", False):

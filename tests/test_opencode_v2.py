@@ -32,9 +32,11 @@ def test_model_context_is_scoped_and_recall_is_optional(repo, mem, enabled):
     if not node:
         pytest.skip("node needed to run the installed plugin")
     if enabled:
-        (mem / "config.toml").write_text("proactive_recall = true\\n")
+        (mem / "config.toml").write_text("proactive_recall = true\n")
     facts = [
-        make_fact("f-20260101-0001", "Invoice rounding uses cents.", kind="decision"),
+        make_fact(
+            "f-20260101-0001", "Invoice rounding uses cents." + " line" * 100, kind="decision"
+        ),
         make_fact("f-20260101-0002", "Approved to deploy invoice rounding.", kind="decision"),
         make_fact("f-20260101-0003", "Project canary.", pinned=True),
     ]
@@ -42,9 +44,9 @@ def test_model_context_is_scoped_and_recall_is_optional(repo, mem, enabled):
         facts.append(
             make_fact(
                 f"f-20260501-{i:04d}",
-                "Newer note " * 40,
-                learned_at="2026-11-01T12:00:00Z",
-                kind="decision",
+                f"Newer note {i} " * 24,
+                learned_at="2026-11-01T12:00:00+00:00",
+                kind="trap",
             )
         )
     write_facts(mem, facts)
