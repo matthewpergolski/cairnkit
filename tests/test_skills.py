@@ -1137,3 +1137,11 @@ def test_antigravity_uses_native_skills_only(world, capsys, monkeypatch):
     for name in ("poteto-mode", "scrum"):
         assert (base / name / "SKILL.md").is_file()
     assert not (world.home / ".agents").exists()
+
+
+def test_missing_version_cannot_confirm_an_update(world, capsys):
+    world.mark("pi", "0.15.49")
+    world.latest = None
+    code, out = run(capsys, "skills", "install", "pstack", "--yes")
+    assert code == 1
+    assert "unknown" in out and "up to date" not in out

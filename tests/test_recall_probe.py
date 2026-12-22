@@ -14,3 +14,15 @@ def test_probe_requires_connection_and_checks_actual_turn():
     assert classify([START, TARGET], True) == "later"
     assert classify([START + TARGET], False) == "noise"
     assert classify([START + "Possible context for this prompt"], False) == "noise"
+
+
+def test_opencode_title_is_not_an_agent_turn():
+    from recall_probe import agent_request
+
+    title = {
+        "role": "system",
+        "content": "You name conversations so the user can find them later in a list of past sessions.",
+    }
+    assert not agent_request("opencode", {"messages": [title]})
+    assert agent_request("opencode", {"messages": [title], "tools": [{"name": "read"}]})
+    assert agent_request("opencode", {"messages": [{"role": "user", "content": title["content"]}]})
