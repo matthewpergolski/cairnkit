@@ -11,13 +11,7 @@ from conftest import make_fact, write_facts
 @pytest.fixture
 def server(repo, mem):
     with subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "from cairnkit.mcp_server import run_mcp; "
-            "from pathlib import Path; import sys; sys.exit(run_mcp(Path(sys.argv[1])))",
-            str(repo),
-        ],
+        [sys.executable, "-m", "cairnkit", "mcp", "--project", str(repo)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -135,3 +129,26 @@ def test_bad_requests_do_not_stop_server(repo, mem):
     *errors, pong = map(json.loads, run.stdout.splitlines())
     assert [response["error"]["code"] for response in errors] == [-32700, -32700, -32600]
     assert pong == {"jsonrpc": "2.0", "result": {}, "id": 1}
+
+
+def test_read_masks_secrets(server, mem):
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    write_facts(mem, [make_fact("old", "rotate " + token)])
+    result = server("tools/call", name="cairnkit_recall", arguments={"id": "old"})["result"]
+    assert token not in str(result)
+    assert "rotate" in result["content"][0]["text"]
+
+
+def test_foreign_memory_dir_refused(repo, mem, tmp_path, monkeypatch):
+    monkeypatch.setenv("MEMORY_DIR", str(mem))
+    other = tmp_path / "other"
+    other.mkdir()
+    run = subprocess.run(
+        [sys.executable, "-m", "cairnkit", "mcp", "--project", str(other)],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert run.returncode != 0 and not run.stdout
+    assert "memory init" in run.stderr
