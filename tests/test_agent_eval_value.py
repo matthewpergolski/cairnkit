@@ -1093,3 +1093,17 @@ def test_this_checkout_loads_the_new_question_over_a_busy_memory(tmp_path, scrip
         for line in log.read_text().splitlines()
     }
     assert len(looked_up) == len(busy.LOOKED_UP)
+
+
+def test_eval_disables_skills_in_the_project_settings(tmp_path):
+    from cairnkit.config import load_config
+
+    box = sandbox.make_sandbox(
+        real_tool_build(tmp_path),
+        AGENTS["claude"],
+        SCENARIOS["a-fact-at-start"],
+        tmp_path / "run",
+        isolated_home=True,
+    )
+    assert load_config(box.memory_dir)["skills_check"] is False
+    assert box.connect_steps[0]["step"] == "init --no-skills"
