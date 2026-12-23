@@ -14,7 +14,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from cairnkit import landed, loopbreak, plainfile, ranking
+from cairnkit import deadline, landed, loopbreak, plainfile, ranking
 from cairnkit.beforeshell import added_in_front, take_once
 from cairnkit.clock import now, parse_time
 from cairnkit.load import active_states, changed_paths
@@ -710,7 +710,7 @@ TASK_WORDS = frozenset(
 )
 
 
-def _unseen(memory: Memory, state: dict, only: str | None = None):
+def _unseen(memory: Memory, state: dict, only: str | None = None, *, read_path: str | None = None):
     shown = set(state.get("shown", []))
     shown.update(token[4:] for token in state.get("heard", []) if token.startswith("new:"))
     visible = _for_this_branch(memory)
@@ -718,8 +718,11 @@ def _unseen(memory: Memory, state: dict, only: str | None = None):
     merged = merged_checker(memory.project.root)
     moment = now()
     for fact in facts:
+        if read_path and not deadline.has_time():
+            return
         if (
             fact["id"] not in shown
+            and (read_path is None or read_path in (fact.get("files") or []))
             and fact.get("kind") in {"decision", "trap"}
             # A one-time yes could already have landed, even with a cold landing cache.
             and not landed.is_approval(fact)
@@ -777,6 +780,10 @@ def _take_match(memory: Memory, state: dict) -> str | None:
     fact = next(_unseen(memory, state, match["id"]), None)
     if not fact:
         return None
+    return _show_match(state, fact)
+
+
+def _show_match(state: dict, fact: dict) -> str:
     text = clean(load_text(fact))
     if len(text) > MATCH_WIDTH:
         text = text[:MATCH_WIDTH] + "…"
@@ -784,7 +791,7 @@ def _take_match(memory: Memory, state: dict) -> str | None:
     return clean(f"- [{fact['id']}] {text}")
 
 
-def news(memory: Memory, key: str) -> str | None:
+def news(memory: Memory, key: str, read_path: str | None = None) -> str | None:
     """What changed in the memory or in the work since this session last heard. Once each."""
     state = load_state(memory, key)
     if state is None or not state.get("loaded_at"):
@@ -802,6 +809,13 @@ def news(memory: Memory, key: str) -> str | None:
         match = _take_match(memory, state)
         if match:
             stored += ["Possible context for this prompt (no approval):", match]
+        elif read_path:
+            fact = next(_unseen(memory, state, read_path=read_path), None)
+            if fact and deadline.has_time() and not deadline.git_cuts_in_budget():
+                stored += [
+                    "Possible context for the file you read (no approval):",
+                    _show_match(state, fact),
+                ]
     if stored:
         parts.append("\n".join([FRAME_HEADER, *stored, FRAME_FOOTER]))
     save_state(memory, key, state)

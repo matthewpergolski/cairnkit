@@ -150,3 +150,122 @@ def test_grok_prompt_after_start_before_first_stop(mem, replay):
     replay("prompt", "grok", prompt=QUESTION)
     assert FACT["text"] in replay("stop", "grok", hookEventName="Stop")
     assert FACT["text"] not in replay("after-shell", "grok", hookEventName="PostToolUse")
+
+
+def read_event(path):
+    return {
+        "hook_event_name": "PostToolUse",
+        "cwd": str(path.parent),
+        "tool_name": "Read",
+        "tool_input": {"file_path": str(path)},
+        "tool_response": {
+            "type": "text",
+            "file": {"filePath": str(path), "content": "CanaryFileContent"},
+        },
+    }
+
+
+def test_thought_arrives_once_after_the_linked_read(repo, mem, replay):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+    assert FACT["id"] in replay("session-start")
+    target = dict(FACT, id="f-20261001-0345", kind="trap", files=["README.md"])
+    write_facts(mem, [target])
+    assert not replay("prompt", prompt=QUESTION)
+    assert not replay("after-shell", **read_event(repo / ".gitignore"))
+    event = read_event(repo / "README.md")
+    hook = json.loads(replay("after-shell", **event))["hookSpecificOutput"]
+    assert hook["hookEventName"] == "PostToolUse"
+    text = hook["additionalContext"]
+    assert text.index(FRAME_HEADER) < text.index(target["id"]) < text.index(FRAME_FOOTER)
+    assert target["text"] in text and FACT["id"] not in text
+    assert not replay("after-shell", **event)
+    for path in mem.rglob("*"):
+        if path.is_file():
+            assert b"CanaryFileContent" not in path.read_bytes()
+
+
+def test_thoughts_require_opt_in_and_a_successful_claude_read(repo, mem, replay):
+    enable(mem)
+    replay("session-start")
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+    event = read_event(repo / "README.md")
+    assert not replay("after-shell", **event)
+    (mem / "config.toml").write_text("thoughts = true\n")
+    assert json.loads(replay("after-shell", "codex", **event)) == {}
+    for change in [
+        {"session_id": "never-loaded"},
+        {"hook_event_name": "PostToolUseFailure"},
+        {"status": "failed"},
+        {"tool_response": event["tool_response"] | {"error": "permission denied"}},
+        {"tool_name": "Bash"},
+        {"tool_response": {}},
+        {"tool_response": {"type": "error"}},
+        {"tool_response": read_event(repo / ".gitignore")["tool_response"]},
+        {"cwd": str(repo.parent)},
+        {"tool_input": None},
+    ]:
+        assert FACT["id"] not in replay("after-shell", **(event | change))
+    assert FACT["id"] in replay("after-shell", **event)
+
+
+def test_thoughts_only_match_an_exact_regular_file_in_the_checkout(repo, mem, replay):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    (repo / "dir").mkdir()
+    (repo / "dir/README.md").write_text("other")
+    (repo / "child/.git").mkdir(parents=True)
+    (repo / "child/README.md").write_text("nested checkout")
+    (repo.parent / "README.md").write_text("outside")
+    (repo / "link").symlink_to(repo.parent / "README.md")
+    replay("session-start")
+    write_facts(
+        mem,
+        [dict(FACT, files=["README.md", "dir", "missing", "link", "child/README.md", ".git/HEAD"])],
+    )
+    for path in [
+        repo / "dir/README.md",
+        repo / "child/README.md",
+        repo / ".git/HEAD",
+        repo / "missing",
+        repo / "dir",
+        repo / "link",
+        repo / "dir/../README.md",
+        repo.parent / "README.md",
+    ]:
+        assert not replay("after-shell", **(read_event(path) | {"cwd": str(repo)}))
+    assert FACT["id"] in replay("after-shell", **read_event(repo / "README.md"))
+
+
+def test_thoughts_skip_ineligible_notes_and_show_only_one(repo, mem, replay):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    replay("session-start")
+    linked = dict(FACT, files=["README.md"])
+    write_facts(
+        mem,
+        [
+            dict(linked, status="expired"),
+            dict(linked, id="f-20261001-0151", text="Approved to merge invoice rounding."),
+            dict(linked, id="f-20261001-0152", scope="short", writer="elsewhere"),
+            dict(linked, id="f-20261001-0153", kind="event"),
+            dict(linked, id="f-20261001-0154", status="superseded"),
+            dict(linked, id="f-20261001-0157", scope="short", expires_at="2000-01-01"),
+            dict(linked, id="f-20261001-0158", files="other/README.md"),
+        ],
+    )
+    event = read_event(repo / "README.md")
+    assert not replay("after-shell", **event)
+    write_facts(mem, [dict(linked, id="f-20261001-0155"), dict(linked, id="f-20261001-0156")])
+    assert replay("after-shell", **event).count("f-20261001-015") == 1
+
+
+def test_thoughts_use_the_current_branch_and_skip_checkout_aliases(repo, mem, replay):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    alias = repo.parent / "alias"
+    alias.symlink_to(repo, target_is_directory=True)
+    replay("session-start")
+    write_facts(mem, [dict(FACT, files=["README.md"], scope="short", writer="main")])
+    assert not replay("after-shell", **read_event(alias / "README.md"))
+    git(repo, "checkout", "-b", "other")
+    assert not replay("after-shell", **read_event(repo / "README.md"))
+    git(repo, "checkout", "main")
+    assert FACT["id"] in replay("after-shell", **read_event(repo / "README.md"))
