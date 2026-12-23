@@ -2,12 +2,22 @@
 
 import io
 import json
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import git, make_fact, write_facts
 
+from cairnkit.beforeshell import TOLD_LOCK
 from cairnkit.cli import main
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER
+from cairnkit.session import load_state, save_state
 
 QUESTION = "Please inspect invoice rounding for CanaryCustomer"
 FACT = make_fact("f-20261001-0123", "Invoice rounding uses cents.", kind="decision")
@@ -183,6 +193,48 @@ def test_thought_arrives_once_after_the_linked_read(repo, mem, replay):
     for path in mem.rglob("*"):
         if path.is_file():
             assert b"CanaryFileContent" not in path.read_bytes()
+
+
+def test_parallel_reads_share_one_reminder_even_after_a_stale_save(repo, mem, replay, monkeypatch):
+    (mem / "config.toml").write_text("thoughts = true\nproactive_recall = true\n")
+    replay("session-start")
+    memory = Memory.open(find_project())
+    old = load_state(memory, "s")
+    paths = ["README.md", ".gitignore"]
+    write_facts(mem, [dict(FACT, files=paths)])
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1] / "src"))
+
+    def read(name):
+        payload = {"session_id": "s", **read_event(repo / name)}
+        return subprocess.check_output(
+            [sys.executable, "-m", "cairnkit", "hook", "after-shell", "--agent", "claude"],
+            input=json.dumps(payload),
+            text=True,
+            timeout=15,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sum(out.count(FACT["id"]) for out in pool.map(read, paths)) == 1
+    save_state(memory, "s", old)
+    assert FACT["id"] not in replay("after-shell", **read_event(repo / paths[0]))
+    save_state(memory, "s", old)
+    assert FACT["id"] not in replay("prompt", prompt=QUESTION)
+
+
+def test_busy_reminder_lock_skips_without_waiting_or_consuming(repo, mem, replay, monkeypatch):
+    fcntl = pytest.importorskip("fcntl")
+    (mem / "config.toml").write_text("thoughts = true\n")
+    replay("session-start")
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+    event = read_event(repo / "README.md")
+    clock = SimpleNamespace(
+        monotonic=time.monotonic, sleep=lambda _: pytest.fail("waited for lock")
+    )
+    monkeypatch.setattr("cairnkit.store.time", clock)
+    with (mem / ".sessions" / TOLD_LOCK).open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert FACT["id"] not in replay("after-shell", **event)
+    assert FACT["id"] in replay("after-shell", **event)
 
 
 def test_thoughts_require_opt_in_and_a_successful_claude_read(repo, mem, replay):
