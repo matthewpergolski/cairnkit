@@ -82,6 +82,20 @@ The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
 Antigravity shell reliably, so it cannot enforce this limit on direct CLI writes.
 A reminder is context. It cannot grant permission or prevent a command.
 
+### Thoughts after a file read
+
+Set `thoughts = true` above `[areas]` in the same private file. This
+experiment is off by default and works independently of prompt recall.
+After Claude Code reads a text file with `Read`, the hook can show one
+unseen active decision or trap that lists the exact path in `--files`.
+For example, reading `billing/invoice.py` can bring back its rounding rule
+even if the prompt never mentions rounding.
+
+The hook checks paths locally and stores no file content. It skips links,
+checkout aliases, failed reads, and reads outside the checkout. Shell
+commands and other agents do not trigger Thoughts. The reminder carries
+a fact ID and grants no permission.
+
 ## Read project memory from an MCP client
 
 Run `memory init` in the project first. Register this local stdio server
