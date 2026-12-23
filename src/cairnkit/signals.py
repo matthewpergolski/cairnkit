@@ -453,7 +453,7 @@ def take_startup_hint(memory: Memory, key: str) -> str | None:
         path.unlink(missing_ok=True)
     if not state.get("prompt_match"):
         return None
-    line = _take_match(memory, state)
+    line = _take_match(memory, state, key)
     save_state(memory, key, state)
     if not line:
         return None
@@ -771,7 +771,7 @@ def lookup_hint(memory: Memory, shown: list[dict], query: str) -> str | None:
     return _take_match(memory, state)
 
 
-def _take_match(memory: Memory, state: dict) -> str | None:
+def _take_match(memory: Memory, state: dict, key: str | None = None) -> str | None:
     match = state.pop("prompt_match", None)
     if not match or not memory.config.get("proactive_recall", False):
         return None
@@ -780,14 +780,21 @@ def _take_match(memory: Memory, state: dict) -> str | None:
     fact = next(_unseen(memory, state, match["id"]), None)
     if not fact:
         return None
-    return _show_match(state, fact)
+    return _show_match(memory, key, state, fact)
 
 
-def _show_match(state: dict, fact: dict) -> str:
+def _show_match(memory: Memory, key: str | None, state: dict, fact: dict) -> str | None:
+    if key is not None and memory.config.get("thoughts"):
+        with deadline.within(0):
+            fresh = bool(take_once(memory, key, "recall", [fact["id"]]))
+    else:
+        fresh = True
+    state.setdefault("shown", []).append(fact["id"])
+    if not fresh:
+        return None
     text = clean(load_text(fact))
     if len(text) > MATCH_WIDTH:
         text = text[:MATCH_WIDTH] + "…"
-    state.setdefault("shown", []).append(fact["id"])
     return clean(f"- [{fact['id']}] {text}")
 
 
@@ -806,16 +813,15 @@ def news(memory: Memory, key: str, read_path: str | None = None) -> str | None:
     if relevant:
         stored += ["These stored facts match the files you changed:", *relevant]
     with contextlib.suppress(Exception):
-        match = _take_match(memory, state)
+        match = _take_match(memory, state, key)
         if match:
             stored += ["Possible context for this prompt (no approval):", match]
         elif read_path:
             fact = next(_unseen(memory, state, read_path=read_path), None)
             if fact and deadline.has_time() and not deadline.git_cuts_in_budget():
-                stored += [
-                    "Possible context for the file you read (no approval):",
-                    _show_match(state, fact),
-                ]
+                line = _show_match(memory, key, state, fact)
+                if line:
+                    stored += ["Possible context for the file you read (no approval):", line]
     if stored:
         parts.append("\n".join([FRAME_HEADER, *stored, FRAME_FOOTER]))
     save_state(memory, key, state)
