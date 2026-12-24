@@ -762,6 +762,17 @@ def _prompt_match(memory: Memory, state: dict, prompt: str) -> dict | None:
     return None
 
 
+def lookup_read(
+    memory: Memory, shown: list[dict], path: str, seen: list[str]
+) -> tuple[str | None, str | None]:
+    """Return one linked hint and its ID. The client keeps the IDs it already received."""
+    state = {"shown": [fact["id"] for fact in shown] + seen}
+    fact = next(_unseen(memory, state, read_path=path), None)
+    if not fact or not deadline.has_time() or deadline.git_cuts_in_budget():
+        return None, None
+    return _show_match(memory, None, state, fact), fact["id"]
+
+
 def lookup_hint(memory: Memory, shown: list[dict], query: str) -> str | None:
     """A stateless lookup never records the prompt as owner evidence."""
     if not query or not memory.config.get("proactive_recall"):

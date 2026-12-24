@@ -343,7 +343,8 @@ export default function (pi: any) {
   let typed = "";
   let continued = false;
   let waiting: any;
-  const key = (ctx: any) => String(ctx.sessionManager.getSessionFile() ?? "pi");
+  const key = (ctx: any) =>
+    String(ctx.sessionManager.getSessionFile() ?? ctx.sessionManager.getSessionId?.() ?? "pi");
   const say = (content: string, options: object) =>
     pi.sendMessage({ customType: "cairnkit", content, display: false }, options);
 
@@ -385,6 +386,22 @@ export default function (pi: any) {
     return text ? { block: true, reason: text } : undefined;
   });
   pi.on("tool_result", async (event: any, ctx: any) => {
+    if (event.toolName === "read") {
+      const path = event.input?.path;
+      if (event.isError !== false || typeof path !== "string" ||
+          !Array.isArray(event.content) ||
+          !event.content.some((part: any) => part?.type === "text")) return;
+      const text = hook("after-shell", {
+        session_id: key(ctx),
+        cwd: ctx.cwd,
+        hook_event_name: "PostToolUse",
+        tool_name: "read",
+        tool_input: { path },
+        tool_response: { success: true },
+      });
+      if (text) return { content: [...event.content, { type: "text", text }] };
+      return;
+    }
     if (event.toolName !== "bash") return;
     const text = hook("after-shell", {
       session_id: key(ctx),
@@ -516,6 +533,21 @@ export const CairnkitMemory = async ({ client, directory }) => {
       if (text) throw new Error(text);
     },
     "tool.execute.after": async (input, output) => {
+      if (input.tool === "read") {
+        const path = input.args?.filePath;
+        if (!directory || !input.sessionID || typeof path !== "string" ||
+            typeof output?.output !== "string" || output.metadata?.error || output.error) return;
+        const text = hook("after-shell", {
+          session_id: input.sessionID,
+          cwd: directory,
+          hook_event_name: "PostToolUse",
+          tool_name: "read",
+          tool_input: { path },
+          tool_response: { success: true },
+        }, directory);
+        if (text) output.output += "\\n\\n" + text;
+        return;
+      }
       if (input.tool !== "bash") return;
       const exit = output?.metadata?.exit;
       if (typeof exit !== "number") return;
@@ -540,14 +572,46 @@ export default {
   server: CairnkitMemory,
   async setup(ctx) {
     const directory = ctx.location.directory;
+    const reads = new Map();
+    await ctx.tool?.hook?.("execute.after", async (event) => {
+      if (event.tool !== "read" || event.status !== "completed" ||
+          event.result?.output?.type !== "text" || typeof event.input?.path !== "string" ||
+          !event.sessionID || !event.id) return;
+      const seen = reads.get(event.sessionID)?.seen ?? new Set();
+      reads.delete(event.sessionID);
+      if (reads.size >= 128) reads.delete(reads.keys().next().value);
+      reads.set(event.sessionID, { read: { id: event.id, path: event.input.path }, seen });
+    });
     await ctx.session.hook("context", async (event) => {
+      const pending = reads.get(event.sessionID);
+      const read = pending?.read;
+      if (read) delete pending.read;
       const session = await ctx.session.get({ sessionID: event.sessionID }).catch(() => null);
       if (!directory || session?.location?.directory !== directory) return;
       const last = event.messages.at(-1);
       const query = last?.role === "user" && Array.isArray(last.content)
         ? last.content.filter((part) => part.type === "text").map((part) => part.text).join("\\n")
         : "";
-      const text = hook("prompt", { source: "opencode-context", query }, directory);
+      const payload = { source: "opencode-context", query };
+      if (read && last?.role === "tool" && Array.isArray(last.content) &&
+          last.content.some(part => part.type === "tool-result" && part.id === read.id &&
+            part.name === "read" && part.result?.type === "text")) {
+        payload.read = read.path;
+        payload.shown = [...pending.seen];
+      }
+      const result = hook("prompt", payload, directory);
+      if (!result) return;
+      let text = result;
+      if (payload.read !== undefined && result.startsWith("{")) {
+        try {
+          const reply = JSON.parse(result);
+          if (typeof reply?.text !== "string") return;
+          if (typeof reply.id === "string") pending.seen.add(reply.id);
+          text = reply.text;
+        } catch {
+          return;
+        }
+      }
       if (text) event.system.push({ type: "text", text });
     });
   },
