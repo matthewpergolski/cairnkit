@@ -289,7 +289,7 @@ class CursorAdapter(Adapter):
             {
                 "command": hook_command("after-shell", "cursor"),
                 "timeout": 5,
-                "matcher": "Shell|Write|Delete",
+                "matcher": "Shell|Write|Delete|Read",
             }
         )
         hooks.setdefault("beforeSubmitPrompt", []).append(

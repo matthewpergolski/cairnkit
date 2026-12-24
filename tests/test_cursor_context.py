@@ -31,7 +31,7 @@ def test_the_hooks_read_by_cursor_are_wired(repo, mem):
     assert main(["hooks", "install", "--agent", "cursor"]) == 0
     hooks = json.loads((repo / ".cursor" / "hooks.json").read_text())["hooks"]
     assert "afterShellExecution" not in hooks, "its output is not read, so news sent there is lost"
-    assert hooks["postToolUse"][0]["matcher"] == "Shell|Write|Delete"
+    assert hooks["postToolUse"][0]["matcher"] == "Shell|Write|Delete|Read"
     assert "after-shell" in hooks["postToolUse"][0]["command"]
     assert "hook prompt" in hooks["beforeSubmitPrompt"][0]["command"]
 

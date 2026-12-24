@@ -321,3 +321,119 @@ def test_thoughts_use_the_current_branch_and_skip_checkout_aliases(repo, mem, re
     assert not replay("after-shell", **read_event(repo / "README.md"))
     git(repo, "checkout", "main")
     assert FACT["id"] in replay("after-shell", **read_event(repo / "README.md"))
+
+
+@pytest.mark.parametrize("agent", ["pi", "opencode"])
+def test_plugin_reads_link_to_a_fact_only_after_success(repo, mem, replay, agent):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    replay("session-start", agent)
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+    event = dict(
+        hook_event_name="PostToolUse",
+        cwd=str(repo),
+        tool_name="read",
+        tool_input={"path": "README.md"},
+    )
+    assert FACT["id"] not in replay("after-shell", agent, **event, tool_response={"success": False})
+    assert FACT["id"] in replay("after-shell", agent, **event, tool_response={"success": True})
+
+
+def test_codex_thought_needs_one_successful_literal_read(repo, mem, replay):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    replay("session-start", "codex")
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+
+    def run(
+        command,
+        result="Chunk ID: 123\nWall time: 0.125 seconds\nProcess exited with code 0\nOutput:\ntext",
+    ):
+        return replay(
+            "after-shell",
+            "codex",
+            cwd=str(repo),
+            hook_event_name="PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": command},
+            tool_response=result,
+        )
+
+    for command in (
+        "cat README.md | head",
+        "cat README.md; ls",
+        "cat README.md\nls",
+        "cat *.md",
+        "cat README.md other",
+        "cat $(echo README.md)",
+        "echo cat README.md",
+    ):
+        assert FACT["id"] not in run(command)
+    for result in (
+        "Process exited with code 2\nProcess exited with code 0",
+        "",
+        {},
+        {"exit_code": 1},
+        {"exit_code": False},
+        {"exit_code": 0, "error": "denied"},
+    ):
+        assert FACT["id"] not in run("cat README.md", result)
+    body = json.loads(run("cat README.md"))["hookSpecificOutput"]
+    assert FACT["id"] in body["additionalContext"]
+
+
+@pytest.mark.parametrize("agent", ["grok", "claude"])
+@pytest.mark.parametrize(("name", "field"), [("read_file", "target_file"), ("Read", "path")])
+def test_grok_native_and_shared_reads(repo, mem, replay, agent, name, field):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    replay("session-start", agent)
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+    args = {field: str(repo / "README.md")}
+    if agent == "grok":
+        event = dict(
+            session_id=None,
+            sessionId="s",
+            cwd=str(repo),
+            hookEventName="post_tool_use",
+            toolName=name,
+            toolInput=args,
+            toolResult={"type": "Read", "content": "ok"},
+        )
+    else:
+        event = dict(
+            cwd=str(repo),
+            hook_event_name="PostToolUse",
+            tool_name=name,
+            tool_input=args,
+            tool_response={"type": "Read", "content": "ok"},
+        )
+    for change in [
+        {"error": "denied"},
+        {"toolInputTruncated": True},
+        {"hook_event_name": "PostToolUseFailure"},
+        {"tool_response": {"error": "bad"}},
+        {"cwd": str(repo.parent)},
+    ]:
+        assert FACT["id"] not in replay("after-shell", agent, **(event | change))
+    out = json.loads(replay("after-shell", agent, **event))
+    assert FACT["id"] in out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_cursor_read_checks_workspace_and_result(repo, mem, replay):
+    (mem / "config.toml").write_text("thoughts = true\n")
+    replay("session-start", "cursor")
+    write_facts(mem, [dict(FACT, files=["README.md"])])
+    event = dict(
+        session_id=None,
+        conversation_id="s",
+        workspace_roots=[str(repo)],
+        hook_event_name="postToolUse",
+        tool_name="Read",
+        tool_input={"path": "README.md"},
+        tool_output='{"content":"ok"}',
+    )
+    for change in [
+        {"hook_event_name": "postToolUseFailure"},
+        {"workspace_roots": [str(repo.parent)]},
+        {"tool_output": None},
+    ]:
+        assert FACT["id"] not in replay("after-shell", "cursor", **(event | change))
+    assert FACT["id"] in json.loads(replay("after-shell", "cursor", **event))["additional_context"]

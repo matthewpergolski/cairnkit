@@ -15,7 +15,6 @@ import json
 import os
 import signal
 import sys
-from pathlib import Path
 
 from cairnkit import (
     adapters,
@@ -37,6 +36,7 @@ from cairnkit import (
     native,
     owner_evidence,
     plainfile,
+    reads,
     rule_notices,
     signals,
     skills,
@@ -56,7 +56,6 @@ from cairnkit.paths import (
     Project,
     lost_memory,
     lost_note,
-    repo_path_problem,
     resolve_memory_dir,
     run_git,
     unverified_pointers,
@@ -838,37 +837,6 @@ def _context(agent: str, payload: dict, text: str) -> None:
         print(text, file=sys.stderr)
 
 
-def _claude_read(memory: Memory, payload: dict) -> str | None:
-    if not memory.config.get("thoughts") or not deadline.has_time():
-        return None
-    match payload:
-        case {
-            "hook_event_name": "PostToolUse",
-            "tool_name": "Read",
-            "session_id": str(session),
-            "cwd": str(cwd),
-            "tool_input": {"file_path": str(requested)},
-            "tool_response": {"type": "text", "file": {"filePath": str(actual), "content": str()}},
-        } if session.strip() and session != "default" and actual == requested:
-            path = Path(actual)
-        case _:
-            return None
-    root = memory.project.root
-    with contextlib.suppress(OSError, RuntimeError, ValueError):
-        rel = path.relative_to(root)
-        if ".." in rel.parts or not Path(cwd).is_absolute() or not Path(cwd).samefile(Path.cwd()):
-            return None
-        if plainfile.through_link(root, path) or repo_path_problem(
-            root, memory.dir, rel.as_posix()
-        ):
-            return None
-        if any((root / folder / ".git").exists() for folder in rel.parents if folder.parts):
-            return None
-        if path.is_file():
-            return rel.as_posix()
-    return None
-
-
 def after_shell(project: Project, flag: str | None, agent: str, payload: dict) -> int:
     """After a tool ran: count the outcome, and say what changed. Always exits 0."""
     if not has_memory(project, flag):
@@ -903,8 +871,8 @@ def after_shell(project: Project, flag: str | None, agent: str, payload: dict) -
             if loopbreak.shell_command(payload):
                 signals.note_command(memory, key, command, ok)
         read_path = None
-        if agent == "claude" and (parsed is None or parsed[1]):
-            read_path = _claude_read(memory, payload)
+        if parsed is None or parsed[1]:
+            read_path = reads.after_read(memory, agent, key, payload)
         parts += _quiet_lines(memory, key, read_path)
     if not parts:
         if agent in JSON_NEUTRAL:
