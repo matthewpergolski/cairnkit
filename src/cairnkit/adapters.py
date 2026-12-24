@@ -14,8 +14,8 @@ breaker events rechecked 2026-10-30):
   on exit 0. Project hooks run only in a trusted project, after review in `/hooks`. `PreToolUse`
   denies as in Claude Code, and its `additionalContext` adds context that the model reads and
   does not block the call (https://learn.chatgpt.com/docs/hooks, checked 2026-11-13).
-- Antigravity CLI: `.agents/hooks.json`, a named group with a direct `SessionStart` list.
-  It reads `injectSteps` before the first model call (https://antigravity.google/docs/hooks/).
+- Antigravity CLI: `.agents/hooks.json`, a group with `SessionStart` and `PreInvocation` lists.
+  It reads `injectSteps` before a model call (https://antigravity.google/docs/hooks/).
 - Cursor: `.cursor/hooks.json` (`version: 1`), events `sessionStart` (JSON `additional_context`),
   `stop` (JSON `followup_message`, capped by `loop_limit`), `postToolUse` and `postToolUseFailure`
   (JSON `additional_context`), `beforeSubmitPrompt` (JSON `continue`, no text) and `preCompact`
@@ -63,7 +63,7 @@ MARK = "cairnkit hook"
 # What a hook command held before the rename. Install replaces it; uninstall removes it.
 MARKS = (MARK, "project_memory hook")
 ANTIGRAVITY_TRUST = (
-    "Antigravity CLI (experimental): review the SessionStart hook in /hooks. "
+    "Antigravity CLI: review SessionStart and PreInvocation in /hooks. "
     "Only enable hooks in workspaces you trust."
 )
 EXPERIMENTAL = {"antigravity", "codex", "cursor", "grok", "pi", "opencode"}
@@ -228,35 +228,36 @@ class NestedAdapter(Adapter):
 class AntigravityAdapter(Adapter):
     """Native .agents/hooks.json maps names to events with direct command handlers."""
 
+    events = (("SessionStart", "session-start"), ("PreInvocation", "pre-invocation"))
+
     def remove(self, data: dict) -> dict:
-        if "cairnkit" not in data:
-            return data
-        group = data["cairnkit"]
-        handlers = group.get("SessionStart", [])
-        if not isinstance(handlers, list):
-            raise TypeError
-        kept = [
-            h
-            for h in handlers
-            if not str(h.get("command", "")).endswith(
-                " -m cairnkit hook session-start --agent antigravity"
-            )
-        ]
-        if len(kept) == len(handlers):
-            return data
-        if kept:
-            group["SessionStart"] = kept
-        else:
-            del group["SessionStart"]
+        group = data.get("cairnkit", {})
+        for name, event in self.events:
+            handlers = group.get(name, [])
+            if not isinstance(handlers, list):
+                raise TypeError
+            kept = [
+                h
+                for h in handlers
+                if not str(h.get("command", "")).endswith(
+                    f" -m cairnkit hook {event} --agent antigravity"
+                )
+            ]
+            if len(kept) != len(handlers):
+                if kept:
+                    group[name] = kept
+                else:
+                    del group[name]
         if not group:
-            del data["cairnkit"]
+            data.pop("cairnkit", None)
         return data
 
     def add(self, data: dict) -> dict:
         group = self.remove(data).setdefault("cairnkit", {})
-        group.setdefault("SessionStart", []).append(
-            {"type": "command", "command": hook_command("session-start", self.name), "timeout": 10}
-        )
+        for name, event in self.events:
+            group.setdefault(name, []).append(
+                {"type": "command", "command": hook_command(event, self.name), "timeout": 10}
+            )
         return data
 
 

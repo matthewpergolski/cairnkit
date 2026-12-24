@@ -798,6 +798,13 @@ def _show_match(memory: Memory, key: str | None, state: dict, fact: dict) -> str
     return clean(f"- [{fact['id']}] {text}")
 
 
+def read_match(memory: Memory, key: str, state: dict, path: str) -> str | None:
+    fact = next(_unseen(memory, state, read_path=path), None)
+    if fact and deadline.has_time() and not deadline.git_cuts_in_budget():
+        return _show_match(memory, key, state, fact)
+    return None
+
+
 def news(memory: Memory, key: str, read_path: str | None = None) -> str | None:
     """What changed in the memory or in the work since this session last heard. Once each."""
     state = load_state(memory, key)
@@ -817,11 +824,9 @@ def news(memory: Memory, key: str, read_path: str | None = None) -> str | None:
         if match:
             stored += ["Possible context for this prompt (no approval):", match]
         elif read_path:
-            fact = next(_unseen(memory, state, read_path=read_path), None)
-            if fact and deadline.has_time() and not deadline.git_cuts_in_budget():
-                line = _show_match(memory, key, state, fact)
-                if line:
-                    stored += ["Possible context for the file you read (no approval):", line]
+            line = read_match(memory, key, state, read_path)
+            if line:
+                stored += ["Possible context for the file you read (no approval):", line]
     if stored:
         parts.append("\n".join([FRAME_HEADER, *stored, FRAME_FOOTER]))
     save_state(memory, key, state)

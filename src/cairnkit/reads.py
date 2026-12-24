@@ -1,8 +1,12 @@
 """Extract a successful read and report only its exact checkout path."""
 
 import contextlib
+import json
+import os
 import re
+import sys
 from pathlib import Path
+from uuid import UUID
 
 from cairnkit import deadline, plainfile
 from cairnkit.memory import Memory
@@ -106,4 +110,64 @@ def after_read(memory: Memory, agent: str, key: str, payload: dict) -> str | Non
         ):
             if result:
                 return validated_read(memory, path, cwd)
+    return None
+
+
+def _mac_tmp(path: Path) -> Path:
+    if (
+        sys.platform == "darwin"
+        and path.is_relative_to("/tmp")
+        and Path("/tmp").samefile("/private/tmp")
+    ):
+        return Path("/private/tmp") / path.relative_to("/tmp")
+    return path
+
+
+def antigravity_read(memory: Memory, session: str, payload: dict) -> str | None:
+    """CLI 1.6.2 sends PreInvocation but can skip PostToolUse for read_file."""
+    if not memory.config.get("thoughts") or str(UUID(session)) != session:
+        return None
+    cwd, name = payload.get("cwd"), payload.get("transcriptPath")
+    if not isinstance(cwd, str) or not isinstance(name, str):
+        return None
+    root = memory.project.root
+    if _mac_tmp(Path(cwd)) != root or Path.cwd() not in (root, root / ".agents"):
+        return None
+    home = _mac_tmp(Path.home())
+    path = (
+        home / ".gemini/antigravity-cli/brain" / session / ".system_generated/logs/transcript.jsonl"
+    )
+    if _mac_tmp(Path(name)) != path or plainfile.through_link(home, path):
+        return None
+    limit = 64 * 1024
+    with os.fdopen(plainfile.open_fd(path, follow=False), "rb") as file:
+        file.seek(max(0, os.fstat(file.fileno()).st_size - limit))
+        tail = file.read(limit + 1)
+    if len(tail) > limit:
+        return None
+    lines = tail.splitlines()
+    if len(lines) < 2:
+        return None
+    match json.loads(lines[-2]), json.loads(lines[-1]):
+        case (
+            {
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": int(start),
+                "tool_calls": [{"name": "read_file", "args": {"Path": str(encoded)}}],
+            },
+            {
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "DONE",
+                "step_index": int(end),
+                "content": str(result),
+            },
+        ) if end == start + 1 and re.match(
+            r"Created At: [^\n]+\nCompleted At: [^\n]+\nShowing lines \d+-\d+ of \d+\n", result
+        ):
+            filename = json.loads(encoded)
+            if isinstance(filename, str) and Path(filename).is_absolute():
+                return validated_read(memory, str(_mac_tmp(Path(filename))), str(Path.cwd()))
     return None

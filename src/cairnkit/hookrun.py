@@ -1054,8 +1054,7 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
         conversation = payload.get("conversationId")
         workspaces = payload.get("workspacePaths")
         if (
-            event != "session-start"
-            or payload.get("hookEventName") != "SessionStart"
+            (payload.get("hookEventName"), event) not in adapters.AntigravityAdapter.events
             or not isinstance(conversation, str)
             or not conversation.strip()
             or not isinstance(workspaces, list)
@@ -1068,6 +1067,24 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
             )
         ):
             print("{}")
+            return 0
+        if event == "pre-invocation":
+            line = None
+            with (
+                contextlib.suppress(Exception),
+                _time_budget(PROMPT_BUDGET),
+                deadline.within(PROMPT_BUDGET),
+            ):
+                memory = Memory.open(project, flag)
+                state = load_state(memory, conversation)
+                if state and state.get("loaded_at"):
+                    path = reads.antigravity_read(memory, conversation, payload)
+                    if path:
+                        line = signals.read_match(memory, conversation, state, path)
+            if line:
+                _context(agent, payload, "\n".join([FRAME_HEADER, line, FRAME_FOOTER]))
+            else:
+                print("{}")
             return 0
         # A start has no owner evidence, even when it includes lastUserInput.
         return session_start(project, flag, agent, {"session_id": conversation})
