@@ -13,7 +13,7 @@ cairnkit = "cairnkit.cli:main"
 memory = "cairnkit.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6"]
 
 [build-system]
 requires = ["hatchling>=1.26"]
@@ -39,3 +39,4 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["alone: depends on real time or on the process list, so nothing runs beside it"]
