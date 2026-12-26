@@ -12,6 +12,7 @@ import pytest
 from conftest import git
 from test_plugin_thoughts import PI, V1, V2
 
+from cairnkit import paths
 from cairnkit.cli import main
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
@@ -50,7 +51,9 @@ def asks(request, repo, mem, monkeypatch):
         monkeypatch.chdir(cwd)
         truth = Memory.open(find_project(), None).config["thoughts"]
         log.write_text("")
-        done = subprocess.run(command, cwd=cwd, input="{}", text=True, capture_output=True)
+        done = subprocess.run(
+            command, cwd=cwd, input="{}", text=True, capture_output=True, timeout=30
+        )
         if "bad option" in done.stderr:
             pytest.skip("node cannot load TypeScript")
         assert done.returncode == 0, done.stderr
@@ -134,6 +137,110 @@ def test_a_path_file_with_windows_line_ends(repo, mem, asks):
     assert asks() == ON
 
 
+@pytest.mark.parametrize("kind", ["converted repo", "bare folder"])
+def test_a_link_in_a_bare_repo(repo, mem, asks, kind):
+    bare = repo
+    if kind == "bare folder":
+        bare = repo.parent / ".bare"
+        git(repo, "clone", "-q", "--bare", str(repo), str(bare))
+    tree = repo.parent / "tree"
+    git(bare, "worktree", "add", "-q", "-b", "tree", str(tree))
+    git(bare, "config", "core.bare", "true")
+    point(bare / "memory-bank", setting(mem, False))
+    point(tree / "memory-bank", another(mem, repo.parent / "new.memory", True))
+    assert asks(tree) == ON
+
+
+def test_a_git_folder_that_is_a_link(repo, mem, asks):
+    """Git names the repo that holds the git folder as the main checkout."""
+    other = repo.parent / "other"
+    git(repo, "clone", "-q", str(repo), str(other))
+    shutil.rmtree(repo / ".git")
+    (repo / ".git").symlink_to(other / ".git", target_is_directory=True)
+    setting(mem, False)
+    point(other / "memory-bank", another(mem, repo.parent / "new.memory", True))
+    assert asks() == ON
+
+
+def test_another_repo_in_the_git_variable(repo, mem, asks, monkeypatch):
+    setting(mem, False)
+    other = repo.parent / "other"
+    git(repo, "clone", "-q", str(repo), str(other))
+    point(other / "memory-bank", another(mem, repo.parent / "new.memory", True))
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert asks() == ON
+
+
+def test_another_index_in_the_git_variable(repo, mem, asks, monkeypatch):
+    """The other index does not list the path file. The index of the checkout does."""
+    setting(mem, True)
+    another(mem, repo.parent / "old.memory", False)
+    (repo / ".memory-path").write_text("../old.memory\n")
+    git(repo, "add", "-f", ".memory-path")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.parent / "other-index"))
+    assert asks() == ON
+
+
+def test_a_common_folder_in_the_git_variable(repo, mem, asks, monkeypatch):
+    setting(mem, False)
+    other = repo.parent / "other"
+    git(repo, "clone", "-q", str(repo), str(other))
+    point(other / "memory-bank", another(mem, repo.parent / "new.memory", True))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    assert asks() == ON
+
+
+def test_the_variables_of_a_git_hook_start_no_python(repo, mem, asks, monkeypatch):
+    setting(mem, False)
+    monkeypatch.setenv("GIT_INDEX_FILE", ".git/index")
+    monkeypatch.setenv("GIT_PREFIX", "docs/")
+    assert asks() == OFF
+
+
+@pytest.mark.parametrize("pointer", [".memory-path", "memory-bank"])
+def test_a_pointer_of_another_user(repo, mem, asks, monkeypatch, pointer):
+    """A test cannot give a file away. So `id` names another user to the check, and Python hears
+    that the pointer is not ours."""
+    setting(mem, True)
+    old = another(mem, repo.parent / "old.memory", False)
+    if pointer == ".memory-path":
+        (repo / pointer).write_text("../old.memory\n")
+    else:
+        point(repo / pointer, old)
+    tools = repo.parent / "tools"
+    tools.mkdir()
+    (tools / "id").write_text("#!/bin/sh\necho 1\n")
+    (tools / "id").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    theirs = (repo / pointer).lstat().st_ino
+    monkeypatch.setattr(paths, "_mine", lambda info: info.st_ino != theirs)
+    assert asks() == ON
+
+
+@pytest.mark.parametrize(
+    "line", ["../new.memory\u00a0", "\u00a0../new.memory", "../new.memory\u2028x"]
+)
+def test_a_path_file_with_a_character_that_python_strips(repo, mem, asks, line):
+    setting(mem, False)
+    another(mem, repo.parent / "new.memory", True)
+    (repo / ".memory-path").write_text(f"{line}\n", encoding="utf-8")
+    assert asks() == ON
+
+
+def test_a_pipe_in_place_of_the_path_file(repo, mem, asks):
+    os.mkfifo(repo / ".memory-path")
+    setting(mem, True)
+    assert asks() == ON
+    setting(mem, False)
+    assert asks() == OFF
+
+
+def test_a_variable_that_looks_like_an_option(repo, mem, asks, monkeypatch):
+    another(mem, repo / "-m", True)
+    monkeypatch.setenv("MEMORY_DIR", "-m")
+    assert asks() == ON
+
+
 @pytest.mark.parametrize("place", ["checkout", "subfolder", "worktree", "path file", "variable"])
 def test_off_needs_no_python(repo, mem, asks, monkeypatch, place):
     folder = repo
@@ -144,8 +251,8 @@ def test_off_needs_no_python(repo, mem, asks, monkeypatch, place):
         folder = repo.parent / "a tree"
         git(repo, "worktree", "add", "-q", "-b", "tree", str(folder))
     if place == "path file":
-        memory = another(mem, repo.parent / "new memory", False)
-        (repo / ".memory-path").write_text(f"{os.path.relpath(memory, repo)}\n")
+        memory = another(mem, repo.parent / "mémoire é", False)
+        (repo / ".memory-path").write_text(f"{os.path.relpath(memory, repo)}\n", encoding="utf-8")
     if place == "variable":
         monkeypatch.setenv("MEMORY_DIR", str(mem))
     setting(mem, place == "path file")  # there the link names another memory, which is on

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `thoughts = true` recalls a linked decision or trap after Claude Code reads a text file.
+- `thoughts = true` recalls a linked decision or trap after an agent reads a file. See `docs/thoughts.md` for each app.
 - `memory update --skills` also updates installed copies of pstack. Add `--dry-run` to preview both.
 - `proactive_recall = true` brings back one relevant decision or trap during a task.
 - `memory mcp --project /absolute/path` serves read-only search and lookup over stdio.
@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Grok is told once when a guess left it without hooks, that line says the command connects them, and connecting Claude removes Grok's file only where Claude's file is written.
+- When Grok Build has no hooks here, a session start asks the agent to tell the person once, with the command that connects them.
+- Connecting Claude Code removes the Grok Build hook file only where it writes its own.
 - Grok Build can start and resume memory through the shared Claude Code hook.
 - Grok Build keeps a matching reminder when a prompt arrives before startup finishes.
 - Antigravity CLI recognizes an absolute alias for the same checkout on macOS.

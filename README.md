@@ -43,12 +43,12 @@ hooks, so the tool writes the Grok adapter only when Claude Code is not connecte
 | Agent | Adapter file | Status |
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
-| Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. No verified real run, because of the trust step and account errors. |
-| Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
+| Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. Codex 0.180.0 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
+| Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. Cursor CLI 2026.10.22 attached a Thoughts reminder to a file read with a scripted model. The desktop app was not tested. |
 | Grok Build | `.grok/hooks/cairnkit.json` | Grok Build 1.0.116 received a reminder through the shared Claude Code hook with a local test provider. |
-| Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider. Version 1 keeps the original hooks. |
-| Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. A signed-in CLI 1.6.2 run recalled a synthetic decision on macOS. Check `/hooks` in a trusted workspace. |
+| Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** Pi 0.74.2 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
+| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider, and 2.6.7 showed a Thoughts reminder with a scripted model. Version 1 keeps the original hooks. In OpenCode 1.18.32, the load, the hooks and the stop check ran with a real model, but Thoughts did not run there. |
+| Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start, and Thoughts after a file read. Thoughts was tested only with made-up events. A signed-in CLI 1.6.2 run recalled a synthetic decision on macOS. Check `/hooks` in a trusted workspace. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
 
 `memory instructions --write-instructions` is optional. It writes the rules block
@@ -77,24 +77,28 @@ A new prompt cancels a pending match. The queue holds a fact ID and branch only.
 OpenCode 2 looks up notes on each model request and can repeat the same
 hint. It has no capture, shell guard, owner verification or stop checks.
 The existing owner evidence rules still apply to supported hooks. Antigravity gets session
-startup only, with no prompt recall, stop checks or owner confirmation.
+startup and Thoughts, with no prompt recall, stop checks or owner confirmation.
 The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
 Antigravity shell reliably, so it cannot enforce this limit on direct CLI writes.
 A reminder is context. It cannot grant permission or prevent a command.
 
 ### Thoughts after a file read
 
-Set `thoughts = true` above `[areas]` in the same private file. This
-experiment is off by default and works independently of prompt recall.
-After Claude Code reads a text file with `Read`, the hook can show one
-unseen active decision or trap that lists the exact path in `--files`.
-For example, reading `billing/invoice.py` can bring back its rounding rule
-even if the prompt never mentions rounding.
+Set `thoughts = true` above `[areas]` in the same private file. Thoughts is off
+by default and works independently of prompt recall. After an agent reads a file,
+Thoughts can show one unseen active decision or trap that lists the exact path in
+`--files`. For example, reading `billing/invoice.py` can bring back its rounding
+rule even if the prompt never mentions rounding.
 
-The hook checks paths locally and stores no file content. It skips links,
-checkout aliases, failed reads, and reads outside the checkout. Shell
-commands and other agents do not trigger Thoughts. The reminder carries
-a fact ID and grants no permission.
+Thoughts has hooks for Claude Code, Codex, Cursor, Grok Build, Pi, OpenCode and
+Antigravity CLI. It has not run in the real OpenCode 1 or Antigravity CLI yet.
+The hook checks paths locally and stores no file content. The reminder carries a
+fact ID and grants no permission. No test has shown yet that a real model makes
+better choices with it.
+
+[Show a saved note after a file read](docs/thoughts.md) has the steps, an example
+to repeat, the limits and the tested versions. A project that you connected with
+an older version needs `memory init --refresh` first.
 
 ## Read project memory from an MCP client
 
@@ -1482,12 +1486,12 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 |---|---|---|---|---|---|
 | Claude Code | `SessionStart`: stdout goes into the context | `Stop`: `{"decision": "block"}` makes the agent continue once | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse`, `PostToolUseFailure` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Codex | `SessionStart`: stdout goes into the context | `Stop`: JSON `{"decision": "block"}` | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
-| Cursor | `sessionStart`: `additional_context` | `stop`: `followup_message`, `loop_limit: 1` | `beforeSubmitPrompt` reads the prompt. `postToolUse` for `Shell`, `Write` and `Delete` adds `additional_context`, and `postToolUseFailure` counts failures. | `preCompact` holds a load for the next of those tool results, or for stop | None |
+| Cursor | `sessionStart`: `additional_context` | `stop`: `followup_message`, `loop_limit: 1` | `beforeSubmitPrompt` reads the prompt. `postToolUse` for `Shell`, `Write`, `Delete` and `Read` adds `additional_context`, and `postToolUseFailure` counts failures. | `preCompact` holds a load for the next of those tool results, or for stop | None |
 | Grok Build | The native start has no matcher. The shared Claude Code start accepts `new` and `load`. The load waits for a tool result or stop | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
-| Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` and `tool_result` for `bash` | `session_compact`; the load goes out at the next `before_agent_start` | None |
-| Antigravity CLI | `SessionStart` supplies lookup context | None | None | None | None |
-| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request | Next request | Session directory must match |
-| OpenCode 1 | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` and `tool.execute.after` for `bash` | `session.compacted` reloads | None |
+| Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` for `bash`, and `tool_result` for `bash` and `read` | `session_compact`; the load goes out at the next `before_agent_start` | None |
+| Antigravity CLI | `SessionStart` supplies lookup context | None | `PreInvocation` adds a Thoughts reminder | None | None |
+| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request. `execute.after` for `read` adds a Thoughts reminder | Next request | Session directory must match |
+| OpenCode 1 | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` for `bash`, and `tool.execute.after` for `bash` and `read` | `session.compacted` reloads | None |
 | Generic | `python -P -m cairnkit hook session-start` prints text | `... hook stop` exits 1 with a message on stderr | None | None | None |
 
 **Long sessions.** News covers facts from other branches, auto-tidy changes, and
@@ -1687,6 +1691,7 @@ Then `memory update` installs from that folder. See
 - [docs/goals.md](docs/goals.md): the standard for a change, and where the tool falls short.
 
 - [docs/greenfield.md](docs/greenfield.md) and [docs/brownfield.md](docs/brownfield.md): step by step.
+- [docs/thoughts.md](docs/thoughts.md): show a saved note after a file read.
 - [docs/memory-types.md](docs/memory-types.md): memory types, lifecycle, and where it works.
 - [docs/layering.md](docs/layering.md): how memory fits with `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md`.
 - [docs/FORMAT.md](docs/FORMAT.md): the on-disk format, precise enough to write another implementation.

@@ -71,6 +71,7 @@ sources:
   - src/cairnkit/pstack_bundle.py
   - src/cairnkit/ranking.py
   - src/cairnkit/reading.py
+  - src/cairnkit/reads.py
   - src/cairnkit/refresh.py
   - src/cairnkit/repair.py
   - src/cairnkit/rule_notices.py

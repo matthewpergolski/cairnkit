@@ -233,7 +233,7 @@ def sync_tools(project: Project, flag: str | None) -> None:
 
 
 def grok_note(project: Project, flag: str | None) -> str:
-    """Name the command that restores Grok's hooks. Never raises."""
+    """Name the command that connects Grok's hooks. Never raises."""
     with contextlib.suppress(Exception):
         line = hooks_cmd.grok_line(project, flag)
         return line + "\n\n" if line else ""

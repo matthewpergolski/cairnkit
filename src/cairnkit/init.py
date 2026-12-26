@@ -61,6 +61,7 @@ CONFIG = """\
 # Settings for this project's memory.
 # Uncomment an option above [areas] to enable it.
 # proactive_recall = true
+# After an agent reads a file, show one saved note that names the file:
 # thoughts = true
 # skills_auto_update = true
 
