@@ -156,7 +156,7 @@ src/cairnkit/
   docs_inventory.py  the atlas inventory: source roots, components, files, imports, entry points, routes
   docs_python.py  docs_script.py  read Python and TypeScript/JavaScript files for the inventory
   docs_pages_cairnkit.py  docs_pages_generic.py  the atlas pages
-tests/           pytest; each test makes a throwaway git repo
+tests/           pytest; each test gets its own copy of a throwaway git repo
 benchmarks/      retrieval eval of search, and forgetting/ (see its README); both synthetic
 scripts/verify.sh   all checks (ruff, format, pytest, memory docs --check); CI calls this
 scripts/e2e.sh      end-to-end run in temp repos (a worktree, a plain folder, presets); CI on Linux
