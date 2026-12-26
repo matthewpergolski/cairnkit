@@ -84,6 +84,9 @@ Start the independent review as soon as the PR exists.
 
 Do not wait for the CI matrix before review.
 
+A new commit stops the CI run of the older commit. An edit of the title or text
+does not stop it.
+
 Do not call the PR ready until review finishes.
 
 ## 5. Replace only the Review section
