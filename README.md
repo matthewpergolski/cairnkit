@@ -43,11 +43,11 @@ hooks, so the tool writes the Grok adapter only when Claude Code is not connecte
 | Agent | Adapter file | Status |
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
-| Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. Codex 0.180.0 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
-| Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. Cursor CLI 2026.10.22 attached a Thoughts reminder to a file read with a scripted model. The desktop app was not tested. |
+| Codex | `.codex/hooks.json` | **Tested in the real app with a scripted model** (Codex 0.180.0, a Thoughts reminder). Project hooks run only in a trusted project. No verified run with a real model. |
+| Cursor | `.cursor/hooks.json` | **CLI: tested in the real app with a scripted model** (Cursor CLI 2026.10.22, a Thoughts reminder). **Desktop app: not tested.** Cloud agents do not run `sessionStart`. |
 | Grok Build | `.grok/hooks/cairnkit.json` | Grok Build 1.0.116 received a reminder through the shared Claude Code hook with a local test provider. |
-| Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** Pi 0.74.2 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider, and 2.6.7 showed a Thoughts reminder with a scripted model. Version 1 keeps the original hooks. In OpenCode 1.18.32, the load, the hooks and the stop check ran with a real model, but Thoughts did not run there. |
+| Pi | `.pi/extensions/cairnkit.ts` | **Tested in the real app with a scripted model** (Pi 0.74.2, a Thoughts reminder). No verified run with a real model. |
+| OpenCode | `.opencode/plugins/cairnkit.js` | **Version 2: tested in the real app with a scripted model. Version 1: experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider, and 2.6.7 showed a Thoughts reminder with a scripted model. Version 1 keeps the original hooks. In OpenCode 1.18.32, the load, the hooks and the stop check ran with a real model, but Thoughts did not run there. |
 | Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start, and Thoughts after a file read. Thoughts was tested only with made-up events. A signed-in CLI 1.6.2 run recalled a synthetic decision on macOS. Check `/hooks` in a trusted workspace. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
 

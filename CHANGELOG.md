@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The labels of the apps say what was tested. Codex, Cursor CLI, Pi and OpenCode 2 ran in the real app with a scripted model. OpenCode 1 and Antigravity CLI stay experimental.
 - The pull request form has nine headings, and the check names each one that is missing or empty.
 - The Grok Build row in Supported agents records hooks checked against Grok Build 1.0.104 and a live Grok Build CLI test that worked.
 

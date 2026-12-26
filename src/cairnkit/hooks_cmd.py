@@ -514,7 +514,8 @@ def run_install(
         if name == "antigravity":
             print(adapters.ANTIGRAVITY_TRUST)
         elif name in adapters.EXPERIMENTAL:
-            print(f"Note: the {name} adapter is experimental. Check it once in the tool.")
+            app = adapters.EXPERIMENTAL[name]
+            print(f"Note: the adapter for {app} is experimental. Check it once in the tool.")
         if name == "codex" and (agent != "auto" or adapters.codex_in_use()):
             print("Codex runs project hooks only in a trusted project. Review them in /hooks.")
     if not steps:

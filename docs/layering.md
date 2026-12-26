@@ -188,11 +188,11 @@ Memory records what happened and what is true now.
 | Agent tool | Hook adapter in `memory` | Untracked rules path | Status |
 |---|---|---|---|
 | Claude Code | `.claude/settings.local.json` | `CLAUDE.local.md` | Built. Checked against the public docs. A real run answered from memory, and its failure hook fired. |
-| Codex | `.codex/hooks.json` | None. The session-start hook gives the rules. | Built, **experimental**. Needs its own trust step. Codex 0.180.0 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
-| Cursor | `.cursor/hooks.json` | `.cursor/rules/cairnkit.mdc` | Built, **experimental**. Cloud agents do not run `sessionStart`. Cursor CLI 2026.10.22 showed a Thoughts reminder with a scripted model. The desktop app was not tested. |
+| Codex | `.codex/hooks.json` | None. The session-start hook gives the rules. | Built. Needs its own trust step. Codex 0.180.0 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
+| Cursor | `.cursor/hooks.json` | `.cursor/rules/cairnkit.mdc` | Built. Cloud agents do not run `sessionStart`. Cursor CLI 2026.10.22 showed a Thoughts reminder with a scripted model. The desktop app was not tested. |
 | Grok Build | `.grok/hooks/cairnkit.json` | `CLAUDE.local.md` (also listed in Grok's discovery names) | Built. Hooks checked against Grok Build 1.0.104. A live Grok Build CLI test worked. On Grok Build 1.0.104 a session starts with source `new` or `load`. The sources `startup`, `resume`, `clear` and `compact` never match, so the adapter omits the matcher. SessionStart reads only a top-level `systemMessage`, so the load waits for the first tool result, or for stop when no tool runs. Compaction fires `PostCompact`, not `SessionStart`. `grok -p` exits with "Not signed in" before a hook runs when nobody is signed in. Docs also say gitignored files are skipped during discovery while recommending `CLAUDE.local.md` in `.gitignore`; cairnkit uses `.git/info/exclude` instead. |
-| Pi | `.pi/extensions/cairnkit.ts` | `.pi/APPEND_SYSTEM.md` | Built, **experimental**. Pi 0.74.2 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | **Gap:** no stable untracked project rules file without a tracked `opencode.json` `instructions` entry. The plugin gives the short rules. | Built, **experimental**. OpenCode 2.6.7 showed a Thoughts reminder with a scripted model. In OpenCode 1.18.32, the load, the hooks and the stop check ran with a real model, but Thoughts did not run there. |
+| Pi | `.pi/extensions/cairnkit.ts` | `.pi/APPEND_SYSTEM.md` | Built. Pi 0.74.2 showed a Thoughts reminder with a scripted model. No verified run with a real model. |
+| OpenCode | `.opencode/plugins/cairnkit.js` | **Gap:** no stable untracked project rules file without a tracked `opencode.json` `instructions` entry. The plugin gives the short rules. | Built. Version 1 is **experimental**. OpenCode 2.6.7 showed a Thoughts reminder with a scripted model. In OpenCode 1.18.32, the load, the hooks and the stop check ran with a real model, but Thoughts did not run there. |
 | Any other tool | None. `memory hooks install --agent generic` prints the commands to connect by hand. | Connect by hand. | Manual. |
 
 A tool without a hook gets memory only when its instructions tell it to run
@@ -239,8 +239,8 @@ These items were planned. They are built now.
   They run the same auto-tidy step as session start. They are not shared. They work
   for every agent. `git push --no-verify` skips the pre-push hook. A held tidy lock
   can add up to about three seconds to a push or a merge.
-- **Adapters for Grok Build, Pi and OpenCode.** Each is one untracked file. Pi and
-  OpenCode are experimental.
+- **Adapters for Grok Build, Pi and OpenCode.** Each is one untracked file. OpenCode 1
+  is experimental.
 
 ## If you have duplicates
 

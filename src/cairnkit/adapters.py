@@ -76,7 +76,7 @@ ANTIGRAVITY_TRUST = (
     "Antigravity CLI: review SessionStart and PreInvocation in /hooks. "
     "Only enable hooks in workspaces you trust."
 )
-EXPERIMENTAL = {"antigravity", "codex", "cursor", "grok", "pi", "opencode"}
+EXPERIMENTAL = {"antigravity": "Antigravity CLI", "opencode": "OpenCode 1"}
 CODEX_TRUST = "Codex: approve the hooks once with /hooks, because Codex asks for trust itself."
 
 

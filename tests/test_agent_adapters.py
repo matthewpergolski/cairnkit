@@ -535,3 +535,11 @@ def test_uninstall_says_why_a_changed_generated_file_stays(repo, mem, capsys, re
         [line] = [x for x in capsys.readouterr().out.splitlines() if str(path) in x]
         assert line.startswith("skip") and "above" in line and "still run" in line
         assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("name", ["codex", "cursor", "grok", "pi", "opencode"])
+def test_only_an_untested_app_is_called_experimental(repo, mem, capsys, name):
+    assert main(["hooks", "install", "--agent", name]) == 0
+    out = capsys.readouterr().out
+    assert ("adapter for OpenCode 1 is experimental" in out) == (name == "opencode")
+    assert out.count("is experimental") == (name == "opencode")
