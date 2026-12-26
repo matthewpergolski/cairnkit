@@ -10,6 +10,17 @@ on:
 permissions:
   contents: read
 
+# A new commit, or a reopen, stops the older run of the same pull request.
+# Each other run is alone in its group, so it stops no run and no run stops it:
+# - a push to main or dev
+# - an edit of the title or text, which skips the tests
+# - a re-run, which can be of an older commit
+concurrency:
+  group: >-
+    ci-${{ github.event_name == 'pull_request' && github.event.action != 'edited' &&
+    github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test-shard:
     # Body/title edits only need review-gate / pr-standards; skip the matrix.
