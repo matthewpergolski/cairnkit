@@ -240,6 +240,16 @@ def grok_note(project: Project, flag: str | None) -> str:
     return ""
 
 
+def blocked_note(project: Project, flag: str | None) -> str:
+    """Name the apps whose own file keeps the tool from connecting them. Never raises."""
+    if not hooks_cmd.INSTALL_ON_INIT:
+        return ""
+    with contextlib.suppress(Exception):
+        line = hooks_cmd.blocked_line(project, flag)
+        return line + "\n\n" if line else ""
+    return ""
+
+
 def git_event(project: Project, flag: str | None) -> int:
     """Auto-tidy after a push or a merge. Always exits 0, and prints nothing."""
     try:
@@ -312,6 +322,7 @@ def _optional_work(project: Project, flag: str | None) -> str:
     steps = (
         _legacy_clean,
         sync_tools,
+        blocked_note,
         grok_note,
         auto_retire_note,
         landed_note,

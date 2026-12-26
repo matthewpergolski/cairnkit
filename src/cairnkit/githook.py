@@ -21,6 +21,7 @@ the block goes right after its first line. Uninstall removes only the block.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
@@ -32,6 +33,7 @@ from typing import NamedTuple
 from cairnkit import markers, plainfile
 from cairnkit.paths import LINK_NAME, PATH_FILE, Project, run_git
 from cairnkit.selection import clean_path
+from cairnkit.store import changing
 
 START = "# >>> cairnkit >>>"
 END = "# <<< cairnkit <<<"
@@ -583,6 +585,14 @@ def broken_paths(project: Project, hooks: list[str]) -> list[Path]:
 
 
 def write_block(path: Path, body: str, dry_run: bool) -> list[str]:
+    if dry_run:
+        return _write_block(path, body, True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with changing(path):
+        return _write_block(path, body, False)
+
+
+def _write_block(path: Path, body: str, dry_run: bool) -> list[str]:
     ours = _block(body)
     if not path.exists():
         new = "#!/bin/sh\n" + ours
@@ -598,7 +608,6 @@ def write_block(path: Path, body: str, dry_run: bool) -> list[str]:
         if new == old:
             return []
     if not dry_run:
-        path.parent.mkdir(parents=True, exist_ok=True)
         plainfile.write_text(path, new)
         path.chmod(path.stat().st_mode | 0o755)
     return [f"write {path}"]
@@ -646,6 +655,13 @@ def heal_wiring(project: Project) -> None:
 
 
 def _remove_block(path: Path, dry_run: bool) -> list[str]:
+    if not path.is_file():
+        return []
+    with contextlib.nullcontext() if dry_run else changing(path):
+        return _take_out_block(path, dry_run)
+
+
+def _take_out_block(path: Path, dry_run: bool) -> list[str]:
     if not path.is_file():
         return []
     # Bytes, because a foreign line can hold a CR or any encoding, and it must not change.

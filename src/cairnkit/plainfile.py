@@ -5,13 +5,17 @@ The open of a pipe waits for the other end, and none comes, so `mkfifo CLAUDE.md
 session start. A read of a device such as /dev/zero never ends. So each open here uses
 O_NONBLOCK, and only a regular file is read or written. A caller that must not read a big
 file gives a `limit`. For a regular file the result is the same as `Path.read_text`,
-`Path.read_bytes`, `Path.write_text`, `Path.write_bytes` or `Path.open`.
+`Path.read_bytes`, `Path.write_text`, `Path.write_bytes` or `Path.open`. But `write_text` and
+`write_bytes` never empty a file first, so a failed write leaves the old text.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import io
 import os
+import secrets
 import stat
 from pathlib import Path
 from typing import IO, TextIO
@@ -158,14 +162,136 @@ def open_write(
 
 
 def write_text(
-    path: Path | str, data: str, encoding: str | None = None, errors: str | None = None
+    path: Path | str,
+    data: str,
+    encoding: str | None = None,
+    errors: str | None = None,
+    *,
+    follow: bool = True,
+    perms: int | None = None,
 ) -> int:
-    """As `Path.write_text`."""
-    with open_write(path, "w", encoding=encoding, errors=errors) as fh:
-        return fh.write(data)
+    """As `Path.write_text`, but the old text stays when the write fails. See `write_bytes`."""
+    raw = io.BytesIO()
+    text = io.TextIOWrapper(raw, encoding=encoding, errors=errors)
+    text.write(data)
+    text.flush()
+    write_bytes(path, raw.getvalue(), follow=follow, perms=perms)
+    return len(data)
 
 
-def write_bytes(path: Path | str, data: bytes) -> int:
-    """As `Path.write_bytes`."""
-    with open_write(path, "wb") as fh:
-        return fh.write(data)
+def write_bytes(
+    path: Path | str, data: bytes, *, follow: bool = True, perms: int | None = None
+) -> int:
+    """As `Path.write_bytes`, but the old bytes stay when the write fails.
+
+    The new bytes go to a file beside the old one, which then takes its place. So no reader sees an
+    empty file or half of one. A link stays a link, and the file that it leads to changes. The
+    file keeps its rights, or gets `perms`. An error names the file.
+
+    A file with a second name (a hard link), one whose owner this user cannot set, and one in a
+    folder that takes no new file are written in place, or the other name would keep the old
+    text. There an error puts the old bytes back, but a kill can leave a mix of both.
+    """
+    target = Path(os.path.realpath(path)) if follow else Path(path)
+    try:
+        info = _writable(target, follow)
+        shared = info is not None and info.st_nlink > 1
+        if shared or not _swap(target, data, info, perms):
+            _overwrite(target, data, follow, perms)
+    except NotPlain:
+        raise
+    except OSError as exc:
+        exc.filename, exc.filename2 = str(path), None
+        if exc.errno is None:
+            raise
+        raise OSError(exc.errno, exc.strerror, str(path)) from exc
+    return len(data)
+
+
+def _writable(target: Path, follow: bool) -> os.stat_result | None:
+    """The state of a regular file that this user can write. None when there is no file."""
+    flags = os.O_WRONLY | _NONBLOCK | getattr(os, "O_BINARY", 0) | (0 if follow else _NO_LINK)
+    try:
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise NotPlain(f"not a regular file: {target}")
+    return info
+
+
+def _swap(target: Path, data: bytes, info: os.stat_result | None, perms: int | None) -> bool:
+    """Put a new file in the place of target. False when only a write in place can work."""
+    temp = target.with_name(f".cairnkit-{secrets.token_hex(8)}.tmp")
+    try:
+        fd = os.open(temp, _WRITE | os.O_EXCL | _NO_LINK, 0o666 if perms is None else perms)
+    except PermissionError:
+        if info is None:
+            raise
+        return False
+    try:
+        with open(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if info is not None and not _same_rights(target, temp, info):
+            os.unlink(temp)
+            return False
+        if perms is not None:
+            os.chmod(temp, perms)
+        try:
+            os.replace(temp, target)
+        except OSError as exc:
+            if info is None or exc.errno not in (errno.EBUSY, errno.EACCES, errno.EPERM):
+                raise
+            os.unlink(temp)
+            return False
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
+    return True
+
+
+def _same_rights(old: Path, new: Path, info: os.stat_result) -> bool:
+    """Give new the owner, the attributes (on Linux: also the access list) and the mode of old."""
+    made = os.stat(new)
+    try:
+        if (made.st_uid, made.st_gid) != (info.st_uid, info.st_gid):
+            os.chown(new, info.st_uid, info.st_gid)
+    except OSError:
+        return False
+    if hasattr(os, "listxattr"):
+        with contextlib.suppress(OSError):
+            for name in os.listxattr(old):
+                with contextlib.suppress(OSError):
+                    os.setxattr(new, name, os.getxattr(old, name))
+    os.chmod(new, stat.S_IMODE(info.st_mode))
+    return True
+
+
+def _overwrite(target: Path, data: bytes, follow: bool, perms: int | None) -> None:
+    """Write in place. The file is not emptied first, and an error puts the old bytes back."""
+    old = read_bytes(target, follow=follow)
+    flags = os.O_WRONLY | _NONBLOCK | getattr(os, "O_BINARY", 0) | (0 if follow else _NO_LINK)
+    with open(os.open(target, flags), "wb", buffering=0) as fh:
+        try:
+            _put(fh, data)
+        except BaseException:
+            _put(fh, old)
+            raise
+        if perms is not None:
+            os.chmod(target, perms)
+
+
+def _put(fh: IO[bytes], data: bytes) -> None:
+    fh.seek(0)
+    rest = memoryview(data)
+    while rest:
+        rest = rest[fh.write(rest) :]
+    fh.truncate(len(data))
+    os.fsync(fh.fileno())

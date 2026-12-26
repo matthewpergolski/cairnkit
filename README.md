@@ -267,7 +267,15 @@ Details: [docs/update.md](docs/update.md#from-project-memory-to-cairnkit).
 
 ## Uninstall
 
-In each project where you used it:
+First find the folder that holds the notes of this project, in the project folder:
+
+```sh
+memory status            # the line "memory check: ..." names the folder
+```
+
+Write that folder down: it is FOLDER below. Its name can differ from the name of the project.
+
+Then, in each project where you used it:
 
 ```sh
 memory hooks uninstall   # removes only the hooks that memory added
@@ -275,11 +283,9 @@ rm memory-bank           # the link; the memory folder stays
 rm -f .memory-path       # only if you used --path
 ```
 
-`memory hooks uninstall` takes back what the tool wrote and nothing else: the hook files
-and the hook lines in their settings, each rules block that `--write-instructions` wrote, a
-file that held only that block, each tool folder that this leaves empty, and the
-`.git/info/exclude` lines of those files. Your own text and files stay. It changes no tracked
-file, and no folder outside the repo's git folder.
+`memory hooks uninstall` takes back only what the tool wrote: hooks, rules blocks, the folders that
+this leaves empty, and their `.git/info/exclude` lines. Your own text and files stay. It changes no
+tracked file.
 
 These stay, and you can remove them by hand:
 
@@ -291,24 +297,40 @@ These stay, and you can remove them by hand:
   `.git/cairnkit-copy-noted`;
 - the local git settings `cairnkit.sharedmemory` and `cairnkit.notearlier`, if you set them;
 - the user cache `~/.cache/cairnkit/`;
-- the pstack skills, if you installed them: they are at user level, in
-  Claude Code and in `~/.codex/skills`, `~/.cursor/skills`,
-  `~/.config/opencode/skills`, `~/.pi/agent/skills`, `~/.grok/skills` and `~/.gemini/config/skills`;
-- the Scrum skill, in the same user-level folders: `skills/scrum/`.
+- the pstack skills in `~/.codex/skills`, `~/.cursor/skills`, `~/.config/opencode/skills`,
+  `~/.pi/agent/skills`, `~/.grok/skills` and `~/.gemini/config/skills`. Your own skills can be there
+  too: remove only the names that `.pstack/install.json` lists there, and then `.pstack`. Its
+  `agents` names are files in `~/.codex/agents` and `~/.config/opencode/agents`. In Claude Code, run
+  `claude plugin uninstall pstack@cursor-plugins`;
+- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`.
 
 An MCP client is not a hook, so the steps above leave it connected. If you registered
 `memory mcp` for this project, remove that entry from the settings of each client. Then
 restart the client. Until you do, it can still read the notes of this project.
 
-Then remove the tool:
+The memory folder stays. When you do not need the notes, move FOLDER away, but do not delete it
+yet: another project can use it, whatever its name. In place of `~/code`, put the folder that holds
+your projects. In place of NAME, put the last part of FOLDER, such as `app.memory`:
+
+```sh
+find ~/code/ \( -lname '*NAME*' -o \( -name .memory-path -o -name cairnkit-memory \) -exec grep -q NAME {} \; \) -print
+mv FOLDER FOLDER.old
+```
+
+The first command prints files that name the folder. When one is in another project, leave FOLDER
+where it is. The search can miss a project, so after the move run `memory status` in your other
+projects. When one misses its notes, put them back: `mv FOLDER.old FOLDER`. Move `FOLDER.old` to the
+Trash only when each project still finds its notes, and empty the Trash later.
+
+After `memory migrate`, your notes from before cairnkit are in FOLDER under `notes/`, and in
+`<project>.memory-old`. Copy what you want to keep first. In a folder without git, a later
+`memory init` starts empty and prints the command that takes the old notes back.
+
+Last, remove the tool:
 
 ```sh
 uv tool uninstall cairnkit
 ```
-
-The memory folder (`../<project>.memory/`) is not deleted. Delete it yourself
-when you do not need the facts. In a folder without git, a later `memory init` starts empty and
-prints the command that takes the old notes back.
 
 ## Who runs what
 

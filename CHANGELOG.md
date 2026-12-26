@@ -26,7 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file of your own at the place of the Pi or OpenCode plugin stays as it is, also when its first line names cairnkit hooks. A byte order mark does not turn a generated file into your own.
 - `memory hooks uninstall` says when a plugin file stays because it has text above the first line that cairnkit wrote.
 - A Claude Code settings file that is not valid JSON no longer removes the Grok Build hook file. The install names the broken file.
-- The uninstall steps in the README cover MCP clients and the Scrum skill.
+- A write that fails, such as on a full disk, no longer leaves a settings file, a Git hook, the exclude file or a rules file empty. The error names the file, two memory commands at once keep both changes, and an empty settings file is not taken for a new one.
+- A hook entry in a form that cairnkit does not know stays in the settings of Claude Code, Codex and Grok Build. When it keeps an app from being connected, the install and the next session start say so.
+- The uninstall steps in the README first find the memory folder in use, look for other projects that use it, and move it away in a way that can be undone. They also cover MCP clients, the Scrum skill, the pstack agent files and the notes from before cairnkit.
 - When Grok Build has no hooks here, a session start asks the agent to tell the person once, with the command that connects them.
 - A permission or another text that names a cairnkit hook no longer counts as a connected agent, so Grok Build keeps its hooks.
 - Connecting Claude Code removes the Grok Build hook file only where it writes its own.

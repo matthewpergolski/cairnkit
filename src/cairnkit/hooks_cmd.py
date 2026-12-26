@@ -25,6 +25,7 @@ from cairnkit.paths import (
 from cairnkit.selection import clean_path, shell_word
 
 SEEN_FILE = ".agents-seen.json"
+FILE_TOLD = "-file-told"  # after the name of an app: the person heard that its file needs a fix
 GROK_TOLD = "grok-hooks-told"  # an entry in SEEN_FILE that names no tool
 GROK_PASSED = "grok-not-chosen"  # a choice: Grok was on the machine and was not connected
 GROK_COVERED = "grok-covered"  # this version left Grok on Claude Code's hook file
@@ -286,7 +287,7 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
             # A file to fix stays out of the record, so the next look tries it again.
             with contextlib.suppress(adapters.BadConfig):
                 _connect(project, name, targets, False)
-                _remember_seen(memdir, [name])
+                _remember_seen(memdir, [name], [name + FILE_TOLD])
     except Exception:
         return
 
@@ -305,6 +306,27 @@ def _mark_covered(
     ):
         return
     _remember_seen(memdir, [GROK_COVERED])
+
+
+def blocked_line(project: Project, flag: str | None) -> str | None:
+    """One line, once for each app, when its file keeps `connect_new_tools` from connecting it."""
+    memdir, _ = resolve_memory_dir(project, flag)
+    seen = _seen(memdir)
+    if seen is None:
+        return None
+    reasons = []
+    targets = [c for c in project.checkouts if is_linked(c, memdir)]
+    for name in to_connect(project, [*seen, "generic"]):
+        if name + FILE_TOLD in seen:
+            continue
+        try:
+            _connect(project, name, targets, True)
+        except adapters.BadConfig as exc:
+            reasons.append(f"{name}: {clean_path(exc)}")
+            _remember_seen(memdir, [name + FILE_TOLD])
+    if not reasons:
+        return None
+    return f"memory: these apps are not connected here. Tell the person once. {' '.join(reasons)}"
 
 
 def grok_line(project: Project, flag: str | None) -> str | None:

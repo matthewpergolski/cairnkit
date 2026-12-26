@@ -9,6 +9,7 @@ from cairnkit.discover import CAPTURE_GUIDE
 from cairnkit.rules import DEFAULT_RULES
 from cairnkit.schema import BASES, KINDS
 from cairnkit.selection import clean_path
+from cairnkit.store import changing
 
 START = "<!-- cairnkit:start -->"
 END = "<!-- cairnkit:end -->"
@@ -119,10 +120,15 @@ def block() -> str:
 
 def write_block(path: Path, *, prefix: str = "") -> str:
     """Add or replace the marked block in path. Return what happened."""
+    with changing(path):
+        return _write_block(path, prefix=prefix)
+
+
+def _write_block(path: Path, *, prefix: str = "") -> str:
     new = block()
     if not path.exists():
         path.resolve().parent.mkdir(parents=True, exist_ok=True)  # a dangling link: its target
-        plainfile.write_text(path, prefix + new)
+        plainfile.write_text(path, prefix + new, encoding="utf-8")
         return "created"
     old = plainfile.read_text(path, encoding="utf-8")
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
@@ -133,10 +139,10 @@ def write_block(path: Path, *, prefix: str = "") -> str:
         updated = old[:start] + new + old[end + len(end_mark) :].removeprefix("\n")
         if updated == old:
             return "unchanged"
-        plainfile.write_text(path, updated)
+        plainfile.write_text(path, updated, encoding="utf-8")
         return "updated"
     sep = "" if old.endswith("\n\n") else ("\n" if old.endswith("\n") else "\n\n")
-    plainfile.write_text(path, old + sep + new)
+    plainfile.write_text(path, old + sep + new, encoding="utf-8")
     return "appended"
 
 
@@ -145,6 +151,11 @@ def remove_block(path: Path, dry_run: bool = False) -> str:
 
     Return missing, broken, unchanged or removed.
     """
+    with changing(path):
+        return _remove_block(path, dry_run)
+
+
+def _remove_block(path: Path, dry_run: bool = False) -> str:
     try:
         old = plainfile.read_text(path, encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -166,12 +177,13 @@ def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
     from cairnkit import harness_local, rules_target
     from cairnkit.ignore import remove_file
 
-    result = remove_block(path, dry_run)
-    if result != "removed" or dry_run:
-        return result
-    left = plainfile.read_text(path, encoding="utf-8").strip()
-    if left in ("", rules_target.IMPORT, *(t.prefix.strip() for t in harness_local.TARGETS)):
-        remove_file(path, checkout)
+    with changing(path):
+        result = remove_block(path, dry_run)
+        if result != "removed" or dry_run:
+            return result
+        left = plainfile.read_text(path, encoding="utf-8").strip()
+        if left in ("", rules_target.IMPORT, *(t.prefix.strip() for t in harness_local.TARGETS)):
+            remove_file(path, checkout)
     return result
 
 
@@ -181,6 +193,11 @@ def replace_block(path: Path, dry_run: bool = False) -> str:
     Return missing (no file or no markers), broken (a lost marker or two
     blocks), unchanged or updated.
     """
+    with changing(path):
+        return _replace_block(path, dry_run)
+
+
+def _replace_block(path: Path, dry_run: bool = False) -> str:
     try:
         old = plainfile.read_text(path, encoding="utf-8")
     except (OSError, UnicodeDecodeError):

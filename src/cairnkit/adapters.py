@@ -46,6 +46,7 @@ The core never depends on these tools. Only this module names them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -59,6 +60,7 @@ from pathlib import Path
 from cairnkit import plainfile
 from cairnkit.ignore import exclude, is_tracked, remove_file
 from cairnkit.paths import Project
+from cairnkit.store import changing
 
 MARK = "cairnkit hook"
 # What a hook command held before the rename. Install replaces it; uninstall removes it.
@@ -84,6 +86,14 @@ def hook_command(event: str, agent: str) -> str:
     `-P` keeps the session folder off the import path, so a file there cannot stand in for the tool.
     """
     return f"{shlex.quote(sys.executable)} -P -m cairnkit hook {event} --agent {agent}"
+
+
+class BadConfig(Exception):
+    """A file that the tool cannot use. It stays as it is, and the person is told."""
+
+
+class UnknownEntry(TypeError):
+    """An event whose value is not in the form that the tool can add to or take from."""
 
 
 def our_text(path: Path, text: str) -> str:
@@ -132,6 +142,10 @@ def runs_ours(path: Path) -> bool:
 
 def _ours(handler: dict) -> bool:
     return bool(RUNS_OURS.search(str(handler.get("command", ""))))
+
+
+def _is_ours(entry: object) -> bool:
+    return isinstance(entry, dict) and _ours(entry)
 
 
 @dataclass
@@ -244,27 +258,42 @@ class NestedAdapter(Adapter):
         hooks = data.get("hooks")
         if not isinstance(hooks, dict):
             return data
-        for event in list(hooks):
-            groups = []
-            for group in hooks[event] if isinstance(hooks[event], list) else []:
-                kept = [h for h in group.get("hooks", []) if not _ours(h)]
-                if kept:
-                    groups.append({**group, "hooks": kept})
-            if groups:
-                hooks[event] = groups
-            else:
-                del hooks[event]
-        if not hooks:
+        held = bool(hooks)
+        for event, entries in list(hooks.items()):
+            if isinstance(entries, list):
+                groups = [kept for entry in entries for kept in self._without_ours(entry)]
+                if groups != entries:
+                    hooks[event] = groups
+                if entries and not groups:
+                    del hooks[event]
+            # What is ours is in a form that the tool wrote. In another form, a person moved it.
+            if any(RUNS_OURS.search(command) for command in _commands(hooks.get(event))):
+                raise UnknownEntry(event)
+        if held and not hooks:
             del data["hooks"]
         return data
+
+    def _without_ours(self, entry: object) -> list:
+        """The entry with none of our handlers, in a list. An empty list when nothing else is in it.
+
+        An entry in a form that the tool does not know stays as it is: only its owner knows it."""
+        if _is_ours(entry):
+            return []  # directly under the event
+        if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+            return [entry]
+        kept = [handler for handler in entry["hooks"] if not _is_ours(handler)]
+        if len(kept) == len(entry["hooks"]):
+            return [entry]
+        return [{**entry, "hooks": kept}] if kept or set(entry) - {"matcher", "hooks"} else []
 
     def add(self, data: dict) -> dict:
         data = self.remove(data)
         hooks = data.setdefault("hooks", {})
-        for event, group in self._groups().items():
-            hooks.setdefault(event, []).append(group)
-        for event, groups in self._tool_groups().items():
-            hooks.setdefault(event, []).extend(groups)
+        added = [(event, [group]) for event, group in self._groups().items()]
+        for event, groups in [*added, *self._tool_groups().items()]:
+            if not isinstance(hooks.setdefault(event, []), list):
+                raise UnknownEntry(event)
+            hooks[event].extend(groups)
         return data
 
 
@@ -844,11 +873,11 @@ def _empty(data: dict) -> bool:
     return not data or data == {"version": 1} or data == {"version": 1, "hooks": {}}
 
 
-class BadConfig(Exception):
-    pass
-
-
 FIX_IT = "The tool left it as it is. Fix it, then run `memory hooks install`."
+EMPTY = (
+    "{path} is empty. It can have lost the settings that it held, so the tool does not take it "
+    "for a new file. Put them back, or delete the file. Then run `memory hooks install`."
+)
 LINK_SKIP = (
     "skip {path}: it is a link, or a folder above it is. The tool writes no file through a "
     "link, because it can lead to a tracked file or out of the checkout. To connect this agent, "
@@ -871,11 +900,14 @@ def behind_link(checkout: Path, rel: str) -> bool:
     return plainfile.through_link(checkout, checkout / rel)
 
 
-def _read(path: Path) -> dict:
+def _read(path: Path, install: bool = False) -> dict:
     if not path.exists():
         return {}
     try:
-        data = json.loads(plainfile.read_text(path, encoding="utf-8") or "{}")
+        text = plainfile.read_text(path, encoding="utf-8")
+        if install and not text.strip():
+            raise BadConfig(EMPTY.format(path=path))
+        data = json.loads(text or "{}")
     except plainfile.NotPlain as exc:
         raise BadConfig(f"{path} is not a plain file, such as a pipe. {FIX_IT}") from exc
     except (ValueError, RecursionError) as exc:  # deep nesting runs the parser out of stack
@@ -883,6 +915,25 @@ def _read(path: Path) -> dict:
     if not isinstance(data, dict):
         raise BadConfig(f"{path} does not hold a JSON object. {FIX_IT}")
     return data
+
+
+def _apply_code(path: Path, text: str, checkout: Path, install: bool, dry_run: bool) -> list[str]:
+    old = plainfile.read_text(path, encoding="utf-8") if path.exists() else None
+    if old is not None and _changed_above(old):
+        return [TEXT_ABOVE_SKIP.format(path=path)]
+    if install:
+        if old is not None and not _generated(old):
+            return [f"skip {path}: the file is not ours"]
+        if old == text:
+            return []
+        if not dry_run:
+            plainfile.write_text(path, text, encoding="utf-8")
+        return [f"write {path}"]
+    if old is None or not _generated(old):
+        return []
+    if not dry_run:
+        remove_file(path, checkout)
+    return [f"remove {path}"]
 
 
 def _apply_file(
@@ -900,26 +951,49 @@ def _apply_file(
         if behind_link(checkout, adapter.rel):
             steps.append(LINK_SKIP.format(path=path))
             continue
-        if path.exists() and _changed_above(plainfile.read_text(path, encoding="utf-8")):
-            steps.append(TEXT_ABOVE_SKIP.format(path=path))
-            continue
-        if install:
-            if path.exists() and not _generated(plainfile.read_text(path, encoding="utf-8")):
-                steps.append(f"skip {path}: the file is not ours")
-                continue
-            if path.exists() and plainfile.read_text(path, encoding="utf-8") == text:
-                continue
-            steps.append(f"write {path}")
-            if not dry_run:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                plainfile.write_text(path, text, encoding="utf-8")
-        elif path.exists() and _generated(plainfile.read_text(path, encoding="utf-8")):
-            steps.append(f"remove {path}")
-            if not dry_run:
-                remove_file(path, checkout)
+        with _locked(path, install, dry_run):
+            steps += _apply_code(path, text, checkout, install, dry_run)
     if install and untracked:
         steps += exclude(project, [adapter.rel], dry_run)
     return steps
+
+
+def _locked(path: Path, install: bool, dry_run: bool):
+    """Hold the lock on the file, so that two commands do not lose each other's change."""
+    if dry_run or not (install or path.exists()):
+        return contextlib.nullcontext()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return changing(path)
+
+
+def _apply_json(
+    adapter: Adapter, path: Path, checkout: Path, install: bool, dry_run: bool
+) -> list[str]:
+    if not install and not path.exists():
+        return []
+    data = _read(path, install)
+    before = json.dumps(data, sort_keys=True)
+    try:
+        data = adapter.add(data) if install else adapter.remove(data)
+    except UnknownEntry as exc:
+        raise BadConfig(
+            f"{path} has something under {str(exc)!r} in a form that the tool does not know. "
+            f"{FIX_IT}"
+        ) from exc
+    except (AttributeError, TypeError) as exc:
+        raise BadConfig(f"{path} does not have the shape of a hooks file. {FIX_IT}") from exc
+    if json.dumps(data, sort_keys=True) == before and path.exists():
+        return []
+    verb = "write" if install else "update"
+    if not install and _empty(data):
+        verb = "remove"
+    if dry_run:
+        pass
+    elif verb == "remove":
+        remove_file(path, checkout)
+    else:
+        plainfile.write_text(path, json.dumps(data, indent=2) + "\n")
+    return [f"{verb} {path}"]
 
 
 def apply(
@@ -945,27 +1019,8 @@ def apply(
         if behind_link(checkout, adapter.rel):
             steps.append(LINK_SKIP.format(path=path))
             continue
-        if not install and not path.exists():
-            continue
-        data = _read(path)
-        before = json.dumps(data, sort_keys=True)
-        try:
-            data = adapter.add(data) if install else adapter.remove(data)
-        except (AttributeError, TypeError) as exc:
-            raise BadConfig(f"{path} does not have the shape of a hooks file. {FIX_IT}") from exc
-        if json.dumps(data, sort_keys=True) == before and path.exists():
-            continue
-        verb = "write" if install else "update"
-        if not install and _empty(data):
-            verb = "remove"
-        steps.append(f"{verb} {path}")
-        if dry_run:
-            continue
-        if verb == "remove":
-            remove_file(path, checkout)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        plainfile.write_text(path, json.dumps(data, indent=2) + "\n")
+        with _locked(path, install, dry_run):
+            steps += _apply_json(adapter, path, checkout, install, dry_run)
     if install and untracked:
         steps += exclude(project, [adapter.rel], dry_run)
     return steps
