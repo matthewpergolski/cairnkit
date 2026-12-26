@@ -59,6 +59,7 @@ def hook(capsys, monkeypatch, event, **payload) -> str:
     return capsys.readouterr().out
 
 
+@pytest.mark.alone
 def test_a_timeout_is_kept_and_does_not_mark_git_stuck(mem, repo, capsys, monkeypatch, tmp_path):
     approval(capsys, monkeypatch, repo)
     calls = slow_landed_log(tmp_path, monkeypatch)
@@ -76,6 +77,7 @@ def test_a_timeout_is_kept_and_does_not_mark_git_stuck(mem, repo, capsys, monkey
     assert landed_calls(calls) == 1, "the next hook does not ask again"
 
 
+@pytest.mark.alone
 def test_tidy_asks_again_after_a_timeout(mem, repo, capsys, monkeypatch, tmp_path):
     fid = approval(capsys, monkeypatch, repo)
     calls = slow_landed_log(tmp_path, monkeypatch)
@@ -88,6 +90,7 @@ def test_tidy_asks_again_after_a_timeout(mem, repo, capsys, monkeypatch, tmp_pat
     assert landed_calls(calls) == 1
 
 
+@pytest.mark.alone
 def test_a_slow_landed_log_leaves_the_session_start_whole(mem, repo, capsys, monkeypatch, tmp_path):
     approval(capsys, monkeypatch, repo)
     slow_landed_log(tmp_path, monkeypatch)

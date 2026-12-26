@@ -15,6 +15,8 @@ from conftest import add_worktree, git, make_fact, read_jsonl, write_facts
 from cairnkit import deadline, store
 from cairnkit.paths import find_project
 
+pytestmark = pytest.mark.alone  # each test here depends on real time
+
 FLAGS = ["--basis", "seen", "--source", "session:2026-11-01"]
 # The shortest timeout of any adapter hook. `test_time_budget` holds adapters to it.
 SHORTEST_HOOK_TIMEOUT = 5

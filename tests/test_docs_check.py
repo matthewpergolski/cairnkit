@@ -297,6 +297,7 @@ def test_post_merge_stays_silent_when_cairnkit_is_missing(repo, capsys):
     assert "No module named" not in result.stderr
 
 
+@pytest.mark.alone
 def test_hung_post_merge_stays_quiet_and_finishes(repo, capsys, tmp_path):
     state = state_dir(repo)
     state.mkdir(parents=True)

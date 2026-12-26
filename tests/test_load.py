@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from conftest import add_worktree, git, make_fact, write_facts
 
 from cairnkit import load as load_module
@@ -242,6 +243,7 @@ def test_unexpected_error_never_blocks(mem, capsys, monkeypatch):
     assert "not loaded" in out and "disk on fire" in out
 
 
+@pytest.mark.alone
 def test_one_thousand_facts_load_fast(mem, capsys):
     facts = [
         make_fact(

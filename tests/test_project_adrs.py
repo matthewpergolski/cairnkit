@@ -716,6 +716,7 @@ def test_a_later_link_does_not_restart_the_watch_of_a_promoted_record(
     assert shown_line(capsys, fid) is None
 
 
+@pytest.mark.alone
 def test_a_slow_landing_check_leaves_the_load_time_to_read_the_changed_files(
     mem, repo, capsys, monkeypatch
 ):
@@ -731,6 +732,7 @@ def test_a_slow_landing_check_leaves_the_load_time_to_read_the_changed_files(
     assert not [line for line in lines if "this load is partial" in line], lines
 
 
+@pytest.mark.alone
 def test_a_load_with_little_time_left_skips_the_landing_check(mem, repo, capsys, monkeypatch):
     fid = promoted_on(repo, capsys, monkeypatch)
     with deadline.within(0.9):

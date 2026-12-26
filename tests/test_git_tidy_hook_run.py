@@ -199,6 +199,7 @@ def test_a_git_hook_retire_is_not_written_again_by_session_start(repo, mem, caps
     assert len((mem / "auto-tidy.log").read_text().splitlines()) == 1
 
 
+@pytest.mark.alone
 def test_a_slow_tidy_step_returns_0_quickly(mem, monkeypatch, capsys):
     started = {"yes": False}
     finished = {"yes": False}
@@ -251,6 +252,7 @@ def test_git_events_exit_0_when_the_python_path_is_missing(repo, mem, capsys):
     merge_side(repo)
 
 
+@pytest.mark.alone
 def test_a_hung_python_start_does_not_stall_the_push(repo, mem, capsys, tmp_path):
     """The shell block must bound process start, not only the in-process SIGALRM budget."""
     install(capsys)
@@ -313,6 +315,7 @@ def test_git_events_print_nothing_when_cairnkit_is_missing(repo, mem, capsys):
     assert "cairnkit" not in result.stderr
 
 
+@pytest.mark.alone
 def test_no_timeout_path_bounds_a_hung_start(repo, mem, capsys, tmp_path):
     """Without timeout/gtimeout, the fallback must still stop a hung start near 3s."""
     install(capsys)
@@ -335,6 +338,7 @@ def test_no_timeout_path_bounds_a_hung_start(repo, mem, capsys, tmp_path):
     assert_marker_gone(marker)
 
 
+@pytest.mark.alone
 def test_hung_leftover_check_ignores_unrelated_sleep_60(repo, mem, capsys, tmp_path):
     """An unrelated sleep 60 must not trip the hung leftover check (macOS CI flake)."""
     install(capsys)
@@ -361,6 +365,7 @@ def test_hung_leftover_check_ignores_unrelated_sleep_60(repo, mem, capsys, tmp_p
         decoy.wait(timeout=5)
 
 
+@pytest.mark.alone
 def test_bash_hook_stays_silent_when_perl_stops_a_hung_start(repo, mem, capsys, tmp_path):
     """macOS /bin/sh is bash. Bash prints an alarm line when perl's alarm fires."""
     install(capsys)
@@ -384,6 +389,7 @@ def test_bash_hook_stays_silent_when_perl_stops_a_hung_start(repo, mem, capsys, 
     assert_marker_gone(marker)
 
 
+@pytest.mark.alone
 def test_no_timeout_path_fast_push_is_quick_and_quiet(repo, mem, capsys, tmp_path):
     """Without timeout/gtimeout, a fast hook must finish well under 1s."""
     install(capsys)
@@ -398,6 +404,7 @@ def test_no_timeout_path_fast_push_is_quick_and_quiet(repo, mem, capsys, tmp_pat
     assert elapsed < 1.0, f"fast fallback stalled for {elapsed:.2f}s"
 
 
+@pytest.mark.alone
 def test_no_timeout_path_is_silent_when_cairnkit_is_missing(repo, mem, capsys, tmp_path):
     """The no-timeout fallback must keep a missing cairnkit silent too."""
     install(capsys)
@@ -421,6 +428,7 @@ def test_no_timeout_path_is_silent_when_cairnkit_is_missing(repo, mem, capsys, t
     assert elapsed < 1.0, f"missing-module fallback stalled for {elapsed:.2f}s"
 
 
+@pytest.mark.alone
 def test_no_timeout_no_perl_path_fast_push_still_works(repo, mem, capsys, tmp_path):
     """With neither timeout/gtimeout nor perl, a fast push still exits 0 quickly."""
     install(capsys)

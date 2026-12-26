@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -64,6 +65,79 @@ def test_shards_run_each_test_exactly_once():
     shards = [_collected(target, f"--shard={k}/3") for k in (1, 2, 3)]
     assert len(every) > 10
     assert sorted(test for shard in shards for test in shard) == sorted(every)
+
+
+def _verify(tmp_path: Path, uv: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the real verify.sh with a stand-in for `uv`. Shard 2 runs the tests only, no lint."""
+    fake = tmp_path / "uv"
+    fake.write_text(f"#!/bin/sh\n{uv}\n")
+    fake.chmod(0o755)
+    path = f"{tmp_path}{os.pathsep}{os.environ['PATH']}"
+    env = {**os.environ, "VERIFY_SHARD": "2/2", "PATH": path}
+    return subprocess.run([str(VERIFY), *args], env=env, capture_output=True, text=True)
+
+
+def test_verify_runs_each_test_of_its_shard_exactly_once(tmp_path):
+    target = "tests/test_transcript_readers.py"
+    every = _collected(target, "--shard=2/2")
+    assert _collected(target, "--shard=2/2", "-m", "alone"), "the file has tests of both parts"
+    uv = f'shift 3; exec "{sys.executable}" -m "$@"'
+    done = _verify(tmp_path, uv, target, "--collect-only")
+    assert done.returncode == 0, done.stdout + done.stderr
+    found = [line for line in done.stdout.splitlines() if "::" in line]
+    assert sorted(found) == sorted(every)
+
+
+@pytest.mark.parametrize(
+    ("side", "alone", "args", "code"),
+    [
+        (0, 0, [], 0),
+        (1, 0, [], 1),
+        (0, 1, [], 1),
+        (0, 5, [], 5),
+        (5, 0, [], 5),
+        (0, 5, ["tests/x.py"], 0),
+        (5, 0, ["tests/x.py"], 0),
+        (5, 5, ["tests/x.py"], 5),
+        (5, 1, ["tests/x.py"], 1),
+    ],
+)
+def test_verify_fails_when_a_part_fails_or_is_lost(tmp_path, side, alone, args, code):
+    uv = f'echo run; case "$*" in *"not alone"*) exit {side};; *) exit {alone};; esac'
+    done = _verify(tmp_path, uv, *args)
+    assert done.returncode == code
+    assert done.stdout.split() == ["run", "run"], "the second part runs after a failure too"
+
+
+REAL_TIME = {"monotonic", "perf_counter", "processes_with_marker", "assert_marker_gone"}
+
+
+def _names(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)
+    }
+
+
+def test_each_test_that_measures_time_or_reads_processes_runs_alone():
+    """Beside other tests, such a test would fail now and then for no fault of the code."""
+    missing = []
+    for path in sorted((ROOT / "tests").glob("test_*.py")):
+        if path == Path(__file__):
+            continue
+        tree = ast.parse(path.read_text())
+        marked = any(
+            isinstance(n, ast.Assign) and {"pytestmark", "alone"} <= _names(n) for n in tree.body
+        )
+        funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        # A test can also reach the clock through a helper of its file.
+        real_time = set(REAL_TIME)
+        while more := {k for k, f in funcs.items() if _names(f) & real_time} - real_time:
+            real_time |= more
+        for name, func in funcs.items():
+            alone = marked or any("alone" in _names(d) for d in func.decorator_list)
+            if name.startswith("test_") and name in real_time and not alone:
+                missing.append(f"{path.name}::{name}")
+    assert not missing, "add @pytest.mark.alone to: " + ", ".join(missing)
 
 
 def test_verify_and_e2e_scripts_exist_and_are_executable():

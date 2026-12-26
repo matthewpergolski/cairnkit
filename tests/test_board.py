@@ -201,6 +201,7 @@ def test_a_failed_count_is_unknown_and_keeps_the_ended_helper(team, capsys, monk
     assert '"Build the docs"' in done, "an unknown count is no proof that no work is left"
 
 
+@pytest.mark.alone
 def test_a_hung_git_gives_unknown_lines_and_no_wait(team, capsys, monkeypatch, tmp_path):
     real = git(team["parser"], "--exec-path").strip() + "/git"
     slow = tmp_path / "slowbin"
@@ -258,6 +259,7 @@ def test_a_failed_worktree_list_keeps_the_helpers_as_unknown(team, capsys, monke
         assert row["work_known"] is False and row["commits"] is None and row["files"] is None
 
 
+@pytest.mark.alone
 def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(
     team, capsys, monkeypatch, tmp_path
 ):

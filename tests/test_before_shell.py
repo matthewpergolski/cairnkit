@@ -207,6 +207,7 @@ def test_the_match_is_the_same_core_behind_a_prefix(text, command, form):
     assert [hit.form for hit in found] == ([form] if form else [])
 
 
+@pytest.mark.alone
 def test_the_time_budget_holds_through_code_that_catches_errors():
     """A broad `except Exception` inside a hook step must not eat the end of its time."""
     import contextlib

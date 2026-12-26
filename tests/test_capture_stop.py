@@ -635,6 +635,7 @@ def test_an_error_in_the_story_step_keeps_the_stop_and_the_next_code_change_asks
     assert len(story_lines(later)) == 1 and REFRESH in later, "a new code change tries again"
 
 
+@pytest.mark.alone
 def test_a_story_step_out_of_time_keeps_the_stop_and_is_off_for_the_session(
     repo, mem, capsys, monkeypatch
 ):
@@ -879,6 +880,7 @@ def test_more_moved_stories_than_two_are_counted_in_one_line():
     assert len("\n".join(lines)) < 1500, "the docs part stays well under HOOK_TEXT_LIMIT"
 
 
+@pytest.mark.alone
 def test_the_story_step_runs_only_in_the_time_that_the_stop_has_left(monkeypatch):
     import time
 
