@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `memory update --skills` also updates installed copies of pstack. Add `--dry-run` to preview both.
+- `proactive_recall = true` brings back one relevant decision or trap during a task.
+- `memory mcp --project /absolute/path` serves read-only search and lookup over stdio.
+- Antigravity CLI gets an experimental session-start hook and native Scrum and pstack skills.
+
+### Fixed
+
+- Grok Build can start and resume memory through the shared Claude Code hook.
+- Grok Build keeps a matching reminder when a prompt arrives before startup finishes.
+- Antigravity CLI recognizes an absolute alias for the same checkout on macOS.
+- OpenCode 2 receives project context and optional prompt recall. It supports lookup only.
+- The OpenCode evaluation uses the project working directory so OpenCode 2 can start.
+
 ### Changed
 
 - The Grok Build row in Supported agents records hooks checked against Grok Build 1.0.104 and a live Grok Build CLI test that worked.

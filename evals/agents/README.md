@@ -353,3 +353,25 @@ change the result. Its tools come from a fixed allow list.
   not checked. If a model is refused, pass `--model`.
 - **The build needs the network** once, to get the build tools. The result is kept in the temp
   folder for each commit.
+
+## Check proactive recall
+
+Run from the repository root with a clean commit and an installed CLI.
+
+```sh
+uv run python evals/agents/recall_probe.py --agent pi --ref HEAD
+uv run python evals/agents/run.py --fake-provider --agent pi --agent-b opencode \
+  --dev-ref HEAD --skip-arm prod --scenario fake-pickup-channel --repeats 1
+```
+
+The first command starts three isolated sessions with a scripted loopback provider.
+A decision about invoice rounding sits outside the startup budget. The relevant
+prompt with recall on should return `first`. With recall off, and for an unrelated
+invoice question with recall on, expect `quiet`. A missing connection fails the
+probe even on a quiet control. The probe excludes OpenCode conversation titles
+from agent turns. It measures delivery. Use a separate behavior test to establish
+whether the agent used the decision.
+
+The second command checks whether a note saved between sessions reaches a fresh
+tool. Swap the agent names to test the other direction. Keep the `none` arm so
+an accidental transfer outside project memory fails the control.

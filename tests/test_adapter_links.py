@@ -15,7 +15,7 @@ from cairnkit import adapters
 from cairnkit.cli import main
 from cairnkit.paths import find_project
 
-NAMES = ["claude", "codex", "cursor", "grok", "pi", "opencode"]
+NAMES = list(adapters.ADAPTERS)
 
 
 def top(name: str) -> str:

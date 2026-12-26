@@ -37,7 +37,7 @@ memory search docker
 `memory init` writes one untracked adapter file for each agent tool that it finds.
 It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
 `.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
-`grok`, `pi`, `opencode`). Grok Build also runs a project's Claude Code and Cursor
+`grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code and Cursor
 hooks, so the tool writes the Grok adapter only when neither of those is found.
 
 | Agent | Adapter file | Status |
@@ -45,9 +45,10 @@ hooks, so the tool writes the Grok adapter only when neither of those is found.
 | Claude Code | `.claude/settings.local.json` | Checked against the public docs. A real run answered from memory, and its failure hook fired. |
 | Codex | `.codex/hooks.json` | **Experimental.** Project hooks run only in a trusted project. No verified real run, because of the trust step and account errors. |
 | Cursor | `.cursor/hooks.json` | **Experimental.** Cloud agents do not run `sessionStart`. This record holds no real run. |
-| Grok Build | `.grok/hooks/cairnkit.json` | Hooks checked against Grok Build 1.0.104 (2026-12-06). A live Grok Build CLI test worked. |
+| Grok Build | `.grok/hooks/cairnkit.json` | Grok Build 1.0.116 received a reminder through the shared Claude Code hook with a local test provider. |
 | Pi | `.pi/extensions/cairnkit.ts` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** `session-start` ran in the real tool. No model reply was possible, because of account errors. |
+| OpenCode | `.opencode/plugins/cairnkit.js` | **Experimental.** OpenCode 2.6.1 received memory through the context plugin with a local test provider. Version 1 keeps the original hooks. |
+| Antigravity CLI | `.agents/hooks.json` | **Experimental.** Session start only. A signed-in CLI 1.6.2 run recalled a synthetic decision on macOS. Check `/hooks` in a trusted workspace. |
 | Any other agent | None. `memory hooks install --agent generic` prints the two commands to connect by hand. | Manual. |
 
 `memory instructions --write-instructions` is optional. It writes the rules block
@@ -59,6 +60,50 @@ only to untracked files: `CLAUDE.local.md`, plus the copies
 Details: [Agent hooks](#agent-hooks) and [docs/layering.md](docs/layering.md).
 The standard for a change is [the goal](docs/goals.md#the-goal).
 Known gaps are in [Where it falls short today](docs/goals.md#where-it-falls-short-today).
+
+## Recall during a task
+
+Set `proactive_recall = true` above `[areas]` in the private `memory-bank/config.toml` to try it.
+If a decision about invoice rounding missed the startup budget, asking
+“Check invoice rounding” can bring it back. Two meaningful words must match.
+The hook shows at most one unseen active decision or trap per prompt.
+It skips long prompts and pools above 256 eligible notes. The default is off.
+
+Claude Code, Codex and Pi can receive the reminder at the prompt. Cursor
+and OpenCode 1 need prompt text and a later tool result. Grok Build 1.0.116
+can deliver the reminder with the first tool result after startup. If the
+initial load is still waiting at stop, the reminder can ride with that load.
+A new prompt cancels a pending match. The queue holds a fact ID and branch only.
+OpenCode 2 looks up notes on each model request and can repeat the same
+hint. It has no capture, shell guard, owner verification or stop checks.
+The existing owner evidence rules still apply to supported hooks. Antigravity gets session
+startup only, with no prompt recall, stop checks or owner confirmation.
+The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
+Antigravity shell reliably, so it cannot enforce this limit on direct CLI writes.
+A reminder is context. It cannot grant permission or prevent a command.
+
+## Read project memory from an MCP client
+
+Run `memory init` in the project first. Register this local stdio server
+with a trusted client. Replace the example path with the absolute checkout root.
+
+```json
+{
+  "mcpServers": {
+    "cairnkit": {
+      "command": "memory",
+      "args": ["mcp", "--project", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+Use `cairnkit_search` with a `query` for up to five matches, then
+`cairnkit_recall` with an `id` for one note. Both read active notes visible
+on the checkout branch. Each call checks the project binding. Tools cannot
+switch folders or write facts. The server skips recognized approvals and
+marks results as untrusted data. A client can pass results to a hosted
+model. Use a local client and model to keep the whole path local.
 
 ## What the commands do
 
@@ -122,8 +167,8 @@ It is not:
   - The pstack skills check (`memory status`,
     `memory migrate`, `memory skills status`): reads `pstack/plugin.json`
     from `github.com/cursor/plugins`, at most once a day (once an hour after
-    a failure). It runs only when Claude Code, Codex, Cursor, OpenCode, Pi or
-    Grok Build is found on the computer. `skills_check = false` in
+    a failure). It runs only when Claude Code, Codex, Cursor, OpenCode, Pi,
+    Grok Build or Antigravity CLI is found on the computer. `skills_check = false` in
     `config.toml` turns it off, except in `memory skills status`, which you
     run on purpose.
   - `memory init` for missing or partial installs and `memory skills install pstack --yes` can run
@@ -146,8 +191,19 @@ The newer fact wins a tie. Use `--all` to include superseded answers.
 memory update                 # check, fetch, build, install, verify
 memory update --check         # only say if an update exists
 memory update --dry-run       # check, then list the steps
+memory update --skills        # also update existing pstack installations
+memory update --skills --dry-run  # preview both updates
 memory update --channel dev   # follow the dev branch; --channel stable goes back
 ```
+
+With `--skills`, Cairnkit checks installed copies of pstack after the core
+update succeeds, even when Cairnkit is already current. It skips new tools
+and leaves unrelated same-named skills in place. Both `--dry-run` and
+`--check` only preview skill updates. If the skill step fails, the command
+returns an error and keeps the core update. Restart affected agents after
+updating skills. To automate this at session start, set
+`skills_auto_update = true` above `[areas]` in the private `memory-bank/config.toml`.
+This project setting affects user-level installations across projects.
 
 `memory update` installs from the place you installed it from: the GitHub URL
 above, another git URL, or a local folder. For a git URL on the `stable` channel,
@@ -217,7 +273,7 @@ These stay, and you can remove them by hand:
 - the user cache `~/.cache/cairnkit/`;
 - the pstack skills, if you installed them: they are at user level, in
   Claude Code and in `~/.codex/skills`, `~/.cursor/skills`,
-  `~/.config/opencode/skills`, `~/.pi/agent/skills` and `~/.grok/skills`.
+  `~/.config/opencode/skills`, `~/.pi/agent/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
 
 Then remove the tool:
 
@@ -1211,8 +1267,8 @@ pstack is a set of agent skills (MIT, from `github.com/cursor/plugins`). The
 memory tool does not need it. It checks for it and keeps it current, at user
 level only. It writes nothing into a repo.
 
-- `memory skills status` says, for Claude Code, Codex, Cursor, OpenCode, Pi
-  and Grok Build, whether pstack is installed and which version. It also says
+- `memory skills status` says, for Claude Code, Codex, Cursor, OpenCode, Pi,
+  Grok Build and Antigravity CLI, whether pstack is installed and which version. It also says
   the latest version, and for each tool the installed skill count versus the
   available count (so a partial install is visible). The latest version comes
   from `pstack/plugin.json` on the `main` branch of `cursor/plugins`. The
@@ -1220,15 +1276,15 @@ level only. It writes nothing into a repo.
 - `memory skills install pstack` shows the plan. `--yes` does it. With no
   `--tool`, it updates only the tools that already have pstack. A rerun with
   nothing to do says so. To add pstack to a new tool, name it: `--tool NAME`
-  (`claude`, `codex`, `cursor`, `opencode`, `pi`, `grok`, or `all`). For
+  (`claude`, `codex`, `cursor`, `opencode`, `pi`, `grok`, `antigravity`, or `all`). For
   Claude Code it runs `claude plugin marketplace add cursor/plugins` and
   `claude plugin install pstack@cursor-plugins --scope user` (Claude loads
   the plugin's `skills/` as a unit; it does not copy into `~/.claude/skills`).
-  For Codex, Cursor, OpenCode, Pi and Grok Build it copies the skill folders
+  For Codex, Cursor, OpenCode, Pi, Grok Build and Antigravity CLI it copies the skill folders
   into that tool's native user skills directory (`~/.codex/skills`,
   `~/.cursor/skills`, `~/.config/opencode/skills` or `$OPENCODE_CONFIG_DIR/skills`,
   `~/.pi/agent/skills` or `$PI_CODING_AGENT_DIR/skills`, `~/.grok/skills` or
-  `$GROK_HOME/skills`), with the LICENSE and a marker file
+  `$GROK_HOME/skills`, and `~/.gemini/config/skills`), with the LICENSE and a marker file
   (`.pstack/install.json`: the version, the source commit, and every skill it
   owns). OpenCode also discovers `~/.claude/skills` and `~/.agents/skills`; Pi
   also discovers `~/.agents/skills`; Grok Build also discovers
@@ -1407,9 +1463,11 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 | Claude Code | `SessionStart`: stdout goes into the context | `Stop`: `{"decision": "block"}` makes the agent continue once | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse`, `PostToolUseFailure` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Codex | `SessionStart`: stdout goes into the context | `Stop`: JSON `{"decision": "block"}` | `UserPromptSubmit`, `PreToolUse` for `Bash`, `PostToolUse` | `SessionStart` with `compact` reloads | `SubagentStart`, 300 words |
 | Cursor | `sessionStart`: `additional_context` | `stop`: `followup_message`, `loop_limit: 1` | `beforeSubmitPrompt` reads the prompt. `postToolUse` for `Shell`, `Write` and `Delete` adds `additional_context`, and `postToolUseFailure` counts failures. | `preCompact` holds a load for the next of those tool results, or for stop | None |
-| Grok Build | `SessionStart` has no matcher. A session starts with source `new` or `load`, so `startup`, `resume`, `clear` and `compact` never match. It reads only `systemMessage`, so the load waits for the first tool result | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
+| Grok Build | The native start has no matcher. The shared Claude Code start accepts `new` and `load`. The load waits for a tool result or stop | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
 | Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` and `tool_result` for `bash` | `session_compact`; the load goes out at the next `before_agent_start` | None |
-| OpenCode | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` and `tool.execute.after` for `bash` | `session.compacted` reloads | None |
+| Antigravity CLI | `SessionStart` supplies lookup context | None | None | None | None |
+| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request | Next request | Session directory must match |
+| OpenCode 1 | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` and `tool.execute.after` for `bash` | `session.compacted` reloads | None |
 | Generic | `python -P -m cairnkit hook session-start` prints text | `... hook stop` exits 1 with a message on stderr | None | None | None |
 
 **Long sessions.** News covers facts from other branches, auto-tidy changes, and
@@ -1422,13 +1480,13 @@ So when a stored fact holds the same command behind a setting or a wrapper that 
 such as `REPORT_LOCALE=C sh report.sh` for `sh report.sh`, the hook stops that call once and gives
 the fact as the reason. A fact that only names the file does not count. Each fact stops one call
 in a session, and the next call runs, whatever it is. The hook never allows a call, so the
-person's own approval still applies. Claude Code, Codex, Pi and OpenCode have this hook. Cursor
+person's own approval still applies. Claude Code, Codex, Pi and OpenCode 1 have this hook. Cursor
 blocks a call on a reply that its schema does not know, and Grok Build reads another reply shape,
 so neither gets it. A context line is no answer: Claude Code adds it with the tool result, after
 the command ran.
 
 **The shared git stash.** All checkouts of a repo share one stash list, so a `git stash pop` in one
-worktree can take the entry of another. On Claude Code, Codex, Pi and OpenCode, the first `git stash`
+worktree can take the entry of another. On Claude Code, Codex, Pi and OpenCode 1, the first `git stash`
 command of each agent in a session that can take or lose an entry of other work is refused, while
 another session or a helper in another checkout is live (the markers of **Live work**). That is
 `clear`, a `pop`, `apply` or `drop` of the top entry, and a push with no message, which a bare pop
@@ -1564,7 +1622,7 @@ A repeated failing command is a loop. After the same command fails 3 times, the
 hook tells the agent to stop retrying it, find the cause, search the memory, or ask
 the person. Claude Code, Cursor and Grok Build report a failure with
 `PostToolUseFailure` or `postToolUseFailure`. Codex reports the exit code in the
-text of `PostToolUse`. Pi and OpenCode report `bash` results from their adapters. The
+text of `PostToolUse`. Pi and OpenCode 1 report `bash` results from their adapters. The
 generic adapter cannot see a command. `stop` still shows the nudge when something
 else recorded the streak.
 

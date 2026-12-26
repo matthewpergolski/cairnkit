@@ -127,7 +127,10 @@ class World:
     def find(self, *tools):
         """Create the user-level home folder that means each tool is present."""
         for tool in tools:
-            skills.tool_home(tool).mkdir(parents=True, exist_ok=True)
+            folder = skills.tool_home(tool)
+            if tool == "antigravity":
+                folder = self.home / ".gemini" / "antigravity-cli"
+            folder.mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture
@@ -1120,3 +1123,25 @@ def test_keep_skill_installs_out_of_projects(world, repo, capsys, monkeypatch, m
     assert doc.read_text() == "mine"
     assert not (home / "agents").exists()
     assert not (home / "skills/scrum").exists()
+
+
+def test_antigravity_uses_native_skills_only(world, capsys, monkeypatch):
+    (world.home / ".gemini").mkdir()
+    assert not skills.detected("antigravity")
+    monkeypatch.setattr(skills, "_which", lambda name: "/bin/agy" if name == "agy" else None)
+    assert skills.detected("antigravity")
+    base = world.home / ".gemini" / "config" / "skills"
+    for bundle in ("pstack", "scrum"):
+        code, _ = run(capsys, "skills", "install", bundle, "--tool", "antigravity", "--yes")
+        assert code == 0
+    for name in ("poteto-mode", "scrum"):
+        assert (base / name / "SKILL.md").is_file()
+    assert not (world.home / ".agents").exists()
+
+
+def test_missing_version_cannot_confirm_an_update(world, capsys):
+    world.mark("pi", "0.15.49")
+    world.latest = None
+    code, out = run(capsys, "skills", "install", "pstack", "--yes")
+    assert code == 1
+    assert "unknown" in out and "up to date" not in out

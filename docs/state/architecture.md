@@ -56,6 +56,7 @@ sources:
   - src/cairnkit/load.py
   - src/cairnkit/loopbreak.py
   - src/cairnkit/markers.py
+  - src/cairnkit/mcp_server.py
   - src/cairnkit/memory.py
   - src/cairnkit/migrate.py
   - src/cairnkit/migrate_refs.py
@@ -237,6 +238,7 @@ flowchart TB
 | `memory hooks` | connect memory to agent tools and git |
 | `memory hooks install` | install the hooks |
 | `memory hooks uninstall` | remove the hooks |
+| `memory mcp` | serve read-only project memory over MCP on stdio |
 | `memory load` | print the facts for this session |
 | `memory board` | show what the agent and its helpers work on, what waits and what is left |
 | `memory card` | add a card to the board, or move one |

@@ -38,6 +38,7 @@ TOOLS = {
     "opencode": "OpenCode",
     "pi": "Pi",
     "grok": "Grok Build",
+    "antigravity": "Antigravity CLI",
 }
 FRESH = timedelta(days=1)
 FRESH_AFTER_FAILURE = timedelta(hours=1)
@@ -187,6 +188,8 @@ def tool_home(tool: str) -> Path:
         if os.environ.get("PI_CODING_AGENT_DIR"):
             return _pi_agent_dir()
         return Path.home() / ".pi"
+    if tool == "antigravity":
+        return Path.home() / ".gemini" / "config"
     if tool == "grok":
         return _grok_home()
     return Path.home() / f".{tool}"
@@ -217,12 +220,19 @@ def user_install_path(path: Path) -> bool:
 
 
 def detected(tool: str) -> bool:
+    if tool == "antigravity":
+        return _which("agy") is not None or (Path.home() / ".gemini" / "antigravity-cli").is_dir()
     return tool_home(tool).is_dir()
 
 
 def looked_for() -> str:
     """Short list of home folders status/install search for."""
-    return ", ".join(str(tool_home(t)).replace(str(Path.home()), "~") for t in TOOLS)
+    return ", ".join(
+        "agy or ~/.gemini/antigravity-cli"
+        if t == "antigravity"
+        else str(tool_home(t)).replace(str(Path.home()), "~")
+        for t in TOOLS
+    )
 
 
 def _marker(tool: str) -> dict:
@@ -801,6 +811,9 @@ def run_install(tool: str | None, yes: bool, adopt: bool = False) -> int:
         if row.tool in wanted and _row_needs_install(row, latest, available, adopt)
     ]
     if not todo:
+        if latest is None:
+            print("error: latest pstack version unknown. Retry when online.")
+            return 1
         names = ", ".join(TOOLS[t] for t in wanted)
         print(f"Nothing to do. pstack is up to date for: {names}.")
         return 0

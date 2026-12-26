@@ -435,3 +435,14 @@ def test_grok_counts_each_shell_command_and_resets_on_success(
     assert "Stop retrying" not in run(failure, "make lint")
     out = json.loads(run(failure, "make lint") or "{}")
     assert "Stop retrying" in out.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+
+def test_shared_claude_hook_accepts_grok_start_and_resume(repo, mem):
+    import re
+
+    _install(repo, "grok", "claude")
+    config = json.loads((repo / ".claude/settings.local.json").read_text())
+    [start] = config["hooks"]["SessionStart"]
+    for source in ("startup", "resume", "clear", "compact", "new", "load"):
+        assert re.fullmatch(start["matcher"], source)
+    assert not (repo / ".grok/hooks/cairnkit.json").exists()
