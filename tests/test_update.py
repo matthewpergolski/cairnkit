@@ -853,6 +853,7 @@ def test_only_a_refused_commit_id_counts_as_refused(output, refused):
     assert update.refuses_commit_id(output) is refused
 
 
+@pytest.mark.alone
 def test_the_lock_holder_checks_the_remote_after_it_gets_the_lock(machine, monkeypatch, capsys):
     import threading
     import time

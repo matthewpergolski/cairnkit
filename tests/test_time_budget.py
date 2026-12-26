@@ -18,6 +18,8 @@ from cairnkit import deadline, store
 from cairnkit.cli import main
 from cairnkit.paths import find_project, run_git
 
+pytestmark = pytest.mark.alone  # each test here depends on real time
+
 PINNED = "f-20261001-0001"
 SHORT = "f-20261001-0002"
 FLAGS = ["--basis", "seen", "--source", "session:2026-11-01"]

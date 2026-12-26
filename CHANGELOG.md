@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `scripts/verify.sh` runs the tests side by side, one per processor and 4 at most. Tests marked
+  `alone` depend on real time or on the process list, so they run after that, one at a time.
+
 ## [0.5.1] - 2026-12-17
 
 ### Changed

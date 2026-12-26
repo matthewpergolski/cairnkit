@@ -19,10 +19,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.12", "3.15"]
-        # macOS runs the suite about 4 times slower than Linux (about 80
-        # minutes in 2026-11, past the job time limit). Each shard runs a
-        # quarter of the tests (--shard in tests/conftest.py), so a macOS
-        # shard ends near 20 minutes and the suite has room to grow.
+        # macOS runs the suite about 4 times slower than Linux (about 48
+        # minutes in 2026-12, with the tests side by side in verify.sh).
+        # Each shard runs a quarter of the tests (--shard in
+        # tests/conftest.py), so a macOS shard ends near 12 minutes and
+        # the suite has room to grow.
         shard: ["1/4", "2/4", "3/4", "4/4"]
     name: test (${{ matrix.os }}, python ${{ matrix.python }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}

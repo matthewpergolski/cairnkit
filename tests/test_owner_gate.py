@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from datetime import date, timedelta
 
 import pytest
 from conftest import make_fact, write_facts
@@ -724,8 +725,10 @@ def test_a_review_mark_on_an_active_stated_fact_needs_no_question(mem, capsys, m
 
 def test_keep_of_a_told_short_note_needs_no_question(mem, capsys, monkeypatch):
     capsys.readouterr()
+    # Still open on the real clock. A fixed day would expire and change this case.
+    end = (date.today() + timedelta(days=40)).isoformat()
     assert main(["add", "The cache lives in tmp.", "--kind", "fact", "--basis", "told", "--area",
-                 "x", "--short", "--expires", "2026-12-22"]) == 0  # fmt: skip
+                 "x", "--short", "--expires", end]) == 0  # fmt: skip
     a = added(capsys.readouterr().out)
     prompt(capsys, monkeypatch, "Fix the lint.")
     code, out = as_agent(monkeypatch, capsys, "keep", a)
@@ -1222,6 +1225,7 @@ def timed(call, *args, **kwargs):
     return call(*args, **kwargs), time.monotonic() - start
 
 
+@pytest.mark.alone
 def test_a_big_one_line_prompt_keeps_its_typed_rule(mem, capsys, monkeypatch):
     rule = "Never push to main without a review."
     _, spent = timed(prompt, capsys, monkeypatch, f"{rule}\nHere is the response:\n{BIG_JSON}")
@@ -1240,6 +1244,7 @@ def test_a_take_back_with_a_big_paste_ends_the_approval(mem, capsys, monkeypatch
     assert code == 1, out
 
 
+@pytest.mark.alone
 def test_a_big_prompt_in_the_transcript_keeps_the_proof_fast(mem, capsys, monkeypatch):
     rule = "Never push to main without a review."
     blob = json.dumps({f"k{n}": f"v{n}" for n in range(6000)}, separators=(",", ":"))
@@ -1435,6 +1440,7 @@ for state in states:
 """
 
 
+@pytest.mark.alone
 def test_two_sessions_that_save_at_once_keep_every_row(mem, repo, capsys, monkeypatch):
     ids = [added(owner_add(capsys, f"Rule number {n} holds.")) for n in range(1, 13)]
     env = {**os.environ, "CLAUDECODE": "1"}

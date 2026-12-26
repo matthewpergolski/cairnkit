@@ -578,6 +578,7 @@ def test_the_owners_reply_to_a_side_agent_note_binds(mem, capsys, monkeypatch):
     assert not binds(capsys, "audit.example.com")
 
 
+@pytest.mark.alone
 def test_a_prompt_of_unmatched_quotes_is_cleaned_fast():
     marks = '"\u201c\u2018\u00ab\u201e\u201d'
     texts = [(mark + "Never run the tests. ") * 9_100 for mark in marks]

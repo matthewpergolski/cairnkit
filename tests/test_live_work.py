@@ -329,6 +329,7 @@ def test_stored_text_in_a_file_name_stays_data(repo, mem, capsys, monkeypatch):
     assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in text
 
 
+@pytest.mark.alone
 def test_a_git_that_hangs_costs_the_list_and_not_the_load(repo, mem, capsys, monkeypatch, tmp_path):
     (add_worktree(repo, "wip") / "new.txt").write_text("x\n")
     real = git(repo, "--exec-path").strip() + "/git"
