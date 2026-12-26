@@ -195,6 +195,19 @@ def test_verify_and_e2e_scripts_exist_and_are_executable():
     assert E2E.is_file() and os.access(E2E, os.X_OK)
 
 
+@pytest.mark.parametrize("name", ["identity", "review-gate"])
+def test_a_check_of_the_title_or_text_runs_again_on_an_edit(name):
+    """GitHub counts a skipped job as passed, so a new title must not skip its check."""
+    text = CI.read_text()
+    types = re.search(r"^    types: \[(.*)\]$", text, re.M)
+    assert types and "edited" in types[1].split(", ")
+    job = re.search(rf"^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.M | re.S)
+    assert job and "github.event.pull_request.body" in job[1]
+    conditions = re.findall(r"^\s+(?:- )?(?:if|needs):.*$", job[1], re.M)
+    assert [c.strip() for c in conditions] in ([], ["if: github.event_name == 'pull_request'"])
+    assert "continue-on-error" not in job[1], "a failed step must fail the job"
+
+
 def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
