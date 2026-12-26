@@ -191,6 +191,7 @@ def test_a_stale_marker_of_this_session_does_not_block_or_fail(repo, mem, hooks,
     assert hooks.block(repo) is None
 
 
+@pytest.mark.alone
 def test_hung_git_in_helper_worktrees_stays_inside_the_stop_timeout(repo, hooks, tmp_path):
     hooks.run("prompt", repo, prompt="have helpers add parsers")
     for number in range(4):

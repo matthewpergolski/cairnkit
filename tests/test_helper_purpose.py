@@ -516,6 +516,7 @@ def test_only_claude_code_gets_the_helper_hooks(repo, mem):
         assert ("Agent|Task" in matchers) == (agent == "claude"), agent
 
 
+@pytest.mark.alone
 def test_a_held_lock_skips_a_change_and_stops_no_hook(repo, mem, hooks):
     import fcntl
 
@@ -531,6 +532,7 @@ def test_a_held_lock_skips_a_change_and_stops_no_hook(repo, mem, hooks):
     assert PURPOSE in line
 
 
+@pytest.mark.alone
 def test_a_slow_git_in_the_helper_checkout_keeps_the_start_in_time(repo, hooks, tmp_path):
     for number in range(4):
         path = worktree(repo, f"slow-{number}")

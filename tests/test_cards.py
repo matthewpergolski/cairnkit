@@ -359,6 +359,7 @@ def test_a_card_error_keeps_the_helper_record_and_the_helper_load(repo, mem, cap
     assert record.about == "Build the API" and record.agent == "a1"
 
 
+@pytest.mark.alone
 def test_a_held_card_lock_skips_the_card_and_keeps_the_hook_in_time(repo, mem, hooks, capsys):
     import fcntl
 
@@ -725,6 +726,7 @@ def test_the_load_the_hooks_and_the_stop_read_no_done_card(repo, mem, capsys, op
     assert len(opens) == 3000, "`memory check` reads each card"
 
 
+@pytest.mark.alone
 def test_the_load_takes_no_longer_with_thousands_of_done_cards(repo, mem, capsys):
     added(capsys, "Phone checks")
 
@@ -770,6 +772,7 @@ for n in range(int(sys.argv[3])):
 """
 
 
+@pytest.mark.alone
 def test_parallel_creates_with_thousands_of_done_cards_all_succeed(repo, mem, tmp_path):
     write_done_cards(mem, 3000)
     go = tmp_path / "go"
@@ -822,6 +825,7 @@ def held_lock(mem, card_id, seconds):
         fh.close()
 
 
+@pytest.mark.alone
 def test_a_hook_waits_once_more_for_a_card_lock_held_past_one_wait(repo, mem):
     from cairnkit import deadline
 
@@ -832,6 +836,7 @@ def test_a_hook_waits_once_more_for_a_card_lock_held_past_one_wait(repo, mem):
     assert one(mem, cards.short(made["id"]))["history"][-1]["why"] == cards.HELPER_ENDED
 
 
+@pytest.mark.alone
 def test_a_held_lock_on_one_card_does_not_stop_the_hook_on_the_next(repo, mem):
     from cairnkit import deadline
 

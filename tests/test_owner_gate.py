@@ -1225,6 +1225,7 @@ def timed(call, *args, **kwargs):
     return call(*args, **kwargs), time.monotonic() - start
 
 
+@pytest.mark.alone
 def test_a_big_one_line_prompt_keeps_its_typed_rule(mem, capsys, monkeypatch):
     rule = "Never push to main without a review."
     _, spent = timed(prompt, capsys, monkeypatch, f"{rule}\nHere is the response:\n{BIG_JSON}")
@@ -1243,6 +1244,7 @@ def test_a_take_back_with_a_big_paste_ends_the_approval(mem, capsys, monkeypatch
     assert code == 1, out
 
 
+@pytest.mark.alone
 def test_a_big_prompt_in_the_transcript_keeps_the_proof_fast(mem, capsys, monkeypatch):
     rule = "Never push to main without a review."
     blob = json.dumps({f"k{n}": f"v{n}" for n in range(6000)}, separators=(",", ":"))
