@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, dev]
   pull_request:
-    # edited: re-run review-gate when the description is cleaned after open
+    # edited: check the new title and text again (identity, review-gate)
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   test-shard:
-    # Body/title edits only need review-gate / pr-standards; skip the matrix.
+    # A title or text edit changes no code; skip the matrix.
     if: github.event_name != 'pull_request' || github.event.action != 'edited'
     strategy:
       fail-fast: false
@@ -69,7 +69,8 @@ jobs:
       - run: bash scripts/e2e.sh
 
   identity:
-    if: github.event_name != 'pull_request' || github.event.action != 'edited'
+    # No `if`: this job reads the title and text, so it must also run on an
+    # edit. GitHub counts a skipped job as passed.
     name: identity
     runs-on: ubuntu-latest
     timeout-minutes: 5
