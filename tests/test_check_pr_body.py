@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -14,11 +15,14 @@ SCRIPT = ROOT / "scripts" / "check_pr_body.py"
 
 HEADINGS = [
     "TL;DR",
+    "Why",
     "How it works",
     "Summary",
+    "Subjective calls",
     "Files changed",
     "How to test",
     "Review",
+    "Not verified, and what needs a yes",
 ]
 
 SAMPLE_SHA = "abcdef1234567890abcdef1234567890abcdef12"
@@ -46,6 +50,10 @@ def good_body(*, mention_products: bool = False, head_sha: str = SAMPLE_SHA) -> 
 
 After merge, CI rejects unmarked or AI-attributed PR bodies.
 {products}
+## Why
+
+A reader needs the same facts in the same place in each pull request.
+
 ## How it works
 
 ```mermaid
@@ -61,6 +69,10 @@ Notice that the check reads the PR body text only.
 
 Adds a PR-body shape check and a template. Leaves the identity script's
 commit rules alone.
+
+## Subjective calls
+
+- The check stops a wrong order, because a fixed order is faster to read.
 
 ## Files changed
 
@@ -79,7 +91,26 @@ commit rules alone.
 
 - accepted: no open findings on this check
 - Head: {short}
+
+## Not verified, and what needs a yes
+
+None.
 """
+
+
+def without_section(body: str, title: str) -> str:
+    """Remove one heading and the text below it."""
+    start = body.index(f"## {title}\n")
+    stop = body.find("\n## ", start)
+    return body[:start] + (body[stop + 1 :] if stop != -1 else "")
+
+
+def with_section(body: str, title: str, content: str) -> str:
+    """Replace the text below one heading."""
+    start = body.index(f"## {title}\n")
+    stop = body.find("\n## ", start)
+    rest = body[stop + 1 :] if stop != -1 else ""
+    return f"{body[:start]}## {title}\n\n{content}\n\n{rest}"
 
 
 def test_good_body_is_clean(mod):
@@ -108,7 +139,7 @@ def test_single_marker_wrap_with_footer_passes(mod):
 
 
 def test_duplicate_body_outside_markers_fails(mod):
-    """Two visible six-section copies must fail."""
+    """Two visible copies must fail."""
     inner = good_body()
     wrapped = (
         inner
@@ -183,26 +214,69 @@ def test_cursor_asset_filenames_are_not_model_ids(mod):
     assert not any("model id" in e for e in mod.check_body(body))
 
 
-def test_missing_heading_is_reported(mod):
-    body = good_body().replace("## Review\n", "## Notes\n")
+@pytest.mark.parametrize("title", HEADINGS)
+def test_missing_heading_is_named(mod, title):
+    errors = mod.check_body(without_section(good_body(), title))
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f'the heading "## {title}" is missing.')
+    assert "Fix:" in errors[0]
+
+
+@pytest.mark.parametrize("title", HEADINGS)
+def test_renamed_heading_names_the_old_and_the_new_title(mod, title):
+    body = good_body().replace(f"## {title}\n", "## Notes\n", 1)
     errors = mod.check_body(body)
-    assert any("Review" in e for e in errors)
-    assert "Fix:" in "\n".join(errors)
+    assert any(e.startswith(f'the heading "## {title}" is missing.') for e in errors), errors
+    assert any("unexpected heading 'Notes'" in e for e in errors), errors
 
 
-def test_headings_out_of_order_are_reported(mod):
+@pytest.mark.parametrize(
+    "content", ["", "<!-- say why -->", "-", "| A | B |\n| --- | --- |\n|  |  |"]
+)
+@pytest.mark.parametrize("title", HEADINGS)
+def test_empty_heading_is_named(mod, title, content):
+    errors = mod.check_body(with_section(good_body(), title, content))
+    assert any(e.startswith(f'the heading "## {title}" is empty.') for e in errors), errors
+
+
+@pytest.mark.parametrize(
+    "title",
+    [h for h in HEADINGS if h not in ("How it works", "How to test", "Review")],
+)
+def test_none_fills_a_heading(mod, title):
+    """The other three headings have rules of their own: a diagram, three lines, a head sha."""
+    assert mod.check_body(with_section(good_body(), title, "None.")) == []
+
+
+def test_table_with_one_filled_row_is_not_empty(mod):
+    table = "| Purpose | Files |\n| --- | --- |\n| Check | `a.py` |"
+    assert mod.check_body(with_section(good_body(), "Files changed", table)) == []
+
+
+def test_diagram_without_a_sentence_is_reported(mod):
+    diagram = "```mermaid\nflowchart LR\n  A[Idea] --> B[Result]\n```"
+    errors = mod.check_body(with_section(good_body(), "How it works", diagram))
+    assert len(errors) == 1, errors
+    assert "How it works" in errors[0] and "no sentence" in errors[0]
+
+
+@pytest.mark.parametrize("first", range(len(HEADINGS) - 1))
+def test_headings_out_of_order_are_reported(mod, first):
     body = good_body()
-    # Swap Summary and Files changed heading lines only.
-    body = body.replace("## Summary\n", "## FILES_TMP\n", 1)
-    body = body.replace("## Files changed\n", "## Summary\n", 1)
-    body = body.replace("## FILES_TMP\n", "## Files changed\n", 1)
-    errors = mod.check_body(body)
-    assert any("order" in e.lower() or "heading" in e.lower() for e in errors)
-    assert "Fix:" in "\n".join(errors)
+    upper, lower = HEADINGS[first], HEADINGS[first + 1]
+    start = body.index(f"## {upper}\n")
+    middle = body.index(f"## {lower}\n")
+    stop = body.find("\n## ", middle)
+    stop = len(body) if stop == -1 else stop + 1
+    swapped = body[:start] + body[middle:stop] + "\n" + body[start:middle] + body[stop:]
+    errors = mod.check_body(swapped)
+    assert len(errors) == 1, errors
+    assert "out of order" in errors[0]
+    assert "Fix:" in errors[0]
 
 
 def test_duplicated_template_body_fails_and_names_repeated_heading(mod):
-    """Two full six-section pastes must fail; a single copy must pass."""
+    """Two full pastes must fail; a single copy must pass."""
     single = good_body()
     assert mod.check_body(single) == []
     duplicated = single + "\n" + single
@@ -408,17 +482,22 @@ def test_required_headings_constant_matches_template_expectation(mod):
     assert list(mod.REQUIRED_HEADINGS) == HEADINGS
 
 
-def test_pull_request_template_has_six_headings_and_mermaid(mod):
-    """Skeleton may fail Review readiness; structure must still match."""
-    template = ROOT / ".github" / "pull_request_template.md"
-    assert template.is_file(), "add .github/pull_request_template.md with the six headings"
-    text = template.read_text(encoding="utf-8")
-    for title in HEADINGS:
-        assert f"## {title}" in text
-    assert "```mermaid" in text
-    # Template Review is intentionally empty of findings/sha (review-gate owns Pending).
+def test_unfilled_template_has_every_heading_and_is_stopped(mod):
+    text = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    assert re.findall(r"^## (.+)$", text, re.M) == HEADINGS
     errors = mod.check_body(text)
-    assert any("Review" in e or "sha" in e.lower() or "accepted" in e.lower() for e in errors)
+    for title in HEADINGS:
+        assert any(title in e for e in errors), (title, errors)
+    for label in ("Unit", "Smoke", "End-to-end"):
+        assert any(f"How to test {label} line" in e for e in errors), (label, errors)
+    assert not any("missing" in e or "unexpected" in e or "order" in e for e in errors)
+
+
+def test_contributor_pages_name_every_heading_in_order():
+    workflow = (ROOT / "docs" / "pr-workflow.md").read_text(encoding="utf-8")
+    assert re.findall(r"^\d\. \*\*(.+?)\*\*", workflow, re.M) == HEADINGS
+    contributing = " ".join((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
+    assert "; ".join(HEADINGS) in contributing
 
 
 def test_pr_standards_workflow_exists_and_is_self_contained():
@@ -484,8 +563,7 @@ def test_cursor_com_footer_after_markers_is_ignored(mod):
     assert mod.check_body(body) == []
 
 
-def test_exactly_six_required_headings_wrong_count_fails(mod):
-    """Root cause: wrong body section count."""
+def test_heading_with_swapped_words_fails(mod):
     dropped = good_body().replace("## Files changed\n", "## Changed files\n", 1)
     errors = mod.check_body(dropped)
     assert any("Files changed" in e or "heading" in e.lower() for e in errors)

@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Fail when a pull-request body is not the six-section STE shape.
+"""Fail when a pull-request body does not follow the shared form.
 
 Required nonempty H2 sections, in order, each exactly once:
 
   ## TL;DR
+  ## Why
   ## How it works
   ## Summary
+  ## Subjective calls
   ## Files changed
   ## How to test
   ## Review
+  ## Not verified, and what needs a yes
+
+"None." fills a section. A comment, a lone list mark, and a table with no
+filled row do not. How it works, How to test and Review have more rules below.
 
 Canonical body (Option A — prevents two visible copies):
 
@@ -18,7 +24,7 @@ Canonical body (Option A — prevents two visible copies):
   inside and outside the marker block, fail as a duplicate body.
 
 Explicit authorship credits fail in PR_TITLE and the full PR description.
-Also requires a ```mermaid fence under How it works. Fails on
+Also requires a ```mermaid fence and a sentence under How it works. Fails on
 "Generated with", model names/ids, and Co-authored-by / Signed-off-by
 trailers in the canonical body. Bare product names (Claude, Cursor,
 Codex) are fine. "Open in Cursor" / "Open in Web" fail only inside the
@@ -56,11 +62,14 @@ from pathlib import Path
 
 REQUIRED_HEADINGS = [
     "TL;DR",
+    "Why",
     "How it works",
     "Summary",
+    "Subjective calls",
     "Files changed",
     "How to test",
     "Review",
+    "Not verified, and what needs a yes",
 ]
 
 _H2 = re.compile(r"^ {0,3}##(?:[ \t]+(.*?))?[ \t]*$", re.M)
@@ -102,7 +111,7 @@ _PLACEHOLDER_PHRASE = re.compile(r"(?i)(?:paste the body|once the PR number is k
 
 _TEST_LABELS = ("Unit", "Smoke", "End-to-end")
 _TEST_LINE = re.compile(
-    r"^(?:[-*]\s+)?(Unit|Smoke|End-to-end)\s*:\s*(.+?)\s*$",
+    r"^(?:[-*]\s+)?(Unit|Smoke|End-to-end)\s*:\s*(.*?)\s*$",
     re.I,
 )
 _NOT_NEEDED = re.compile(r"(?i)not needed,\s*because")
@@ -128,7 +137,7 @@ def canonical_pr_body(text: str) -> tuple[str, list[str]]:
     if len(begins) != 1 or len(ends) != 1:
         errors.append(
             "duplicate CURSOR_AGENT_PR_BODY marker wrap found. "
-            "Fix: keep a single BEGIN/END pair around one six-section body."
+            "Fix: keep a single BEGIN/END pair around one body."
         )
         return text, errors
 
@@ -136,7 +145,7 @@ def canonical_pr_body(text: str) -> tuple[str, list[str]]:
     if end.start() < begin.end():
         errors.append(
             "CURSOR_AGENT_PR_BODY markers are out of order. "
-            "Fix: place BEGIN before END around one six-section body."
+            "Fix: place BEGIN before END around one body."
         )
         return text, errors
 
@@ -151,7 +160,7 @@ def canonical_pr_body(text: str) -> tuple[str, list[str]]:
         errors.append(
             "duplicate PR body: heading(s) appear outside the "
             f"CURSOR_AGENT marker block ({shown}). "
-            "Fix: keep one six-section body inside the markers only."
+            "Fix: keep one body inside the markers only."
         )
 
     return inside, errors
@@ -202,7 +211,7 @@ def _check_markers(text: str, errors: list[str]) -> None:
         shown = " / ".join(open_hits)
         errors.append(
             f"{shown} found in the canonical PR body. "
-            "Fix: remove Open in Cursor / Open in Web from the six-section body "
+            "Fix: remove Open in Cursor / Open in Web from the body "
             "(a cursor.com footer after CURSOR_AGENT_PR_BODY_END is ignored)."
         )
 
@@ -223,18 +232,42 @@ def _check_markers(text: str, errors: list[str]) -> None:
         )
 
 
+def _is_filled(section: str) -> bool:
+    """Report text of the author: not list marks, a table head, or empty table cells."""
+    lines = [line.strip() for line in section.splitlines()]
+    for index, line in enumerate(lines):
+        below = lines[index + 1] if index + 1 < len(lines) else ""
+        table_head = (
+            "|" in below
+            and "-" in below
+            and not below.strip("|:- \t")
+            and not (index and lines[index - 1].startswith("|"))
+        )
+        if not table_head and line.strip("|:-* \t"):
+            return True
+    return False
+
+
 def _check_headings(text: str, errors: list[str]) -> None:
+    order = "; ".join(REQUIRED_HEADINGS)
     found: list[str] = []
     matches = list(_H2.finditer(text))
     for index, match in enumerate(matches):
         title = (match.group(1) or "").strip()
         if title not in REQUIRED_HEADINGS:
-            errors.append(f"unexpected heading {title!r}. Fix: use only the six required sections.")
+            errors.append(
+                f"unexpected heading {title!r}. "
+                f"Fix: use only the required headings, spelled like this: {order}."
+            )
             continue
         found.append(title)
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        if not text[match.end() : end].strip():
-            errors.append(f"empty heading {title!r}. Fix: add content to this section.")
+        if not _is_filled(text[match.end() : end]):
+            errors.append(
+                f'the heading "## {title}" is empty. '
+                "Fix: write at least one sentence below it. A table needs a filled row. "
+                '"None." is enough where there is nothing to say.'
+            )
 
     for title in REQUIRED_HEADINGS:
         count = found.count(title)
@@ -244,20 +277,14 @@ def _check_headings(text: str, errors: list[str]) -> None:
                 f"Fix: keep a single ## {title} section; remove the duplicate copy."
             )
 
-    missing = [h for h in REQUIRED_HEADINGS if h not in found]
-    if missing:
-        errors.append(
-            "missing required heading(s): "
-            + ", ".join(missing)
-            + ". Fix: add the six headings in order: "
-            + ", ".join(REQUIRED_HEADINGS)
-            + "."
-        )
-    elif all(found.count(h) == 1 for h in REQUIRED_HEADINGS) and found != list(REQUIRED_HEADINGS):
-        errors.append(
-            "required headings are out of order. "
-            "Fix: use the six headings in order: " + ", ".join(REQUIRED_HEADINGS) + "."
-        )
+    for index, title in enumerate(REQUIRED_HEADINGS):
+        if title not in found:
+            place = f'after the section "## {REQUIRED_HEADINGS[index - 1]}"' if index else "first"
+            errors.append(
+                f'the heading "## {title}" is missing. Fix: add it {place}, with text below it.'
+            )
+    if sorted(found) == sorted(REQUIRED_HEADINGS) and found != REQUIRED_HEADINGS:
+        errors.append(f"required headings are out of order. Fix: use this order: {order}.")
 
 
 def _check_mermaid(text: str, errors: list[str]) -> None:
@@ -268,6 +295,11 @@ def _check_mermaid(text: str, errors: list[str]) -> None:
         errors.append(
             "How it works lacks a ```mermaid fence. "
             "Fix: add a ```mermaid code fence under How it works."
+        )
+    elif not _is_filled("\n".join(x for x in how.splitlines() if not _FENCE.match(x))):
+        errors.append(
+            "How it works has a diagram but no sentence. "
+            "Fix: add one sentence that says what to notice in the diagram."
         )
 
 
