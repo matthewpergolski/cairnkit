@@ -173,6 +173,7 @@ scripts/check_identity.py  merge-time check: neutral author/committer/trailers a
 scripts/pr_body.py         render/check/set PR body (strips agent wrap; gh --body-file)
 scripts/check_pr_body.py    PR body check (Python 3.10+ stdlib): the headings of the form, mermaid, STE, How to test, Review sha (stdlib; copyable)
 scripts/check_review_gate.py  PR Review section: not Pending; Blocker/High must be fixed or rejected
+.github/workflows/ci.yml  tests, e2e, identity and review-gate; a new commit on a pull request stops the older run
 .github/workflows/pr-standards.yml  copyable PR-body CI (pairs with check_pr_body.py)
 .github/pull_request_template.md  the form of a PR description, with a note under each heading
 ```
