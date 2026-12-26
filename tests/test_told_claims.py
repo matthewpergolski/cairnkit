@@ -23,6 +23,8 @@ from cairnkit.owner_evidence import owner_typed
 from cairnkit.schema import validate_record
 from cairnkit.selection import FRAME_HEADER, UNCONFIRMED
 
+pytestmark = pytest.mark.usefixtures("fewer_git_starts")
+
 PROPOSAL = (
     "The cache is in and the tests pass. Shall I save the rule: run `uv run pytest -x` before "
     "every commit?"
