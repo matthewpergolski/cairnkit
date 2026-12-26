@@ -227,8 +227,11 @@ def _writable(target: Path, follow: bool) -> os.stat_result | None:
 def _swap(target: Path, data: bytes, info: os.stat_result | None, perms: int | None) -> bool:
     """Put a new file in the place of target. False when only a write in place can work."""
     temp = target.with_name(f".cairnkit-{secrets.token_hex(8)}.tmp")
+    wanted = stat.S_IMODE(info.st_mode) if perms is None and info is not None else perms
+    # Only this user can read it until it has the owner and the group of the old file.
+    start = 0o666 if wanted is None else wanted & 0o600
     try:
-        fd = os.open(temp, _WRITE | os.O_EXCL | _NO_LINK, 0o666 if perms is None else perms)
+        fd = os.open(temp, _WRITE | os.O_EXCL | _NO_LINK, start)
     except PermissionError:
         if info is None:
             raise
@@ -241,8 +244,8 @@ def _swap(target: Path, data: bytes, info: os.stat_result | None, perms: int | N
         if info is not None and not _same_rights(target, temp, info):
             os.unlink(temp)
             return False
-        if perms is not None:
-            os.chmod(temp, perms)
+        if wanted is not None:
+            os.chmod(temp, wanted)
         try:
             os.replace(temp, target)
         except OSError as exc:
@@ -258,7 +261,8 @@ def _swap(target: Path, data: bytes, info: os.stat_result | None, perms: int | N
 
 
 def _same_rights(old: Path, new: Path, info: os.stat_result) -> bool:
-    """Give new the owner, the attributes (on Linux: also the access list) and the mode of old."""
+    """Give new the owner and, on Linux, the attributes and the access list of old. On a Mac,
+    Finder tags and access lists are lost, because Python cannot copy them."""
     made = os.stat(new)
     try:
         if (made.st_uid, made.st_gid) != (info.st_uid, info.st_gid):
@@ -270,7 +274,6 @@ def _same_rights(old: Path, new: Path, info: os.stat_result) -> bool:
             for name in os.listxattr(old):
                 with contextlib.suppress(OSError):
                     os.setxattr(new, name, os.getxattr(old, name))
-    os.chmod(new, stat.S_IMODE(info.st_mode))
     return True
 
 

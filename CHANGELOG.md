@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Claude Code settings file that is not valid JSON no longer removes the Grok Build hook file. The install names the broken file.
 - A write that fails, such as on a full disk, no longer leaves a settings file, a Git hook, the exclude file or a rules file empty. The error names the file, two memory commands at once keep both changes, and an empty settings file is not taken for a new one.
 - A hook entry in a form that cairnkit does not know stays in the settings of Claude Code, Codex and Grok Build. When it keeps an app from being connected, the install and the next session start say so.
+- `memory init` writes no Git hook through a link that leads out of the Git folder, and a hook that you switched off stays off. The setup says what does not run.
+- An update of the pstack skills or agent files copies text that it does not know to `pstack-kept` first, beside the skills folder, and names each copy.
+- The temporary file of a write never has wider rights than the file that it replaces.
+- A rules file that is a link to itself gives a message in `memory init --refresh` and `memory hooks uninstall`, and no Python error. `memory init` replaces such a `memory-bank` link.
 - The uninstall steps in the README first find the memory folder in use, look for other projects that use it, and move it away in a way that can be undone. They also cover MCP clients, the Scrum skill, the pstack agent files and the notes from before cairnkit.
 - When Grok Build has no hooks here, a session start asks the agent to tell the person once, with the command that connects them.
 - A permission or another text that names a cairnkit hook no longer counts as a connected agent, so Grok Build keeps its hooks.
@@ -42,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The pull request form has nine headings, and the check names each one that is missing or empty.
 - The Grok Build row in Supported agents records hooks checked against Grok Build 1.0.104 and a live Grok Build CLI test that worked.
+
+### Known limits
+
+- On a Mac, a write by cairnkit does not keep the Finder tags and the access list (ACL) of a file. The usual rights stay.
 
 ## [0.5.1] - 2026-12-17
 

@@ -584,6 +584,57 @@ def broken_paths(project: Project, hooks: list[str]) -> list[Path]:
     return [folder / hook for hook in hooks if is_broken(folder / hook)] if folder else []
 
 
+# What stays undone when git cannot run our part of a hook.
+OUR_PART = {
+    "pre-commit": "the check that keeps the memory out of a commit",
+    "post-checkout": "the memory link for a new worktree",
+    "pre-push": "the tidy after a push, and the check for AI attribution if you use it,",
+    "post-merge": "the tidy after a merge",
+    "commit-msg": "the check for AI attribution",
+}
+
+
+def _leads_out(project: Project, path: Path) -> bool:
+    """True for a hook that is a link to a file outside this repo's git folder.
+
+    That file can be tracked, or other repos can use it."""
+    return path.is_symlink() and not Path(os.path.realpath(path)).is_relative_to(
+        os.path.realpath(project.common_dir)
+    )
+
+
+def _switched_off(path: Path) -> bool:
+    """True for a hook file with no run right. Git skips it."""
+    return path.is_file() and not os.access(path, os.X_OK)
+
+
+def _why_not(project: Project, path: Path) -> str | None:
+    """Why the tool leaves this hook as the person set it up, with what does not run. Or None."""
+    part = OUR_PART.get(path.name, "the memory part")
+    if _leads_out(project, path):
+        return (
+            f"{path} is a link to {os.path.realpath(path)}, outside the git folder. Git can track "
+            f"that file, so the tool does not write in it, and {part} does not run here"
+        )
+    if _switched_off(path):
+        return (
+            f"{path} is switched off (it has no run right), so {part} does not run here. "
+            f"To switch it on: chmod +x {shlex.quote(str(path))}"
+        )
+    return None
+
+
+def _write_or_leave(project: Project, path: Path, body: str, dry_run: bool) -> list[str]:
+    if _leads_out(project, path):  # an older version wrote its block through the link
+        return [
+            *_remove_block(path, dry_run),
+            f"skip {path.name}: {_why_not(project, path)}.",
+        ]
+    steps = write_block(path, body, dry_run)
+    why = _why_not(project, path)
+    return [*steps, f"note {why}"] if why else steps
+
+
 def write_block(path: Path, body: str, dry_run: bool) -> list[str]:
     if dry_run:
         return _write_block(path, body, True)
@@ -608,8 +659,10 @@ def _write_block(path: Path, body: str, dry_run: bool) -> list[str]:
         if new == old:
             return []
     if not dry_run:
+        made = not path.exists()
         plainfile.write_text(path, new)
-        path.chmod(path.stat().st_mode | 0o755)
+        if made:  # a hook that the person switched off stays off
+            path.chmod(path.stat().st_mode | 0o755)
     return [f"write {path}"]
 
 
@@ -670,11 +723,12 @@ def _take_out_block(path: Path, dry_run: bool) -> list[str]:
         return []
     new = _strip(old)
     if not dry_run:
-        if new.strip() in ("#!/bin/sh", ""):
+        if new.strip() in ("#!/bin/sh", "") and not path.is_symlink():
             path.unlink()
         else:
             plainfile.write_bytes(path, new.encode("utf-8", "surrogateescape"))
-    return [f"update {path}"]
+    real = f" (through the link {path})" if path.is_symlink() else ""
+    return [f"update {os.path.realpath(path) if real else path}{real}"]
 
 
 def remove_old_post_commit(project: Project) -> None:
@@ -743,7 +797,9 @@ def install(project: Project, hook: str, body: str, dry_run: bool) -> list[str]:
     if folder is None:
         return []
     if _is_private(project, folder):
-        return _unwire(project, hook, dry_run) + write_block(folder / hook, body, dry_run)
+        return _unwire(project, hook, dry_run) + _write_or_leave(
+            project, folder / hook, body, dry_run
+        )
     if _runs_memory(folder / hook, hook):
         note = (
             f"note {folder / hook} holds a memory hook from an older version, and each repo "
@@ -770,7 +826,8 @@ def _running_file(project: Project, hook: str) -> Path | None:
     private = _private_dir(project) / hook
     if private.is_file() and _is_wired(project, hook) and git_runs_config_hooks():
         return private
-    return folder / hook if _runs_memory(folder / hook, hook) else None
+    path = folder / hook
+    return path if _runs_memory(path, hook) and not _switched_off(path) else None
 
 
 def is_running(project: Project, hook: str) -> bool:
@@ -839,6 +896,9 @@ def hook_state(project: Project) -> HookState:
         )
     if len(missing) == len(PERSONAL_HOOKS):
         return HookState("the git hooks are not installed. `memory hooks install` adds them.")
+    left = [why for hook in missing if (why := _why_not(project, folder / hook))]
+    if missing and len(left) == len(missing):
+        return HookState(f"git hooks: {'. '.join(left)}.")
     if missing:
         names = ", ".join(missing)
         return HookState(f"these git hooks are missing: {names}. `memory hooks install` adds them.")

@@ -86,6 +86,16 @@ def needs_import(root: Path, rel: str) -> bool:
     return IMPORT not in (line.strip() for line in _text(local).splitlines())
 
 
+def loop_steps(roots: list[Path]) -> list[str]:
+    """One line for each rules file that no command can read or change."""
+    return [
+        f"skip {root / name}: it is a link that leads to itself. Remove or fix the link, then run "
+        "this command again."
+        for root in roots
+        for name in loops(root)
+    ]
+
+
 def add_import(path: Path) -> None:
     """Put the import and a blank line at the top, before any text that is already there."""
     with changing(path):

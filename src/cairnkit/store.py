@@ -255,7 +255,7 @@ def changing(path: Path) -> Iterator[None]:
     an app or a person that writes the file at the same moment does not wait. A folder that
     cannot be locked, such as one on some network disks, gets no lock (and none on Windows).
     """
-    folder = path.resolve().parent
+    folder = Path(os.path.realpath(path)).parent  # `resolve` raises for a loop on Python 3.12
     if fcntl is None or folder in _held:
         yield
         return

@@ -356,6 +356,7 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
             steps.append(f"update the rules block in {path}")
         elif result == "broken":
             broken.append(path)
+    steps += rules_target.loop_steps(project.checkouts)
     for name, holders in _agents(project, linked=True).items():
         steps += adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=holders)
     patterns = guard_patterns(project, flag)

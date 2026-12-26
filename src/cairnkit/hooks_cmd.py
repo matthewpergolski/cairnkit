@@ -10,7 +10,17 @@ import sys
 from collections.abc import Collection
 from pathlib import Path
 
-from cairnkit import adapters, branchgate, githook, instructions, markers, plainfile, refresh, rules
+from cairnkit import (
+    adapters,
+    branchgate,
+    githook,
+    instructions,
+    markers,
+    plainfile,
+    refresh,
+    rules,
+    rules_target,
+)
 from cairnkit.ignore import drop_lines, is_tracked
 from cairnkit.init import can_link, ensure_all_linked, is_linked
 from cairnkit.memory import Memory, MemoryMissing
@@ -548,6 +558,7 @@ def run_uninstall(project: Project, dry_run: bool) -> int:
             bad = True
             steps.append(f"skip {name}: {exc}")
     steps += _take_back_blocks(project, dry_run)
+    steps += rules_target.loop_steps(project.checkouts)
     if project.is_git:
         for hook in githook.ALL_HOOKS:
             steps += githook.uninstall(project, hook, dry_run)

@@ -109,7 +109,7 @@ def plan_link(
     if link in moved:
         return "create", None
     if link.is_symlink():
-        if link.resolve() == memdir.resolve():
+        if os.path.realpath(link) == os.path.realpath(memdir):
             return "ok", None
         return "relink", None
     if link.is_dir():

@@ -274,3 +274,57 @@ def test_a_lock_that_stays_taken_changes_nothing_and_names_the_file(repo, monkey
     finally:
         holder.communicate()
     assert adapters.apply(find_project(), "claude", True, False)
+
+
+# --- rights while writing, and a link to itself --------------------------------------------
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o755])
+@pytest.mark.parametrize("perms", [None, 0o600])
+def test_the_temporary_file_never_has_wider_rights(tmp_path, monkeypatch, mode, perms):
+    path = tmp_path / "f"
+    path.write_text("old")
+    path.chmod(mode)
+    allowed = mode if perms is None else perms
+    seen = []
+
+    def look(name):
+        real = getattr(os, name)
+
+        def call(*args, **more):
+            done = real(*args, **more)
+            seen.extend(p.stat().st_mode & 0o777 for p in leftovers(tmp_path))
+            return done
+
+        monkeypatch.setattr(os, name, call)
+
+    for name in ("open", "fsync", "chmod"):
+        look(name)
+    plainfile.write_text(path, "new", perms=perms)
+    assert seen and all(found & ~allowed == 0 for found in seen), [oct(x) for x in seen]
+    assert path.stat().st_mode & 0o777 == allowed
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.local.md", "CLAUDE.md", "AGENTS.md"])
+@pytest.mark.parametrize("args", [["init", "--refresh"], ["hooks", "uninstall"]])
+def test_a_link_to_itself_gives_a_message(repo, mem, capsys, monkeypatch, name, args):
+    from pathlib import Path
+
+    resolve = Path.resolve
+
+    def as_in_python_3_12(self, strict=False):
+        if rules_target.is_loop(self):
+            raise RuntimeError(f"Symlink loop from {str(self)!r}")
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", as_in_python_3_12)
+    (repo / "memory-bank").unlink()
+    (repo / "memory-bank").symlink_to("memory-bank")
+    assert main(["init"]) == 0  # it puts the right link in its place
+    assert (repo / "memory-bank").resolve() == mem.resolve()
+    (repo / name).symlink_to(name)
+    capsys.readouterr()
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert str(repo / name) in out and "leads to itself" in out
+    assert (repo / name).is_symlink()
