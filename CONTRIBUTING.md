@@ -9,8 +9,9 @@ bash scripts/e2e.sh      # end-to-end run; the last line is "e2e: ok" (CI on Lin
 bash scripts/install-verify-pre-push.sh   # optional: local pre-push runs verify.sh
 ```
 
-`verify.sh` runs the tests side by side. Give a test the mark `@pytest.mark.alone` when it
-measures time, sets a real time limit or reads the process list. Those tests run one at a time.
+`verify.sh` runs the tests side by side, 4 at most (`-n0` runs all of them one at a time). Give a
+test the mark `@pytest.mark.alone` when it measures time, relies on a short wait, sets a real time
+limit or reads the process list. Those tests run one at a time.
 
 The optional pre-push hook lives under `.git/hooks/` and keeps a cairnkit
 marked tidy block when one is already there, so the two chain.
