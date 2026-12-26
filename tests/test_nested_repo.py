@@ -120,6 +120,8 @@ def test_older_memory_in_the_parent_tree_is_excluded_at_the_next_load(
 
 def test_older_memory_with_no_link_stays_where_it_is(tmp_path, monkeypatch, capsys):
     top, inner, memdir = older_memory_inside_parent(tmp_path)
+    with (inner / ".git" / "info" / "exclude").open("a") as exclude:
+        exclude.write("memory-bank\n.memory-path\n")  # each version wrote this at setup
     monkeypatch.chdir(inner)
     assert main(["check"]) == 0
     assert (inner / "memory-bank").resolve() == memdir.resolve()

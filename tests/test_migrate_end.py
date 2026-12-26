@@ -229,6 +229,8 @@ def test_a_note_that_differs_from_the_old_file_gets_the_same_task(repo, capsys):
     old_layout(repo)
     write(memdir(repo) / "notes" / "log.md", "# Log\nA newer log.\n")
     (memdir(repo) / "facts").mkdir()
+    with (repo / ".git" / "info" / "exclude").open("a") as exclude:
+        exclude.write("memory-bank\n.memory-path\n")  # each version wrote this at setup
     migrate(capsys, "--yes")
     assert (memdir(repo) / "notes" / "log.md").read_text() == "# Log\nA newer log.\n"
     assert "`memory-bank/proposals/old-copies/log.md:2`" in task_path(repo).read_text()

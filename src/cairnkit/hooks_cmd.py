@@ -171,8 +171,10 @@ def _connected(project: Project, name: str) -> bool:
 
 
 def _claude_hooks(checkout: Path) -> bool:
-    """True when this checkout's Claude Code file holds our hooks. Grok runs that file."""
-    return adapters.holds_ours(checkout / adapters.ADAPTERS["claude"].rel)
+    """True when this checkout's Claude Code file runs our hooks. Grok runs that file.
+
+    A file that is not valid JSON runs nothing, so it never replaces Grok's own file."""
+    return adapters.runs_ours(checkout / adapters.ADAPTERS["claude"].rel)
 
 
 def _old_record_left_grok_out(project: Project, seen: Collection[str]) -> bool:
@@ -403,6 +405,12 @@ def run_install(
                     steps.append(
                         f"note {checkout}: Grok runs Claude Code's hooks here, so this "
                         f"command {action}. Each hook would run twice."
+                    )
+                elif adapters.holds_ours(checkout / adapters.ADAPTERS["claude"].rel):
+                    steps.append(
+                        f"note {checkout / adapters.ADAPTERS['claude'].rel} is not valid JSON, so "
+                        "no app runs the hooks in it, and Grok uses its own file. Fix it, then "
+                        "run `memory hooks install`, so that no hook runs twice."
                     )
         try:
             steps += _connect(project, name, targets, dry_run)

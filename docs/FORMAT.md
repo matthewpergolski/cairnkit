@@ -22,11 +22,19 @@ The memory folder is the first of these:
    A relative path is relative to the home. `~` is expanded;
 4. the folder that a `memory-bank` link resolves to, when it holds `facts/`. The link of the
    main checkout goes first;
-5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, or
+5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, where a
+   memory with no id counts too, or
    directly in the parent of the home or of the recorded path, when it is the only folder there
    with that id and its name is the recorded name, `<name of home>.memory` or the default name;
 6. the `.memory-path` target that does not exist yet;
-7. the default: `<parent of home>/<name of home>.memory`.
+7. the default: `<parent of home>/<name of home>.memory`. A folder there that holds `facts/`
+   counts only when something shows that it is this project's: the home's own `memory-bank` link
+   reaches it (one that git tracks counts here only when it is older than the git folder); its id
+   is the one in this repo's record, or it has no id and is at the recorded path; or, with no
+   record, it shares a root commit with this repo, or its root commits are not known on one side
+   and `info/exclude` has the line `memory-bank`. It never counts while another owner still uses
+   it. When it does not count, the default is the first of `<name>-own.memory`,
+   `<name>-own-2.memory` and so on that is free or this project's. A load names each skipped folder.
 
 A `.memory-path` or a `memory-bank` link counts only when the current user owns it and git does
 not track it. A tracked one is skipped, and the load and `memory check` show a line for each.
@@ -50,7 +58,11 @@ the absolute path of the common git folder that wrote the file.
 `.identity` in the memory folder has three lines: a random id, the project's root commits
 separated by spaces, and the owner: the absolute path of the owner's common git folder, or of
 the folder of a project with no git. Neither file holds a time. A file with fewer lines is from
-an earlier version, and the next load adds the line when the memory is this project's.
+an earlier version, and the next load adds the line when the memory is this project's. A memory
+made before the first commit has no root commits, and a later load adds them.
+
+A folder that gets a git folder, or loses it, stays the same owner while its link reaches the
+memory. The next load writes the new owner line.
 
 A memory belongs to another project when its owner still exists and that owner's record names
 the memory at this folder, or when its owner is gone and its root commits share none with this

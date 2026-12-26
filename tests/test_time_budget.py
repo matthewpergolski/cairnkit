@@ -281,14 +281,17 @@ def _timeouts_in(value, found):
 
 
 def test_each_budget_is_under_the_shortest_timeout_of_each_adapter(repo, mem, capsys):
-    for agent in ("claude", "codex", "cursor", "grok", "pi", "opencode", "antigravity"):
-        assert main(["hooks", "install", "--agent", agent]) == 0
     found: list = []
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    # Read it now, because Claude Code's file replaces it.
+    _timeouts_in(json.loads((repo / ".grok/hooks/cairnkit.json").read_text()), found)
+    assert found
+    for agent in ("claude", "codex", "cursor", "pi", "opencode", "antigravity"):
+        assert main(["hooks", "install", "--agent", agent]) == 0
     for rel in (
         ".claude/settings.local.json",
         ".codex/hooks.json",
         ".cursor/hooks.json",
-        ".grok/hooks/cairnkit.json",
         ".agents/hooks.json",
     ):
         _timeouts_in(json.loads((repo / rel).read_text()), found)

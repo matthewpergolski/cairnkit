@@ -122,6 +122,8 @@ on the checkout branch. Each call checks the project binding. Tools cannot
 switch folders or write facts. The server skips recognized approvals and
 marks results as untrusted data. A client can pass results to a hosted
 model. Use a local client and model to keep the whole path local.
+`memory hooks uninstall` does not end this. To stop it, remove the entry from the client
+and restart the client.
 
 ## What the commands do
 
@@ -291,7 +293,12 @@ These stay, and you can remove them by hand:
 - the user cache `~/.cache/cairnkit/`;
 - the pstack skills, if you installed them: they are at user level, in
   Claude Code and in `~/.codex/skills`, `~/.cursor/skills`,
-  `~/.config/opencode/skills`, `~/.pi/agent/skills`, `~/.grok/skills` and `~/.gemini/config/skills`.
+  `~/.config/opencode/skills`, `~/.pi/agent/skills`, `~/.grok/skills` and `~/.gemini/config/skills`;
+- the Scrum skill, in the same user-level folders: `skills/scrum/`.
+
+An MCP client is not a hook, so the steps above leave it connected. If you registered
+`memory mcp` for this project, remove that entry from the settings of each client. Then
+restart the client. Until you do, it can still read the notes of this project.
 
 Then remove the tool:
 
@@ -300,7 +307,8 @@ uv tool uninstall cairnkit
 ```
 
 The memory folder (`../<project>.memory/`) is not deleted. Delete it yourself
-when you do not need the facts.
+when you do not need the facts. In a folder without git, a later `memory init` starts empty and
+prints the command that takes the old notes back.
 
 ## Who runs what
 
@@ -1452,6 +1460,14 @@ run the printed `git config --add cairnkit.notearlier NAME`, or until no such fo
 there. Other memories are not named. `memory init` makes no empty memory only when this project is known to have had one
 that is gone. It names what it found and exits 1. A connected project with no memory and no
 such proof gets its memory at session start.
+
+A deleted or renamed project can leave its memory beside a new project with the same name.
+cairnkit uses a memory that it finds only by its name when this repo's own record or exclude
+file, or a shared first commit, shows that it belongs here. So the same repo cloned again gets its
+notes back. In every other case it reads nothing from that memory. One line says where the older
+notes are, how to take them (`memory init --path FOLDER`) and how to start empty (`memory init`).
+An empty start uses `<name>-own.memory`, and the older notes stay as they are. Two projects that
+were cloned from one starter repo share its first commit, so there cairnkit cannot see a difference.
 
 A memory has one owner. `--path` to a memory that another project uses is honored, and
 `memory init` and each load say so in one line. To silence that line because you share the

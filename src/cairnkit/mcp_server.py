@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from cairnkit import __version__, plainfile
 from cairnkit.memory import Memory, MemoryMissing
-from cairnkit.paths import Project, find_project, project_key, read_identity, resolve_memory_dir
+from cairnkit.paths import Project, find_project, owns, read_identity, resolve_memory_dir
 from cairnkit.ranking import query_terms, rank_facts
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean
 from cairnkit.signals import lookup_facts
@@ -52,7 +52,7 @@ def _binding(root: Path) -> Binding:
     project = find_project(root)
     folder = resolve_memory_dir(project)[0].resolve()
     identity = read_identity(folder)
-    if project.root.resolve() != root or not identity or identity.owner != project_key(project):
+    if project.root.resolve() != root or not identity or not owns(project, identity, folder):
         raise MemoryMissing
     return Binding(project, folder, identity.id)
 

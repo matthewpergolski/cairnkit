@@ -36,10 +36,12 @@ from cairnkit.paths import (
     resolve_memory_dir,
     root_commits,
     source_words,
+    unproven_memories,
+    unproven_note,
     write_identity,
 )
 from cairnkit.presets import NONE, apply
-from cairnkit.selection import clean_path
+from cairnkit.selection import clean_path, shell_word
 
 IGNORE_LINES = [LINK_NAME, PATH_FILE]
 
@@ -158,8 +160,9 @@ def remember(project: Project, memdir: Path, source: str, chosen: bool = False) 
     its own git folder there, because a relative link says nothing once the repo has moved, and
     because a copied repo brings the record of the first repo along. That record stays until
     `memory init` runs in the copy (`chosen`). Only that takes a memory whose owner is gone, so
-    a load moves no ownership. A new place also gets a look for work trees that hold it. The
-    usual call reads two small files, and it runs no git.
+    a load moves no ownership. A memory from before the first commit learns the root commits
+    later, so that a new clone can show that it is the same project. A new place also gets a
+    look for work trees that hold it. The usual call reads two small files, and it runs no git.
     """
     if source in ("flag", ENV_DIR) or not holds_memory(memdir):
         return
@@ -172,8 +175,9 @@ def remember(project: Project, memdir: Path, source: str, chosen: bool = False) 
         if state == COPY and not chosen:
             return
         takes = state == OURS or (state == UNCLAIMED and chosen)
-        if takes and identity.owner != project_key(project):
-            write_identity(memdir, identity._replace(owner=project_key(project)))
+        roots = identity.roots or (root_commits(project) if takes else set())
+        if takes and (identity.owner != project_key(project) or roots != identity.roots):
+            write_identity(memdir, identity._replace(owner=project_key(project), roots=roots))
         path = record_file(project)
         if path is None:
             return
@@ -285,7 +289,8 @@ def _own_memory_note(project: Project, memdir: Path, source: str) -> tuple[Path,
         own,
         "default",
         f"{clean_path(memdir)} belongs to another project, so this project now has its own memory "
-        f"at {clean_path(own)}. What was added here before this stays in {clean_path(memdir)}.",
+        f"at {clean_path(own)}. What was added here before this stays in {clean_path(memdir)}. "
+        f"To use it here again: `memory init --path {shell_word(memdir)}`.",
     )
 
 
@@ -317,6 +322,7 @@ def run_init(
         return 1
     memdir, source = resolve_memory_dir(project, path_flag)
     memdir, source, left_note = _own_memory_note(project, memdir, source)
+    older = unproven_memories(project) if source == "default" and not left_note else []
     if not holds_memory(memdir) and not moved and not left_note:
         lost = None if source in ("flag", ENV_DIR) else lost_memory(project)
         refusal = _empty_path_refusal(project, memdir) if source in ("flag", ENV_DIR) else None
@@ -374,6 +380,9 @@ def run_init(
             steps.append(f"write {current}: {rel}")
             if not dry_run:
                 plainfile.write_text(current, rel + "\n")
+    # First, so that a setup that stops halfway finds its own memory again. With older notes that
+    # can be another project's, the lines come after the link: they would count as proof for those.
+    excluded = [] if older else exclude(project, IGNORE_LINES, dry_run)
     if not dry_run:
         memdir.mkdir(parents=True, exist_ok=True)
         steps += [f"add {memdir / m}" for m in _write_skeleton(memdir)]
@@ -399,10 +408,12 @@ def run_init(
             link.rmdir()
         link.symlink_to(target, target_is_directory=True)
 
-    steps += exclude(project, IGNORE_LINES, dry_run)
+    steps += excluded or exclude(project, IGNORE_LINES, dry_run)
 
     if not dry_run:
-        remember(project, *resolve_memory_dir(project), chosen=True)
+        found, found_by = resolve_memory_dir(project)
+        # The lines above can make older notes at the default place look like this project's own.
+        remember(project, memdir if found_by == "default" else found, found_by, chosen=True)
 
     if verbose or dry_run:
         for step in steps:
@@ -414,7 +425,8 @@ def run_init(
         say(
             f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; nothing in git changes)."
         )
-    for note in (left_note, beside_line(project, memdir), owner_line(project, memdir)):
+    older_note = f"note: {unproven_note(older, start=False)}" if older else None
+    for note in (left_note, older_note, beside_line(project, memdir), owner_line(project, memdir)):
         if note:
             say(clean_path(note))
     return 0

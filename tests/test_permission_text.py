@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import add_worktree
+from conftest import add_worktree, git
 
 from cairnkit import adapters, hooks_cmd, refresh
 from cairnkit.cli import main
@@ -231,3 +231,51 @@ def test_broken_and_empty_files(repo, text, expected):
     path.parent.mkdir()
     path.write_text(text)
     assert adapters.holds_ours(path) is expected
+
+
+# --- Claude Code's file cannot be read ------------------------------------------------
+
+
+def broken(text: str) -> str:
+    return text.rstrip()[:-1]  # the last brace is gone
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("agent", ["grok", "claude", "auto"])
+def test_a_broken_claude_file_never_removes_a_working_grok_file(
+    tools, repo, capsys, agent, tracked
+):
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    before = (repo / GROK).read_text()
+    path = repo / CLAUDE
+    path.parent.mkdir()
+    path.write_text(broken(json.dumps({"permissions": {"allow": [TEXTS[3]]}})))
+    if tracked:
+        git(repo, "add", "-f", CLAUDE)
+    text = path.read_text()
+    tools[:] = ["claude", "grok"]
+    capsys.readouterr()
+    main(["hooks", "install", "--agent", agent])
+    assert (repo / GROK).read_text() == before
+    assert path.read_text() == text
+    if not tracked or agent == "grok":
+        assert f"{path} is not valid JSON" in capsys.readouterr().out
+
+
+def test_grok_works_while_a_claude_file_with_our_hooks_is_broken(tools, repo, capsys):
+    """No app runs a hook from a broken file. After the repair, one install ends the double."""
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    path = repo / CLAUDE
+    good = path.read_text()
+    assert ours(path) and not (repo / GROK).exists()
+    path.write_text(broken(good))
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    out = capsys.readouterr().out
+    assert f"{path} is not valid JSON" in out and "`memory hooks install`" in out
+    assert ours(repo / GROK)
+    path.write_text(good)
+    assert main(["hooks", "install"]) == 0
+    assert ours(path) and not (repo / GROK).exists()

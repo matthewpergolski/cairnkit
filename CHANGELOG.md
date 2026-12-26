@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A new project in a folder that another project used before starts with its own memory. One line names the older notes and the command that takes them.
+- `memory init` in a new project under the old name of a renamed one makes a separate memory, as long as the renamed one still uses the first.
+- A plain folder that becomes a git repository keeps its memory, also in `memory mcp`.
+- A memory folder that lost its `.identity` file is found again at the place that the repo recorded.
+- After a `memory init` that stopped halfway in a git repository, the same command goes on in the memory that it began, when no older notes are beside it.
+- The commit check refuses a memory folder inside the repo also when its name is not ASCII.
+- A file of your own at the place of the Pi or OpenCode plugin stays as it is, also when its first line names cairnkit hooks. A byte order mark does not turn a generated file into your own.
+- `memory hooks uninstall` says when a plugin file stays because it has text above the first line that cairnkit wrote.
+- A Claude Code settings file that is not valid JSON no longer removes the Grok Build hook file. The install names the broken file.
+- The uninstall steps in the README cover MCP clients and the Scrum skill.
 - When Grok Build has no hooks here, a session start asks the agent to tell the person once, with the command that connects them.
 - A permission or another text that names a cairnkit hook no longer counts as a connected agent, so Grok Build keeps its hooks.
 - Connecting Claude Code removes the Grok Build hook file only where it writes its own.
