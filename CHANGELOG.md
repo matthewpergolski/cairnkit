@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
 ### Added
 
 - `thoughts = true` recalls a linked decision or trap after an agent reads a file. See `docs/thoughts.md` for each app.
