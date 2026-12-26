@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Collection
 from pathlib import Path
 
 from cairnkit import adapters, branchgate, githook, instructions, markers, plainfile, refresh, rules
@@ -24,8 +25,6 @@ from cairnkit.paths import (
 from cairnkit.selection import clean_path, shell_word
 
 SEEN_FILE = ".agents-seen.json"
-# Grok also runs these tools' project hooks, and each hook must run once.
-GROK_RUNS_HOOKS_OF = frozenset({"claude", "cursor"})
 
 
 def guard_patterns(project: Project, flag: str | None) -> githook.GuardPatterns:
@@ -163,9 +162,23 @@ def _print_summary(
         print("For any other agent, run: memory hooks install --agent generic")
 
 
+def _connected(project: Project, name: str) -> bool:
+    rel = adapters.ADAPTERS[name].rel
+    return any(adapters.holds_ours(root / rel) for root in {project.main_root, project.root})
+
+
+def to_connect(project: Project, seen: Collection[str] = ()) -> list[str]:
+    """The tools found here that are not in `seen`. Grok also runs Claude Code's hooks, and each
+    hook must run once, so Grok stays out when that file is ours or is written in this run."""
+    names = [name for name in adapters.detect(project) if name not in seen]
+    if "claude" in names or _connected(project, "claude"):
+        names = [name for name in names if name != "grok"]
+    return names
+
+
 def _connect(project: Project, name: str, targets: list[Path], dry_run: bool) -> list[str]:
     steps = adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=targets)
-    if name in GROK_RUNS_HOOKS_OF:
+    if name == "claude":  # Grok also runs Claude Code's hooks, and each hook must run once.
         steps += adapters.apply(project, "grok", install=False, dry_run=dry_run)
     return steps
 
@@ -208,7 +221,7 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
             if not seen:
                 return
             _remember_seen(memdir, seen)
-        new = [n for n in adapters.detect(project) if n != "generic" and n not in seen]
+        new = to_connect(project, [*seen, "generic"])
         if not new:
             return
         targets = [c for c in project.checkouts if is_linked(c, memdir)]
@@ -219,6 +232,25 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
                 _remember_seen(memdir, [name])
     except Exception:
         return
+
+
+GROK_TOLD = "grok-hooks-told"  # an entry in SEEN_FILE that names no tool
+
+
+def grok_line(project: Project, flag: str | None) -> str | None:
+    """One line, once, when Grok lost its hooks. Until 0.5.1, connecting Cursor removed them.
+    A person can also have removed them, so this only names the command."""
+    memdir, _ = resolve_memory_dir(project, flag)
+    seen = _seen(memdir) or []
+    if "grok" not in seen or GROK_TOLD in seen or "grok" not in adapters.detect(project):
+        return None
+    if not _connected(project, "cursor") or any(_connected(project, n) for n in ("claude", "grok")):
+        return None
+    _remember_seen(memdir, [GROK_TOLD])
+    return (
+        "memory: Grok has no cairnkit hooks in this project. Tell the person once: "
+        "`memory hooks install --agent grok` restores them."
+    )
 
 
 def run_install(
@@ -234,7 +266,7 @@ def run_install(
     if inside_git_folder(Path.cwd()):
         print(GIT_FOLDER_REFUSAL.format(cwd=Path.cwd()), file=sys.stderr)
         return 1
-    names = adapters.detect(project) if agent == "auto" else [agent]
+    names = to_connect(project) if agent == "auto" else [agent]
     guard, tool_added, remove_guard = _plan_guard(project, flag, guard, git_hook)
     hooks = ["pre-commit", "post-checkout", "pre-push", "post-merge"] if git_hook else []
     hooks += ["commit-msg"] if guard == "local" or remove_guard else []
@@ -297,7 +329,9 @@ def run_install(
     }
     if has_memory and not dry_run:
         # A file to fix stays out of the record, so the next look tries it again.
-        _remember_seen(memdir, [n for n in [*names, *adapters.detect(project)] if n not in bad])
+        # Cursor alone is no choice against Grok: until 0.5.1, Cursor's file stood for both.
+        found = [n for n in to_connect(project) if n != "grok" or "cursor" not in names]
+        _remember_seen(memdir, [n for n in [*names, *found] if n not in bad])
     if project.is_git and git_hook:
         steps += githook.install(project, "pre-commit", githook.pre_commit_body(), dry_run)
         steps += githook.install(project, "post-checkout", githook.post_checkout_body(), dry_run)

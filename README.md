@@ -37,8 +37,8 @@ memory search docker
 `memory init` writes one untracked adapter file for each agent tool that it finds.
 It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
 `.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
-`grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code and Cursor
-hooks, so the tool writes the Grok adapter only when neither of those is found.
+`grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code
+hooks, so the tool writes the Grok adapter only when Claude Code is not connected here.
 
 | Agent | Adapter file | Status |
 |---|---|---|
@@ -81,6 +81,20 @@ startup only, with no prompt recall, stop checks or owner confirmation.
 The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
 Antigravity shell reliably, so it cannot enforce this limit on direct CLI writes.
 A reminder is context. It cannot grant permission or prevent a command.
+
+### Thoughts after a file read
+
+Set `thoughts = true` above `[areas]` in the same private file. This
+experiment is off by default and works independently of prompt recall.
+After Claude Code reads a text file with `Read`, the hook can show one
+unseen active decision or trap that lists the exact path in `--files`.
+For example, reading `billing/invoice.py` can bring back its rounding rule
+even if the prompt never mentions rounding.
+
+The hook checks paths locally and stores no file content. It skips links,
+checkout aliases, failed reads, and reads outside the checkout. Shell
+commands and other agents do not trigger Thoughts. The reminder carries
+a fact ID and grants no permission.
 
 ## Read project memory from an MCP client
 
@@ -444,6 +458,12 @@ plural and a stop word ignored) is written
 with a `similar_to` link, and the output names the similar fact and the command that replaces
 it. Both stay active and the pair goes to the agent task, because any change can make a
 different fact: `Foo` and `foo`, `users` and `user`, `-1` and `1`, staging and production.
+
+**Pin context for later sessions.** Use `memory add "TEXT" --basis seen --pinned`
+for a fact you observed. On startup and resume, Cairnkit selects active pins
+before recent notes. Check the Pinned section of `memory load`. A pinned
+fact or event stays inside the stored notes. For a standing instruction you
+gave, use `memory add "TEXT" --kind rule --basis told` with your exact words.
 
 **Stored notes are data.** `memory load`, `memory show`, `memory search`, the
 session-start hook and the news hooks print the stored facts between a header
@@ -1621,8 +1641,8 @@ Only Claude Code has a per-project store that a file path can find.
 A repeated failing command is a loop. After the same command fails 3 times, the
 hook tells the agent to stop retrying it, find the cause, search the memory, or ask
 the person. Claude Code, Cursor and Grok Build report a failure with
-`PostToolUseFailure` or `postToolUseFailure`. Codex reports the exit code in the
-text of `PostToolUse`. Pi and OpenCode 1 report `bash` results from their adapters. The
+`PostToolUseFailure` or `postToolUseFailure`. Codex writes the exit code
+in its session log, which `PostToolUse` names. Pi and OpenCode 1 report `bash` results from their adapters. The
 generic adapter cannot see a command. `stop` still shows the nudge when something
 else recorded the streak.
 

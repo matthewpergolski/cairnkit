@@ -446,6 +446,7 @@ such field, it loads when `writer` is the current writer.
 ```toml
 auto_tidy = "auto"            # "auto", "report" (only say), "on" (retire) or "off"
 docs_stories = "auto"         # "auto" (the stop asks), "board" (a card) or "off"
+thoughts = false              # true enables a file reminder after a Claude Code text read
 proactive_recall = false      # true enables one relevant decision or trap at a prompt
 skills_check = true           # false: skip pstack setup on init and advisory on status and migrate
 skills_auto_update = false    # true: session start updates pstack where it is installed (user level)
@@ -910,7 +911,7 @@ search the memory, or ask the person.
 | Agent | Sees a command failure |
 |---|---|
 | Claude Code | Yes. `PostToolUseFailure` runs `memory hook after-shell`. `PostToolUse` fires only on a success. |
-| Codex | Yes. `PostToolUse` fires for each result. The exit code is in the text of the result. |
+| Codex | Yes. `PostToolUse` fires for each result. The exit code is in the session log that the hook names. With no record there, the outcome is unknown. |
 | Cursor | Yes. `postToolUseFailure` and `postToolUse` run `memory hook after-shell`. |
 | Grok Build | The same events as Claude Code. Not checked in a real run. |
 | Pi | Yes, for `bash`, from `tool_result`. Not checked in a real run. |

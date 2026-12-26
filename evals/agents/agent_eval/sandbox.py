@@ -233,6 +233,8 @@ def seed_record(fact, now: datetime) -> dict:
         "status": "active",
         "writer": "seed",
     }
+    if fact.files:
+        record["files"] = list(fact.files)
     if fact.pinned:
         record["pinned"] = True
     return record

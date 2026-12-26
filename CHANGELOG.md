@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `thoughts = true` recalls a linked decision or trap after Claude Code reads a text file.
 - `memory update --skills` also updates installed copies of pstack. Add `--dry-run` to preview both.
 - `proactive_recall = true` brings back one relevant decision or trap during a task.
 - `memory mcp --project /absolute/path` serves read-only search and lookup over stdio.

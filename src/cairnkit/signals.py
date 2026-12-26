@@ -11,10 +11,11 @@ import json
 import os
 import re
 from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from cairnkit import landed, loopbreak, plainfile, ranking
+from cairnkit import deadline, landed, loopbreak, plainfile, ranking
 from cairnkit.beforeshell import added_in_front, take_once
 from cairnkit.clock import now, parse_time
 from cairnkit.load import active_states, changed_paths
@@ -453,7 +454,7 @@ def take_startup_hint(memory: Memory, key: str) -> str | None:
         path.unlink(missing_ok=True)
     if not state.get("prompt_match"):
         return None
-    line = _take_match(memory, state)
+    line = _take_match(memory, state, key)
     save_state(memory, key, state)
     if not line:
         return None
@@ -710,7 +711,9 @@ TASK_WORDS = frozenset(
 )
 
 
-def _unseen(memory: Memory, state: dict, only: str | None = None):
+def _unseen(
+    memory: Memory, state: dict, only: str | None = None, *, read_paths: Sequence[str] = ()
+):
     shown = set(state.get("shown", []))
     shown.update(token[4:] for token in state.get("heard", []) if token.startswith("new:"))
     visible = _for_this_branch(memory)
@@ -718,8 +721,11 @@ def _unseen(memory: Memory, state: dict, only: str | None = None):
     merged = merged_checker(memory.project.root)
     moment = now()
     for fact in facts:
+        if read_paths and not deadline.has_time():
+            return
         if (
             fact["id"] not in shown
+            and (not read_paths or not set(read_paths).isdisjoint(fact.get("files") or []))
             and fact.get("kind") in {"decision", "trap"}
             # A one-time yes could already have landed, even with a cold landing cache.
             and not landed.is_approval(fact)
@@ -759,6 +765,20 @@ def _prompt_match(memory: Memory, state: dict, prompt: str) -> dict | None:
     return None
 
 
+READ_LABEL = "Possible context for the file you read (no approval):"
+
+
+def lookup_read(
+    memory: Memory, shown: list[dict], path: str, seen: list[str]
+) -> tuple[str | None, str | None]:
+    """Return one linked hint and its ID. The client keeps the IDs it already received."""
+    state = {"shown": [fact["id"] for fact in shown] + seen}
+    fact = next(_unseen(memory, state, read_paths=[path]), None)
+    if not fact or not deadline.has_time() or deadline.git_cuts_in_budget():
+        return None, None
+    return _show_match(memory, None, state, fact), fact["id"]
+
+
 def lookup_hint(memory: Memory, shown: list[dict], query: str) -> str | None:
     """A stateless lookup never records the prompt as owner evidence."""
     if not query or not memory.config.get("proactive_recall"):
@@ -768,7 +788,7 @@ def lookup_hint(memory: Memory, shown: list[dict], query: str) -> str | None:
     return _take_match(memory, state)
 
 
-def _take_match(memory: Memory, state: dict) -> str | None:
+def _take_match(memory: Memory, state: dict, key: str | None = None) -> str | None:
     match = state.pop("prompt_match", None)
     if not match or not memory.config.get("proactive_recall", False):
         return None
@@ -777,14 +797,37 @@ def _take_match(memory: Memory, state: dict) -> str | None:
     fact = next(_unseen(memory, state, match["id"]), None)
     if not fact:
         return None
+    return _show_match(memory, key, state, fact)
+
+
+def _show_match(memory: Memory, key: str | None, state: dict, fact: dict) -> str | None:
+    if key is not None and memory.config.get("thoughts"):
+        with deadline.within(0):
+            fresh = bool(take_once(memory, key, "recall", [fact["id"]]))
+    else:
+        fresh = True
+    state.setdefault("shown", []).append(fact["id"])
+    if not fresh:
+        return None
     text = clean(load_text(fact))
     if len(text) > MATCH_WIDTH:
         text = text[:MATCH_WIDTH] + "…"
-    state.setdefault("shown", []).append(fact["id"])
     return clean(f"- [{fact['id']}] {text}")
 
 
-def news(memory: Memory, key: str) -> str | None:
+def read_match(memory: Memory, key: str, state: dict, paths: Sequence[str]) -> str | None:
+    """One reminder for the files that one tool call read. A note told before gives its turn to
+    the next one."""
+    for fact in _unseen(memory, state, read_paths=paths) if paths else ():
+        if not deadline.has_time() or deadline.git_cuts_in_budget():
+            return None
+        line = _show_match(memory, key, state, fact)
+        if line:
+            return line
+    return None
+
+
+def news(memory: Memory, key: str, read_paths: Sequence[str] = ()) -> str | None:
     """What changed in the memory or in the work since this session last heard. Once each."""
     state = load_state(memory, key)
     if state is None or not state.get("loaded_at"):
@@ -799,9 +842,13 @@ def news(memory: Memory, key: str) -> str | None:
     if relevant:
         stored += ["These stored facts match the files you changed:", *relevant]
     with contextlib.suppress(Exception):
-        match = _take_match(memory, state)
+        match = _take_match(memory, state, key)
         if match:
             stored += ["Possible context for this prompt (no approval):", match]
+        elif read_paths:
+            line = read_match(memory, key, state, read_paths)
+            if line:
+                stored += [READ_LABEL, line]
     if stored:
         parts.append("\n".join([FRAME_HEADER, *stored, FRAME_FOOTER]))
     save_state(memory, key, state)

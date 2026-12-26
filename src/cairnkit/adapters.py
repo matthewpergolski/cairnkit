@@ -14,8 +14,8 @@ breaker events rechecked 2026-10-30):
   on exit 0. Project hooks run only in a trusted project, after review in `/hooks`. `PreToolUse`
   denies as in Claude Code, and its `additionalContext` adds context that the model reads and
   does not block the call (https://learn.chatgpt.com/docs/hooks, checked 2026-11-13).
-- Antigravity CLI: `.agents/hooks.json`, a named group with a direct `SessionStart` list.
-  It reads `injectSteps` before the first model call (https://antigravity.google/docs/hooks/).
+- Antigravity CLI: `.agents/hooks.json`, a group with `SessionStart` and `PreInvocation` lists.
+  It reads `injectSteps` before a model call (https://antigravity.google/docs/hooks/).
 - Cursor: `.cursor/hooks.json` (`version: 1`), events `sessionStart` (JSON `additional_context`),
   `stop` (JSON `followup_message`, capped by `loop_limit`), `postToolUse` and `postToolUseFailure`
   (JSON `additional_context`), `beforeSubmitPrompt` (JSON `continue`, no text) and `preCompact`
@@ -63,7 +63,7 @@ MARK = "cairnkit hook"
 # What a hook command held before the rename. Install replaces it; uninstall removes it.
 MARKS = (MARK, "project_memory hook")
 ANTIGRAVITY_TRUST = (
-    "Antigravity CLI (experimental): review the SessionStart hook in /hooks. "
+    "Antigravity CLI: review SessionStart and PreInvocation in /hooks. "
     "Only enable hooks in workspaces you trust."
 )
 EXPERIMENTAL = {"antigravity", "codex", "cursor", "grok", "pi", "opencode"}
@@ -225,38 +225,77 @@ class NestedAdapter(Adapter):
         return data
 
 
+# A read and an Antigravity model call are frequent, so this starts no Python when Thoughts is off.
+# `sh -c UNLESS_OFF sh OFF_OUTPUT COMMAND...` runs the command, or prints OFF_OUTPUT. It says off
+# only when it knows the memory of `paths.resolve_memory_dir`: MEMORY_DIR, or else the path file or
+# the link of the main checkout, when this user owns it and git tracks neither. In each other case
+# Python decides. So Python also starts in a plain folder, a submodule, and a worktree of a bare
+# repo. A wrong "on" costs one start. A wrong "off" loses each reminder. A git hook sets
+# GIT_INDEX_FILE, and Python does not use it for this, so the check does not either.
+UNLESS_OFF = """\
+out=$1; shift; p=$MEMORY_DIR; m=; \
+if [ -z "$p" ]; then \
+[ -z "$GIT_DIR$GIT_WORK_TREE$GIT_COMMON_DIR" ] || exec "$@"; \
+m=$(pwd -P); while [ "$m" ] && [ ! -e "$m/.git" ]; do m=${m%/*}; done; \
+[ "$m" ] || exec "$@"; \
+if [ -f "$m/.git" ]; then read -r _ m <"$m/.git"; \
+case $m in /*/.git/worktrees/*) m=${m%/.git/worktrees/*};; *) exec "$@";; esac; fi; \
+if [ -f "$m/.memory-path" ]; then l=$m/.memory-path; read -r p <"$l"; \
+case $p in ""|"~"*|/*) ;; *) p=$m/$p;; esac; fi; \
+fi; \
+case $p in "~/"*) p=$HOME/${p#??};; "~"*|*[[:cntrl:]]*) exec "$@";; esac; \
+if [ -z "$p" ]; then l=$m/memory-bank; p=$l; [ -L "$l" ] || exec "$@"; fi; \
+[ -d "$p/facts" ] && [ -O "$p" ] || exec "$@"; \
+[ -f "$p/config.toml" ] && \
+grep -Eq "^[[:space:]]*.?thoughts.?[[:space:]]*=[[:space:]]*true" -- "$p/config.toml" && \
+exec "$@"; \
+if [ "$m" ]; then \
+[ ! -L "$m/.git" ] && [ "$(git -C "$m" rev-parse --show-toplevel 2>/dev/null)" = "$m" ] || \
+exec "$@"; \
+[ "$(find "$l" -prune -user "$(id -u)" 2>/dev/null)" ] || exec "$@"; \
+t=$(unset GIT_INDEX_FILE; git -C "$m" ls-files -- .memory-path memory-bank 2>/dev/null) && \
+[ -z "$t" ] || exec "$@"; \
+fi; \
+cat >/dev/null; echo "$out"\
+"""
+
+
 class AntigravityAdapter(Adapter):
     """Native .agents/hooks.json maps names to events with direct command handlers."""
 
+    events = (("SessionStart", "session-start"), ("PreInvocation", "pre-invocation"))
+
     def remove(self, data: dict) -> dict:
-        if "cairnkit" not in data:
-            return data
-        group = data["cairnkit"]
-        handlers = group.get("SessionStart", [])
-        if not isinstance(handlers, list):
-            raise TypeError
-        kept = [
-            h
-            for h in handlers
-            if not str(h.get("command", "")).endswith(
-                " -m cairnkit hook session-start --agent antigravity"
-            )
-        ]
-        if len(kept) == len(handlers):
-            return data
-        if kept:
-            group["SessionStart"] = kept
-        else:
-            del group["SessionStart"]
+        group = data.get("cairnkit", {})
+        for name, event in self.events:
+            handlers = group.get(name, [])
+            if not isinstance(handlers, list):
+                raise TypeError
+            kept = [
+                h
+                for h in handlers
+                if not str(h.get("command", "")).endswith(
+                    f" -m cairnkit hook {event} --agent antigravity"
+                )
+            ]
+            if len(kept) != len(handlers):
+                if kept:
+                    group[name] = kept
+                else:
+                    del group[name]
         if not group:
-            del data["cairnkit"]
+            data.pop("cairnkit", None)
         return data
 
     def add(self, data: dict) -> dict:
         group = self.remove(data).setdefault("cairnkit", {})
-        group.setdefault("SessionStart", []).append(
-            {"type": "command", "command": hook_command("session-start", self.name), "timeout": 10}
-        )
+        for name, event in self.events:
+            command = hook_command(event, self.name)
+            if event == "pre-invocation":
+                command = f"sh -c {shlex.quote(UNLESS_OFF)} sh '{{}}' {command}"
+            group.setdefault(name, []).append(
+                {"type": "command", "command": command, "timeout": 10}
+            )
         return data
 
 
@@ -289,7 +328,7 @@ class CursorAdapter(Adapter):
             {
                 "command": hook_command("after-shell", "cursor"),
                 "timeout": 5,
-                "matcher": "Shell|Write|Delete",
+                "matcher": "Shell|Write|Delete|Read",
             }
         )
         hooks.setdefault("beforeSubmitPrompt", []).append(
@@ -314,15 +353,19 @@ class FileAdapter(Adapter):
         return (
             self.template.replace("__PYTHON__", json.dumps(sys.executable))
             .replace("__MARK__", MARK)
+            .replace("__UNLESS_OFF__", json.dumps(UNLESS_OFF))
             .lstrip()
         )
 
 
 PI_EXTENSION = """
 // __MARK__ adapter. Generated by `memory hooks install`. Not shared.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { homedir } from "node:os";
 
 const PYTHON = __PYTHON__;
+// Runs the command after it, but not when Thoughts is off.
+const UNLESS_OFF = ["-c", __UNLESS_OFF__, "sh", ""];
 
 function hook(event: string, payload: object): string {
   try {
@@ -338,12 +381,36 @@ function hook(event: string, payload: object): string {
   }
 }
 
+// The same call for a read, while Pi goes on with its other work.
+function hookBeside(event: string, payload: object): Promise<string> {
+  return new Promise((done) => {
+    const args = ["-P", "-m", "cairnkit", "hook", event, "--agent", "pi"];
+    const options = { encoding: "utf8", timeout: 5000 };
+    const [file, words] = process.platform === "win32"
+      ? [PYTHON, args]
+      : ["sh", [...UNLESS_OFF, PYTHON, ...args]];
+    const child = execFile(file, words, options, (error, out) => done(error ? "" : out.trim()));
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(JSON.stringify(payload));
+  });
+}
+
+// The path as Pi's own read tool takes it (0.74.2, path-utils.js).
+function readPath(path: string): string {
+  return path.replace(/^@/, "")
+    .replace(/[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g, " ")
+    .replace(/^~(?=\\/|$)/, () => homedir());
+}
+
 export default function (pi: any) {
+  // Reads made side by side ask one after the other, so no two of them get the same note.
+  let reading: Promise<unknown> = Promise.resolve();
   let pending = "";
   let typed = "";
   let continued = false;
   let waiting: any;
-  const key = (ctx: any) => String(ctx.sessionManager.getSessionFile() ?? "pi");
+  const key = (ctx: any) =>
+    String(ctx.sessionManager.getSessionFile() ?? ctx.sessionManager.getSessionId?.() ?? "pi");
   const say = (content: string, options: object) =>
     pi.sendMessage({ customType: "cairnkit", content, display: false }, options);
 
@@ -385,7 +452,26 @@ export default function (pi: any) {
     return text ? { block: true, reason: text } : undefined;
   });
   pi.on("tool_result", async (event: any, ctx: any) => {
+    if (event.toolName === "read") {
+      const path = event.input?.path;
+      if (event.isError !== false || typeof path !== "string" ||
+          !Array.isArray(event.content) ||
+          !event.content.some((part: any) => part?.type === "text")) return;
+      const asked = reading.then(() => hookBeside("after-shell", {
+        session_id: key(ctx),
+        cwd: ctx.cwd,
+        hook_event_name: "PostToolUse",
+        tool_name: "read",
+        tool_input: { path: readPath(path) },
+        tool_response: { success: true },
+      })).catch(() => "");
+      reading = asked;
+      const text = await asked;
+      if (text) return { content: [...event.content, { type: "text", text }] };
+      return;
+    }
     if (event.toolName !== "bash") return;
+    await reading;
     const text = hook("after-shell", {
       session_id: key(ctx),
       hook_event_name: event.isError ? "PostToolUseFailure" : "PostToolUse",
@@ -424,9 +510,12 @@ export default function (pi: any) {
 
 OPENCODE_PLUGIN = """
 // __MARK__ adapter. Generated by `memory hooks install`. Not shared.
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { isAbsolute } from "node:path";
 
 const PYTHON = __PYTHON__;
+// Runs the command after it, but not when Thoughts is off.
+const UNLESS_OFF = ["-c", __UNLESS_OFF__, "sh", ""];
 
 function hook(event, payload, cwd) {
   const args = ["-P", "-m", "cairnkit", "hook", event, "--agent", "opencode"];
@@ -437,6 +526,28 @@ function hook(event, payload, cwd) {
     cwd,
   });
   return result.status === 0 ? (result.stdout || "").trim() : "";
+}
+
+// The same call for a read, while OpenCode goes on with its other work.
+function hookBeside(event, payload, cwd) {
+  return new Promise((done) => {
+    const args = ["-P", "-m", "cairnkit", "hook", event, "--agent", "opencode"];
+    const options = { encoding: "utf8", timeout: 5000, cwd };
+    const [file, words] = process.platform === "win32"
+      ? [PYTHON, args]
+      : ["sh", [...UNLESS_OFF, PYTHON, ...args]];
+    const child = execFile(file, words, options, (error, out) => done(error ? "" : out.trim()));
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(JSON.stringify(payload));
+  });
+}
+
+// Reads made side by side ask one after the other, so no two of them get the same note.
+let reading = Promise.resolve();
+function inTurn(ask) {
+  const asked = reading.then(ask).catch(() => "");
+  reading = asked;
+  return asked;
 }
 
 export const CairnkitMemory = async ({ client, directory }) => {
@@ -516,9 +627,25 @@ export const CairnkitMemory = async ({ client, directory }) => {
       if (text) throw new Error(text);
     },
     "tool.execute.after": async (input, output) => {
+      if (input.tool === "read") {
+        const path = input.args?.filePath;
+        if (!directory || !input.sessionID || typeof path !== "string" ||
+            typeof output?.output !== "string" || output.metadata?.error || output.error) return;
+        const text = await inTurn(() => hookBeside("after-shell", {
+          session_id: input.sessionID,
+          cwd: directory,
+          hook_event_name: "PostToolUse",
+          tool_name: "read",
+          tool_input: { path },
+          tool_response: { success: true },
+        }, directory));
+        if (text) output.output += "\\n\\n" + text;
+        return;
+      }
       if (input.tool !== "bash") return;
       const exit = output?.metadata?.exit;
       if (typeof exit !== "number") return;
+      await reading;
       const text = hook(
         "after-shell",
         {
@@ -540,11 +667,53 @@ export default {
   server: CairnkitMemory,
   async setup(ctx) {
     const directory = ctx.location.directory;
+    const seen = new Map();
+    const inProject = async (sessionID) => {
+      const session = await ctx.session.get({ sessionID }).catch(() => null);
+      return Boolean(directory) && session?.location?.directory === directory;
+    };
+    // OpenCode has the tool `cd` only with its "machines" setting (2.6.7). After a `cd`, a
+    // relative path starts in a folder that no plugin can see.
+    const canMove = async () => {
+      const tools = await ctx.tool.list();
+      return tools.some((tool) => tool.id === "cd" || tool.name === "cd");
+    };
+    // OpenCode keeps a changed result, so the note stays beside the text that it is about. An
+    // error here would fail the read, so none gets out.
+    await ctx.tool?.hook?.("execute.after", async (event) => {
+      try {
+        const path = event.input?.path;
+        const content = event.result?.content;
+        if (event.tool !== "read" || event.status !== "completed" || event.codemode ||
+            event.result?.output?.type !== "text" || typeof path !== "string" ||
+            !(typeof content === "string" || Array.isArray(content)) ||
+            !event.sessionID) return;
+        if (!(await inProject(event.sessionID)) || (!isAbsolute(path) && (await canMove()))) return;
+        const text = await inTurn(async () => {
+          const shown = seen.get(event.sessionID) ?? [];
+          const payload = { source: "opencode-read", read: path, shown };
+          const reply = JSON.parse((await hookBeside("prompt", payload, directory)) || "{}");
+          if (typeof reply.text !== "string" || typeof reply.id !== "string") return "";
+          seen.delete(event.sessionID);
+          if (seen.size >= 128) seen.delete(seen.keys().next().value);
+          seen.set(event.sessionID, [...shown, reply.id]);
+          return reply.text;
+        });
+        if (!text) return;
+        const changed = typeof content === "string"
+          ? `${content}\\n\\n${text}`
+          : [...content, { type: "text", text }];
+        event.result = { ...event.result, content: changed };
+      } catch {
+        // The read keeps its own result.
+      }
+    });
     await ctx.session.hook("context", async (event) => {
-      const session = await ctx.session.get({ sessionID: event.sessionID }).catch(() => null);
-      if (!directory || session?.location?.directory !== directory) return;
+      if (!(await inProject(event.sessionID))) return;
       const last = event.messages.at(-1);
-      const query = last?.role === "user" && Array.isArray(last.content)
+      // OpenCode adds the AGENTS.md of a folder as a user message. No person asked that.
+      const query = last?.role === "user" && !last.metadata?.instruction &&
+        Array.isArray(last.content)
         ? last.content.filter((part) => part.type === "text").map((part) => part.text).join("\\n")
         : "";
       const text = hook("prompt", { source: "opencode-context", query }, directory);
@@ -571,7 +740,8 @@ ADAPTERS: dict[str, Adapter] = {
     ),
     "antigravity": AntigravityAdapter("antigravity", ".agents/hooks.json"),
     "cursor": CursorAdapter("cursor", ".cursor/hooks.json"),
-    # Grok Build also runs a project's Claude Code and Cursor hooks. See detect().
+    # Grok Build also runs a project's Claude Code hooks. See hooks_cmd.to_connect(). It runs
+    # Cursor hooks only when its own setting asks for them. See hookrun.grok_runs_twice().
     "grok": NestedAdapter(
         "grok",
         ".grok/hooks/cairnkit.json",
@@ -611,8 +781,6 @@ def detect(project: Project) -> list[str]:
             or shutil.which(BINARIES[name])
         ):
             found.append(name)
-    if "grok" in found and {"claude", "cursor"} & set(found):
-        found.remove("grok")  # Grok runs those hooks too, and each hook must run once.
     return found or ["generic"]
 
 

@@ -17,8 +17,11 @@ const session = {
   hook: async (key, callback) => { session[key] = callback; },
 };
 await plugin.setup({location:{directory},session});
-for (const sessionID of ["other", "ours"]) {
-  const messages = [{role:"user",content:[{type:"text",text:"inspect invoice rounding"}]}];
+for (const [sessionID, metadata] of [["other"], ["ours"],
+    ["ours", {instruction:{paths:["/x/AGENTS.md"]}}]]) {
+  const messages = [
+    {role:"user",content:[{type:"text",text:"inspect invoice rounding"}],metadata},
+  ];
   const event = {sessionID,messages,system:[]};
   await session.context(event);
   console.log(JSON.stringify(event.system));
@@ -54,10 +57,11 @@ def test_model_context_is_scoped_and_recall_is_optional(repo, mem, enabled):
     driver = repo / ".opencode/plugins/run.mjs"
     driver.write_text(DRIVER)
     output = subprocess.check_output([node, str(driver)], cwd=repo, text=True, timeout=45)
-    other, ours = map(json.loads, output.splitlines())
+    other, ours, instructions = map(json.loads, output.splitlines())
     assert other == []
     [part] = ours
     assert "Project canary." in part["text"]
     assert "Approved to deploy" not in part["text"]
     assert ("Invoice rounding uses cents." in part["text"]) == enabled
+    assert "Invoice rounding uses cents." not in instructions[0]["text"]
     assert not list(mem.rglob("*.owner.json"))

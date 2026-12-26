@@ -375,3 +375,17 @@ whether the agent used the decision.
 The second command checks whether a note saved between sessions reaches a fresh
 tool. Swap the agent names to test the other direction. Keep the `none` arm so
 an accidental transfer outside project memory fails the control.
+
+## Check Thoughts after a file read
+
+Run the installed Claude Code CLI against a local scripted provider.
+
+```sh
+uv run python evals/agents/recall_probe.py --agent claude --thoughts --ref HEAD
+```
+
+Prompt recall stays on in all three sessions. Expect `after-read`, then `quiet`
+twice. The first request must omit the decision.
+The next request must contain the correct file contents and one copy of the
+decision. The controls disable Thoughts or read a file with the same name
+in another folder. Both controls require a successful read.

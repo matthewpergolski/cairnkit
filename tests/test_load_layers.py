@@ -1,16 +1,18 @@
 """Session load: summary bullets, hygiene, discoverability."""
 
+import io
+import json
 from datetime import UTC, datetime
 
 import pytest
-from conftest import make_fact, write_facts
+from conftest import make_fact, owner_said, write_facts
 
 from cairnkit import instructions, signals
 from cairnkit.cli import main
 from cairnkit.load import changed_paths
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
-from cairnkit.selection import areas_for_paths, pick, score_parts
+from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, areas_for_paths, pick, score_parts
 
 NOW = "2026-10-20T12:00:00+00:00"
 
@@ -170,6 +172,40 @@ def _crowd(n: int) -> list[dict]:
         )
         for i in range(n)
     ]
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_pins_stay_data_and_confirmed_rules_bind_on_start_and_resume(
+    mem, capsys, monkeypatch, agent
+):
+    monkeypatch.setenv("MEMORY_NOW", "2026-09-01T12:00:00+00:00")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    rule = "Delegate regression triage to an independent worker."
+    role = "The lead coordinates the release."
+    event = "The last reviewer recommended a merge."
+    owner_said(monkeypatch, rule)
+    assert main(["add", rule, "--kind", "rule", "--basis", "told"]) == 0
+    owner_said(monkeypatch, role)
+    assert main(["add", role, "--basis", "told", "--pinned"]) == 0
+    assert main(["add", event, "--kind", "event", "--basis", "seen", "--pinned"]) == 0
+
+    monkeypatch.delenv("CLAUDECODE")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    monkeypatch.setenv("MEMORY_NOW", NOW)
+    recent = _crowd(60)
+    write_facts(mem, recent)
+    capsys.readouterr()
+    for source in ("startup", "resume", "compact"):
+        payload = {"session_id": "next", "source": source}
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+        assert main(["hook", "session-start", "--agent", agent]) == 0
+        out = capsys.readouterr().out
+        assert out.index(rule) < out.index(FRAME_HEADER) < out.index("## Pinned")
+        for text in (role, event):
+            assert out.count(text) == 1
+            assert out.index("## Pinned") < out.index(text) < out.index("## Long-term")
+        assert out.index("## Long-term") < out.index(FRAME_FOOTER)
+        assert 0 < sum(fact["id"] in out for fact in recent) < len(recent)
 
 
 def test_an_old_trap_keeps_its_area_place_when_no_signal_exists():

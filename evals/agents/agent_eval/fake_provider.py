@@ -1,4 +1,4 @@
-"""A local fake model endpoint. It records each request and answers with fixed text.
+"""A local model endpoint that records requests and returns fixed text or a scripted Read.
 
 It speaks three wire formats, because the tools differ: OpenAI chat completions, OpenAI
 responses and Anthropic messages. No request leaves the computer.
@@ -126,17 +126,28 @@ def anthropic_message(model: str, text: str) -> dict:
     }
 
 
-def anthropic_stream(model: str, text: str) -> bytes:
+def anthropic_stream(model: str, text: str, read_path: Path | None = None) -> bytes:
+    block = {"type": "text", "text": ""}
+    delta = {"type": "text_delta", "text": text}
+    if read_path:
+        block = {"type": "tool_use", "id": "toolu_probe", "name": "Read", "input": {}}
+        delta = {
+            "type": "input_json_delta",
+            "partial_json": json.dumps({"file_path": str(read_path)}),
+        }
     start = {**anthropic_message(model, text), "content": [], "stop_reason": None}
     events = [
         ("message_start", {"message": start}),
-        ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
-        ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": text}}),
+        ("content_block_start", {"index": 0, "content_block": block}),
+        ("content_block_delta", {"index": 0, "delta": delta}),
         ("content_block_stop", {"index": 0}),
         (
             "message_delta",
             {
-                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                "delta": {
+                    "stop_reason": "tool_use" if read_path else "end_turn",
+                    "stop_sequence": None,
+                },
                 "usage": {"output_tokens": 1},
             },
         ),
@@ -210,7 +221,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"input_tokens": 1})
         elif path.endswith("/messages"):
             if stream:
-                self._send(anthropic_stream(model, text), "text/event-stream")
+                path_to_read = self.server.read_path
+                if path_to_read and (not data.get("tools") or b"toolu_probe" in raw):
+                    path_to_read = None
+                self._send(anthropic_stream(model, text, path_to_read), "text/event-stream")
             else:
                 self._json(anthropic_message(model, text))
         elif path.endswith("/responses"):
@@ -233,6 +247,7 @@ class FakeProvider:
         reply: str = DEFAULT_REPLY,
         port: int = 0,
         status: int | None = None,
+        read_path: Path | None = None,
     ):
         self.log_path = Path(log_path)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -240,6 +255,7 @@ class FakeProvider:
         self._server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
         self._server.daemon_threads = True
         self._server.log_path = self.log_path
+        self._server.read_path = read_path
         self._server.reply = reply
         self._server.status = status
         self._server.lock = threading.Lock()

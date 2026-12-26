@@ -335,6 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
             "before-shell",
             "after-shell",
             "post-tool",
+            "pre-invocation",
             "prompt",
             "pre-compact",
             "subagent-start",

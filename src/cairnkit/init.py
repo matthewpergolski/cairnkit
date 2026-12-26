@@ -59,8 +59,9 @@ Do not edit fact files by hand. Run `memory --help`.
 
 CONFIG = """\
 # Settings for this project's memory.
-# Uncomment either option above [areas] to enable it.
+# Uncomment an option above [areas] to enable it.
 # proactive_recall = true
+# thoughts = true
 # skills_auto_update = true
 
 # What the session-start hook does with facts that are clearly redundant (repeats

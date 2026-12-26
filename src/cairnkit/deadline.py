@@ -14,6 +14,7 @@ from collections.abc import Iterator
 
 COMMAND_BUDGET = {
     "session-start": 7.0,  # timeout 10
+    "pre-invocation": 3.0,  # timeout 10, but it runs before every model call
     "subagent-start": 7.0,  # timeout 10
     "load": 7.0,
     "before-shell": 3.0,  # timeout 5

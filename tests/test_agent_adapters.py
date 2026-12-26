@@ -10,7 +10,7 @@ import subprocess
 import pytest
 from conftest import add_worktree, git
 
-from cairnkit import adapters, install_source
+from cairnkit import adapters, hooks_cmd, install_source
 from cairnkit.cli import main
 from cairnkit.install_source import Source
 from cairnkit.paths import find_project
@@ -66,9 +66,40 @@ def test_grok_is_not_connected_twice(repo, mem, monkeypatch):
     names = {"grok", "claude"}
     monkeypatch.setattr(adapters.shutil, "which", lambda name: name if name in names else None)
     project = __import__("cairnkit.paths", fromlist=["find_project"]).find_project()
-    assert adapters.detect(project) == ["claude"]
+    assert hooks_cmd.to_connect(project) == ["claude"]
     names.discard("claude")
-    assert adapters.detect(project) == ["grok"]
+    assert hooks_cmd.to_connect(project) == ["grok"]
+    names.add("cursor-agent")  # Grok runs a Cursor hook file only when a setting asks for it.
+    assert hooks_cmd.to_connect(project) == ["cursor", "grok"]
+    names.add("claude")
+    assert hooks_cmd.to_connect(project) == ["claude", "cursor"]
+    assert hooks_cmd.to_connect(project, ["claude"]) == ["cursor", "grok"]
+    _install(repo, "claude")  # its file is here now, so Grok runs that one
+    assert hooks_cmd.to_connect(project, ["claude"]) == ["cursor"]
+
+
+@pytest.mark.parametrize("own", ["grok", "claude"])
+def test_grok_runs_no_cursor_hook_beside_its_own(repo, mem, capsys, monkeypatch, own):
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "A stored fact.", *add]) == 0
+    monkeypatch.setenv("GROK_HOOK_EVENT", "x")
+
+    def hook(event, agent):
+        payload = {"session_id": "s", "hook_event_name": "PostToolUse", "tool_name": "Read"}
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+        capsys.readouterr()
+        assert main(["hook", event, "--agent", agent]) == 0
+        return capsys.readouterr().out
+
+    _install(repo, "cursor")
+    assert hook("session-start", "cursor")  # its only hook file, so this one must work
+    _install(repo, own)
+    assert hook("session-start", "cursor") == ""
+    assert hook("session-start", own)
+    assert hook("after-shell", "cursor") == ""
+    assert "A stored fact." in hook("after-shell", own)
+    monkeypatch.delenv("GROK_HOOK_EVENT")
+    assert hook("session-start", "cursor")  # Cursor itself still gets its hooks
 
 
 def test_grok_gets_the_load_at_the_first_tool_result(repo, mem, capsys, monkeypatch):

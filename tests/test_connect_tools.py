@@ -217,6 +217,56 @@ def test_grok_stops_when_claude_arrives_so_each_hook_runs_once(repo, capsys, mon
     assert not (repo / ".grok" / "hooks" / "cairnkit.json").exists()
 
 
+def test_grok_keeps_its_hooks_beside_cursor(repo, capsys, monkeypatch):
+    found = ["cursor"]
+    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", True)
+    monkeypatch.setattr(adapters, "detect", lambda project: list(found))
+    assert main(["init"]) == 0
+    found[:] = ["cursor", "grok"]
+    session_start(capsys, "cursor")
+    assert (repo / ".cursor" / "hooks.json").is_file()
+    assert (repo / ".grok" / "hooks" / "cairnkit.json").is_file()
+    assert main(["hooks", "install", "--agent", "cursor"]) == 0
+    assert (repo / ".grok" / "hooks" / "cairnkit.json").is_file()
+
+
+GROK_FILE = ".grok/hooks/cairnkit.json"
+
+
+@pytest.mark.parametrize("others", [["cursor", "grok"], ["claude", "cursor", "grok"]])
+def test_grok_is_connected_when_only_cursor_is(tools, repo, capsys, others):
+    """The Claude program can be on the computer and not connected here."""
+    tools[:] = others
+    assert main(["init", "--no-hooks"]) == 0
+    assert main(["hooks", "install", "--agent", "cursor"]) == 0
+    session_start(capsys, "cursor")
+    assert not (repo / ".claude" / "settings.local.json").exists()
+    assert (repo / GROK_FILE).is_file()
+
+
+def test_grok_that_arrives_beside_a_connected_claude_stays_out(tools, repo, capsys):
+    assert main(["init"]) == 0
+    tools[:] = ["cursor", "grok"]  # the Claude program is gone, and its hook file is not
+    session_start(capsys)
+    assert (repo / ".cursor" / "hooks.json").is_file()
+    assert not (repo / GROK_FILE).exists()
+
+
+def test_lost_grok_hooks_are_named_once_and_not_restored(tools, repo, capsys):
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    tools[:] = ["cursor", "grok"]
+    assert "Grok has no" not in session_start(capsys, "cursor")
+    (repo / GROK_FILE).unlink()  # as 0.4.0 to 0.5.1 did when Cursor arrived
+    out = session_start(capsys, "cursor")
+    assert out.count("Grok has no cairnkit hooks") == 1
+    assert "`memory hooks install --agent grok`" in out
+    assert not (repo / GROK_FILE).exists()
+    assert "Grok has no" not in session_start(capsys, "cursor")
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert (repo / GROK_FILE).is_file() and (repo / ".cursor" / "hooks.json").is_file()
+
+
 def test_the_quiet_path_runs_no_program(tools, repo, monkeypatch):
     assert main(["init"]) == 0
     project = find_project()
