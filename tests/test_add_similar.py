@@ -1,5 +1,7 @@
 """`memory add` never blocks: it supersedes an exact repeat and flags a near one."""
 
+from datetime import date, timedelta
+
 import pytest
 from conftest import make_fact, read_jsonl, write_facts
 from test_owner_gate import as_agent
@@ -169,13 +171,18 @@ def test_a_seen_repeat_of_a_stated_fact_writes_nothing(mem, capsys, monkeypatch)
     assert records(mem) == before
 
 
+# Both ends stay ahead of the real clock. The later one is the new field.
+_FIRST_END = (date.today() + timedelta(days=40)).isoformat()
+_LATER_END = (date.today() + timedelta(days=80)).isoformat()
+
+
 @pytest.mark.parametrize(
     ("extra", "field", "value"),
     [
         (("--area", "deploy"), "area", "deploy"),
         (("--area", "general"), "area", "general"),
         (("--pinned",), "pinned", True),
-        (("--short", "--expires", "2027-01-10"), "expires_at", "2027-01-10"),
+        (("--short", "--expires", _LATER_END), "expires_at", _LATER_END),
         (("--summary", "Ship after the smoke test."), "summary", "Ship after the smoke test."),
         (("--link", "related:LINK"), "links", [{"rel": "related", "id": "LINK"}]),
     ],
@@ -183,7 +190,7 @@ def test_a_seen_repeat_of_a_stated_fact_writes_nothing(mem, capsys, monkeypatch)
 )
 def test_a_told_repeat_with_a_new_field_supersedes(mem, capsys, monkeypatch, extra, field, value):
     write_facts(mem, [make_fact(OLD, "The smoke test runs in CI.")])
-    first = ("--short", "--expires", "2026-12-20") if field == "expires_at" else ()
+    first = ("--short", "--expires", _FIRST_END) if field == "expires_at" else ()
     old = stated_fact(monkeypatch, capsys, *first)
     extra = tuple(word.replace("LINK", OLD) for word in extra)
     value = [{"rel": "related", "id": OLD}] if field == "links" else value

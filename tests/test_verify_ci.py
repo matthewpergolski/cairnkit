@@ -45,6 +45,56 @@ def test_ci_shards_cover_one_to_n():
     assert shards == [f"{k}/{n}" for k in range(1, n + 1)]
 
 
+def _group(event: str, run: int, action: str = "", pr: int | None = None, attempt: int = 1) -> str:
+    """The concurrency group that ci.yml gives a run. `&&` and `||` work as Python's words do."""
+    found = re.search(
+        r"^  group: >-\n(.*?)\n  cancel-in-progress: true$", CI.read_text(), re.M | re.S
+    )
+    assert found, "ci.yml has no concurrency group that stops the older run"
+    before, expression, after = re.split(r"\$\{\{|\}\}", " ".join(found[1].split()))
+    values = {
+        "github.event_name": event,
+        "github.event.action": action,
+        "github.event.pull_request.number": pr,
+        "github.run_attempt": attempt,
+        "github.run_id": run,
+    }
+    code = re.sub(r"github[.\w]+", lambda name: repr(values[name[0]]), expression)
+    code = code.replace("&&", " and ").replace("||", " or ")
+    return f"{before}{eval(code.strip())}{after}"
+
+
+def test_a_new_commit_stops_the_older_run_of_its_pull_request_only():
+    def commit(run, pr=7):
+        return _group("pull_request", run, "synchronize", pr)
+
+    assert commit(101) == commit(102) == _group("pull_request", 100, "opened", 7)
+    assert commit(101) == _group("pull_request", 103, "reopened", 7)
+    assert commit(101) != commit(102, pr=8)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"event": "pull_request", "action": "edited", "pr": 7},
+        {"event": "pull_request", "action": "synchronize", "pr": 7, "attempt": 2},
+        {"event": "push"},
+    ],
+    ids=["text-edit", "re-run", "push"],
+)
+def test_a_text_edit_a_re_run_and_a_push_stop_no_run(other):
+    """Such a run has its own group: it cannot stop the tests of the newest commit."""
+    newest = _group("pull_request", 101, "synchronize", 7)
+    assert len({newest, _group(run=102, **other), _group(run=103, **other)}) == 3
+
+
+def test_the_required_test_checks_fail_when_their_run_is_stopped():
+    """Without `always()`, a stopped run skips these jobs, and GitHub counts a skip as a pass."""
+    job = re.search(r"^  test:\n(.*?)^  \w+:\n", CI.read_text(), re.M | re.S)
+    assert job and re.search(r"if: >-\n\s+always\(\) &&", job[1])
+    assert 'test "${{ needs.test-shard.result }}" = success' in job[1]
+
+
 def _collected(*args: str) -> list[str]:
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", *args],
