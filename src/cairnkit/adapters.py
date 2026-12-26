@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -62,6 +63,10 @@ from cairnkit.paths import Project
 MARK = "cairnkit hook"
 # What a hook command held before the rename. Install replaces it; uninstall removes it.
 MARKS = (MARK, "project_memory hook")
+# A command that runs a memory hook, in each form since 0.3.0. "echo 'cairnkit hooks ran'" is none.
+RUNS_OURS = re.compile(
+    r"-m (?:cairnkit|project_memory) hook |(?:cairnkit|project_memory) hook \S+ --agent "
+)
 ANTIGRAVITY_TRUST = (
     "Antigravity CLI: review SessionStart and PreInvocation in /hooks. "
     "Only enable hooks in workspaces you trust."
@@ -78,17 +83,38 @@ def hook_command(event: str, agent: str) -> str:
     return f"{shlex.quote(sys.executable)} -P -m cairnkit hook {event} --agent {agent}"
 
 
+def our_text(path: Path, text: str) -> str:
+    """The part of an agent file that is ours: our hook commands, or the whole generated file.
+
+    A permission or a note in the same file can name a hook, and it connects nothing.
+    """
+    if not any(mark in text for mark in MARKS):
+        return ""  # most files end here, so the JSON is not read
+    if path.suffix != ".json":
+        return text if _generated(text) else ""
+    try:
+        data = json.loads(text)
+        found = [data.get("hooks"), data.get("cairnkit")] if isinstance(data, dict) else []
+        return "\n".join(command for command in _commands(found) if RUNS_OURS.search(command))
+    except (ValueError, RecursionError):  # broken: a command in it still says that it was ours
+        return text if RUNS_OURS.search(text) else ""
+
+
+def _generated(text: str) -> bool:
+    """True for a file that the tool wrote: its first line says so."""
+    return any(mark in text.partition("\n")[0] for mark in MARKS)
+
+
 def holds_ours(path: Path) -> bool:
     """True when the agent file at path holds a memory hook."""
     try:
-        return any(mark in plainfile.read_text(path, encoding="utf-8") for mark in MARKS)
+        return bool(our_text(path, plainfile.read_text(path, encoding="utf-8")))
     except (OSError, UnicodeDecodeError):
         return False
 
 
 def _ours(handler: dict) -> bool:
-    command = str(handler.get("command", ""))
-    return any(mark in command for mark in MARKS)
+    return bool(RUNS_OURS.search(str(handler.get("command", ""))))
 
 
 @dataclass
@@ -851,7 +877,7 @@ def _apply_file(
             steps.append(LINK_SKIP.format(path=path))
             continue
         if install:
-            if path.exists() and MARK not in plainfile.read_text(path, encoding="utf-8"):
+            if path.exists() and not _generated(plainfile.read_text(path, encoding="utf-8")):
                 steps.append(f"skip {path}: the file is not ours")
                 continue
             if path.exists() and plainfile.read_text(path, encoding="utf-8") == text:
@@ -860,7 +886,7 @@ def _apply_file(
             if not dry_run:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 plainfile.write_text(path, text, encoding="utf-8")
-        elif path.exists() and MARK in plainfile.read_text(path, encoding="utf-8"):
+        elif path.exists() and _generated(plainfile.read_text(path, encoding="utf-8")):
             steps.append(f"remove {path}")
             if not dry_run:
                 remove_file(path, checkout)

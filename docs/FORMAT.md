@@ -621,12 +621,12 @@ files of the last step from the end of the session log and replies in the same f
 
 For the table above, a JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
 CMD, "timeout": N}]}`, except in Cursor, where an entry is `{"command": CMD, "timeout":
-N}`. A hook entry belongs to the tool when its command holds `cairnkit hook`, or the
-old `project_memory hook`. Install first removes the entries that belong to the tool,
+N}`. A hook entry belongs to the tool when its command runs `-m cairnkit hook`, or the
+old `-m project_memory hook`. Other text in the file, such as a permission, does not count. Install first removes the entries that belong to the tool,
 then adds new ones, so a hook is never written twice. Other entries stay.
 
 Pi and OpenCode load code, so the tool owns one generated file for each. The first
-line holds `cairnkit hook`. A file with that path and without that text is not
+line holds `cairnkit hook`. A file with that path and another first line is not
 changed.
 
 | Agent | File | Tool events and hook events |

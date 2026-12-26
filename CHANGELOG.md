@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - When Grok Build has no hooks here, a session start asks the agent to tell the person once, with the command that connects them.
+- A permission or another text that names a cairnkit hook no longer counts as a connected agent, so Grok Build keeps its hooks.
 - Connecting Claude Code removes the Grok Build hook file only where it writes its own.
 - Grok Build can start and resume memory through the shared Claude Code hook.
 - Grok Build keeps a matching reminder when a prompt arrives before startup finishes.
