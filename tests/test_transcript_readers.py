@@ -507,6 +507,7 @@ def test_a_slow_opencode_read_stops_at_its_time_limit(monkeypatch, tmp_path):
     assert opencode(OPENCODE_MAIN, copy).session.unreadable.reason == "busy"
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["", "-wal", "-shm", "-journal"])
 def test_a_pipe_at_an_opencode_database_file_hangs_nothing(tmp_path, name):
     copy = db_copy(tmp_path)

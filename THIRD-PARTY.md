@@ -16,6 +16,8 @@ Installed by `uv sync` for tests and lint. They are not shipped.
 | Package | Version in uv.lock | License | Source | Checked |
 |---|---|---|---|---|
 | pytest | 9.1.1 | MIT | https://github.com/pytest-dev/pytest | metadata |
+| pytest-xdist | 3.9.0 | MIT | https://github.com/pytest-dev/pytest-xdist | metadata |
+| execnet | 2.1.2 | MIT | https://github.com/pytest-dev/execnet | metadata |
 | pluggy | 1.7.0 | MIT | https://github.com/pytest-dev/pluggy | metadata |
 | iniconfig | 2.3.1 | MIT | https://github.com/pytest-dev/iniconfig | metadata |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | https://github.com/pypa/packaging | metadata |

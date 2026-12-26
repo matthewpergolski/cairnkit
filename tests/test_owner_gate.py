@@ -1440,6 +1440,7 @@ for state in states:
 """
 
 
+@pytest.mark.alone
 def test_two_sessions_that_save_at_once_keep_every_row(mem, repo, capsys, monkeypatch):
     ids = [added(owner_add(capsys, f"Rule number {n} holds.")) for n in range(1, 13)]
     env = {**os.environ, "CLAUDECODE": "1"}
