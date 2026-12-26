@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Grok is told once when a guess left it without hooks, that line says the command connects them, and connecting Claude removes Grok's file only where Claude's file is written.
 - Grok Build can start and resume memory through the shared Claude Code hook.
 - Grok Build keeps a matching reminder when a prompt arrives before startup finishes.
 - Antigravity CLI recognizes an absolute alias for the same checkout on macOS.

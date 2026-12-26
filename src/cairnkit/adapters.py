@@ -228,33 +228,26 @@ class NestedAdapter(Adapter):
 # A read and an Antigravity model call are frequent, so this starts no Python when Thoughts is off.
 # `sh -c UNLESS_OFF sh OFF_OUTPUT COMMAND...` runs the command, or prints OFF_OUTPUT. It says off
 # only when it knows the memory of `paths.resolve_memory_dir`: MEMORY_DIR, or else the path file or
-# the link of the main checkout, when this user owns it and git tracks neither. In each other case
-# Python decides. So Python also starts in a plain folder, a submodule, and a worktree of a bare
-# repo. A wrong "on" costs one start. A wrong "off" loses each reminder. A git hook sets
-# GIT_INDEX_FILE, and Python does not use it for this, so the check does not either.
+# the link of the main checkout, when git tracks neither. In each other case Python decides. A wrong
+# "on" costs one start. A wrong "off" loses each reminder.
 UNLESS_OFF = """\
 out=$1; shift; p=$MEMORY_DIR; m=; \
 if [ -z "$p" ]; then \
-[ -z "$GIT_DIR$GIT_WORK_TREE$GIT_COMMON_DIR" ] || exec "$@"; \
+[ -z "$GIT_DIR$GIT_WORK_TREE" ] || exec "$@"; \
 m=$(pwd -P); while [ "$m" ] && [ ! -e "$m/.git" ]; do m=${m%/*}; done; \
 [ "$m" ] || exec "$@"; \
 if [ -f "$m/.git" ]; then read -r _ m <"$m/.git"; \
 case $m in /*/.git/worktrees/*) m=${m%/.git/worktrees/*};; *) exec "$@";; esac; fi; \
-if [ -f "$m/.memory-path" ]; then l=$m/.memory-path; read -r p <"$l"; \
+if [ -e "$m/.memory-path" ]; then read -r p <"$m/.memory-path"; \
 case $p in ""|"~"*|/*) ;; *) p=$m/$p;; esac; fi; \
 fi; \
 case $p in "~/"*) p=$HOME/${p#??};; "~"*|*[[:cntrl:]]*) exec "$@";; esac; \
-if [ -z "$p" ]; then l=$m/memory-bank; p=$l; [ -L "$l" ] || exec "$@"; fi; \
+if [ "$m" ] && [ ! -d "$p/facts" ]; then p=$m/memory-bank; [ -L "$p" ] || exec "$@"; fi; \
 [ -d "$p/facts" ] && [ -O "$p" ] || exec "$@"; \
 [ -f "$p/config.toml" ] && \
-grep -Eq "^[[:space:]]*.?thoughts.?[[:space:]]*=[[:space:]]*true" -- "$p/config.toml" && \
-exec "$@"; \
+grep -Eq "^[[:space:]]*.?thoughts.?[[:space:]]*=[[:space:]]*true" "$p/config.toml" && exec "$@"; \
 if [ "$m" ]; then \
-[ ! -L "$m/.git" ] && [ "$(git -C "$m" rev-parse --show-toplevel 2>/dev/null)" = "$m" ] || \
-exec "$@"; \
-[ "$(find "$l" -prune -user "$(id -u)" 2>/dev/null)" ] || exec "$@"; \
-t=$(unset GIT_INDEX_FILE; git -C "$m" ls-files -- .memory-path memory-bank 2>/dev/null) && \
-[ -z "$t" ] || exec "$@"; \
+t=$(git -C "$m" ls-files -- .memory-path memory-bank 2>/dev/null) && [ -z "$t" ] || exec "$@"; \
 fi; \
 cat >/dev/null; echo "$out"\
 """

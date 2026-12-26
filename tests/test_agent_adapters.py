@@ -73,7 +73,7 @@ def test_grok_is_not_connected_twice(repo, mem, monkeypatch):
     assert hooks_cmd.to_connect(project) == ["cursor", "grok"]
     names.add("claude")
     assert hooks_cmd.to_connect(project) == ["claude", "cursor"]
-    assert hooks_cmd.to_connect(project, ["claude"]) == ["cursor", "grok"]
+    assert hooks_cmd.to_connect(project, ["claude"]) == ["cursor"]
     _install(repo, "claude")  # its file is here now, so Grok runs that one
     assert hooks_cmd.to_connect(project, ["claude"]) == ["cursor"]
 

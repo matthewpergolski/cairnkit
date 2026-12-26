@@ -25,6 +25,9 @@ from cairnkit.paths import (
 from cairnkit.selection import clean_path, shell_word
 
 SEEN_FILE = ".agents-seen.json"
+GROK_TOLD = "grok-hooks-told"  # an entry in SEEN_FILE that names no tool
+GROK_PASSED = "grok-not-chosen"  # a choice: Grok was on the machine and was not connected
+GROK_COVERED = "grok-covered"  # this version left Grok on Claude Code's hook file
 
 
 def guard_patterns(project: Project, flag: str | None) -> githook.GuardPatterns:
@@ -167,19 +170,70 @@ def _connected(project: Project, name: str) -> bool:
     return any(adapters.holds_ours(root / rel) for root in {project.main_root, project.root})
 
 
+def _claude_hooks(checkout: Path) -> bool:
+    """True when this checkout's Claude Code file holds our hooks. Grok runs that file."""
+    return adapters.holds_ours(checkout / adapters.ADAPTERS["claude"].rel)
+
+
+def _old_record_left_grok_out(project: Project, seen: Collection[str]) -> bool:
+    """An older record names Claude or Cursor and cannot show a Grok choice.
+
+    Cursor's own file is the exception. Until 0.5.1 that file stood for both tools.
+    """
+    return (
+        bool({"claude", "cursor"} & set(seen))
+        and not _connected(project, "cursor")
+        and not any(_claude_hooks(checkout) for checkout in project.checkouts)
+    )
+
+
 def to_connect(project: Project, seen: Collection[str] = ()) -> list[str]:
     """The tools found here that are not in `seen`. Grok also runs Claude Code's hooks, and each
-    hook must run once, so Grok stays out when that file is ours or is written in this run."""
-    names = [name for name in adapters.detect(project) if name not in seen]
-    if "claude" in names or _connected(project, "claude"):
+    hook must run once, so Grok stays out when that file is ours or is written in this run.
+
+    `grok-covered` means this version already left Grok on Claude's file. `grok-not-chosen`
+    is a choice. Either one keeps Grok out, including when Cursor arrives later.
+    """
+    blocked = set(seen)
+    if GROK_PASSED in blocked or GROK_COVERED in blocked:
+        blocked.add("grok")
+    names = [name for name in adapters.detect(project) if name not in blocked]
+    claude_covers = "claude" in names or _connected(project, "claude")
+    if claude_covers or _old_record_left_grok_out(project, blocked):
         names = [name for name in names if name != "grok"]
     return names
 
 
+def _claude_written(checkouts: list[Path], steps: list[str]) -> list[Path]:
+    """Checkouts where this run writes our Claude Code hooks, or they are already there."""
+    rel = adapters.ADAPTERS["claude"].rel
+    written = []
+    for checkout in checkouts:
+        path = checkout / rel
+        if _claude_hooks(checkout) or any(step.startswith(f"write {path}") for step in steps):
+            written.append(checkout)
+    return written
+
+
 def _connect(project: Project, name: str, targets: list[Path], dry_run: bool) -> list[str]:
+    if name == "grok":  # Claude's file where it is ours; Grok's own file only in the others
+        covered = [checkout for checkout in targets if _claude_hooks(checkout)]
+        chosen = [checkout for checkout in targets if checkout not in covered]
+        steps: list[str] = []
+        if covered:  # an older install may already have written the extra file
+            steps += adapters.apply(
+                project, "grok", install=False, dry_run=dry_run, checkouts=covered
+            )
+        return steps + adapters.apply(
+            project, "grok", install=True, dry_run=dry_run, checkouts=chosen
+        )
     steps = adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=targets)
-    if name == "claude":  # Grok also runs Claude Code's hooks, and each hook must run once.
-        steps += adapters.apply(project, "grok", install=False, dry_run=dry_run)
+    if name == "claude":  # drop Grok's file only where Claude's file is actually written
+        written = _claude_written(targets, steps)
+        if written:
+            steps += adapters.apply(
+                project, "grok", install=False, dry_run=dry_run, checkouts=written
+            )
     return steps
 
 
@@ -192,8 +246,8 @@ def _seen(memdir: Path) -> list[str] | None:
     return data if isinstance(data, list) else None
 
 
-def _remember_seen(memdir: Path, names: list[str]) -> None:
-    merged = sorted({*(_seen(memdir) or []), *names} - {"generic"})
+def _remember_seen(memdir: Path, names: list[str], drop: Collection[str] = ()) -> None:
+    merged = sorted({*(_seen(memdir) or []), *names} - {"generic", *drop})
     with contextlib.suppress(OSError):
         path = plainfile.inside(memdir, memdir / SEEN_FILE)
         plainfile.write_text(path, json.dumps(merged) + "\n", encoding="utf-8")
@@ -222,6 +276,7 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
                 return
             _remember_seen(memdir, seen)
         new = to_connect(project, [*seen, "generic"])
+        _mark_covered(memdir, project, seen, new)
         if not new:
             return
         targets = [c for c in project.checkouts if is_linked(c, memdir)]
@@ -234,22 +289,44 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
         return
 
 
-GROK_TOLD = "grok-hooks-told"  # an entry in SEEN_FILE that names no tool
+def _mark_covered(
+    memdir: Path, project: Project, seen: Collection[str], new: Collection[str]
+) -> None:
+    """Remember a guess that left Grok on Claude's file. A later Cursor install is not a new ask."""
+    if GROK_COVERED in seen or GROK_PASSED in seen or "grok" in seen or "grok" in new:
+        return
+    if "grok" not in adapters.detect(project):
+        return
+    if "claude" not in new and not (
+        _connected(project, "claude")
+        or any(_claude_hooks(checkout) for checkout in project.checkouts)
+    ):
+        return
+    _remember_seen(memdir, [GROK_COVERED])
 
 
 def grok_line(project: Project, flag: str | None) -> str | None:
-    """One line, once, when Grok lost its hooks. Until 0.5.1, connecting Cursor removed them.
-    A person can also have removed them, so this only names the command."""
+    """One line, once, when Grok is here and has no hooks. The line names the command that
+    connects them. An old record cannot show that the hooks existed, so it does not say
+    restore. It does not write the file. A recorded choice against Grok stays quiet."""
     memdir, _ = resolve_memory_dir(project, flag)
     seen = _seen(memdir) or []
-    if "grok" not in seen or GROK_TOLD in seen or "grok" not in adapters.detect(project):
+    guessed = GROK_PASSED not in seen and (
+        GROK_COVERED in seen or bool({"claude", "cursor"} & set(seen))
+    )
+    if not ("grok" in seen or guessed):
         return None
-    if not _connected(project, "cursor") or any(_connected(project, n) for n in ("claude", "grok")):
+    if GROK_TOLD in seen or "grok" not in adapters.detect(project):
         return None
-    _remember_seen(memdir, [GROK_TOLD])
+    if any(_connected(project, name) for name in ("claude", "grok")):
+        return None
+    if "grok" in seen:
+        _remember_seen(memdir, [GROK_TOLD])
+    else:
+        _remember_seen(memdir, [GROK_TOLD, GROK_PASSED], [GROK_COVERED])
     return (
         "memory: Grok has no cairnkit hooks in this project. Tell the person once: "
-        "`memory hooks install --agent grok` restores them."
+        "`memory hooks install --agent grok` connects them."
     )
 
 
@@ -314,6 +391,19 @@ def run_install(
     for name in names:
         if name == "generic":
             continue
+        if name == "grok":
+            rel = adapters.ADAPTERS["grok"].rel
+            for checkout in targets:
+                if _claude_hooks(checkout):
+                    action = (
+                        "removes the extra Grok file"
+                        if adapters.holds_ours(checkout / rel)
+                        else "writes no second file"
+                    )
+                    steps.append(
+                        f"note {checkout}: Grok runs Claude Code's hooks here, so this "
+                        f"command {action}. Each hook would run twice."
+                    )
         try:
             steps += _connect(project, name, targets, dry_run)
         except adapters.BadConfig as exc:
@@ -330,8 +420,29 @@ def run_install(
     if has_memory and not dry_run:
         # A file to fix stays out of the record, so the next look tries it again.
         # Cursor alone is no choice against Grok: until 0.5.1, Cursor's file stood for both.
+        # Grok that was only noticed was not connected. Remember that without saying it had hooks.
         found = [n for n in to_connect(project) if n != "grok" or "cursor" not in names]
-        _remember_seen(memdir, [n for n in [*names, *found] if n not in bad])
+        remember = [n for n in [*names, *found] if n not in bad]
+        if "grok" in remember and "grok" not in names:
+            remember = [n for n in remember if n != "grok"]
+            remember.append(GROK_PASSED)
+        record = _seen(memdir) or []
+        claude_took_grok = "claude" in names or any(_claude_hooks(c) for c in targets)
+        if (
+            agent != "grok"
+            and "grok" not in names
+            and "grok" in adapters.detect(project)
+            and GROK_PASSED not in remember
+            and GROK_PASSED not in record
+            and GROK_COVERED not in record
+            and "grok" not in record
+            and claude_took_grok
+        ):
+            remember.append(GROK_COVERED)
+        drop = (
+            [GROK_TOLD, GROK_COVERED, GROK_PASSED] if agent == "grok" and "grok" not in bad else []
+        )
+        _remember_seen(memdir, remember, drop)
     if project.is_git and git_hook:
         steps += githook.install(project, "pre-commit", githook.pre_commit_body(), dry_run)
         steps += githook.install(project, "post-checkout", githook.post_checkout_body(), dry_run)
