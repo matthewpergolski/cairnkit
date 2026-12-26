@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+import shutil
 import subprocess
 import sys
 import uuid
@@ -147,18 +148,40 @@ def no_real_machine(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(skills, "checkout", offline)
 
 
-@pytest.fixture
-def repo(tmp_path: Path, monkeypatch) -> Path:
-    """A git repo at <tmp>/proj with one commit, on branch main. CWD is the repo."""
-    root = tmp_path / "proj"
+@pytest.fixture(scope="session")
+def repo_template(tmp_path_factory) -> Path:
+    """The repository that `repo` copies. Each test process makes its own; no test changes it."""
+    folder = tmp_path_factory.mktemp("template")
+    root = folder / "proj"
     root.mkdir()
-    git(root, "init", "-q", "-b", "main")
-    git(root, "config", "user.name", "Test")
-    git(root, "config", "user.email", "test@example.invalid")
-    (root / "README.md").write_text("test\n")
-    (root / ".gitignore").write_text(".worktrees/\n")
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "init")
+    with pytest.MonkeyPatch.context() as env:
+        # The fixtures that hide the machine's Git settings start after a session fixture.
+        env.setenv("HOME", str(folder))
+        env.setenv("XDG_CONFIG_HOME", str(folder))
+        env.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+        env.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Test")
+        git(root, "config", "user.email", "test@example.invalid")
+        (root / "README.md").write_text("test\n")
+        (root / ".gitignore").write_text(".worktrees/\n")
+        git(root, "add", "-A")
+        # Background maintenance could leave its lock file in a copy.
+        git(root, "-c", "maintenance.auto=false", "commit", "-q", "-m", "init")
+    return root
+
+
+def copy_repo(template: Path, root: Path) -> Path:
+    shutil.copytree(template, root, symlinks=True)
+    # The index holds file times and inodes. Without a refresh, `git diff-files` lists each file.
+    git(root, "update-index", "-q", "--refresh")
+    return root
+
+
+@pytest.fixture
+def repo(tmp_path: Path, repo_template: Path, monkeypatch) -> Path:
+    """A git repo at <tmp>/proj with one commit, on branch main. CWD is the repo."""
+    root = copy_repo(repo_template, tmp_path / "proj")
     monkeypatch.chdir(root)
     return root
 
