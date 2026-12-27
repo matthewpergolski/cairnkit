@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 from conftest import git
+from git_answers import kept_answers
 from test_docs_stories import STATECHART, plant, story
 
 from cairnkit.cli import main
@@ -13,7 +14,6 @@ from cairnkit.cli import main
 AGENTS = ("claude", "codex", "cursor", "grok", "pi", "opencode")
 CAPTURE = "what would the next agent get wrong"
 LOST = "was here when this session started"
-pytestmark = pytest.mark.usefixtures("fewer_git_starts")
 
 
 def edit(path, text):
@@ -166,6 +166,13 @@ class Session:
     def replay(self, turns, then=None):
         for number, (prompt, steps, commands) in enumerate(turns, 1):
             self.turn(number, prompt, steps, commands, then)
+
+
+@pytest.fixture(autouse=True)
+def fewer_git_starts():
+    """A replay asks git the same few questions hundreds of times."""
+    with kept_answers():
+        yield
 
 
 @pytest.fixture

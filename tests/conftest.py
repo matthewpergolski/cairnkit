@@ -337,12 +337,3 @@ def owner_said(monkeypatch, text: str, session: str = "s") -> None:
     record = {"type": "user", "message": {"role": "user", "content": text}}
     transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
-
-
-@pytest.fixture
-def fewer_git_starts():
-    """For a file that runs many hooks in one process: see tests/git_answers.py."""
-    from git_answers import kept_answers
-
-    with kept_answers():
-        yield
