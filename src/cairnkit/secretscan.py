@@ -123,6 +123,12 @@ DATA_KEYS = frozenset(
         "unique",
     ]
 )
+# `review_pass_2` counts a round of work. With no number, the name still says "password".
+ORDINARY_PASSES = re.compile(
+    r"analysis|audit|build|check|cleanup|compiler?|edit|final|first|format|gate|lint|optimizer"
+    r"|parser?|proof|qa|refactor|render|review|sanity|second|smoke|third|verification|verify"
+)
+NUMBER_AT_END = re.compile(r"[^A-Za-z0-9]\d+$")
 ORDINARY_CODES = frozenset(
     [
         "exit",
@@ -233,6 +239,8 @@ def label_of(name: str) -> Label:
     if any(part.endswith(SECRET_ENDINGS) for part in parts):
         return Label.STRONG
     if len(parts) == 1:
+        return Label.NONE
+    if parts[-1] == "pass" and ORDINARY_PASSES.fullmatch(parts[-2]) and NUMBER_AT_END.search(name):
         return Label.NONE
     if parts[-1] in ("pass", "auth", "cookie"):
         return Label.STRONG
