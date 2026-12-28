@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A damaged task file in `proposals/` no longer stops the load. The next tidy or `memory migrate --yes` keeps it as a `.bad` file beside the new one and says so.
 - One fact line with a null field, a number that is too long, a deep nesting or half of a character no longer stops the load, the check and the tidy. A line that cannot be read is skipped and named, and its bytes stay in the file.
 - The check before a shell command understands more normal commands, such as a copy out of the memory folder.
+- A source such as `file:docs/a.md:12` or `file:docs/a.md#L12` names the file `docs/a.md`. The load and the automatic tidy no longer take that file for gone.
+- When git gives no answer, the load no longer says that a fact lost its source commit.
 
 ## [0.6.0] - 2026-12-28
 

@@ -34,6 +34,7 @@ from pathlib import PurePosixPath
 
 from cairnkit import plainfile
 from cairnkit.clock import now, parse_time, stamp
+from cairnkit.hygiene import source_paths
 from cairnkit.memory import Memory
 from cairnkit.paths import UNKNOWN, branch_reader, branch_tip, merged_checker
 from cairnkit.schema import validate_record
@@ -105,12 +106,10 @@ def outranks(old: dict, new: dict) -> bool:
 
 def _file_gone(memory: Memory, state: dict) -> str | None:
     source = str(state.get("source", ""))
-    if not source.startswith("file:"):
+    rels = [PurePosixPath(path) for path in source_paths(source)]
+    if not rels or any(not r.parts or r.is_absolute() or ".." in r.parts for r in rels):
         return None
-    rel = PurePosixPath(source[5:])
-    if not rel.parts or rel.is_absolute() or ".." in rel.parts:
-        return None
-    if any(os.path.exists(checkout / rel) for checkout in memory.project.checkouts):
+    if any(os.path.exists(checkout / r) for checkout in memory.project.checkouts for r in rels):
         return None
     return source
 
