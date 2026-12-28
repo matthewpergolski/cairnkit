@@ -103,6 +103,9 @@ def test_a_harmless_value_does_not_hide_a_real_one_later_in_the_text():
         '{"password": "dragonflies"}',
         'password="correct horse battery"',
         "mysql --password hunter2",
+        "SERVICE_KEY_2=a1b2c3d4e5",
+        "SERVICE_PASS_2=dragonflies",
+        "INVITE_CODE_2=a1b2c3d4e5",
         "curl --token=abcdef123456",
     ],
 )
@@ -128,6 +131,7 @@ def test_a_value_behind_a_secret_label_is_refused(text):
         "token_type: bearer",
         "PASSWORD_FILE=hunter2hunter2",
         "CACHE_KEY=user_session",
+        "CACHE_KEY_2=user_session",
         "password: required",
     ],
 )

@@ -219,10 +219,10 @@ VALUE = r"""(?="(?P<dq>[^"\n]*)"|'(?P<sq>[^'\n]*)'|`(?P<bq>[^`\s]*)`|(?P<bare>[^
 
 
 def name_parts(name: str) -> list[str]:
-    """`dbPassword2`, `DB_PASSWORD2` and `db-password` all give ["db", "password"]."""
+    """`dbPassword2`, `DB_PASSWORD_2` and `db-password` all give ["db", "password"]."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
-    parts = re.split(r"[^A-Za-z0-9]+", spaced)
-    return [part.lower().rstrip("0123456789") for part in parts if part]
+    parts = [part.rstrip("0123456789") for part in re.split(r"[^A-Za-z0-9]+", spaced)]
+    return [part.lower() for part in parts if part]
 
 
 def label_of(name: str) -> Label:
@@ -595,7 +595,7 @@ UNSCANNED_FIELDS = frozenset(
 CLUE = re.compile(
     r"-----BEGIN|\b(?:AKIA|ASIA|xox|AIza|eyJ)|\bgh[pousr]_|github_pat_|\b[sr]k[-_]|\bBearer\b|[?&]\w+="
     r"|://|\b(?:whsec_|npm_|gl(?:pat|rt)-|pypi-|hf_|dop_v1_|shp(?:at|ss)_)"
-    r"|(?i:pass|pwd|secret|token|credential|key|auth|cookie)|[A-Z]_CODE\b"
+    r"|(?i:pass|pwd|secret|token|credential|key|auth|cookie)|[_.-]CODE(?![A-Za-z])"
 )
 
 
