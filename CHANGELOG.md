@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The secret check recognizes more names of a secret.
 - A letter in an old encoding (not UTF-8) in your own Git hook, exclude file or rules file no longer stops `memory init` or `memory hooks`. The bytes and line ends of a Git hook stay as they are.
 - A Pi or OpenCode plugin file that got such a letter stays, and `memory hooks uninstall` says so and removes the other hooks.
+- A damaged task file in `proposals/` no longer stops the load. The next tidy or `memory migrate --yes` keeps it as a `.bad` file beside the new one and says so.
 
 ## [0.6.0] - 2026-12-28
 

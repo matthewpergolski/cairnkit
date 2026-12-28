@@ -203,7 +203,7 @@ def stub_text(rel: str) -> str:
 def pending_items(memdir: Path) -> int | None:
     """The item count while the task is open, else None."""
     try:
-        with plainfile.open_text(memdir / TASK, encoding="utf-8") as fh:
+        with plainfile.open_text(memdir / TASK, encoding="utf-8", errors="replace") as fh:
             found = re.match(rf"{re.escape(PENDING)}: (\d+) item", fh.readline())
     except OSError:
         return None

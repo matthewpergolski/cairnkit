@@ -266,10 +266,12 @@ def git_event(project: Project, flag: str | None) -> int:
     return 0
 
 
-def refresh_followups(project: Project, flag: str | None) -> None:
+def refresh_followups(project: Project, flag: str | None) -> str:
     """Rewrite the tidy task file so that `memory load` shows the true count. Never raises."""
+    notes: list[str] = []
     with contextlib.suppress(Exception):
-        followups.refresh(Memory.open(project, flag))
+        followups.refresh(Memory.open(project, flag), notes.append)
+    return "".join(f"{note}\n\n" for note in notes)
 
 
 def landed_note(project: Project, flag: str | None) -> str:
