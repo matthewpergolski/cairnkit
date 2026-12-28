@@ -50,6 +50,18 @@ WRAPPERS = (
     ("pnpm", "exec"),
     ("bunx",),
 )
+# Words in front of a command that run it as it is, with their options and settings. For each:
+# its short options that take a value, and its long options that take one as the next word.
+# The value of sudo's `-h` is optional, so only `-hHOST` gives one; `--host` needs one.
+RUN_AS = {
+    "sudo": (
+        "aCcDgpRrTtUu",
+        frozenset({"--auth-type", "--close-from", "--login-class", "--chdir", "--group",
+                   "--host", "--prompt", "--chroot", "--role", "--command-timeout", "--type",
+                   "--other-user", "--user"}),
+    ),
+    "env": ("aCPSu", frozenset({"--argv0", "--chdir", "--split-string", "--unset"})),
+}  # fmt: skip
 OPENERS = "`'\"("
 # A `#` that starts a word starts a comment, and these end a word. A `)` is not here, as it ends
 # `$(date)` in `$(date)#tag`, and a `#` inside `$( )`, `${ }` or backticks is never read as one.
@@ -126,13 +138,15 @@ def _parts(command: str) -> list[tuple[str, bool]]:
     """
     parts, start, quote, index, ends, piped = [], 0, "", 0, [], False
     closers, tick, word_start, cut = [], False, True, None
+    math = 0  # how many brackets are open at the start of `$((` or `((`, where `<<` is a shift
     while index < len(command):
         char = command[index]
         if char == "\\" and quote != "'":
             index += 2
             word_start = False
             continue
-        heredoc = None if quote else HEREDOC.match(command, index)
+        math = math if len(closers) >= math else 0
+        heredoc = None if quote or math else HEREDOC.match(command, index)
         if heredoc:
             ends.append(heredoc.group(2))
             index = heredoc.end()
@@ -142,6 +156,12 @@ def _parts(command: str) -> list[tuple[str, bool]]:
             quote = "" if char == quote else quote
         elif char in "'\"":
             quote = char
+        elif not math and command.startswith(("$((", "((") if word_start else "$((", index):
+            closers += "))"
+            math = len(closers)
+            index += 3 if char == "$" else 2
+            word_start = False
+            continue
         elif char == "$" and command[index + 1 : index + 2] in ("(", "{"):
             closers.append(")" if command[index + 1] == "(" else "}")
             index += 2

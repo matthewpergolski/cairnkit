@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from cairnkit import deadline, helpers, plainfile
-from cairnkit.beforeshell import SETTING, _core_words, _parts, _words, take_once
+from cairnkit.beforeshell import RUN_AS, SETTING, _core_words, _parts, _words, take_once
 from cairnkit.load import note_head
 from cairnkit.memory import Memory
 from cairnkit.paths import INTEGRATION_BRANCHES, run_git, tree_env
@@ -44,18 +44,6 @@ LANDING_BRANCHES = ("main", "master", *INTEGRATION_BRANCHES)
 NOTE_WORDS = 20
 # Options of git before its command that take a value as the next word.
 GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
-# Words in front of a command that run it as it is, with their options and settings. For each:
-# its short options that take a value, and its long options that take one as the next word.
-# The value of sudo's `-h` is optional, so only `-hHOST` gives one; `--host` needs one.
-RUN_AS = {
-    "sudo": (
-        "aCcDgpRrTtUu",
-        frozenset({"--auth-type", "--close-from", "--login-class", "--chdir", "--group",
-                   "--host", "--prompt", "--chroot", "--role", "--command-timeout", "--type",
-                   "--other-user", "--user"}),
-    ),
-    "env": ("aCPSu", frozenset({"--argv0", "--chdir", "--split-string", "--unset"})),
-}  # fmt: skip
 ORDER = (
     "Live work that this session did not start is listed under `## Live work`. Do not commit, "
     "discard or remove it, also in a general tidy-up, unless the owner names that checkout or "

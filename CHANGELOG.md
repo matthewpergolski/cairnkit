@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Pi or OpenCode plugin file that got such a letter stays, and `memory hooks uninstall` says so and removes the other hooks.
 - A damaged task file in `proposals/` no longer stops the load. The next tidy or `memory migrate --yes` keeps it as a `.bad` file beside the new one and says so.
 - One fact line with a null field, a number that is too long, a deep nesting or half of a character no longer stops the load, the check and the tidy. A line that cannot be read is skipped and named, and its bytes stay in the file.
+- The check before a shell command understands more normal commands, such as a copy out of the memory folder.
 
 ## [0.6.0] - 2026-12-28
 
