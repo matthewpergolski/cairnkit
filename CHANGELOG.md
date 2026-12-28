@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A letter in an old encoding (not UTF-8) in your own Git hook, exclude file or rules file no longer stops `memory init` or `memory hooks`. The bytes and line ends of a Git hook stay as they are.
 - A Pi or OpenCode plugin file that got such a letter stays, and `memory hooks uninstall` says so and removes the other hooks.
 - A damaged task file in `proposals/` no longer stops the load. The next tidy or `memory migrate --yes` keeps it as a `.bad` file beside the new one and says so.
+- One fact line with a null field, a number that is too long, a deep nesting or half of a character no longer stops the load, the check and the tidy. A line that cannot be read is skipped and named, and its bytes stay in the file.
 
 ## [0.6.0] - 2026-12-28
 

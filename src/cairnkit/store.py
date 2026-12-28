@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -127,8 +128,31 @@ def unusable(record: dict) -> str | None:
     return None
 
 
+# The escape of half of a character, such as half of an emoji. Two of them make a good one.
+_HALF = re.compile(rb"\\u[dD][89a-fA-F]")
+
+
 def _line_sha(raw: bytes) -> str:
     return hashlib.sha1(raw.strip()).hexdigest()[:16]
+
+
+def _parse(raw: bytes) -> object:
+    """The JSON value of one line. Raises ValueError for a line that cannot be read, or whose text
+    cannot be printed."""
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise
+    except ValueError:
+        raise ValueError("a number in it is too long") from None
+    except RecursionError:
+        raise ValueError("it is nested too deep") from None
+    if _HALF.search(raw):
+        try:
+            encode(value).encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("it holds half of a character") from None
+    return value
 
 
 def scan(files: list[Path]) -> tuple[list[Located], list[BadLine]]:
@@ -151,7 +175,7 @@ def scan(files: list[Path]) -> tuple[list[Located], list[BadLine]]:
             sha = _line_sha(raw)
             text = raw.decode("utf-8", errors="replace")
             try:
-                record = json.loads(raw.decode("utf-8"))
+                record = _parse(raw)
                 why = unusable(record) if isinstance(record, dict) else None
                 if not isinstance(record, dict):
                     why = "a record must be a JSON object"
@@ -159,6 +183,8 @@ def scan(files: list[Path]) -> tuple[list[Located], list[BadLine]]:
                 why = "not valid UTF-8"
             except json.JSONDecodeError as exc:
                 why = f"not valid JSON: {exc.msg}"
+            except ValueError as exc:
+                why = f"not valid JSON: {exc}"
             if why:
                 bad.append(BadLine(path, number, why, text, sha))
             else:
@@ -180,7 +206,7 @@ def repaired_lines(memdir: Path, located: list[Located]) -> set[tuple[str, str]]
     with contextlib.suppress(OSError):
         for raw in plainfile.read_bytes(memdir / REPAIRS).split(b"\n"):
             with contextlib.suppress(ValueError, TypeError, KeyError):
-                row = json.loads(raw)
+                row = _parse(raw)
                 done.add((row["file"], row["sha"]))
     return done
 
@@ -197,7 +223,7 @@ def read_records(files: list[Path]) -> tuple[list[dict], list[str]]:
     return [item.record for item in located], errors
 
 
-def encode(record: dict) -> str:
+def encode(record: object) -> str:
     return json.dumps(record, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -313,7 +339,7 @@ def drop_id(memdir: Path, fact_id: str) -> int:
     def is_gone(raw: bytes) -> bool:
         """A line goes when it parses to that id, or when it does not parse and holds the id."""
         try:
-            record = json.loads(raw.decode("utf-8"))
+            record = _parse(raw)
             return isinstance(record, dict) and record.get("id") == fact_id
         except ValueError:
             return fact_id.encode() in raw

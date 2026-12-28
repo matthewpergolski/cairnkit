@@ -117,7 +117,7 @@ def open_pairs(
         one, two = sorted(key)
         if key not in resolved and not differ_on_purpose(words[one], words[two]):
             older, newer = sorted(
-                (active[one], active[two]), key=lambda s: (s["learned_at"], s["id"])
+                (active[one], active[two]), key=lambda s: (s.get("learned_at", ""), s["id"])
             )
             rows.append((older, newer, score, how))
     # Many shared words, and few that differ. Pair by pair on the labelled set, this puts 11 repeats

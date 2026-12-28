@@ -39,6 +39,11 @@ BAD_RECORDS = [
     "[1,2]",
     "5",
     "null",
+    pytest.param(
+        '{"type":"fact","id":"f-20260101-aaaa","text":"x","n":' + "9" * 5000 + "}", id="long-number"
+    ),
+    pytest.param("[" * 200_000, id="deep"),
+    r'{"type":"fact","id":"f-20260101-aaaa","text":"A cut emoji \ud83d"}',
 ]
 COMMANDS = [
     ["load"],
@@ -92,3 +97,41 @@ def test_a_fact_with_a_text_and_no_other_field_still_loads(mem, capsys):
     for command in COMMANDS:
         assert main(command) in (0, 1), command
     assert "A true old fact." in _load(capsys)
+
+
+@pytest.mark.parametrize("name", ["learned_at", "happened_at", "area", "tags"])
+def test_a_null_field_reads_as_an_absent_one(mem, capsys, name):
+    """The other facts still load, and so does this one."""
+    text = "A true fact about billing."
+    null = {**make_fact("f-20261001-0002", text), name: None}
+    other = make_fact("f-20261001-0003", text + " It is newer.")
+    write_facts(mem, [make_fact(GOOD, text), null, other])
+    for command in (["check"], ["tidy"]):
+        assert main(command) in (0, 1), command
+    out = _load(capsys)
+    assert "not loaded" not in out and "bad line(s)" not in out
+    assert "It is newer." in out and "f-20261001-0002" in out
+
+
+@pytest.mark.parametrize("name", ["status", "scope"])
+def test_a_null_in_a_change_changes_nothing(mem, capsys, name):
+    """`memory check` takes such a change as good, so the fact must not leave the load."""
+    write_facts(mem, [make_fact(GOOD, "A true fact about billing.")])
+    change = {"type": "change", "id": GOOD, "at": "2026-10-02T00:00:00+00:00", "writer": "main"}
+    _append(mem, json.dumps({**change, name: None}))
+    assert "A true fact about billing." in _load(capsys)
+
+
+def test_a_whole_emoji_in_escapes_still_loads(mem, capsys):
+    write_facts(mem, [make_fact(GOOD, "A fact with \U0001f600 in it.")])
+    raw = (mem / "facts" / "main.jsonl").read_text()
+    assert "\\ud83d\\ude00" in raw
+    assert "A fact with \U0001f600 in it." in _load(capsys)
+
+
+def test_purge_works_beside_a_line_that_json_cannot_read(mem, capsys):
+    write_facts(mem, [make_fact(GOOD, "A true fact about billing.")])
+    _append(mem, "[" * 200_000)
+    assert main(["purge", GOOD, "--reason", "wrong", "--yes"]) == 0
+    raw = (mem / "facts" / "main.jsonl").read_text()
+    assert "A true fact about billing." not in raw and "[" * 200_000 in raw

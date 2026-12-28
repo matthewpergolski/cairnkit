@@ -755,7 +755,7 @@ def _prompt_match(memory: Memory, state: dict, prompt: str) -> dict | None:
             {
                 "fact_id": fact["id"],
                 "text": clean(load_text(fact))[:MATCH_WIDTH],
-                "learned_at": fact["learned_at"],
+                "learned_at": fact.get("learned_at", ""),
                 "history": [],
             }
         )
