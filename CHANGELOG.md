@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The check before a shell command understands more normal commands, such as a copy out of the memory folder.
 - A source such as `file:docs/a.md:12` or `file:docs/a.md#L12` names the file `docs/a.md`. The load and the automatic tidy no longer take that file for gone.
 - When git gives no answer, the load no longer says that a fact lost its source commit.
+- The Git check before a commit waits longer for Git. When it cannot run, it stops the commit and says why and what to do next.
 
 ## [0.6.0] - 2026-12-28
 

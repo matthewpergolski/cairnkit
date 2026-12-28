@@ -1,12 +1,13 @@
 import io
 import json
+import os
 import shutil
 import subprocess
 
 import pytest
 from conftest import add_worktree, git, make_fact, write_facts
 
-from cairnkit import githook
+from cairnkit import githook, hookrun
 from cairnkit.cli import main
 
 
@@ -236,6 +237,27 @@ def test_uninstall_removes_only_our_entries(repo, mem, capsys):
 
 
 # --- git pre-commit --------------------------------------------------------
+
+
+@pytest.mark.parametrize("answer", ["exit 128", "exec sleep 60"])
+def test_pre_commit_stops_when_git_does_not_list_the_staged_files(
+    repo, mem, monkeypatch, capsys, tmp_path, answer
+):
+    """The check did not run, so the commit waits. With an answer, the same commit goes on."""
+    fake = tmp_path / "bin" / "git"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/sh\ncase "$*" in "diff --cached"*) {answer};; esac\n'
+        f'exec "{shutil.which("git")}" "$@"\n'
+    )
+    fake.chmod(0o755)
+    assert main(["hook", "pre-commit"]) == 0
+    monkeypatch.setattr(hookrun, "STAGED_SECONDS", 1.0, raising=False)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    capsys.readouterr()
+    assert main(["hook", "pre-commit"]) == 1
+    err = capsys.readouterr().err
+    assert "commit refused" in err and "git diff --cached --name-only" in err
 
 
 def commit(repo):

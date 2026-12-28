@@ -855,10 +855,25 @@ def pre_push_note(project: Project, flag: str | None) -> int:
     return 0
 
 
+# A big repo can need some seconds to list its staged files, and no agent waits here.
+STAGED_SECONDS = 20.0
+
+
 def pre_commit(project: Project, flag: str | None) -> int:
     # A staged deletion takes private content out of git, which is what this check wants.
     # With -z, git puts no name in quotes, so a name that is not ASCII stays as it is.
-    names = run_git(project.root, "diff", "--cached", "--name-only", "-z", "--diff-filter=d")
+    names = run_git(
+        project.root, "diff", "--cached", "--name-only", "-z", "--diff-filter=d", "--no-renames",
+        timeout=STAGED_SECONDS,
+    )  # fmt: skip
+    if names is None and project.is_git:
+        print(
+            "memory: commit refused. Git did not list the staged files, so the check for private "
+            "memory could not run. Run the same commit again. If this stays, run "
+            "`git diff --cached --name-only` to see what stops git.",
+            file=sys.stderr,
+        )
+        return 1
     staged = [name for name in (names or "").split("\0") if name]
     inside = None
     # With a link file that cannot be read, the fixed private names below still hold.
