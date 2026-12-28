@@ -29,7 +29,7 @@ def state(fid):
 
 
 def new_id(out):
-    return next(w for w in out.split() if w.startswith("f-2026") and w != OLD).strip(";:.,")
+    return out.split("added ")[1].split()[0]
 
 
 def test_exact_repeat_supersedes_the_old_fact(mem, capsys):
