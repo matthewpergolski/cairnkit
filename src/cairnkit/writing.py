@@ -1109,6 +1109,26 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
     return dropped
 
 
+def purge_leftovers(memory: Memory, fact_id: str) -> list[str]:
+    """What a purge does not touch and that can still hold the text."""
+    notes = []
+    copies = sorted(plainfile.files_in(memory.dir, memory.dir / "proposals", "*.bad*"))
+    if copies:
+        names = ", ".join(f"{memory.where}/proposals/{path.name}" for path in copies)
+        notes.append(
+            f"note: {names}: an old copy of a damaged file. A purge does not change it, and it "
+            "can still hold the text. Read it, then delete it if you do not need it."
+        )
+    named = [item for item in scan(fact_files(memory.dir))[1] if fact_id in item.text]
+    if named:
+        places = ", ".join(item.place for item in named)
+        notes.append(
+            f"note: {places}: a damaged line of another note, or of no readable note, also names "
+            f"{fact_id}. It stays, and it can hold the text. To read it, open the file."
+        )
+    return notes
+
+
 def fail(message: str, keep_lines: bool = False) -> int:
     lines = message.split("\n") if keep_lines else [message]
     print(f"error: {chr(10).join(map(clean_path, lines))}", file=sys.stderr)

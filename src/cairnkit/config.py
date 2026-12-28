@@ -220,13 +220,6 @@ def _bad_copies(memdir: Path) -> list[Path]:
     return sorted(memdir.glob("config.toml.bad*"))
 
 
-def _next_bad_copy(memdir: Path) -> Path:
-    path, number = memdir / "config.toml.bad", 2
-    while path.exists():
-        path, number = memdir / f"config.toml.bad.{number}", number + 1
-    return path
-
-
 def secrets_in_config(memdir: Path, known: KnownValues | None) -> list[str]:
     """One error for each line that holds a value. No line goes to the output."""
     problems = []
@@ -274,10 +267,9 @@ def repair_config(memdir: Path, known: KnownValues | None = None) -> list[str]:
     text = raw.decode("utf-8", errors="ignore")
     if not errors and not warnings and not any(real_secrets(x, known) for x in text.splitlines()):
         return done
-    copy = _next_bad_copy(memdir)
     has_secret = any(real_secrets(line, known) for line in text.splitlines())
-    plainfile.write_bytes(
-        plainfile.inside(memdir, copy), mask(text, known).encode() if has_secret else raw
+    copy = plainfile.free_copy(
+        plainfile.inside(memdir, path), mask(text, known).encode() if has_secret else raw
     )
     kept, dropped = _good_settings(_settings(text), known)
     data = tomllib.loads("\n".join(kept))

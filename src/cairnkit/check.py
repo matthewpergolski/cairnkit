@@ -268,7 +268,9 @@ class NoteCatch:
 def _lines_of(path: Path) -> Iterator[tuple[int, str]]:
     """The text of a file by line. A worklist row gives its strings, not its JSON punctuation."""
     try:
-        lines = plainfile.read_text(path, encoding="utf-8").splitlines()
+        # A `.bad` copy is a file that was not UTF-8, so its other text still counts.
+        errors = "replace" if ".bad" in path.suffixes else "strict"
+        lines = plainfile.read_text(path, encoding="utf-8", errors=errors).splitlines()
     except (OSError, UnicodeDecodeError):
         return
     for number, line in enumerate(lines, start=1):

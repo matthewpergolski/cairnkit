@@ -592,7 +592,15 @@ def run(args) -> int:
     from cairnkit.repair import run_repair
     from cairnkit.tidy import run_tidy
     from cairnkit.update import run_status, run_update
-    from cairnkit.writing import Refused, add_fact, change_fact, fail, keep_fact, purge_fact
+    from cairnkit.writing import (
+        Refused,
+        add_fact,
+        change_fact,
+        fail,
+        keep_fact,
+        purge_fact,
+        purge_leftovers,
+    )
 
     if args.command == "update":
         code = run_update(args.source, args.check, args.dry_run, args.channel, plain=args.plain)
@@ -759,6 +767,8 @@ def run(args) -> int:
         elif args.command == "purge":
             dropped = purge_fact(memory, args.id, args.reason, args.yes)
             print(f"purged {args.id}: removed {dropped} line(s), wrote a tombstone")
+            for note in purge_leftovers(memory, args.id):
+                print(note)
         elif args.command == "repair":
             return run_repair(memory)
         elif args.command == "show":
