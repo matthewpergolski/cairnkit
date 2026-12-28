@@ -306,6 +306,8 @@ def _ensure_local_block(project: Project, dry_run: bool) -> list[str]:
     path = project.root / rules_target.LOCAL
     if _holds(path, instructions.START):
         return []
+    if path.exists() and instructions.planned(path) == "other encoding":
+        return [f"skip {instructions.other_encoding_message(path)}"]
     if not dry_run:
         instructions.write_block(path)
         exclude(project, [rules_target.LOCAL])
@@ -356,6 +358,8 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
             steps.append(f"update the rules block in {path}")
         elif result == "broken":
             broken.append(path)
+        elif result == "other encoding":
+            steps.append(f"skip {instructions.other_encoding_message(path)}")
     steps += rules_target.loop_steps(project.checkouts)
     for name, holders in _agents(project, linked=True).items():
         steps += adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=holders)

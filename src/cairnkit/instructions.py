@@ -126,6 +126,20 @@ def _write(path: Path, text: str) -> None:
     plainfile.write_text(path, text, encoding="utf-8", errors=plainfile.KEEP_BYTES)
 
 
+def other_encoding(text: str) -> bool:
+    """True for UTF-16 and the like: UTF-8 rules beside such text make both unreadable. `text` is
+    from `_read`, so the mark of UTF-16 at its start is two kept bytes."""
+    return "\0" in text or text.startswith(("\udcff\udcfe", "\udcfe\udcff"))
+
+
+def other_encoding_message(path: Path) -> str:
+    return (
+        f"{clean_path(path)}: it is not a UTF-8 text (UTF-16 or a NUL byte), so the rules block "
+        "cannot go in it. The tool did not change it. Save it as UTF-8, then run "
+        "`memory instructions --write-instructions`."
+    )
+
+
 def write_block(path: Path, *, prefix: str = "") -> str:
     """Add or replace the marked block in path. Return what happened."""
     with changing(path):
@@ -139,6 +153,8 @@ def _write_block(path: Path, *, prefix: str = "") -> str:
         plainfile.write_text(path, prefix + new, encoding="utf-8")
         return "created"
     old = _read(path)
+    if other_encoding(old):
+        return "other encoding"
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
     if found == "broken":
         return "broken"
@@ -169,8 +185,8 @@ def _remove_block(path: Path, dry_run: bool = False) -> str:
     except OSError:
         return "missing"
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
-    if found != "ok":
-        return found
+    if found != "ok" or other_encoding(old):
+        return "other encoding" if found == "ok" else found
     start, end = old.find(start_mark), old.find(end_mark)
     updated = old[:start] + old[end + len(end_mark) :].removeprefix("\n")
     if updated == old:
@@ -211,8 +227,8 @@ def _replace_block(path: Path, dry_run: bool = False) -> str:
     except OSError:
         return "missing"
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
-    if found != "ok":
-        return found
+    if found != "ok" or other_encoding(old):
+        return "other encoding" if found == "ok" else found
     start, end = old.find(start_mark), old.find(end_mark)
     updated = old[:start] + block() + old[end + len(end_mark) :].removeprefix("\n")
     if updated == old:
@@ -226,6 +242,8 @@ def planned(path: Path) -> str:
     if not path.exists():
         return "create"
     old = _read(path)
+    if other_encoding(old):
+        return "other encoding"
     found, _ = markers.find(old, PAIRS)
     if found == "ok":
         return "unchanged" if block() in old else "update"
@@ -262,6 +280,8 @@ def migrate_shared_blocks(
                 broken.append(path)
             elif result == "removed":
                 steps.append(f"remove the rules block from {path}")
+            elif result == "other encoding":
+                steps.append(f"skip {other_encoding_message(path)}")
     return steps, broken
 
 
@@ -345,6 +365,9 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
     if result == "broken":
         print(markers.broken_message(target, "memory instructions --write-instructions"))
         return 1
+    if result == "other encoding":
+        print(f"error: {other_encoding_message(target)}")
+        return 1
     print(f"{said}{result} the rules block in {clean_path(target)}")
     if rules_target.needs_import(root, rel):
         if not dry_run:
@@ -373,6 +396,9 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
                     f"note: {harness.rel} links to tracked {clean_path(real_h)}; "
                     f"skipped the {harness.harness} local copy"
                 )
+                continue
+            if planned(path) == "other encoding":
+                print(f"note: skipped the {harness.harness} copy. {other_encoding_message(path)}")
                 continue
             if dry_run:
                 action = planned(path)

@@ -600,6 +600,8 @@ def _take_back_blocks(project: Project, dry_run: bool) -> list[str]:
                 steps.append(f"remove the rules block from {path}")
             elif result == "broken":
                 steps.append(f"skip {markers.broken_message(path, 'memory hooks uninstall')}")
+            elif result == "other encoding":
+                steps.append(f"skip {instructions.other_encoding_message(path)}")
     return steps
 
 

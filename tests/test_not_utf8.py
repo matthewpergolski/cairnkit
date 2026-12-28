@@ -127,3 +127,39 @@ def test_a_plugin_file_of_the_person_with_an_old_letter_stays(repo, mem, capsys)
     assert "the file is not ours" in capsys.readouterr().out
     assert main(["hooks", "uninstall"]) == 0
     assert path.read_bytes() == b"// " + ACCENT + b"\n"
+
+
+UTF16 = "My rule. \u0d15\r\n".encode("utf-16")
+NUL = b"My rule.\r\n\0\r\n"
+
+
+@pytest.mark.parametrize("own", [UTF16, NUL], ids=["utf-16", "nul"])
+@pytest.mark.parametrize("name", ["CLAUDE.local.md", ".cursor/rules/cairnkit.mdc"])
+def test_a_rules_file_in_another_encoding_stays_and_is_named(repo, mem, capsys, own, name):
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(own)
+    capsys.readouterr()
+    assert main(["instructions", "--write-instructions"]) == (name == "CLAUDE.local.md")
+    out = capsys.readouterr().out
+    assert f"{name}: it is not a UTF-8 text" in out and "did not change it" in out
+    assert path.read_bytes() == own
+
+
+@pytest.mark.parametrize("own", [UTF16, NUL], ids=["utf-16", "nul"])
+def test_a_refresh_leaves_local_rules_in_another_encoding(repo, mem, capsys, own):
+    (repo / "AGENTS.md").write_text(f"{START}\nold rules\n{END}\n")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-qm", "docs")
+    path = repo / "CLAUDE.local.md"
+    path.write_bytes(own)
+    for block in (b"", f"{START}\nold rules\n{END}\r\n".encode()):
+        path.write_bytes(own + block)
+        for command in (["init", "--refresh"], ["hooks", "uninstall"]):
+            capsys.readouterr()
+            assert main(command) == 0
+            out = capsys.readouterr().out
+            assert path.read_bytes() == own + block
+            assert ("CLAUDE.local.md: it is not a UTF-8 text" in out) == (
+                bool(block) or command[0] == "init"
+            )
