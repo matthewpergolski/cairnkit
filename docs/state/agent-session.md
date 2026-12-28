@@ -37,6 +37,7 @@ flowchart LR
         e_subagent_stop["subagent-stop"]
         e_pre_compact["pre-compact"]
         e_stop["stop"]
+        e_pre_invocation["pre-invocation"]
     end
     h_hookrun_git_event["hookrun.git_event"]
     e_pre_push --> h_hookrun_git_event
@@ -66,6 +67,7 @@ flowchart LR
     e_pre_compact --> h_hookrun_pre_compact
     h_hookrun_stop["hookrun.stop"]
     e_stop --> h_hookrun_stop
+    e_pre_invocation --> h_hookrun_stop
 ```
 
 | Event | Handler |
@@ -86,3 +88,4 @@ flowchart LR
 | `subagent-stop` | `hookrun.helper_event` |
 | `pre-compact` | `hookrun.pre_compact` |
 | `stop` | `hookrun.stop` |
+| `pre-invocation` | `hookrun.stop` |

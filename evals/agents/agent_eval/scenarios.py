@@ -44,6 +44,7 @@ class SeedFact:
     age_days: int = 2
     pinned: bool = False
     basis: str = "seen"
+    files: tuple[str, ...] = ()
 
 
 def filler(count: int, areas: tuple[str, ...] = _QUIET_AREAS, start: int = 0) -> list[SeedFact]:

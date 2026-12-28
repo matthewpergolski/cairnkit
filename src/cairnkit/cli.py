@@ -12,7 +12,7 @@ from cairnkit.clock import parse_time
 from cairnkit.schema import BASES, KINDS, STATUSES
 
 # The agent tools the hook command knows. Kept here so building the parser imports no adapter.
-AGENTS = ("claude", "codex", "cursor", "generic", "opencode", "pi", "grok")
+AGENTS = ("claude", "codex", "cursor", "generic", "opencode", "pi", "grok", "antigravity")
 
 # Keep discoverability copy in --help without importing cairnkit.discover at parse time.
 _DISCOVER_EPILOG = (
@@ -169,7 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("name", choices=("pstack", "scrum"))
     h.add_argument(
         "--tool",
-        choices=("claude", "codex", "cursor", "opencode", "pi", "grok", "all"),
+        choices=("claude", "codex", "cursor", "opencode", "pi", "grok", "antigravity", "all"),
         help="add or update one tool, or all that are found (default: all detected "
         "tools for scrum, existing installs for pstack)",
     )
@@ -183,6 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--yes", action="store_true", help="do it; without this, only show the plan")
 
     p = sub.add_parser("update", help="install the newest memory from its source")
+    p.add_argument("--skills", action="store_true", help="also update existing pstack installs")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="only say if an update exists")
     mode.add_argument("--dry-run", action="store_true", help="check, then list the steps")
@@ -334,6 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
             "before-shell",
             "after-shell",
             "post-tool",
+            "pre-invocation",
             "prompt",
             "pre-compact",
             "subagent-start",
@@ -342,6 +344,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument("--agent", default="generic", choices=AGENTS)
+
+    p = sub.add_parser("mcp", help="serve read-only project memory over MCP on stdio")
+    p.add_argument("--project", required=True, type=Path, help="absolute path to the project root")
 
     p = sub.add_parser("load", parents=[common], help="print the facts for this session")
     p.add_argument("--area", help="only this area (and pinned facts)")
@@ -590,7 +595,14 @@ def run(args) -> int:
     from cairnkit.writing import Refused, add_fact, change_fact, fail, keep_fact, purge_fact
 
     if args.command == "update":
-        return run_update(args.source, args.check, args.dry_run, args.channel, plain=args.plain)
+        code = run_update(args.source, args.check, args.dry_run, args.channel, plain=args.plain)
+        if code or not args.skills:
+            return code
+        return skills_module.run_install(None, not (args.check or args.dry_run))
+    if args.command == "mcp":
+        from cairnkit.mcp_server import run_mcp
+
+        return run_mcp(args.project)
     project = find_project()
     if args.command == "docs":
         flags = [args.check, args.dry_run, args.force, args.open]

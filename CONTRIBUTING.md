@@ -55,11 +55,15 @@ show that the step is intended.
    `uv run python scripts/check_identity.py origin/main..HEAD`. CI runs the same
    check on pull requests (`base..head`) and on pushes to `main`
    (`before..sha`) as a post-hoc alarm when commits land by fast-forward.
-9. **Six-section PR body.** Pull request descriptions use the headings in
-   `.github/pull_request_template.md` in order (TL;DR, How it works,
-   Summary, Files changed, How to test, Review), include a `mermaid` fence
-   under How it works, and must not carry `Generated with`, model names/ids, or Co-authored-by /
-   Signed-off-by trailers inside the six-section body. A single
+9. **One form for each PR body.** Pull request descriptions use the headings in
+   `.github/pull_request_template.md`, in this order: TL;DR; Why; How it works;
+   Summary; Subjective calls; Files changed; How to test; Review; Not verified,
+   and what needs a yes. The check stops a heading that is missing, renamed, empty or out of
+   order, and it names that heading. `None.` or one sentence is enough where there is little
+   to say. How it works also needs a `mermaid` fence and one sentence. This repository is
+   public: give the reason under Why in general words, without private quotes, names or
+   paths. The body must not carry `Generated with`, model names/ids, or Co-authored-by /
+   Signed-off-by trailers. A single
    `CURSOR_AGENT_PR_BODY` wrap plus cursor.com footer is packaging
    (Option A; see `docs/pr-workflow.md`); a second copy outside the
    markers fails. Product
@@ -163,8 +167,8 @@ scripts/e2e.sh      end-to-end run in temp repos (a worktree, a plain folder, pr
 scripts/install-verify-pre-push.sh  optional local pre-push that runs verify.sh; chains with cairnkit hooks
 scripts/check_identity.py  merge-time check: neutral author/committer/trailers and file emails
 scripts/pr_body.py         render/check/set PR body (strips agent wrap; gh --body-file)
-scripts/check_pr_body.py    PR body check (Python 3.10+ stdlib): six headings, mermaid, STE, How to test, Review sha (stdlib; copyable)
+scripts/check_pr_body.py    PR body check (Python 3.10+ stdlib): the headings of the form, mermaid, STE, How to test, Review sha (stdlib; copyable)
 scripts/check_review_gate.py  PR Review section: not Pending; Blocker/High must be fixed or rejected
 .github/workflows/pr-standards.yml  copyable PR-body CI (pairs with check_pr_body.py)
-.github/pull_request_template.md  the six-section PR description skeleton
+.github/pull_request_template.md  the form of a PR description, with a note under each heading
 ```

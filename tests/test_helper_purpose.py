@@ -504,11 +504,10 @@ def test_the_old_tool_name_task_is_heard(repo, hooks):
 
 
 def test_only_claude_code_gets_the_helper_hooks(repo, mem):
-    for agent in ("claude", "codex", "grok"):
-        assert main(["hooks", "install", "--agent", agent]) == 0
-    rel = {"claude": ".claude/settings.local.json", "codex": ".codex/hooks.json"}
-    rel["grok"] = ".grok/hooks/cairnkit.json"
+    rel = {"grok": ".grok/hooks/cairnkit.json"}  # first, because Claude Code's file replaces it
+    rel |= {"claude": ".claude/settings.local.json", "codex": ".codex/hooks.json"}
     for agent, path in rel.items():
+        assert main(["hooks", "install", "--agent", agent]) == 0
         hooks = json.loads((repo / path).read_text())["hooks"]
         has_stop = "SubagentStop" in hooks
         matchers = [g.get("matcher") for g in hooks.get("PreToolUse", [])]

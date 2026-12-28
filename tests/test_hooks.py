@@ -291,3 +291,20 @@ def test_pre_commit_command_names_the_bad_path(repo, mem, capsys, path):
     capsys.readouterr()
     assert main(["hook", "pre-commit"]) == 1
     assert path in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("folder", ["private", "mémoire", "保密", 'a "b"'])
+def test_pre_commit_refuses_a_memory_folder_with_any_name(repo, capsys, folder):
+    """Git puts a name that is not ASCII in quotes, so the hook must read the real name."""
+    assert main(["init", "--no-default-rules", "--path", f"./{folder}"]) == 0
+    assert main(["add", "Trap: a private note", "--kind", "trap"]) == 0
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.write_text("memory-bank\n.memory-path\n")  # the line of the folder is lost
+    git(repo, "add", "-A")
+    capsys.readouterr()
+    assert main(["hook", "pre-commit"]) == 1
+    assert f"{folder}/facts/main.jsonl" in capsys.readouterr().err
+    git(repo, "reset", "-q")
+    (repo / "naïve 保.txt").write_text("not private")
+    git(repo, "add", "naïve 保.txt")
+    assert main(["hook", "pre-commit"]) == 0

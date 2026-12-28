@@ -1,8 +1,10 @@
 """`memory skills status|install`, and the advisory line. Nothing here touches the real machine."""
 
+import errno
 import io
 import json
 import os
+import shutil
 import tomllib
 from pathlib import Path
 
@@ -127,7 +129,10 @@ class World:
     def find(self, *tools):
         """Create the user-level home folder that means each tool is present."""
         for tool in tools:
-            skills.tool_home(tool).mkdir(parents=True, exist_ok=True)
+            folder = skills.tool_home(tool)
+            if tool == "antigravity":
+                folder = self.home / ".gemini" / "antigravity-cli"
+            folder.mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture
@@ -1120,3 +1125,207 @@ def test_keep_skill_installs_out_of_projects(world, repo, capsys, monkeypatch, m
     assert doc.read_text() == "mine"
     assert not (home / "agents").exists()
     assert not (home / "skills/scrum").exists()
+
+
+def test_antigravity_uses_native_skills_only(world, capsys, monkeypatch):
+    (world.home / ".gemini").mkdir()
+    assert not skills.detected("antigravity")
+    monkeypatch.setattr(skills, "_which", lambda name: "/bin/agy" if name == "agy" else None)
+    assert skills.detected("antigravity")
+    base = world.home / ".gemini" / "config" / "skills"
+    for bundle in ("pstack", "scrum"):
+        code, _ = run(capsys, "skills", "install", bundle, "--tool", "antigravity", "--yes")
+        assert code == 0
+    for name in ("poteto-mode", "scrum"):
+        assert (base / name / "SKILL.md").is_file()
+    assert not (world.home / ".agents").exists()
+
+
+def test_missing_version_cannot_confirm_an_update(world, capsys):
+    world.mark("pi", "0.15.49")
+    world.latest = None
+    code, out = run(capsys, "skills", "install", "pstack", "--yes")
+    assert code == 1
+    assert "unknown" in out and "up to date" not in out
+
+
+# --- the text of the person survives an update -------------------------------------------
+
+
+def edited(world, tool="cursor"):
+    """An install, then an edit, a new file and an own skill in place of ours."""
+    (world.home / f".{tool}").mkdir(exist_ok=True)
+    assert main(["skills", "install", "pstack", "--tool", tool, "--yes"]) == 0
+    base = skills.skills_dir(tool)
+    skill = base / "tdd" / "SKILL.md"
+    skill.write_text(skill.read_text() + "MY EDIT\n")
+    (base / "unslop" / "my-notes.md").write_text("MY NOTES\n")
+    world.latest = "0.16.0"
+    world.commit = "f" * 40
+    return base
+
+
+def newer(world, names=SKILLS):
+    world.make_source(names)
+    for name in names:
+        path = world.source / "pstack" / "skills" / name / "SKILL.md"
+        path.write_text(path.read_text() + "New line.\n")
+
+
+def kept(base):
+    folder = base.parent / "pstack-kept"
+    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+
+def kept_text(base):
+    folder = base.parent / "pstack-kept"
+    return "".join(p.read_text() for p in sorted(folder.rglob("*")) if p.is_file())
+
+
+@pytest.mark.parametrize("tool", ["cursor", "codex"])
+def test_an_update_keeps_what_the_person_changed(world, capsys, tool):
+    base = edited(world, tool)
+    newer(world, ("poteto-mode", "unslop"))  # tdd is gone from pstack
+    capsys.readouterr()
+    assert main(["skills", "install", "pstack", "--tool", tool, "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "MY EDIT" in kept_text(base) and "MY NOTES" in kept_text(base)
+    assert len(kept(base)) == 2 and all(name in out for name in kept(base))
+    assert not (base / "tdd").exists()
+    assert "New line." in (base / "unslop" / "SKILL.md").read_text()
+    assert not (base / "unslop" / "my-notes.md").exists()
+
+
+def test_an_update_of_unchanged_skills_keeps_no_copy(world, capsys):
+    (world.home / ".codex").mkdir()
+    for version in ("0.15.32", "0.16.0", "0.17.0"):
+        world.latest = version
+        world.commit = version
+        newer(world) if version != "0.15.32" else world.make_source()
+        assert main(["skills", "install", "pstack", "--tool", "codex", "--yes"]) == 0
+    base = skills.skills_dir("codex")
+    assert kept(base) == [] and "New line." in (base / "tdd" / "SKILL.md").read_text()
+    assert list((base / ".pstack").glob("new-*")) == []
+
+
+def test_an_older_install_without_a_record_keeps_only_what_differs(world, capsys):
+    base = edited(world)
+    marker = base / ".pstack" / "install.json"
+    data = json.loads(marker.read_text())
+    data.pop("texts", None)
+    marker.write_text(json.dumps(data))
+    world.make_source()  # the same text as before, under a new version
+    assert main(["skills", "install", "pstack", "--tool", "cursor", "--yes"]) == 0
+    assert len(kept(base)) == 2 and "MY EDIT" in kept_text(base)
+
+
+def test_adopt_and_a_link_keep_the_person_s_skill(world, capsys):
+    base = world.home / ".cursor" / "skills"
+    (base / "tdd").mkdir(parents=True)
+    (base / "tdd" / "SKILL.md").write_text("OWN SKILL\n")
+    own = world.home / "own"
+    own.mkdir()
+    (own / "SKILL.md").write_text("LINKED\n")
+    (base / "unslop").symlink_to(own)
+    args = ["skills", "install", "pstack", "--tool", "cursor", "--adopt", "--yes"]
+    assert main(args) == 0
+    assert "OWN SKILL" in kept_text(base) and len(kept(base)) == 2
+    assert (own / "SKILL.md").read_text() == "LINKED\n"
+    assert "Body of tdd" in (base / "tdd" / "SKILL.md").read_text()
+
+
+def test_an_edited_agent_file_is_kept(world, capsys):
+    base = edited(world, "codex")
+    agent = world.home / ".codex" / "agents" / "poteto-agent.toml"
+    agent.write_text(agent.read_text() + "# MY AGENT\n")
+    newer(world)
+    capsys.readouterr()
+    assert main(["skills", "install", "pstack", "--tool", "codex", "--yes"]) == 0
+    assert "MY AGENT" in kept_text(base) and "MY AGENT" not in agent.read_text()
+    assert sum("agent" in name for name in kept(base)) == 1
+    assert "poteto-agent.toml" in capsys.readouterr().out
+
+
+def test_a_repair_never_takes_an_own_file_for_ours(world, capsys):
+    base = edited(world)
+    (base / "poteto-mode" / "SKILL.md").unlink()
+    (base / "poteto-mode" / "mine.md").write_text("MINE\n")
+    source, commit = world.source, world.commit
+    skills.copy_skills("cursor", source, "0.16.0", commit, repair=True)
+    newer(world)
+    skills.copy_skills("cursor", source, "0.16.1", "e" * 40)
+    assert "MINE" in kept_text(base) and "MY EDIT" in kept_text(base)
+
+
+def test_the_update_at_session_start_names_the_copy(world, capsys):
+    base = edited(world)
+    newer(world)
+    skills.latest_version(force=True)
+    note = skills.update_note()
+    assert "MY EDIT" in kept_text(base) and str(base.parent / "pstack-kept") in note
+
+
+def test_files_that_a_tool_makes_again_are_no_own_text(world, capsys):
+    base = edited(world)
+    scripts = base / "poteto-mode" / "scripts"
+    for number in range(3):
+        for made in ("node_modules/commander", "watch-pr/__pycache__", ".cache"):
+            (scripts / made).mkdir(parents=True)
+            (scripts / made / "made.js").write_text("MADE\n")
+        if number == 2:
+            (scripts / "mine.sh").write_text("MINE\n")
+        world.latest, world.commit = f"0.17.{number}", str(number) * 40
+        newer(world)
+        assert main(["skills", "install", "pstack", "--tool", "cursor", "--yes"]) == 0
+        assert sum("poteto-mode" in name for name in kept(base)) == (number == 2)
+        assert not scripts.exists()
+    assert "MINE" in kept_text(base) and "MADE" not in kept_text(base)
+
+
+def test_a_skills_folder_on_another_disk(world, capsys, monkeypatch):
+    disk = world.home / "disk"
+    disk.mkdir()
+    (world.home / ".cursor").mkdir()
+    (world.home / ".cursor" / "skills").symlink_to(disk)
+    real = os.rename
+
+    def rename(old, new, **more):
+        sides = {
+            disk.resolve() in Path(p).parent.resolve().joinpath("x").parents for p in (old, new)
+        }
+        if len(sides) == 2:
+            raise OSError(errno.EXDEV, "Cross-device link")
+        return real(old, new, **more)
+
+    monkeypatch.setattr(os, "rename", rename)
+    base = edited(world)
+    newer(world, ("poteto-mode", "unslop"))
+    assert main(["skills", "install", "pstack", "--tool", "cursor", "--yes"]) == 0
+    assert "New line." in (disk / "poteto-mode" / "SKILL.md").read_text()
+    assert "MY EDIT" in kept_text(base) and "MY NOTES" in kept_text(base)
+    assert not (disk / "tdd").exists() and len(kept(base)) == 2
+    assert sorted(p.name for p in (disk / ".pstack").iterdir()) == ["LICENSE", "install.json"]
+
+
+@pytest.mark.parametrize("step", ["place", "keep"])
+def test_a_failed_update_leaves_the_old_skill(world, capsys, monkeypatch, step):
+    base = edited(world)
+    newer(world)
+    name = "poteto-mode" if step == "place" else "tdd"
+    old = (base / name / "SKILL.md").read_text()
+    owner, call = (os, "rename") if step == "place" else (shutil, "copytree")
+    real, failed = getattr(owner, call), []
+
+    def fail(source, target, **more):
+        there = Path(target) == base / name or "pstack-kept" in str(target)
+        if there and not failed:
+            failed.append(target)
+            if step == "keep":
+                real(source, target, **more)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(source, target, **more)
+
+    monkeypatch.setattr(owner, call, fail)
+    assert main(["skills", "install", "pstack", "--tool", "cursor", "--yes"]) != 0
+    assert failed and (base / name / "SKILL.md").read_text() == old
+    assert kept(base) == []

@@ -11,6 +11,7 @@ sources:
   - src/cairnkit/helpers.py
   - src/cairnkit/hookrun.py
   - src/cairnkit/hooks_cmd.py
+  - src/cairnkit/reads.py
   - src/cairnkit/session.py
 diagramLinks: {}
 ---
@@ -24,4 +25,5 @@ diagramLinks: {}
 | `helpers` | load, trust, core |
 | `hookrun` | docs, guards, load, facts, tidy, board, rules, trust, setup, core |
 | `hooks_cmd` | guards, load, rules, setup, core |
+| `reads` | guards, core |
 | `session` | docs, guards, load, facts, tidy, trust, setup, core |

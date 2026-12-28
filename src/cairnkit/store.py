@@ -247,6 +247,58 @@ def locked(path: Path, floor: float = 0, *, root: Path) -> Iterator[None]:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+@contextlib.contextmanager
+def changing(path: Path) -> Iterator[None]:
+    """Hold a lock from the read of a file outside the memory folder to its write.
+
+    The lock is on the folder of the file, so it leaves no file behind. Only this tool takes it:
+    an app or a person that writes the file at the same moment does not wait. A folder that
+    cannot be locked, such as one on some network disks, gets no lock (and none on Windows).
+    """
+    folder = Path(os.path.realpath(path)).parent  # `resolve` raises for a loop on Python 3.12
+    if fcntl is None or folder in _held:
+        yield
+        return
+    fd = _lock_folder(folder, path)
+    _held.add(folder)
+    try:
+        yield
+    finally:
+        _held.discard(folder)
+        if fd is not None:
+            os.close(fd)
+
+
+def _lock_folder(folder: Path, path: Path) -> int | None:
+    # O_NONBLOCK: a pipe in the place of the folder must not wait.
+    wait = max(min(LOCK_WAIT, deadline.left()), 0)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK)
+        except OSError:
+            return None  # the read or the write names the problem
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # An uninstall can have removed the folder, and an install can have made a new one.
+            if os.path.exists(folder) and os.path.samestat(os.fstat(fd), os.stat(folder)):
+                return fd
+            os.close(fd)
+            if not folder.exists():
+                return None
+        except BlockingIOError:
+            os.close(fd)
+            if time.monotonic() >= end:
+                raise TimeoutError(
+                    f"{path} is in use by another memory command, and the wait ended after "
+                    f"{wait:.0f} s. The file did not change. Run the same command again."
+                ) from None
+            time.sleep(0.02)
+        except OSError:
+            os.close(fd)
+            return None
+
+
 def write_lock(memdir: Path):
     """The lock of every write to the fact files of one memory."""
     return locked(memdir / "facts" / WRITE_LOCK, WRITE_LOCK_FLOOR, root=memdir)

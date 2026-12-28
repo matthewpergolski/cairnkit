@@ -71,13 +71,60 @@ def test_a_success_of_another_tool_does_not_reset_a_failing_command():
     assert command_from_payload(payload) is None
 
 
-def test_codex_failure_text_is_read():
-    payload = {
-        "hook_event_name": "PostToolUse",
-        "tool_input": {"command": "make"},
-        "tool_response": "Process exited with code 2\nboom",
-    }
-    assert command_from_payload(payload) == ("make", False)
+@pytest.fixture
+def codex_call(tmp_path):
+    """A shell result as Codex 0.180.0 sends it, with the record that it writes first."""
+    log = tmp_path / "rollout.jsonl"
+    log.write_text('{"type":"session_meta","payload":{}}\n')
+
+    def call(number, code, output):
+        item = {
+            "type": "CommandExecution",
+            "id": f"call_{number}",
+            "command": ["/bin/zsh", "-lc", "make"],
+            "status": "failed" if code else "completed",
+            "aggregated_output": output,
+            "exit_code": code,
+        }
+        record = {"type": "event_msg", "payload": {"type": "item_completed", "item": item}}
+        with log.open("a") as file:
+            file.write(json.dumps(record) + "\n")
+        return {
+            "session_id": "s",
+            "transcript_path": str(log),
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "make"},
+            "tool_response": output,
+            "tool_use_id": f"call_{number}",
+        }
+
+    return call
+
+
+def test_codex_outcome_comes_from_its_session_log(codex_call):
+    failed = codex_call(1, 2, "make: no rule\n")
+    silent = codex_call(2, 1, "")
+    quoted = codex_call(3, 0, "The last run: exit code 1\n")
+    assert command_from_payload(failed, "codex") == ("make", False)
+    assert command_from_payload(silent, "codex") == ("make", False)
+    assert command_from_payload(quoted, "codex") == ("make", True)
+
+
+@pytest.mark.parametrize(
+    "change", [{"transcript_path": None}, {"transcript_path": "/no/log"}, {"tool_use_id": "other"}]
+)
+def test_codex_outcome_with_no_record_is_unknown(codex_call, change):
+    assert command_from_payload(codex_call(1, 1, "exit code 1") | change, "codex") is None
+
+
+def test_three_codex_failures_reach_the_agent(repo, mem, capsys, monkeypatch, codex_call):
+    start(capsys, monkeypatch)
+    outs = [
+        hook(capsys, monkeypatch, "after-shell", codex_call(n, 2, "make: no rule\n"), "codex")
+        for n in range(3)
+    ]
+    assert ["failed 3 times" in out for out in outs] == [False, False, True]
 
 
 def test_a_cursor_shell_result_with_no_exit_code_says_nothing():

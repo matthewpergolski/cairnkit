@@ -40,11 +40,15 @@ def mod():
     return load_mod()
 
 
-def clean_six_section(*, head_sha: str = SAMPLE_SHA) -> str:
+def clean_body(*, head_sha: str = SAMPLE_SHA) -> str:
     short = head_sha[:7]
     return f"""## TL;DR
 
 Ship a clean PR body setter that strips agent footers.
+
+## Why
+
+One command must replace the whole body, so that no second copy stays.
 
 ## How it works
 
@@ -60,6 +64,10 @@ Notice that set always does a full replace from the file.
 ## Summary
 
 Adds `scripts/pr_body.py` to render, validate, and set the body. Leaves identity rules alone.
+
+## Subjective calls
+
+None.
 
 ## Files changed
 
@@ -77,6 +85,10 @@ Adds `scripts/pr_body.py` to render, validate, and set the body. Leaves identity
 
 - accepted: no open findings on this tool
 - Head: {short}
+
+## Not verified, and what needs a yes
+
+None.
 """
 
 
@@ -87,7 +99,7 @@ def test_script_exists():
 def test_strip_removes_cursor_agent_markers_and_cursor_com_footer(mod):
     dirty = (
         "<!-- CURSOR_AGENT_PR_BODY_BEGIN -->\n"
-        + clean_six_section()
+        + clean_body()
         + "<!-- CURSOR_AGENT_PR_BODY_END -->\n"
         + '<div><a href="https://cursor.com/agents/bc-x">'
         + '<img alt="Open in Web" src="https://cursor.com/assets/images/open-in-web-dark.png"></a>'
@@ -106,7 +118,7 @@ def test_strip_removes_cursor_agent_markers_and_cursor_com_footer(mod):
 def test_strip_is_idempotent(mod):
     dirty = (
         "<!-- CURSOR_AGENT_PR_BODY_BEGIN -->\n"
-        + clean_six_section()
+        + clean_body()
         + "<!-- CURSOR_AGENT_PR_BODY_END -->\n"
         + FOOTER.split("CURSOR_AGENT_PR_BODY_END -->")[-1]
     )
@@ -117,8 +129,8 @@ def test_strip_is_idempotent(mod):
 
 def test_validate_uses_check_pr_body(mod, monkeypatch):
     monkeypatch.setenv("PR_HEAD_SHA", SAMPLE_SHA)
-    assert mod.validate_body(clean_six_section()) == []
-    dirty = clean_six_section() + "\nPending\n"
+    assert mod.validate_body(clean_body()) == []
+    dirty = clean_body() + "\nPending\n"
     errors = mod.validate_body(dirty)
     assert errors
     assert any("placeholder" in e.lower() or "Pending" in e for e in errors)
@@ -129,7 +141,7 @@ def test_set_writes_stripped_body_via_gh_body_file(mod, tmp_path, monkeypatch):
     path = tmp_path / "body.md"
     path.write_text(
         "<!-- CURSOR_AGENT_PR_BODY_BEGIN -->\n"
-        + clean_six_section()
+        + clean_body()
         + "<!-- CURSOR_AGENT_PR_BODY_END -->\n"
         + '<div><a href="https://cursor.com/agents/bc-x">'
         + '<img alt="Open in Web" src="https://cursor.com/assets/images/x.png"></a></div>\n',
@@ -166,7 +178,7 @@ def test_cli_render_prints_stripped_body(tmp_path):
     path = tmp_path / "body.md"
     path.write_text(
         "<!-- CURSOR_AGENT_PR_BODY_BEGIN -->\n"
-        + clean_six_section()
+        + clean_body()
         + "<!-- CURSOR_AGENT_PR_BODY_END -->\n"
         + '<div><a href="https://cursor.com/agents/bc-x">'
         + '<img alt="Open in Web" src="x.png"></a></div>\n',
@@ -186,7 +198,7 @@ def test_cli_render_prints_stripped_body(tmp_path):
 
 def test_cli_check_fails_on_placeholder(tmp_path):
     path = tmp_path / "body.md"
-    path.write_text(clean_six_section() + "\nPending\n", encoding="utf-8")
+    path.write_text(clean_body() + "\nPending\n", encoding="utf-8")
     env = os.environ.copy()
     env["PR_HEAD_SHA"] = SAMPLE_SHA
     result = subprocess.run(
@@ -210,7 +222,7 @@ def test_pr_body_is_stdlib_only():
 def test_set_non_403_gh_failure_is_not_exit_3(mod, tmp_path, monkeypatch):
     """M2: non-403 gh failures must not claim the ManagePullRequest paste path."""
     path = tmp_path / "body.md"
-    path.write_text(clean_six_section(), encoding="utf-8")
+    path.write_text(clean_body(), encoding="utf-8")
     monkeypatch.setenv("PR_HEAD_SHA", SAMPLE_SHA)
 
     def fake_run_gh(argv):

@@ -316,7 +316,7 @@ def cursor_argv(call: CallContext) -> list[str]:
 
 
 def opencode_argv(call: CallContext) -> list[str]:
-    argv = ["opencode", "run", "--format", "json", "--dir", str(call.repo)]
+    argv = ["opencode", "run", "--format", "json"]
     if call.model:
         argv += ["-m", call.model]
     if call.resume:

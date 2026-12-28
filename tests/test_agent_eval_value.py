@@ -1093,3 +1093,27 @@ def test_this_checkout_loads_the_new_question_over_a_busy_memory(tmp_path, scrip
         for line in log.read_text().splitlines()
     }
     assert len(looked_up) == len(busy.LOOKED_UP)
+
+
+def test_eval_disables_skills_in_the_project_settings(tmp_path):
+    from cairnkit.config import load_config
+
+    box = sandbox.make_sandbox(
+        real_tool_build(tmp_path),
+        AGENTS["claude"],
+        SCENARIOS["a-fact-at-start"],
+        tmp_path / "run",
+        isolated_home=True,
+    )
+    assert load_config(box.memory_dir)["skills_check"] is False
+    assert box.connect_steps[0]["step"] == "init --no-skills"
+
+
+def test_lookup_only_guidance_reaches_the_second_session():
+    second = scoring.SessionRecord("B", "opencode")
+    second.request_text = "Project memory unavailable."
+    assert not scoring.session_evidence(second)
+    second.request_text = "Project memory is for lookup only. Do not write or change memory."
+    assert scoring.session_evidence(second) == ["rules-in-request"]
+    obs = answered("READY", sessions=[two_sessions()[0], second], has_memory=False)
+    assert SCENARIOS["fake-pickup-channel"].check(obs).result == FAIL

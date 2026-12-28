@@ -59,7 +59,7 @@ def _canonical(text: str) -> tuple[str, list[str]]:
     if len(begins) != 1 or len(ends) != 1 or ends[0].start() < begins[0].end():
         errors.append(
             "duplicate CURSOR_AGENT_PR_BODY marker wrap found. "
-            "Fix: keep a single BEGIN/END pair around one six-section body."
+            "Fix: keep a single BEGIN/END pair around one body."
         )
         return text, errors
     return text[begins[0].end() : ends[0].start()], errors

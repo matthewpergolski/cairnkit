@@ -8,12 +8,15 @@ and not about memory, so nothing here prints into an agent's session start.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
+import itertools
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 from dataclasses import dataclass
 from datetime import timedelta
@@ -38,11 +41,15 @@ TOOLS = {
     "opencode": "OpenCode",
     "pi": "Pi",
     "grok": "Grok Build",
+    "antigravity": "Antigravity CLI",
 }
 FRESH = timedelta(days=1)
 FRESH_AFTER_FAILURE = timedelta(hours=1)
 MARKER_DIR = ".pstack"
+KEPT = "pstack-kept"  # beside the skills folder: what an update did not know
 MARKER = "install.json"
+# A tool makes these again, so they are nobody's own text.
+MADE = frozenset({"node_modules", "__pycache__", ".cache", ".pytest_cache", ".DS_Store"})
 CATALOG = "pstack-catalog.json"
 
 
@@ -187,6 +194,8 @@ def tool_home(tool: str) -> Path:
         if os.environ.get("PI_CODING_AGENT_DIR"):
             return _pi_agent_dir()
         return Path.home() / ".pi"
+    if tool == "antigravity":
+        return Path.home() / ".gemini" / "config"
     if tool == "grok":
         return _grok_home()
     return Path.home() / f".{tool}"
@@ -217,12 +226,19 @@ def user_install_path(path: Path) -> bool:
 
 
 def detected(tool: str) -> bool:
+    if tool == "antigravity":
+        return _which("agy") is not None or (Path.home() / ".gemini" / "antigravity-cli").is_dir()
     return tool_home(tool).is_dir()
 
 
 def looked_for() -> str:
     """Short list of home folders status/install search for."""
-    return ", ".join(str(tool_home(t)).replace(str(Path.home()), "~") for t in TOOLS)
+    return ", ".join(
+        "agy or ~/.gemini/antigravity-cli"
+        if t == "antigravity"
+        else str(tool_home(t)).replace(str(Path.home()), "~")
+        for t in TOOLS
+    )
 
 
 def _marker(tool: str) -> dict:
@@ -503,6 +519,68 @@ def run_status() -> int:
 # --- install --------------------------------------------------------------------------
 
 
+def _hash(texts: dict[str, bytes]) -> str:
+    parts = (b"%d:%s%d:%s" % (len(n), n.encode(), len(t), t) for n, t in sorted(texts.items()))
+    return hashlib.sha256(b"".join(parts)).hexdigest()
+
+
+def _digest(path: Path) -> str | None:
+    """A hash of the names and the text in a folder, or of one file. None when nobody can tell."""
+    if path.is_symlink():
+        return None
+    files = [path] if path.is_file() else [p for p in path.rglob("*") if not p.is_dir()]
+    try:
+        return _hash(
+            {
+                file.relative_to(path).as_posix(): os.readlink(file).encode()
+                if file.is_symlink()
+                else plainfile.read_bytes(file)
+                for file in files
+                if MADE.isdisjoint(file.relative_to(path).parts)
+            }
+        )
+    except OSError:
+        return None
+
+
+def _keep(path: Path, tool: str, known: set[str | None]) -> None:
+    """Before an update replaces path, copy text that no install wrote.
+
+    The copy is beside the skills folder and not in it, so no app loads it as a skill.
+    That can be another disk, so this copies and never moves."""
+    if not os.path.lexists(path):
+        return
+    digest = _digest(path)
+    if digest is not None and digest in known:
+        return
+    folder = skills_dir(tool).parent / KEPT
+    folder.mkdir(parents=True, exist_ok=True)
+    free = (folder / f"{n}-{path.name}" for n in itertools.count(1))
+    copy = next(place for place in free if not os.path.lexists(place))
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.copytree(path, copy, symlinks=True, ignore=shutil.ignore_patterns(*MADE))
+        else:
+            shutil.copy2(path, copy, follow_symlinks=False)
+    except BaseException:
+        _remove(copy)
+        raise
+    print(f"  kept {clean_path(path)}, because its text can be yours: {clean_path(copy)}")
+
+
+def _swap(new: Path, dest: Path, old: Path) -> None:
+    """Put new in the place of dest, which goes to old. On an error dest comes back."""
+    exists = os.path.lexists(dest)
+    if exists:
+        os.rename(dest, old)
+    try:
+        os.rename(new, dest)
+    except BaseException:
+        if exists:
+            os.rename(old, dest)
+        raise
+
+
 def _remove(path: Path) -> None:
     if path.is_symlink() or path.is_file():
         path.unlink()
@@ -546,6 +624,8 @@ def copy_skills(
     owned = {str(n) for n in _marker(tool).get("skills", []) if isinstance(n, str)}
     if any(Path(n).name != n or n in {"", "..", MARKER_DIR} for n in owned):
         raise OSError("invalid skill names in the pstack marker")
+    texts = marker.get("texts")
+    texts = dict(texts) if isinstance(texts, dict) else {}  # what the last install wrote
     installed, adopted, skipped = [], [], []
     for name in names:
         dest = base / name
@@ -564,11 +644,19 @@ def copy_skills(
                 continue
             installed.append(name)
             continue
-        _remove(dest)
-        shutil.copytree(top / "skills" / name, dest, symlinks=True)
+        with tempfile.TemporaryDirectory(prefix="new-", dir=meta) as staging:
+            new = Path(staging) / name
+            shutil.copytree(top / "skills" / name, new, symlinks=True)
+            if tool in pstack_bundle.BUNDLE_TOOLS:
+                pstack_bundle.wrap_file(new / "SKILL.md", tool)
+            digest = _digest(new)
+            _keep(dest, tool, {digest, texts.get(name)})
+            _swap(new, dest, Path(staging) / f"{name}.old")
+        texts[name] = digest
         installed.append(name)
     if not repair:
         for gone in sorted(owned - set(names)):
+            _keep(base / gone, tool, {texts.pop(gone, None)})
             _remove(base / gone)
     for name in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
         license_file = plainfile.inside(meta, meta / "LICENSE")
@@ -592,12 +680,26 @@ def copy_skills(
         "skills": owned_now,
         "catalog": len(names),
         "installed_at": stamp(now()),
+        "texts": texts,
     }
+
+    def keep_agent(path: Path, new: str) -> None:
+        digest = _hash({".": new.encode()})
+        _keep(path, tool, {digest, texts.get(path.name)})
+        texts[path.name] = digest
+
     agents_skipped: list[str] = []
     if tool in pstack_bundle.BUNDLE_TOOLS:
         owned_agents = {str(n) for n in _marker(tool).get("agents", []) if isinstance(n, str)}
         agents_skipped = pstack_bundle.write_bundle(
-            tool, source, tool_home(tool), base, installed, owned_agents, repair=repair
+            tool,
+            source,
+            tool_home(tool),
+            base,
+            installed,
+            owned_agents,
+            repair=repair,
+            keep=keep_agent,
         )
         record["agents"] = [
             name for name in pstack_bundle.AGENT_NAMES if name not in agents_skipped
@@ -801,6 +903,9 @@ def run_install(tool: str | None, yes: bool, adopt: bool = False) -> int:
         if row.tool in wanted and _row_needs_install(row, latest, available, adopt)
     ]
     if not todo:
+        if latest is None:
+            print("error: latest pstack version unknown. Retry when online.")
+            return 1
         names = ", ".join(TOOLS[t] for t in wanted)
         print(f"Nothing to do. pstack is up to date for: {names}.")
         return 0
@@ -835,11 +940,15 @@ def update_note() -> str:
         with contextlib.redirect_stdout(out):
             code = run_install(None, True)
         names = ", ".join(r.label for r in stale)
+        kept = [x for x in out.getvalue().splitlines() if x.startswith("  kept ")]
+        places = sorted({x.rsplit(": ", 1)[1].rpartition("/")[0] for x in kept})
+        copies = f" Text that can be yours is kept in {', '.join(places)}." if kept else ""
         if code == 0:
-            return f"pstack updated for {names} (user level). Restart the agent to load it.\n\n"
+            done = f"pstack updated for {names} (user level). Restart the agent to load it."
+            return f"{done}{copies}\n\n"
         error = next((x for x in out.getvalue().splitlines() if x.startswith("error:")), "")
         why = error.removeprefix("error: ")[:200] or "see `memory skills status`"
-        return f"pstack auto-update failed ({why}).\n\n"
+        return f"pstack auto-update failed ({why}).{copies}\n\n"
     except Exception:
         return ""
 

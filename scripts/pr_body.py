@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Render, validate, and set a six-section PR body (Option A).
+"""Render, validate, and set a PR body (Option A).
 
 Canonical body: text between one CURSOR_AGENT_PR_BODY_BEGIN/END pair when
 present. A single cursor.com agent footer after END is packaging, not a
-second copy. strip_agent_footer() returns the canonical six-section text.
+second copy. strip_agent_footer() returns the canonical text.
 
 Commands:
   python3 scripts/pr_body.py render PATH
@@ -44,7 +44,7 @@ def _load_check_mod():
 
 
 def strip_agent_footer(text: str) -> str:
-    """Return the canonical six-section body (markers/footer removed)."""
+    """Return the canonical body (markers/footer removed)."""
     mod = _load_check_mod()
     canonical, _packaging = mod.canonical_pr_body(text)
     # Drop leftover packaging comments if present inside the extract.
@@ -104,7 +104,7 @@ def set_body(*, pr: int, path: Path, repo: str | None = None) -> int:
         # Common on cloud agents: integration token cannot updatePullRequest.
         print(
             "pr-body: gh pr edit failed (HTTP 403 on cloud agents). "
-            "Paste the clean six-section body once via ManagePullRequest "
+            "Paste the clean body once via ManagePullRequest "
             "(it will wrap markers + footer; that is one copy under Option A). "
             "Do not paste a second copy outside the markers.",
             file=sys.stderr,

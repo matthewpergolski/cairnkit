@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from cairnkit import plainfile
@@ -136,6 +137,12 @@ def wrap_skill(text: str, tool: str) -> str:
     return f"{line}\n\n{text}"
 
 
+def wrap_file(path: Path, tool: str) -> None:
+    if path.is_file():
+        old = plainfile.read_text(path, encoding="utf-8")
+        plainfile.write_text(path, wrap_skill(old, tool), encoding="utf-8")
+
+
 def harness_doc(tool: str) -> str:
     name = "pstack_codex.md" if tool == "codex" else "pstack_opencode.md"
     return plainfile.read_text(Path(__file__).with_name(name), encoding="utf-8")
@@ -164,6 +171,7 @@ def write_bundle(
     owned_agents: set[str],
     *,
     repair: bool,
+    keep: Callable[[Path, str], None],
 ) -> list[str]:
     """Write agents and the translation doc. Return names of skipped agents."""
     folder = agents_dir(tool, home)
@@ -175,15 +183,10 @@ def write_bundle(
             skipped.append(name)
             continue
         if not repair or not dest.exists():
+            keep(dest, rendered)
             plainfile.write_text(dest, rendered, encoding="utf-8")
     for skill in owned_skills:
-        skill_file = skills / skill / "SKILL.md"
-        if skill_file.is_file():
-            plainfile.write_text(
-                skill_file,
-                wrap_skill(plainfile.read_text(skill_file, encoding="utf-8"), tool),
-                encoding="utf-8",
-            )
+        wrap_file(skills / skill / "SKILL.md", tool)
     meta = skills / ".pstack"
     meta.mkdir(parents=True, exist_ok=True)
     guide = meta / HARNESS[tool]

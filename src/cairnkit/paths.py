@@ -5,11 +5,13 @@ from __future__ import annotations
 import atexit
 import contextlib
 import functools
+import itertools
 import os
 import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -511,6 +513,14 @@ def _has_id(folder: Path, memory_id: str) -> bool:
     return holds_memory(folder) and identity is not None and identity.id == memory_id
 
 
+def _is_recorded(record: Record, folder: Path) -> bool:
+    """True for the memory with the recorded id. A copy that leaves out the dot files loses the id,
+    so a memory with none counts too, but only at the recorded place."""
+    if read_identity(folder) is None:
+        return holds_memory(folder) and folder.resolve() == record.place.resolve()
+    return _has_id(folder, record.id)
+
+
 def _same_id_folders(project: Project, record: Record) -> list[Path]:
     """The folders near the project or the old place that hold a memory with the recorded id."""
     parents = dict.fromkeys((project.home.parent, record.place.parent))
@@ -526,7 +536,7 @@ def _recorded_memory(project: Project) -> Path | None:
     record = _read_record(project)
     if record is None:
         return None
-    if _has_id(record.place, record.id):
+    if _is_recorded(record, record.place):
         return record.place
     found = _same_id_folders(project, record)
     expected = {
@@ -555,6 +565,34 @@ def _still_uses(owner: Path, memory_id: str, memdir: Path) -> bool:
     return link.is_symlink() and link.resolve() == memdir.resolve()
 
 
+def _linked_here(project: Project, memdir: Path) -> bool:
+    """True when the owner linked this project's folder to the memory.
+
+    `git add -A` in a new repo also adds the link. Such a link is older than the git folder. One
+    that came with a repo is newer, because git writes it after it makes its folder.
+    """
+    link = project.home / LINK_NAME
+    if not link.is_symlink() or link.resolve() != memdir.resolve():
+        return False
+    if _owner_put(project, link):
+        return True
+    try:
+        made = (project.common_dir / "description").stat()  # written once, by `git init`
+        info = link.lstat()
+    except OSError:
+        return False
+    return _mine(info) and info.st_mtime_ns < made.st_mtime_ns
+
+
+def owns(project: Project, identity: Identity, memdir: Path) -> bool:
+    """True when the owner line names this project. Its folder can have got a git folder, or have
+    lost it, since the line was written."""
+    owner = identity.owner
+    if owner is None or owner == project_key(project):
+        return owner is not None
+    return _repo_of(owner) == project.home.resolve() and _linked_here(project, memdir)
+
+
 def owner_state(project: Project, memdir: Path) -> tuple[str, Path | None]:
     """Whose memory this is: (OURS, None), (COPY, owner), (ANOTHER, owner, when known) or
     (UNCLAIMED, the owner that left).
@@ -565,7 +603,7 @@ def owner_state(project: Project, memdir: Path) -> tuple[str, Path | None]:
     """
     identity = read_identity(memdir)
     here = project_key(project)
-    if identity is None or identity.owner == here:
+    if identity is None or owns(project, identity, memdir):
         return OURS, None
     if identity.owner and _still_uses(identity.owner, identity.id, memdir):
         record = _read_record(project)
@@ -788,15 +826,98 @@ def enclosing_trees(folder: Path) -> list[Path]:
         here = Path(top).parent
 
 
-def default_memory_dir(project: Project) -> Path:
+def _default_places(project: Project) -> Iterator[Path]:
+    """The folders that a memory with no stated place can have, by name, in order."""
     home = project.home
     if project.bare:
         # In the layout proj/.bare the worktrees sit beside it, and proj names the project.
         stem = home.parent.name if home.name.startswith(".") else home.name.removesuffix(".git")
-        return home.parent / f"{stem}.memory"
-    sibling = home.parent / f"{home.name}.memory"
-    if holds_memory(sibling):
-        return sibling
+        base = home.parent / f"{stem}.memory"
+    else:
+        sibling = home.parent / f"{home.name}.memory"
+        if holds_memory(sibling):
+            yield sibling
+        base = _place_outside_trees(home, sibling)
+    yield base
+    stem = base.name.removesuffix(".memory")
+    yield base.with_name(f"{stem}-own.memory")
+    for number in itertools.count(2):
+        yield base.with_name(f"{stem}-own-{number}.memory")
+
+
+def _is_ours(project: Project, folder: Path) -> bool:
+    """True when something shows that a memory found only by its name is this project's.
+
+    A deleted or a renamed project can leave its memory beside a new one with the same name. The
+    proof is this folder's own link, this repo's record, a shared root commit, or the line that
+    each setup since 0.3.0 writes in this repo's exclude file. An owner that still uses the memory
+    is proof against it.
+    """
+    identity = read_identity(folder)
+    owner = identity.owner if identity else None
+    if owner is None:
+        if _linked_here(project, folder):
+            return True
+    elif owner != project_key(project):
+        if owns(project, identity, folder):
+            return True
+        if _still_uses(owner, identity.id, folder):
+            return False
+    record = _read_record(project)
+    if record:
+        return _is_recorded(record, folder)
+    if identity and identity.roots:
+        ours = root_commits(project)
+        if ours & identity.roots:
+            return True
+        if ours:
+            return False
+    return _was_set_up(project)
+
+
+def _was_set_up(project: Project) -> bool:
+    """True when `memory init` ran in this repo. A new repo or a fresh clone has no such line."""
+    if project.common_dir is None:
+        return False
+    try:
+        lines = plainfile.read_text(project.common_dir / "info" / "exclude").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return LINK_NAME in lines
+
+
+def _default_place(project: Project) -> tuple[Path, list[Path]]:
+    """The first default place that is free or ours, and the memories before it that are not."""
+    unproven: list[Path] = []
+    for place in _default_places(project):
+        if not holds_memory(place) or _is_ours(project, place):
+            return place, unproven
+        if place not in unproven:
+            unproven.append(place)
+    raise AssertionError("the places do not end")
+
+
+def default_memory_dir(project: Project) -> Path:
+    return _default_place(project)[0]
+
+
+def unproven_memories(project: Project) -> list[Path]:
+    """Memories under this project's name that nothing shows to be its own. None is read."""
+    return _default_place(project)[1]
+
+
+def unproven_note(folders: list[Path], start: bool = True) -> str:
+    """One line: where the older notes are, how to take them, and how to start empty."""
+    places = " and ".join(clean_path(folder) for folder in folders)
+    commands = " or ".join(f"`memory init --path {shell_word(folder)}`" for folder in folders)
+    empty = " To start empty: `memory init`." if start else ""
+    return (
+        f"Older notes are at {places}. Nothing shows that they belong to this project, so they "
+        f"are not used here. To take them: {commands}.{empty} An agent asks the person first."
+    )
+
+
+def _place_outside_trees(home: Path, sibling: Path) -> Path:
     trees = enclosing_trees(home.parent)
     if not trees or not os.access(trees[-1].parent, os.W_OK):
         return sibling
@@ -813,20 +934,23 @@ class LostMemory:
     gone: Path | None
     found: list[Path]
     default: Path
+    unproven: list[Path] = field(default_factory=list)
 
 
 def lost_memory(project: Project) -> LostMemory | None:
     """Read only. None means that nothing shows that this project had a memory.
 
     `gone` is proof that it had one. `found` alone is only a folder that could be its memory.
+    `unproven` is a memory under this project's own name that can be another project's.
     """
     record = _read_record(project)
     gone = _dangling_target(project) or (record.place if record else None)
     found = _same_id_folders(project, record) if record else []
     found = found or _earlier_memories(project)
-    if gone is None and not found:
+    default, unproven = _default_place(project)
+    if gone is None and not found and not unproven:
         return None
-    return LostMemory(gone, found, default_memory_dir(project))
+    return LostMemory(gone, found, default, unproven)
 
 
 def earlier_note(found: list[Path]) -> str:
@@ -848,6 +972,8 @@ def beside_line(project: Project, memdir: Path) -> str | None:
 
 def lost_note(lost: LostMemory) -> str:
     """Say what is known and the one command that is needed."""
+    if lost.gone is None and lost.unproven:
+        return unproven_note([*lost.unproven, *lost.found])
     if lost.gone is None:
         return f"{earlier_note(lost.found)} If not, run `memory init`."
     # A bare init would hide a memory that this project is known to have.

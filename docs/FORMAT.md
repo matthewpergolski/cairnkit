@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.5.1. It also includes the changes under
+language. It describes version 0.6.0. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -22,11 +22,19 @@ The memory folder is the first of these:
    A relative path is relative to the home. `~` is expanded;
 4. the folder that a `memory-bank` link resolves to, when it holds `facts/`. The link of the
    main checkout goes first;
-5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, or
+5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, where a
+   memory with no id counts too, or
    directly in the parent of the home or of the recorded path, when it is the only folder there
    with that id and its name is the recorded name, `<name of home>.memory` or the default name;
 6. the `.memory-path` target that does not exist yet;
-7. the default: `<parent of home>/<name of home>.memory`.
+7. the default: `<parent of home>/<name of home>.memory`. A folder there that holds `facts/`
+   counts only when something shows that it is this project's: the home's own `memory-bank` link
+   reaches it (one that git tracks counts here only when it is older than the git folder); its id
+   is the one in this repo's record, or it has no id and is at the recorded path; or, with no
+   record, it shares a root commit with this repo, or its root commits are not known on one side
+   and `info/exclude` has the line `memory-bank`. It never counts while another owner still uses
+   it. When it does not count, the default is the first of `<name>-own.memory`,
+   `<name>-own-2.memory` and so on that is free or this project's. A load names each skipped folder.
 
 A `.memory-path` or a `memory-bank` link counts only when the current user owns it and git does
 not track it. A tracked one is skipped, and the load and `memory check` show a line for each.
@@ -50,7 +58,11 @@ the absolute path of the common git folder that wrote the file.
 `.identity` in the memory folder has three lines: a random id, the project's root commits
 separated by spaces, and the owner: the absolute path of the owner's common git folder, or of
 the folder of a project with no git. Neither file holds a time. A file with fewer lines is from
-an earlier version, and the next load adds the line when the memory is this project's.
+an earlier version, and the next load adds the line when the memory is this project's. A memory
+made before the first commit has no root commits, and a later load adds them.
+
+A folder that gets a git folder, or loses it, stays the same owner while its link reaches the
+memory. The next load writes the new owner line.
 
 A memory belongs to another project when its owner still exists and that owner's record names
 the memory at this folder, or when its owner is gone and its root commits share none with this
@@ -446,6 +458,8 @@ such field, it loads when `writer` is the current writer.
 ```toml
 auto_tidy = "auto"            # "auto", "report" (only say), "on" (retire) or "off"
 docs_stories = "auto"         # "auto" (the stop asks), "board" (a card) or "off"
+thoughts = false              # true enables one linked decision or trap after a file read (docs/thoughts.md)
+proactive_recall = false      # true enables one relevant decision or trap at a prompt
 skills_check = true           # false: skip pstack setup on init and advisory on status and migrate
 skills_auto_update = false    # true: session start updates pstack where it is installed (user level)
                               # (adds no tool; does not --adopt same-named folders)
@@ -604,25 +618,34 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 
 | Agent | File | Events and hook events |
 |---|---|---|
-| Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
-| Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. |
+| Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact\|new\|load`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
+| Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. The start matcher omits the Grok sources `new` and `load`. |
 | Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
-| Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
+| Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete|Read`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 
-A JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
+Antigravity CLI uses a named `cairnkit` group in `.agents/hooks.json`.
+Its `SessionStart` list contains the command directly. A start needs a
+conversation ID and a workspace path matching the checkout root. The reply
+places lookup context in `injectSteps[].systemMessage.systemMessage`.
+The adapter ignores `lastUserInput` and records no owner evidence.
+Its `PreInvocation` list (timeout 10) runs `pre-invocation`. With `thoughts = true`, the hook reads the
+files of the last step from the end of the session log and replies in the same form.
+
+For the table above, a JSON entry has the shape `{"matcher": ..., "hooks": [{"type": "command", "command":
 CMD, "timeout": N}]}`, except in Cursor, where an entry is `{"command": CMD, "timeout":
-N}`. A hook entry belongs to the tool when its command holds `cairnkit hook`, or the
-old `project_memory hook`. Install first removes the entries that belong to the tool,
+N}`. A hook entry belongs to the tool when its command runs `-m cairnkit hook`, or the
+old `-m project_memory hook`. Other text in the file, such as a permission, does not count. Install first removes the entries that belong to the tool,
 then adds new ones, so a hook is never written twice. Other entries stay.
 
 Pi and OpenCode load code, so the tool owns one generated file for each. The first
-line holds `cairnkit hook`. A file with that path and without that text is not
+line holds `cairnkit hook`. A file with that path and another first line is not
 changed.
 
 | Agent | File | Tool events and hook events |
 |---|---|---|
-| Pi | `.pi/extensions/cairnkit.ts` | `session_start` and `session_compact`: `session-start`, held until the next prompt. `before_agent_start`: `prompt`, then returns a hidden message with the held load and the news. `tool_call` for `bash`: `before-shell`, and a reply returns `{ block: true, reason }`. `tool_result` for `bash`: `after-shell`. `agent_end`: `stop`, sent once as a follow-up that starts a turn. |
-| OpenCode | `.opencode/plugins/cairnkit.js` | `session.created` and `session.compacted`: `session-start`, sent with `noReply`. `session.idle`: `stop`, sent once as a prompt. `tool.execute.before` for `bash`: `before-shell`, and a reply is thrown as an error, which stops the call. `tool.execute.after` for `bash`: `after-shell`, sent with `noReply`. |
+| Pi | `.pi/extensions/cairnkit.ts` | `session_start` and `session_compact`: `session-start`, held until the next prompt. `before_agent_start`: `prompt`, then returns a hidden message with the held load and the news. `tool_call` for `bash`: `before-shell`, and a reply returns `{ block: true, reason }`. `tool_result` for `bash` and `read`: `after-shell`. `agent_end`: `stop`, sent once as a follow-up that starts a turn. |
+| OpenCode 2 | `.opencode/plugins/cairnkit.js` | The default export registers a `context` hook. It checks the session directory and calls `prompt` with source `opencode-context` for lookup only. An `execute.after` hook for `read` calls `prompt` with source `opencode-read` and adds the reminder to the read's result. |
+| OpenCode 1 | `.opencode/plugins/cairnkit.js` | `session.created` and `session.compacted`: `session-start`, sent with `noReply`. `session.idle`: `stop`, sent once as a prompt. `tool.execute.before` for `bash`: `before-shell`, and a reply is thrown as an error, which stops the call. `tool.execute.after` for `bash`: `after-shell`, sent with `noReply`. `tool.execute.after` for `read`: `after-shell`, added to the read's output. |
 
 ### `tool-version.json`
 
@@ -902,7 +925,7 @@ search the memory, or ask the person.
 | Agent | Sees a command failure |
 |---|---|
 | Claude Code | Yes. `PostToolUseFailure` runs `memory hook after-shell`. `PostToolUse` fires only on a success. |
-| Codex | Yes. `PostToolUse` fires for each result. The exit code is in the text of the result. |
+| Codex | Yes. `PostToolUse` fires for each result. The exit code is in the session log that the hook names. With no record there, the outcome is unknown. |
 | Cursor | Yes. `postToolUseFailure` and `postToolUse` run `memory hook after-shell`. |
 | Grok Build | The same events as Claude Code. Not checked in a real run. |
 | Pi | Yes, for `bash`, from `tool_result`. Not checked in a real run. |

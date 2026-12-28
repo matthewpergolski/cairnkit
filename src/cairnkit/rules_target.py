@@ -18,6 +18,7 @@ from pathlib import Path
 from cairnkit import markers, plainfile
 from cairnkit.harness_local import TARGETS as HARNESS_TARGETS
 from cairnkit.instructions import PAIRS
+from cairnkit.store import changing
 
 LOCAL = "CLAUDE.local.md"
 OLD_LOCAL = "AGENTS.local.md"
@@ -85,11 +86,21 @@ def needs_import(root: Path, rel: str) -> bool:
     return IMPORT not in (line.strip() for line in _text(local).splitlines())
 
 
+def loop_steps(roots: list[Path]) -> list[str]:
+    """One line for each rules file that no command can read or change."""
+    return [
+        f"skip {root / name}: it is a link that leads to itself. Remove or fix the link, then run "
+        "this command again."
+        for root in roots
+        for name in loops(root)
+    ]
+
+
 def add_import(path: Path) -> None:
     """Put the import and a blank line at the top, before any text that is already there."""
-    plainfile.write_text(
-        path, f"{IMPORT}\n\n" + plainfile.read_text(path, encoding="utf-8"), encoding="utf-8"
-    )
+    with changing(path):
+        old = plainfile.read_text(path, encoding="utf-8")
+        plainfile.write_text(path, f"{IMPORT}\n\n{old}", encoding="utf-8")
 
 
 def present(root: Path) -> list[str]:

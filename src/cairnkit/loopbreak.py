@@ -9,7 +9,8 @@ Each agent reports a failure in its own way (checked against its public docs):
 - Claude Code: `PostToolUse` fires only on success. `PostToolUseFailure` fires on a failure.
 - Grok Build: tool events use `hookEventName`, `toolName` and `toolInput`.
 - Cursor: `postToolUse` fires on a success. `postToolUseFailure` fires on a failure.
-- Codex: `PostToolUse` fires for each result. The exit code is in the text of the result.
+- Codex: `PostToolUse` fires for each result and holds only the output. The exit code is in the
+  session log that the payload names, which Codex 0.180.0 writes before it runs the hook.
 - Pi and OpenCode: the generated adapter names the event from the exit status, with an empty
   response.
 - Gap: a generic agent, or any agent with no hook adapter, cannot report a command. Stop still
@@ -18,8 +19,10 @@ Each agent reports a failure in its own way (checked against its public docs):
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -93,6 +96,36 @@ def observe(memory: Memory, command: str, *, ok: bool) -> str | None:
         return None
 
 
+CODEX_LOG_TAIL = 2 * 1024 * 1024  # one record holds the whole output of its command
+
+
+def codex_run(payload: dict) -> dict:
+    """What Codex wrote in its session log about this command, or an empty dict."""
+    path, call = payload.get("transcript_path"), payload.get("tool_use_id")
+    if not isinstance(path, str) or not isinstance(call, str) or not call:
+        return {}
+    try:
+        with os.fdopen(plainfile.open_fd(path), "rb") as file:
+            file.seek(max(0, os.fstat(file.fileno()).st_size - CODEX_LOG_TAIL))
+            lines = file.read(CODEX_LOG_TAIL).splitlines()
+    except OSError:
+        return {}
+    for line in reversed(lines):
+        if b'"CommandExecution"' not in line or call.encode() not in line:
+            continue
+        with contextlib.suppress(ValueError):  # the tail can start inside a line
+            match json.loads(line):
+                case {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "item_completed",
+                        "item": {"type": "CommandExecution", "id": str(ran)} as run,
+                    },
+                } if ran == call:
+                    return run
+    return {}
+
+
 EXIT_TEXT = re.compile(r"(?i)exit(?:ed)?(?: with)?(?: code)?[: ]+(-?\d+)")
 
 
@@ -108,11 +141,15 @@ def shell_command(payload: dict) -> str:
     )
 
 
-def command_from_payload(payload: dict) -> tuple[str, bool] | None:
+def command_from_payload(payload: dict, agent: str = "") -> tuple[str, bool] | None:
     """Extract (command, ok) from a hook payload. Return None when the outcome is not known."""
     if not isinstance(payload, dict):
         return None
     shell = shell_command(payload)
+    if agent == "codex":
+        # The output can quote any exit code, and it is empty after some failures.
+        code = codex_run(payload).get("exit_code") if shell else None
+        return (shell, code == 0) if isinstance(code, int) else None
     command = shell or normalize_command(payload.get("tool_name") or payload.get("toolName") or "")
     if not command:
         return None

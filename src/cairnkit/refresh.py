@@ -114,6 +114,16 @@ def _holds(path: Path, *marks: str) -> bool:
     return any(mark in text for mark in marks)
 
 
+def _agent_text(path: Path) -> str:
+    """What is ours in an agent hook file. Empty when it holds no memory hook."""
+    try:
+        return adapters.our_text(
+            path, plainfile.read_text(path, encoding="utf-8", errors="replace")
+        )
+    except OSError:
+        return ""
+
+
 def _has_block(path: Path) -> bool:
     """True when a git hook holds a start or an end marker, new or old."""
     return _holds(path, *(mark for pair in githook.PAIRS for mark in pair))
@@ -138,8 +148,7 @@ def _agents(project: Project, linked: bool = False) -> dict[str, list[Path]]:
         holders = [
             c
             for c in project.checkouts
-            if _holds(c / adapter.rel, *adapters.MARKS)
-            and (linked or not adapters.behind_link(c, adapter.rel))
+            if _agent_text(c / adapter.rel) and (linked or not adapters.behind_link(c, adapter.rel))
         ]
         if holders:
             found[name] = holders
@@ -206,12 +215,15 @@ def wrote_files(project: Project, memdir: Path) -> bool:
 
 
 def _hook_texts(project: Project) -> list[str]:
-    """The text of each git hook and agent hook file that holds memory's hooks."""
+    """The text of each git hook that holds memory's hooks, and our part of each agent file."""
     folder = githook.hooks_dir(project) if project.is_git else None
     hooks = [folder / hook for hook in _local_hooks(project)] if folder else []
-    files = hooks + [c / adapters.ADAPTERS[n].rel for n, hs in _agents(project).items() for c in hs]
-    texts = []
-    for path in files:
+    texts = [
+        _agent_text(checkout / adapters.ADAPTERS[name].rel)
+        for name, holders in _agents(project).items()
+        for checkout in holders
+    ]
+    for path in hooks:
         with contextlib.suppress(OSError):
             texts.append(plainfile.read_text(path, encoding="utf-8", errors="replace"))
     return texts
@@ -344,6 +356,7 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
             steps.append(f"update the rules block in {path}")
         elif result == "broken":
             broken.append(path)
+    steps += rules_target.loop_steps(project.checkouts)
     for name, holders in _agents(project, linked=True).items():
         steps += adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=holders)
     patterns = guard_patterns(project, flag)

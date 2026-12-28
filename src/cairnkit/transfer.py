@@ -273,16 +273,19 @@ def run_export(memory: Memory, output: str | None, include_ended: bool, force: b
         raise Refused(f"{path} is a link. Name the file itself.")
     _refuse_tracked(path)
     try:
-        fh = plainfile.open_write(
-            path, "w", encoding="utf-8", follow=False, new=not force, perms=0o600
-        )
+        if force:  # the old export stays when the write fails
+            plainfile.write_text(path, text, encoding="utf-8", follow=False, perms=0o600)
+        else:
+            fh = plainfile.open_write(
+                path, "w", encoding="utf-8", follow=False, new=True, perms=0o600
+            )
+            with fh:
+                os.fchmod(fh.fileno(), 0o600)
+                fh.write(text)
     except FileExistsError:
         raise Refused(f"{path} exists. Add --force to replace it.") from None
     except OSError as exc:
         raise Refused(f"cannot write {path}: {exc.strerror or exc}") from None
-    with fh:
-        os.fchmod(fh.fileno(), 0o600)
-        fh.write(text)
     print(f"wrote {clean_path(path)}")
     print(READER_NOTE)
     return 0

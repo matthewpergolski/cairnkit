@@ -7,9 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+### Added
+
+- `thoughts = true` recalls a linked decision or trap after an agent reads a file. See `docs/thoughts.md` for each app.
+- `memory update --skills` also updates installed copies of pstack. Add `--dry-run` to preview both.
+- `proactive_recall = true` brings back one relevant decision or trap during a task.
+- `memory mcp --project /absolute/path` serves read-only search and lookup over stdio.
+- Antigravity CLI gets an experimental session-start hook and native Scrum and pstack skills.
+
+### Fixed
+
+- A new project in a folder that another project used before starts with its own memory. One line names the older notes and the command that takes them.
+- `memory init` in a new project under the old name of a renamed one makes a separate memory, as long as the renamed one still uses the first.
+- A plain folder that becomes a git repository keeps its memory, also in `memory mcp`.
+- A memory folder that lost its `.identity` file is found again at the place that the repo recorded.
+- After a `memory init` that stopped halfway in a git repository, the same command goes on in the memory that it began, when no older notes are beside it.
+- The commit check refuses a memory folder inside the repo also when its name is not ASCII.
+- A file of your own at the place of the Pi or OpenCode plugin stays as it is, also when its first line names cairnkit hooks. A byte order mark does not turn a generated file into your own.
+- `memory hooks uninstall` says when a plugin file stays because it has text above the first line that cairnkit wrote.
+- A Claude Code settings file that is not valid JSON no longer removes the Grok Build hook file. The install names the broken file.
+- A write that fails, such as on a full disk, no longer leaves a settings file, a Git hook, the exclude file or a rules file empty. The error names the file, two memory commands at once keep both changes, and an empty settings file is not taken for a new one.
+- A hook entry in a form that cairnkit does not know stays in the settings of Claude Code, Codex and Grok Build. When it keeps an app from being connected, the install and the next session start say so.
+- `memory init` writes no Git hook through a link that leads out of the Git folder, and a hook that you switched off stays off. The setup says what does not run.
+- An update of the pstack skills or agent files copies text that it does not know to `pstack-kept` first, beside the skills folder, and names each copy.
+- The temporary file of a write never has wider rights than the file that it replaces.
+- A rules file that is a link to itself gives a message in `memory init --refresh` and `memory hooks uninstall`, and no Python error. `memory init` replaces such a `memory-bank` link.
+- The uninstall steps in the README first find the memory folder in use, look for other projects that use it, and move it away in a way that can be undone. They also cover MCP clients, the Scrum skill, the pstack agent files and the notes from before cairnkit.
+- When Grok Build has no hooks here, a session start asks the agent to tell the person once, with the command that connects them.
+- A permission or another text that names a cairnkit hook no longer counts as a connected agent, so Grok Build keeps its hooks.
+- Connecting Claude Code removes the Grok Build hook file only where it writes its own.
+- Grok Build can start and resume memory through the shared Claude Code hook.
+- Grok Build keeps a matching reminder when a prompt arrives before startup finishes.
+- Antigravity CLI recognizes an absolute alias for the same checkout on macOS.
+- OpenCode 2 receives project context and optional prompt recall. It supports lookup only.
+- The OpenCode evaluation uses the project working directory so OpenCode 2 can start.
+
 ### Changed
 
+- The labels of the apps say what was tested. Codex, Cursor CLI, Pi and OpenCode 2 ran in the real app with a scripted model. OpenCode 1 and Antigravity CLI stay experimental.
+- The pull request form has nine headings, and the check names each one that is missing or empty.
 - The Grok Build row in Supported agents records hooks checked against Grok Build 1.0.104 and a live Grok Build CLI test that worked.
+
+### Known limits
+
+- On a Mac, a write by cairnkit does not keep the Finder tags and the access list (ACL) of a file. The usual rights stay.
 
 ## [0.5.1] - 2026-12-17
 

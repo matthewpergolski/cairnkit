@@ -565,7 +565,7 @@ def _say_install(project: Project, would: str) -> None:
     """Name what the install step reaches, in the plan as well as in the run."""
     if not hooks_cmd.INSTALL_ON_INIT:
         return
-    names = [name for name in adapters.detect(project) if name != "generic"]
+    names = [name for name in hooks_cmd.to_connect(project) if name != "generic"]
     if names:
         print(
             f"{would}connect the agent tools ({', '.join(names)}) in this checkout: "

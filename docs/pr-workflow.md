@@ -9,12 +9,12 @@ ManagePullRequest. That tool wraps the description once:
 
 ```text
 <!-- CURSOR_AGENT_PR_BODY_BEGIN -->
-…six sections…
+…the body…
 <!-- CURSOR_AGENT_PR_BODY_END -->
 <div>…cursor.com Open in Web / Open in Cursor footer…</div>
 ```
 
-If someone pastes the six sections again outside that wrap, GitHub shows two
+If someone pastes the body again outside that wrap, GitHub shows two
 copies. That is the failure mode this workflow prevents.
 
 ## Option A (chosen): one canonical copy inside the markers
@@ -31,25 +31,35 @@ The check fails when:
 Markers alone do not fail. A single footer alone does not fail.
 
 On any later replace, strip markers and footer first. Validate the clean
-six-section text. Set that clean text once. If ManagePullRequest wraps it
+text. Set that clean text once. If ManagePullRequest wraps it
 again, you still have one copy inside the markers.
 
 ## 1. Write the full body first
 
-Use exactly six nonempty second-level sections in order. Comments and
-headings in code samples do not count. CI checks the title and the full
+Use the nine second-level headings below, in this order. Write text under each
+one. Comments and headings in code samples do not count. CI checks the title and the full
 description for explicit authorship credits, including text after the
 markers. Commit subjects and messages use the same check. You can name a
 product to explain what the change does.
 
-Write the six sections before you open the PR:
+Write all sections before you open the PR:
 
-1. TL;DR
-2. How it works (with a mermaid diagram)
-3. Summary
-4. Files changed
-5. How to test (Unit / Smoke / End-to-end)
-6. Review
+1. **TL;DR**: what a person can see or do after the merge.
+2. **Why**: the goal, and the problem that the change solves.
+3. **How it works**: a mermaid diagram, and one sentence that says what to notice.
+4. **Summary**: what changed, and what was left alone on purpose.
+5. **Subjective calls**: each choice that a person could make another way, with its reason.
+6. **Files changed**: the files, grouped by purpose.
+7. **How to test**: one line each for `Unit:`, `Smoke:` and `End-to-end:`.
+8. **Review**: each finding and its answer, and the head sha.
+9. **Not verified, and what needs a yes**: what no check covered, and what the owner must
+   approve first.
+
+Where there is little to say, `None.` or one sentence is enough. How it works, How to test
+and Review always need the parts named above.
+
+The repository is public. Give the reason under Why in general words. Do not write private
+quotes, names or paths.
 
 Do not leave Pending, TBD, TODO, or "paste the body" notes.
 
@@ -66,7 +76,7 @@ PR_HEAD_SHA=$(git rev-parse HEAD) python3 scripts/pr_body.py set --pr N --file P
 
 That runs `gh pr edit N --body-file` for a full replace.
 
-If `gh` returns 403, paste the clean six-section body once through
+If `gh` returns 403, paste the clean body once through
 ManagePullRequest. Do not paste a second copy. The tool will add markers and
 the cursor.com footer around that one body.
 
@@ -88,7 +98,7 @@ Do not call the PR ready until review finishes.
 
 ## 5. Replace only the Review section
 
-After review, keep the first five sections.
+After review, keep the other sections.
 
 Replace only `## Review` with fixed / accepted / rejected findings.
 

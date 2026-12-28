@@ -281,23 +281,33 @@ def _timeouts_in(value, found):
 
 
 def test_each_budget_is_under_the_shortest_timeout_of_each_adapter(repo, mem, capsys):
-    for agent in ("claude", "codex", "cursor", "grok", "pi", "opencode"):
-        assert main(["hooks", "install", "--agent", agent]) == 0
     found: list = []
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    # Read it now, because Claude Code's file replaces it.
+    _timeouts_in(json.loads((repo / ".grok/hooks/cairnkit.json").read_text()), found)
+    assert found
+    for agent in ("claude", "codex", "cursor", "pi", "opencode", "antigravity"):
+        assert main(["hooks", "install", "--agent", agent]) == 0
     for rel in (
         ".claude/settings.local.json",
         ".codex/hooks.json",
         ".cursor/hooks.json",
-        ".grok/hooks/cairnkit.json",
+        ".agents/hooks.json",
     ):
         _timeouts_in(json.loads((repo / rel).read_text()), found)
     events = {event for event, _ in found}
     assert {"session-start", "stop", "after-shell", "prompt", "subagent-start"} <= events
+    assert "pre-invocation" in events
+    assert deadline.COMMAND_BUDGET["pre-invocation"] <= 3  # it runs before every model call
     for event, limit in found:
         assert deadline.COMMAND_BUDGET[event] < limit, event
     shortest = min(limit for _, limit in found)
     for command in ("add", "change", "keep", "purge"):
         assert deadline.COMMAND_BUDGET[command] + store.WRITE_LOCK_FLOOR < shortest
     for rel in (".pi/extensions/cairnkit.ts", ".opencode/plugins/cairnkit.js"):
-        millis = {int(m) for m in re.findall(r"timeout: (\d+)", (repo / rel).read_text())}
-        assert max(deadline.COMMAND_BUDGET.values()) * 1000 < min(millis)
+        text = (repo / rel).read_text()
+        for function in ("hook", "hookBeside"):  # each has one timeout for all its events
+            [millis] = re.findall(rf"function {function}\(.*?timeout: (\d+)", text, re.DOTALL)
+            sent = re.findall(rf"(?<![.\w]){function}\(\s*\"([\w-]+)\"", text)
+            assert sent
+            assert max(deadline.COMMAND_BUDGET[event] for event in sent) * 1000 < int(millis)
