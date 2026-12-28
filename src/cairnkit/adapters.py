@@ -946,6 +946,33 @@ LINK_SKIP = (
 )
 
 
+# Not `git rm --cached`: the file is then ignored, and git replaces an ignored file with no question
+# at a switch to a branch that still holds it. It never does that to an uncommitted change.
+TRACKED_SKIP = (
+    "skip {path}: it is tracked by git. The tool writes no tracked file.{other} To connect this "
+    "agent, add these hooks to that file by hand, {place}, and leave the change "
+    "uncommitted, because it is for this machine only: {hooks}"
+)
+TRACKED_CODE_SKIP = (
+    "skip {path}: it is tracked by git. The tool writes no tracked file.{other} Keep a copy of the "
+    "file if you changed it: after the next step, git replaces or deletes it with no question at a "
+    "switch to or from a branch that still holds it. To connect this agent, run "
+    "`git rm --cached {rel}` in that checkout, commit that, then run `memory hooks install`, and "
+    "again after such a switch."
+)
+TRACKED_NOT_OURS_SKIP = (
+    "skip {path}: it is tracked by git, and the file is not ours. To connect this agent, move the "
+    "file to another name with `git mv`, commit that, then run `memory hooks install`."
+)
+OTHER_SETUP = " It holds memory hooks of another setup or version, and they may not run here."
+TRACKED_STAYS = (
+    "skip {path}: it is tracked by git. The tool writes no tracked file. The memory hooks in it "
+    "may still run. To remove them, take them out by hand."
+)
+NOT_OURS_SKIP = (
+    "skip {path}: the file is not ours. To connect this agent, move the file to another name, "
+    "then run `memory hooks install`."
+)
 TEXT_ABOVE_SKIP = (
     "skip {path}: it has text above the first line that cairnkit wrote, so the tool does not "
     "change or delete it. The hooks in it still run. Delete the file to remove them, or take out "
@@ -984,7 +1011,7 @@ def _apply_code(path: Path, text: str, checkout: Path, install: bool, dry_run: b
         return [TEXT_ABOVE_SKIP.format(path=path)]
     if install:
         if old is not None and not _generated(old):
-            return [f"skip {path}: the file is not ours"]
+            return [NOT_OURS_SKIP.format(path=path)]
         if old == text:
             return []
         if not dry_run:
@@ -997,6 +1024,38 @@ def _apply_code(path: Path, text: str, checkout: Path, install: bool, dry_run: b
     return [f"remove {path}"]
 
 
+def _hook_commands(data: dict) -> list[str]:
+    return _commands([data.get("hooks"), data.get("cairnkit")])
+
+
+def is_connected(name: str, checkout: Path) -> bool:
+    """True when the file of this app holds the hooks that this install writes.
+
+    A file that git tracks can hold the hooks of someone else, with a Python that is not here.
+    """
+    adapter = ADAPTERS[name]
+    path = checkout / adapter.rel
+    try:
+        if isinstance(adapter, FileAdapter):
+            text = plainfile.read_text(path, encoding="utf-8")
+            return text == adapter.render() or _changed_above(text)
+        return set(_hook_commands(adapter.add({}))) <= set(_hook_commands(_read(path)))
+    except (OSError, UnicodeDecodeError, BadConfig):
+        return False
+
+
+def _tracked_skip(path: Path, adapter: Adapter) -> str:
+    ours = holds_ours(path)
+    other = OTHER_SETUP if ours else ""
+    if not isinstance(adapter, FileAdapter):
+        place = "in place of the memory hooks in it" if ours else "beside what it holds"
+        hooks = json.dumps(adapter.add({}))
+        return TRACKED_SKIP.format(path=path, other=other, place=place, hooks=hooks)
+    if path.exists() and not ours:
+        return TRACKED_NOT_OURS_SKIP.format(path=path)
+    return TRACKED_CODE_SKIP.format(path=path, other=other, rel=adapter.rel)
+
+
 def _apply_file(
     project: Project, adapter: FileAdapter, install: bool, dry_run: bool, checkouts
 ) -> list[str]:
@@ -1006,7 +1065,10 @@ def _apply_file(
     for checkout in project.checkouts if checkouts is None else checkouts:
         path = checkout / adapter.rel
         if is_tracked(project, adapter.rel, checkout):  # each checkout has its own index
-            steps.append(f"skip {path}: it is tracked by git. The tool writes no tracked file.")
+            if not install:
+                steps += [TRACKED_STAYS.format(path=path)] if holds_ours(path) else []
+            elif not is_connected(adapter.name, checkout):
+                steps.append(_tracked_skip(path, adapter))
             continue
         untracked = True
         if behind_link(checkout, adapter.rel):
@@ -1069,12 +1131,10 @@ def apply(
     for checkout in project.checkouts if checkouts is None else checkouts:
         path = checkout / adapter.rel
         if is_tracked(project, adapter.rel, checkout):  # each checkout has its own index
-            if install:
-                commands = " ; ".join(dict.fromkeys(_commands(adapter.add({}))))
-                steps.append(
-                    f"skip {path}: it is tracked by git. The tool writes no tracked file. "
-                    f"Add the hooks by hand in a file that git ignores. Commands: {commands}"
-                )
+            if not install:
+                steps += [TRACKED_STAYS.format(path=path)] if holds_ours(path) else []
+            elif not is_connected(name, checkout):
+                steps.append(_tracked_skip(path, adapter))
             continue
         untracked = True
         if behind_link(checkout, adapter.rel):

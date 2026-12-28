@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - OpenCode 2 waits for cairnkit only at the first model request and after a change, not at each request. With `proactive_recall`, it also asks at each new prompt.
+- Setup names an app as connected only when its file holds the hooks of this install. For each other app it says why not, and what to do.
 
 ## [0.6.0] - 2026-12-28
 

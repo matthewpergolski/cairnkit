@@ -154,12 +154,58 @@ def sync_guard_only(project: Project, flag: str | None) -> None:
         print(clean_path(step))
 
 
+def _reach(name: str, targets: list[Path], steps: list[str], dry_run: bool) -> int:
+    """In how many of these checkouts the app runs our hooks after this run."""
+    rel = adapters.ADAPTERS[name].rel
+    return sum(
+        adapters.is_connected("claude", checkout)
+        if name == "grok" and _claude_hooks(checkout)
+        else adapters.is_connected(name, checkout)
+        or (dry_run and f"write {checkout / rel}" in steps)
+        for checkout in targets
+    )
+
+
+GROK_SKIP = (
+    "skip grok: it uses Claude Code's hooks, and those are not connected here. "
+    "`memory hooks install --agent grok` connects it."
+)
+GROK_OTHER_SKIP = (
+    "skip grok: it runs the hooks in {path}. Those are of another setup or version, and they may "
+    "not run here. `memory hooks install --agent claude` puts them right, or says what to do."
+)
+
+
+def _grok_skips(targets: list[Path]) -> list[str]:
+    """Why Grok is not connected where Claude Code's file has hooks. It gets no file of its own
+    there, because each hook would run twice where both work."""
+    return [
+        GROK_OTHER_SKIP.format(path=checkout / adapters.ADAPTERS["claude"].rel)
+        for checkout in targets
+        if _claude_hooks(checkout) and not adapters.is_connected("claude", checkout)
+    ]
+
+
+def _print_missing(missing: list[str]) -> None:
+    if missing:
+        print(f"Not connected: {', '.join(missing)}. The `skip` lines say why and what to do.")
+
+
 def _print_summary(
-    project: Project, names: list[str], guard: str | None, git_hook: bool, steps: list[str]
+    project: Project,
+    names: list[str],
+    shown: list[str],
+    missing: list[str],
+    guard: str | None,
+    git_hook: bool,
+    steps: list[str],
 ) -> None:
     """Two or three lines. `--verbose` or `memory hooks install` prints each step."""
-    agents = [name for name in names if name != "generic"]
-    print(f"Agents connected: {', '.join(agents)}." if agents else "No agent tool found here.")
+    if shown:
+        print(f"Agents connected: {', '.join(shown)}.")
+    elif not missing:
+        print("No agent tool found here.")
+    _print_missing(missing)
     hook_skips = tuple(f"skip {hook}" for hook in githook.ALL_HOOKS)
     if project.is_git and git_hook and not any(s.startswith(hook_skips) for s in steps):
         extra = ", and a commit-message check" if guard else ""
@@ -449,14 +495,21 @@ def run_install(
         except adapters.BadConfig as exc:
             bad.add(name)
             steps.append(f"skip {name}: {exc}")
+    asked = [name for name in names if name != "generic"]
+    reach = {name: _reach(name, targets, steps, dry_run) for name in asked}
+    missing = [name for name in asked if not reach[name]]
+    if (
+        "claude" in missing
+        and "grok" not in asked
+        and "grok" in adapters.detect(project)
+        and GROK_PASSED not in (_seen(memdir) or [])
+        and not _reach("grok", targets, steps, dry_run)
+    ):
+        missing.append("grok")
+        steps += _grok_skips(targets) or [GROK_SKIP]
+    elif "grok" in asked:
+        steps += _grok_skips(targets)
     names = [name for name in names if name not in bad]
-    unwritable = {
-        name
-        for name in names
-        if name != "generic"
-        and targets
-        and all(adapters.behind_link(c, adapters.ADAPTERS[name].rel) for c in targets)
-    }
     if has_memory and not dry_run:
         # A file to fix stays out of the record, so the next look tries it again.
         # Cursor alone is no choice against Grok: until 0.5.1, Cursor's file stood for both.
@@ -500,14 +553,23 @@ def run_install(
     else:
         refresh.record(project, flag)
     code = 1 if bad and agent != "auto" else 0
-    names = [name for name in names if name not in unwritable]  # each skip step names why
+    names = [name for name in names if name not in missing]
+    shown = [
+        name
+        if reach[name] == len(targets)
+        else f"{name} (in {reach[name]} of {len(targets)} checkouts)"
+        for name in names
+        if name != "generic"
+    ]
     if quiet:
-        _print_summary(project, names, guard, git_hook, steps)
+        _print_summary(project, names, shown, missing, guard, git_hook, steps)
         return code
     for step in steps:
         plain = step.startswith(("skip", "note"))
         print(("would " if dry_run and not plain else "") + clean_path(step))
-    print(f"Agents: {', '.join(names)}")
+    if names:
+        print(f"Agents: {', '.join(shown or names)}")
+    _print_missing(missing)
     for name in names:
         if name == "generic":
             print(adapters.generic_help())
