@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
@@ -116,20 +117,39 @@ class EnvValues:
         return any(name not in self._labels for name in names)
 
 
-def _env_files(root: Path) -> list[Path]:
+class Folder(NamedTuple):
+    path: Path
+    stamp: str  # from before the names, so that a change in between counts as a change
+    names: list[str]  # only these entries can bring a new `.env*` file
+
+
+class Search(NamedTuple):
+    files: list[Path]
+    others: list[Path]  # a `.env*` name that is no file now, such as a link with no target
+    folders: list[Folder]
+
+
+def search(root: Path, stamp: Callable[[Path], str] = lambda path: "") -> Search:
     """The `.env*` files near the root. This runs at each session start, so it stays shallow."""
-    found: list[Path] = []
+    found = Search([], [], [])
     folders = [(root, 0)]
     seen = 0
     while folders and seen < MAX_FOLDERS:
         folder, depth = folders.pop(0)
         seen += 1
+        names: list[str] = []
+        found.folders.append(Folder(folder, stamp(folder), names))
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
+                    if entry.name.startswith(".env") or (
+                        not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+                    ):
+                        names.append(entry.name)
                     if ENV_NAME.fullmatch(entry.name):
-                        if not NOT_REAL.search(entry.name) and entry.is_file():
-                            found.append(Path(entry.path))
+                        if not NOT_REAL.search(entry.name):
+                            kind = found.files if entry.is_file() else found.others
+                            kind.append(Path(entry.path))
                     elif (
                         depth < SEARCH_DEPTH
                         and not entry.name.startswith(".")
@@ -210,7 +230,7 @@ def read_env_values(project: Project) -> EnvValues:
     """Read the checkout and, from a worktree, the main checkout. This never raises."""
     found: dict[str, Found] = {}
     for root in dict.fromkeys((project.root, project.main_root)):
-        for path in _untracked(root, _env_files(root), project.is_git):
+        for path in _untracked(root, search(root).files, project.is_git):
             for name, value, plain in _values_in(path):
                 found.setdefault(value, Found(name, str(path.relative_to(root)), plain))
     return EnvValues(found)

@@ -128,7 +128,7 @@ Some apps have more limits:
   In a joined command, it also stays quiet when the text that was read has fewer than two
   lines with text, or fewer than 40 characters.
 - **Grok Build** does not wait for the start hook. A read in the first second can get no note.
-- **OpenCode 2** gets the notes that fit on every model request. So the example above shows
+- **OpenCode 2** gets the notes that fit with every model request. So the example above shows
   no separate note there. After a restart of OpenCode, a note can come a second time. With
   the "machines" setting on, a relative path gets no note.
 - **Antigravity CLI** gets the note before the next model call. If one read in a step fails,

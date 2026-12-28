@@ -74,8 +74,9 @@ and OpenCode 1 need prompt text and a later tool result. Grok Build 1.0.116
 can deliver the reminder with the first tool result after startup. If the
 initial load is still waiting at stop, the reminder can ride with that load.
 A new prompt cancels a pending match. The queue holds a fact ID and branch only.
-OpenCode 2 looks up notes on each model request and can repeat the same
-hint. It has no capture, shell guard, owner verification or stop checks.
+OpenCode 2 looks up notes at the first model request, at a new prompt, and when a note,
+a setting, the branch or a `.env` file changed. The other requests use the same text again. A note that
+came with a file read in the session does not come again as a hint. It has no capture, shell guard, owner verification or stop checks.
 The existing owner evidence rules still apply to supported hooks. Antigravity gets session
 startup and Thoughts, with no prompt recall, stop checks or owner confirmation.
 The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
@@ -1529,7 +1530,7 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 | Grok Build | The native start has no matcher. The shared Claude Code start accepts `new` and `load`. The load waits for a tool result or stop | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
 | Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` for `bash`, and `tool_result` for `bash` and `read` | `session_compact`; the load goes out at the next `before_agent_start` | None |
 | Antigravity CLI | `SessionStart` supplies lookup context | None | `PreInvocation` adds a Thoughts reminder | None | None |
-| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request. `execute.after` for `read` adds a Thoughts reminder | Next request | Session directory must match |
+| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request, and asks Python again only after a change. `execute.after` for `read` adds a Thoughts reminder | Next request | Session directory must match |
 | OpenCode 1 | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` for `bash`, and `tool.execute.after` for `bash` and `read` | `session.compacted` reloads | None |
 | Generic | `python -P -m cairnkit hook session-start` prints text | `... hook stop` exits 1 with a message on stderr | None | None | None |
 

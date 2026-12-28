@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/verify.sh` runs the tests side by side, one per processor and 4 at most. Tests marked
   `alone` depend on real time or on the process list, so they run after that, one at a time.
 
+### Fixed
+
+- OpenCode 2 waits for cairnkit only at the first model request and after a change, not at each request. With `proactive_recall`, it also asks at each new prompt.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

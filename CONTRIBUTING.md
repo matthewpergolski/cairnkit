@@ -141,6 +141,7 @@ src/cairnkit/
   signals.py     events and news that a session hears; what the owner states; stored traps for a commit
   native.py      names new notes in Claude Code's own memory
   loopbreak.py   counts repeated command failures; the nudge
+  watched.py     the files behind a lookup, so OpenCode 2 asks again only after a change
   hookrun.py     memory hook EVENT --agent NAME (output per agent)
   adapters.py    agent hook configs and generated files, one per agent tool
   discover.py    the short rules, the capture guide and the look-up line of the load and --help

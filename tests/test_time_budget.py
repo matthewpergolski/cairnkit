@@ -308,7 +308,10 @@ def test_each_budget_is_under_the_shortest_timeout_of_each_adapter(repo, mem, ca
         assert deadline.COMMAND_BUDGET[command] + store.WRITE_LOCK_FLOOR < shortest
     for rel in (".pi/extensions/cairnkit.ts", ".opencode/plugins/cairnkit.js"):
         text = (repo / rel).read_text()
-        for function in ("hook", "hookBeside"):  # each has one timeout for all its events
+        functions = ["hook", "hookBeside"]
+        if rel.startswith(".opencode"):
+            functions.append("notesBeside")
+        for function in functions:  # each has one timeout for all its events
             [millis] = re.findall(rf"function {function}\(.*?timeout: (\d+)", text, re.DOTALL)
             sent = re.findall(rf"(?<![.\w]){function}\(\s*\"([\w-]+)\"", text)
             assert sent

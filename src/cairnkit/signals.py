@@ -779,11 +779,14 @@ def lookup_read(
     return _show_match(memory, None, state, fact), fact["id"]
 
 
-def lookup_hint(memory: Memory, shown: list[dict], query: str) -> str | None:
-    """A stateless lookup never records the prompt as owner evidence."""
+def lookup_hint(
+    memory: Memory, shown: list[dict], query: str, seen: Sequence[str] = ()
+) -> str | None:
+    """A stateless lookup never records the prompt as owner evidence. The client names the notes
+    that it already received with a read."""
     if not query or not memory.config.get("proactive_recall"):
         return None
-    state = {"shown": [fact["id"] for fact in shown]}
+    state = {"shown": [*(fact["id"] for fact in shown), *seen]}
     state["prompt_match"] = _prompt_match(memory, state, owner_typed(query))
     return _take_match(memory, state)
 

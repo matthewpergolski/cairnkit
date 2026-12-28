@@ -83,7 +83,10 @@ LIFECYCLES = (FACT_LIFECYCLE, CARD_LIFECYCLE)
 AREAS = (
     ("cli", ("cli", "mcp_server")),
     ("docs", ("docs_*",)),
-    ("hooks", ("hookrun", "hooks_cmd", "adapters", "githook", "session", "helpers", "reads")),
+    (
+        "hooks",
+        ("hookrun", "hooks_cmd", "adapters", "githook", "session", "helpers", "reads", "watched"),
+    ),
     ("guards", ("beforeshell", "forgery", "loopbreak", "branchgate", "rule_notices")),
     (
         "load",
