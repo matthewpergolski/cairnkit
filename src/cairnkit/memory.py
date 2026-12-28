@@ -25,8 +25,8 @@ from cairnkit.secretscan import (
     mask_record,
 )
 from cairnkit.selection import clean_path, shell_word
-from cairnkit.state import fold
-from cairnkit.store import encode, fact_files, repaired_lines, scan
+from cairnkit.state import effective_status, fold
+from cairnkit.store import BadLine, encode, fact_files, repaired_lines, scan
 
 SHOWN_IDS = 5
 ON_DISK = "Reads mask it, and it stays on disk until purged."
@@ -69,6 +69,30 @@ class SecretLine:
         return f"line-{self.sha}"
 
 
+@dataclass
+class LostEnd:
+    """A damaged line that can have ended a note that still loads. No repair settles it."""
+
+    line: BadLine
+    ids: list[str]  # the notes that still load, and "" for an id that cannot be read
+
+    @property
+    def problem(self) -> str:
+        line, known = self.line, ", ".join(note for note in self.ids if note)
+        if known:
+            return (
+                f"{line.place}: {line.why}. It may have ended {known}, which still loads. If it "
+                f"did, run `memory change {known.replace(',', '')} --status wrong --reason WHY`. "
+                'If the note is still true, write it again: `memory add "TEXT" --supersedes ID`.'
+            )
+        return (
+            f"{line.place}: {line.why}. It may have ended a note, and the id cannot be read. Read "
+            f"the rest with `memory show {line.ref}`. If it ended a note that still loads, run "
+            "`memory change ID --status wrong --reason WHY`. Then remove this line with "
+            f"`memory purge {line.ref} --reason WHY --yes`."
+        )
+
+
 def _replace(fact_id: str) -> str:
     return (
         f'write the same words without the value with `memory add "TEXT" --supersedes '
@@ -94,6 +118,7 @@ class Memory:
     # id -> what was found. `states` holds only the masked text, so no reader can print a value.
     masked: dict[str, list[str]] = field(default_factory=dict)
     secret_lines: list[SecretLine] = field(default_factory=list)
+    lost_ends: list[LostEnd] = field(default_factory=list)
     env: EnvValues = field(default_factory=EnvValues)
 
     @classmethod
@@ -115,7 +140,7 @@ class Memory:
         located, bad = scan(fact_files(self.dir))
         done = repaired_lines(self.dir, located)
         self.records = [item.record for item in located]
-        self.errors = [b.message for b in bad if (b.path.name, b.sha) not in done]
+        self.records += [effect for item in bad for effect in item.effects]
         self.secret_lines = []
         for item in bad:
             found = find_secrets(item.text, self.env)
@@ -142,6 +167,16 @@ class Memory:
             if find_in_closed_fields(state):
                 state = mask_closed_fields(state)
             self.states[state["id"]] = state
+        self.lost_ends = [LostEnd(b, ids) for b in bad if (ids := self._still_open(b))]
+        lost = {end.line.place for end in self.lost_ends}
+        self.errors = [
+            b.message for b in bad if (b.path.name, b.sha) not in done and b.place not in lost
+        ]
+
+    def _still_open(self, line: BadLine) -> list[str]:
+        """The notes that the line can have ended and that no later command ended or replaced."""
+        active = {i for i, s in self.states.items() if effective_status(s)[0] == "active"}
+        return [note for note in dict.fromkeys(line.ended) if not note or note in active]
 
     @property
     def where(self) -> str:

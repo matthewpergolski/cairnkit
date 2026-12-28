@@ -126,7 +126,8 @@ class RecordIndex:
 def record_problems(item: Located, index: RecordIndex) -> list[str]:
     """What is wrong with one record, apart from a secret. `memory repair` can settle these."""
     rec = item.record
-    problems = list(validate_record(rec))
+    problems = [item.mended] if item.mended else []
+    problems += validate_record(rec)
     kind = rec.get("type")
     if kind == "fact" and index.fact_ids[rec.get("id")] > 1:
         problems.append(f"duplicate id {rec.get('id')}")
@@ -151,8 +152,9 @@ def writer_differs(item: Located) -> str | None:
 
 
 def check_records(memory: Memory) -> tuple[list[str], list[str]]:
-    located, bad = read_located(fact_files(memory.dir))
-    errors = [line if ": cannot read: " in line else line + REPAIR for line in bad]
+    located, _ = read_located(fact_files(memory.dir))
+    errors = [line if ": cannot read: " in line else line + REPAIR for line in memory.errors]
+    errors += [end.problem for end in memory.lost_ends]
     config_errors, warnings = config_problems(memory.dir)
     errors += [line + REPAIR for line in config_errors]
     errors += [line + REPAIR for line in secrets_in_config(memory.dir, memory.env)]

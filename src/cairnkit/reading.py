@@ -30,6 +30,13 @@ def run_show(memory: Memory, fact_id: str) -> int:
             print(FRAME_FOOTER)
             print(memory.secret_line_problem(line))
             return 0
+    for end in memory.lost_ends:
+        if end.line.ref == fact_id:
+            print(FRAME_HEADER)
+            print(clean(f"{end.line.place}: {readable(end.line.text, memory.env)}"))
+            print(FRAME_FOOTER)
+            print(end.problem)
+            return 0
     state = memory.states.get(fact_id)
     if state is None:
         print(f"error: no fact with id {clean(mask(fact_id, memory.env))}")

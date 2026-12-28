@@ -11,10 +11,11 @@ import re
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cairnkit import deadline, plainfile
+from cairnkit.clock import parse_time
 
 try:
     import fcntl
@@ -61,6 +62,7 @@ class Located:
     path: Path
     line: int
     sha: str = ""
+    mended: str = ""
 
 
 @dataclass
@@ -72,10 +74,25 @@ class BadLine:
     why: str
     text: str = ""
     sha: str = ""
+    id: str | None = None  # of the record of this line, when it can be read
+    effects: list[dict] = field(default_factory=list)  # the ends of notes that can still be read
+    # The notes that it can have ended: ids, or "" for an id that cannot be read.
+    ended: list[str] = field(default_factory=list)
+
+    @property
+    def place(self) -> str:
+        return f"{self.path.name}:{self.line}"
+
+    @property
+    def ref(self) -> str:
+        return f"line-{self.sha}"
 
     @property
     def message(self) -> str:
-        return f"{self.path.name}:{self.line}: {self.why}" if self.sha else self.why
+        if not self.sha:
+            return self.why
+        kept = "".join(f"; it still ends {effect['id']}" for effect in self.effects)
+        return f"{self.place}: {self.why}{kept}"
 
 
 def fact_files(memdir: Path) -> list[Path]:
@@ -129,30 +146,183 @@ def unusable(record: dict) -> str | None:
 
 
 # The escape of half of a character, such as half of an emoji. Two of them make a good one.
-_HALF = re.compile(rb"\\u[dD][89a-fA-F]")
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")
 
 
 def _line_sha(raw: bytes) -> str:
     return hashlib.sha1(raw.strip()).hexdigest()[:16]
 
 
-def _parse(raw: bytes) -> object:
-    """The JSON value of one line. Raises ValueError for a line that cannot be read, or whose text
-    cannot be printed."""
+@dataclass
+class Line:
+    """What one line of a fact file holds. `record` is None when `why` says what is wrong."""
+
+    record: dict | None
+    why: str = ""
+    mended: str = ""  # what reads in another way than it is written
+    fields: dict = field(default_factory=dict)  # the top fields of a line that is no record
+    whole: bool = True  # False when the line is cut or garbled, so a field can be missing
+
+
+def _short_int(digits: str) -> int:
+    """0 for a number that Python refuses to read. No field of a record needs such a number."""
     try:
-        value = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        return int(digits)
+    except ValueError:
+        return 0
+
+
+def _loads(text: str, line: Line) -> object:
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
         raise
     except ValueError:
-        raise ValueError("a number in it is too long") from None
-    except RecursionError:
-        raise ValueError("it is nested too deep") from None
-    if _HALF.search(raw):
-        try:
-            encode(value).encode("utf-8")
-        except UnicodeEncodeError:
-            raise ValueError("it holds half of a character") from None
+        value = json.loads(text, parse_int=_short_int)
+        line.mended = "a number in it is too long, so it reads as 0"
+    if _HALF.search(text):
+        plain = encode(value).encode("utf-8", "replace")
+        if plain != encode(value).encode("utf-8", "surrogatepass"):
+            value = json.loads(plain)
+            line.mended = "it holds half of a character, which reads as `?`"
     return value
+
+
+# A whole string, the start of a string that never ends, or a mark between values.
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|["{}\[\]:,]', re.DOTALL)
+
+
+def _top_fields(text: str) -> dict:
+    """The top fields of a line that is no JSON, up to where it breaks. None for a value that is
+    no whole string."""
+    fields: dict = {}
+    depth, key, value = 0, None, False
+    for match in _TOKEN.finditer(text):
+        token = match[0]
+        if token == '"':
+            break
+        if token in "{[":
+            depth += 1
+        elif token in "}]":
+            depth -= 1
+        elif depth != 1:
+            continue
+        elif token == ":":
+            value = key is not None
+            if value:
+                fields[key] = None
+        elif token == ",":
+            key, value = None, False
+        else:
+            try:
+                word = json.loads(token, strict=False)
+            except ValueError:
+                word = None
+            if value:
+                fields[key] = word
+            else:
+                key = word
+    return fields
+
+
+def _read_line(raw: bytes) -> Line:
+    text = raw.decode("utf-8", errors="replace")
+    line = Line(None)
+    try:
+        value = _loads(text, line)
+    except json.JSONDecodeError as exc:
+        line.why = f"not valid JSON: {exc.msg}"
+    except RecursionError:
+        line.why = "not valid JSON: it is nested too deep"
+    if line.why:
+        line.fields, line.whole = _top_fields(text), False
+    elif not isinstance(value, dict):
+        line.why = "a record must be a JSON object"
+    else:
+        line.why, line.fields = unusable(value) or "", value
+        if line.mended and not line.why and value.get("id") and not _readable(value["id"]):
+            line.why = "its id cannot be read"
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        line.why = "not valid UTF-8"
+    if not line.why:
+        line.record = line.fields
+    return line
+
+
+# An id or a type with no replaced character in it.
+_READABLE = re.compile(r"[\w.-]+")
+_ID_IN_LINE = re.compile(r'"id"\s*:\s*"([^"]+)"')
+_STARTS = re.compile(r'\{\s*"type"\s*:')
+# `memory change` writes the status before these, so a line that is cut after one had no status.
+_AFTER_STATUS = ("reason", "scope", "held_by", "add_links", "remove_links", "enforced_by", "writer")
+
+
+def _readable(value: object) -> str:
+    return value if isinstance(value, str) and _READABLE.fullmatch(value) else ""
+
+
+def _time_or(value: object, before: str) -> str:
+    """The time of a record. For one that cannot be read, the time of the line before."""
+    try:
+        parse_time(str(value))
+        return str(value)
+    except ValueError:
+        return before
+
+
+def _own_id(line: Line, text: str) -> str | None:
+    """The id of the record of this line. None when another record runs into it: a purge of the
+    one must not take the other."""
+    value = line.fields.get("id")
+    if not isinstance(value, str) or (not line.whole and len(_STARTS.findall(text)) > 1):
+        return None
+    return value
+
+
+def _ends(line: Line, text: str, at: str) -> tuple[list[dict], list[str]]:
+    """What a damaged line ended. A record can run into the rest of a cut one, on one line."""
+    starts = [match.start() for match in _STARTS.finditer(text)]
+    if line.whole or len(starts) < 2:
+        found = [_what_it_ended(line, text, at)]
+    else:
+        pieces = [text[a:b] for a, b in zip(starts, [*starts[1:], len(text)], strict=True)]
+        found = [_what_it_ended(_read_line(p.encode()), p, at) for p in pieces]
+    return [effect for effect, _ in found if effect], [
+        note for _, note in found if note is not None
+    ]
+
+
+def _what_it_ended(line: Line, text: str, at: str) -> tuple[dict | None, str | None]:
+    """For a line that is no record: (the end of a note that can still be read, None), or (None,
+    the id of the note that it can have ended). The id is "" when it cannot be read, and None when
+    the line ended nothing."""
+    fields = line.fields
+    kind, known = _readable(fields.get("type")), _readable(fields.get("id"))
+    status = fields.get("status")
+    if status is None and isinstance(fields.get("superseded_by"), str):
+        status = "superseded"
+    if kind not in ("change", "tombstone"):
+        if kind:
+            return None, None
+        # With no readable type, only an id or a status says that this line is about a note.
+        found = known or next(iter(_ID_IN_LINE.findall(text)), "")
+        about = status is not None if line.whole else (found or '"status"' in text)
+        return None, found if about else None
+    if status == "active":
+        return None, None
+    if known and (kind == "tombstone" or isinstance(status, str)):
+        names = ("reason", "superseded_by", "held_by", "writer")
+        kept = {name: fields[name] for name in names if isinstance(fields.get(name), str)}
+        if kind == "change":
+            kept["status"] = status
+        return {"type": kind, "id": known, "at": _time_or(fields.get("at"), at), **kept}, None
+    if kind == "change" and "status" not in fields:
+        garbled = any("\ufffd" in str(name) for name in fields)
+        if not garbled and (line.whole or any(name in fields for name in _AFTER_STATUS)):
+            return None, None
+    return None, known
 
 
 def scan(files: list[Path]) -> tuple[list[Located], list[BadLine]]:
@@ -169,26 +339,20 @@ def scan(files: list[Path]) -> tuple[list[Located], list[BadLine]]:
         except OSError as exc:
             bad.append(BadLine(path, 0, f"{path}: cannot read: {exc}"))
             continue
+        at = ""  # of the line before, for a damaged line whose own time cannot be read
         for number, raw in enumerate(lines, start=1):
             if not raw.strip():
                 continue
-            sha = _line_sha(raw)
+            sha, line = _line_sha(raw), _read_line(raw)
+            if line.record is not None:
+                if line.mended and line.record["type"] != "fact":
+                    line.record["at"] = _time_or(line.record.get("at"), at)
+                found.append(Located(line.record, path, number, sha, line.mended))
+                at = _time_or(line.record.get("at") or line.record.get("learned_at"), at)
+                continue
             text = raw.decode("utf-8", errors="replace")
-            try:
-                record = _parse(raw)
-                why = unusable(record) if isinstance(record, dict) else None
-                if not isinstance(record, dict):
-                    why = "a record must be a JSON object"
-            except UnicodeDecodeError:
-                why = "not valid UTF-8"
-            except json.JSONDecodeError as exc:
-                why = f"not valid JSON: {exc.msg}"
-            except ValueError as exc:
-                why = f"not valid JSON: {exc}"
-            if why:
-                bad.append(BadLine(path, number, why, text, sha))
-            else:
-                found.append(Located(record, path, number, sha))
+            own, (effects, ended) = _own_id(line, text), _ends(line, text, at)
+            bad.append(BadLine(path, number, line.why, text, sha, own, effects, ended))
     return found, bad
 
 
@@ -205,8 +369,8 @@ def repaired_lines(memdir: Path, located: list[Located]) -> set[tuple[str, str]]
     }
     with contextlib.suppress(OSError):
         for raw in plainfile.read_bytes(memdir / REPAIRS).split(b"\n"):
-            with contextlib.suppress(ValueError, TypeError, KeyError):
-                row = _parse(raw)
+            with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
+                row = json.loads(raw)
                 done.add((row["file"], row["sha"]))
     return done
 
@@ -337,12 +501,10 @@ def drop_id(memdir: Path, fact_id: str) -> int:
     """
 
     def is_gone(raw: bytes) -> bool:
-        """A line goes when it parses to that id, or when it does not parse and holds the id."""
-        try:
-            record = _parse(raw)
-            return isinstance(record, dict) and record.get("id") == fact_id
-        except ValueError:
-            return fact_id.encode() in raw
+        """A line goes by its own id. A link to fact_id does not make it a line of fact_id."""
+        if fact_id.encode() not in raw and b"\\" not in raw:
+            return False
+        return _own_id(_read_line(raw), raw.decode("utf-8", errors="replace")) == fact_id
 
     return _drop_lines(memdir, is_gone)
 

@@ -1006,9 +1006,6 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
     append_records(memory.writer_file(change["writer"]), [_validated(change)], root=memory.dir)
 
 
-_ID_IN_LINE = re.compile(r'"id"\s*:\s*"([^"]+)"')
-
-
 def _says_secret(reason: str, yes: bool) -> bool:
     return yes and reason.strip().lower() == "secret"
 
@@ -1051,11 +1048,19 @@ def _write_tombstone(memory: Memory, fact_id: str, reason: str) -> None:
 
 def _purge_line(memory: Memory, ref: str, reason: str, yes: bool) -> int:
     line = next((line for line in memory.secret_lines if line.ref == ref), None)
-    if line is None:
+    lost = next((e.line for e in memory.lost_ends if e.line.ref == ref and not any(e.ids)), None)
+    if line is None and lost:
+        if not yes:
+            raise Refused(
+                f"purge removes {ref} for good. It may have ended a note, so end that note first. "
+                "Run again with --yes to purge."
+            )
+        line = lost
+    elif line is None:
         raise Refused(
             f"no line with a value that looks secret is {ref}. `memory check` names each."
         )
-    if not _says_secret(reason, yes):
+    elif not _says_secret(reason, yes):
         raise Refused(_line_route("this line", ref))
     dropped = drop_line(memory.dir, line.sha)
     _write_tombstone(memory, ref, reason)
@@ -1074,7 +1079,7 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
         return _purge_line(memory, fact_id, reason, yes)
     located, bad = scan(fact_files(memory.dir))
     lines = [item.record for item in located if item.record.get("id") == fact_id]
-    torn = [item for item in bad if fact_id in _ID_IN_LINE.findall(item.text)]
+    torn = [item for item in bad if item.id == fact_id]
     if not lines and not torn:
         raise Refused(f"no record with id {clean(fact_id)}")
     holds_text = torn or any(

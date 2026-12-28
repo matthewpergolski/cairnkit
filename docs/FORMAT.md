@@ -304,7 +304,9 @@ hex characters. A new id must not exist in any fact file.
 - **The current state of a fact** is the fact plus all its changes, applied
   in order of `at`.
 - **The only rewrite** is `memory purge`. It removes the lines of one id and
-  adds a tombstone.
+  adds a tombstone. A line of another fact that only names the id stays.
+- **A damaged line keeps its effect.** When a line that ended a fact can no longer be read in
+  full, its id and status still count. `memory check` names the line.
 
 ### Fact
 
@@ -400,6 +402,10 @@ The row is not in a fact file, because the tool of 0.3.1 refuses a commit when a
 holds a type it does not know. The line stays in its file. A reader and `memory check` stop
 counting a line whose bytes match. A new bad line has other bytes. A dev build before this
 wrote the same fields to a fact file with `"type": "repair"`, and a reader still accepts that.
+
+A repair does not settle a line that may have ended a fact that still loads. The load and
+`memory check` name that line until the fact is ended or replaced. When the line holds no
+readable id, they name it until `memory purge line-HASH --reason WHY --yes` removes it.
 
 | Field | Required | Value |
 |---|---|---|

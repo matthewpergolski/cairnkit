@@ -184,6 +184,15 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     out = [f"# Project memory ({clean_path(memory.dir)})"]
     if memory.errors:
         out.append(f"warning: {len(memory.errors)} bad line(s) skipped; run `memory repair`")
+    if memory.lost_ends:
+        named = [
+            f"{end.line.place} ({', '.join(i or 'id not readable' for i in end.ids)})"
+            for end in memory.lost_ends
+        ]
+        out.append(
+            f"warning: {len(named)} bad line(s) skipped that may have ended a note, so a note "
+            f"below can be out of date: {listed(named)}. `memory check` says what to do."
+        )
     stale = hygiene.hygiene_line(memory)
     if stale:
         out.append(stale)

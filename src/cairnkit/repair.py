@@ -44,8 +44,12 @@ def run_repair(memory: Memory) -> int:
             }
         )
 
+    lost = {end.line.place: end.line for end in memory.lost_ends}
+    for place, line in lost.items():
+        held = clean(readable(line.text, memory.env))[:SHOWN]
+        print(f"{place}: not settled, because it may have ended a note\n  It held: {held}")
     for item in bad:
-        if item.sha and (item.path.name, item.sha) not in done:
+        if item.place not in lost and item.sha and (item.path.name, item.sha) not in done:
             settle(item.path, item.line, item.sha, item.why, item.text)
     for item in located:
         if (item.path.name, item.sha) in done:

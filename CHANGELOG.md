@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenCode 2 waits for cairnkit only at the first model request and after a change, not at each request. With `proactive_recall`, it also asks at each new prompt.
 - Setup names an app as connected only when its file holds the hooks of this install. For each other app it says why not, and what to do.
 - The secret check recognizes more names of a secret.
-- A letter in an old encoding (not UTF-8) in your own Git hook, exclude file or rules file no longer stops `memory init` or `memory hooks`. The bytes and line ends of a Git hook stay as they are.
+- A letter in an old encoding (not UTF-8) in your own Git hook, exclude file or rules file no longer stops `memory init` or `memory hooks`. The bytes and line ends of a Git hook stay as they are. A rules file in UTF-16 or with a NUL byte does not change, and a message names it.
 - A Pi or OpenCode plugin file that got such a letter stays, and `memory hooks uninstall` says so and removes the other hooks.
-- A damaged task file in `proposals/` no longer stops the load. The next tidy or `memory migrate --yes` keeps it as a `.bad` file beside the new one and says so.
+- A damaged task file in `proposals/` no longer stops the load. The next tidy or `memory migrate --yes` keeps it as a `.bad` file beside the new one and says so. `memory check` reads that file, and a purge names it. A new copy never replaces an older one.
 - One fact line with a null field, a number that is too long, a deep nesting or half of a character no longer stops the load, the check and the tidy. A line that cannot be read is skipped and named, and its bytes stay in the file.
+- A damaged line that ended, replaced or purged a note still does so. When its note or status cannot be read, the load and `memory check` name the line, and `memory repair` does not settle it.
+- A purge of one note leaves a damaged line of another note.
 - The check before a shell command understands more normal commands, such as a copy out of the memory folder.
 - A source such as `file:docs/a.md:12` or `file:docs/a.md#L12` names the file `docs/a.md`. The load and the automatic tidy no longer take that file for gone.
 - When git gives no answer, the load no longer says that a fact lost its source commit.
