@@ -22,7 +22,9 @@ def old_src(tmp_path_factory) -> Path:
     """The code of the tag, from `git archive`, and run from there."""
     known = subprocess.run(["git", "tag", "-l", "v0.3.1"], cwd=HERE, capture_output=True, text=True)
     if "v0.3.1" not in known.stdout:
-        pytest.skip("this clone has no tag v0.3.1")
+        # In CI a skip would hide that nothing tests the way back.
+        stop = pytest.fail if os.environ.get("CI") else pytest.skip
+        stop("this clone has no tag v0.3.1")
     folder = tmp_path_factory.mktemp("v031")
     tar = folder / "v031.tar"
     subprocess.run(["git", "archive", "-o", str(tar), "v0.3.1", "src"], cwd=HERE, check=True)

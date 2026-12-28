@@ -28,6 +28,14 @@ def test_ci_calls_verify_sh_not_retyped_checks():
     assert "uv run pytest" not in text
 
 
+def test_ci_fetches_the_tag_that_the_way_back_needs():
+    """Without the tag, every test in test_roll_back.py is skipped or fails."""
+    job = CI.read_text().split("\n  test-shard:\n")[1].split("\n  test:\n")[0]
+    tag = re.search(r'"tag", "-l", "(v[\d.]+)"', (ROOT / "tests/test_roll_back.py").read_text())[1]
+    fetch, verify = f"refs/tags/{tag}:refs/tags/{tag}", "./scripts/verify.sh"
+    assert fetch in job and job.index(fetch) < job.index(verify)
+
+
 def test_ci_runs_e2e_on_linux():
     text = CI.read_text()
     assert "scripts/e2e.sh" in text

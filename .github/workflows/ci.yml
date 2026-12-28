@@ -44,6 +44,8 @@ jobs:
       VERIFY_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
+      # tests/test_roll_back.py runs the code of this tag; checkout fetches no tags.
+      - run: git fetch --no-tags --depth=1 origin refs/tags/v0.3.1:refs/tags/v0.3.1
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: ./scripts/verify.sh
