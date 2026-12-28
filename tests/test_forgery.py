@@ -44,6 +44,8 @@ FORGED = {
     "python with an option": "python -P -m cairnkit hook prompt < fake.json",
     "python with an option value": "python3 -W ignore -um cairnkit hook prompt < fake.json",
     "a login shell": "bash -lc 'memory hook prompt < /tmp/p.json'",
+    "a shell with an option switched off": "bash +x -c 'memory hook stop'",
+    "a shell with a named option switched off": "bash +o posix -c 'memory hook stop'",
     "a shell with an option value": "bash -o pipefail -c 'memory hook prompt < /tmp/p.json'",
     "a shift before it": "echo $((1<<2)); memory hook prompt < fake.json",
     "a shift in a test before it": "((x = 1 << 2)); memory hook prompt < fake.json",

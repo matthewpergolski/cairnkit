@@ -53,6 +53,7 @@ PYTHON_OPTIONS = ("mcWX", frozenset({"--check-hash-based-pycs"}))
 # `cp -t DIR FILE`: the folder comes first. `rsync -t` keeps times, and has no folder.
 COPY_OPTIONS = ("tSmog", frozenset({"--target-directory", "--suffix", "--mode", "--owner",
                                     "--group"}))  # fmt: skip
+_PLUS_OPTION = re.compile(r"\+[A-Za-z]+")
 _TAKES_FOLDER = frozenset({"cp", "mv", "install", "ln"})
 _PYTHON = re.compile(r"python[\d.]*")
 _MODULE = re.compile(r"cairnkit(?:\.cli|\.__main__)?")
@@ -189,7 +190,9 @@ def _script(words: list[str]) -> tuple[str, str] | None:
         return None
     head = PurePath(words[0]).name
     if head in SHELLS:
-        options, args = _options(words[1:], SHELL_OPTIONS)
+        # `bash +x` switches an option off, so it reads as `-x`.
+        plain = [f"-{w[1:]}" if _PLUS_OPTION.fullmatch(w) else w for w in words[1:]]
+        options, args = _options(plain, SHELL_OPTIONS)
         return ("shell", args[0]) if ("-c", "") in options and args else None
     if _PYTHON.fullmatch(head):
         kind, script, _ = _python_runs(words)
