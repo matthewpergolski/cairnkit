@@ -9,7 +9,7 @@ import pytest
 from conftest import git, make_fact, write_facts
 
 from cairnkit.cli import main
-from cairnkit.config import load_config
+from cairnkit.config import config_problems, load_config
 
 GOOD = "f-20261001-0001"
 HELD = "f-20261001-0002"
@@ -220,6 +220,46 @@ def test_repair_keeps_an_area_table_in_a_config(mem, capsys):
     assert _run(capsys, "repair")[0] == 0
     assert load_config(mem)["areas"] == {"src/": "core"}
     assert load_config(mem)["auto_tidy"] == "off"
+
+
+GUARD_LIST = """[commit_msg_guard]
+patterns = [
+    "^one",  # a note
+    "^two",
+]
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "settings"),
+    [
+        (
+            'bogus = 1\n[commit_msg_guard]\nidentity_patterns = ["^me <"]\n',
+            {"guard_identity_patterns": ["^me <"]},
+        ),
+        ("bogus = 1\n" + GUARD_LIST, {"guard_patterns": ["^one", "^two"]}),
+        (
+            GUARD_LIST + 'identity_patterns = "^me <"\n',
+            {"guard_patterns": ["^one", "^two"]},
+        ),
+        (
+            '[areas]\ndocs = "Docs"\n[bogus]\nother = "x"\n' + GUARD_LIST,
+            {"guard_patterns": ["^one", "^two"], "areas": {"docs": "Docs"}},
+        ),
+        (
+            "bogus = [\n" + GUARD_LIST,
+            {"guard_patterns": ["^one", "^two"]},
+        ),
+    ],
+    ids=["identity only", "over several lines", "bad neighbour", "unknown table", "no end"],
+)
+def test_repair_keeps_the_good_guard_settings(mem, capsys, text, settings):
+    (mem / "config.toml").write_text(text)
+    assert _run(capsys, "repair")[0] == 0
+    config = load_config(mem)
+    assert {key: config[key] for key in settings} == settings
+    assert config_problems(mem) == ([], [])
+    assert (mem / "config.toml.bad").read_text() == text
 
 
 def test_a_good_memory_has_nothing_to_repair(mem, capsys):

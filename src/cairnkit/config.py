@@ -38,6 +38,7 @@ OLD_KEYS = {"short_term_days", "rules_file"}  # an older file may hold them; not
 OFF_NOTE = "auto-tidy is off until this is fixed"
 BOARD_NOTE = f"stories use {DOCS_STORIES_FALLBACK!r} until this is fixed"
 _KEY_LINE = re.compile(r"\s*\[?\s*([\w-]+)")
+_OPENS = re.compile(r"""=.*(?:[\[{]|\"{3}|'{3})""")  # a value that can go on in the next line
 
 
 def _defaults() -> dict:
@@ -150,25 +151,6 @@ def _stories_line(line: str) -> str | None:
     return f'docs_stories = "{_stories_fallback(value)}"'
 
 
-def _bad_keys(data: dict) -> set[str]:
-    bad = set(data) - KNOWN_KEYS - OLD_KEYS
-    if "auto_tidy" in data and not _mode_ok(data["auto_tidy"]):
-        bad.add("auto_tidy")
-    if "docs_stories" in data and not _stories_ok(data["docs_stories"]):
-        bad.add("docs_stories")
-    for key in BOOLEAN_KEYS:
-        if key in data and not isinstance(data[key], bool):
-            bad.add(key)
-    if "areas" in data and not isinstance(data["areas"], dict):
-        bad.add("areas")
-    guard = data.get("commit_msg_guard")
-    if "commit_msg_guard" in data and not (
-        isinstance(guard, dict) and isinstance(guard.get("patterns"), list)
-    ):
-        bad.add("commit_msg_guard")
-    return bad
-
-
 def load_config(memdir: Path) -> dict:
     """Return settings. A bad file or a bad value gives the defaults, and no unattended retire."""
     config, _, _, off = _read(memdir / "config.toml")
@@ -189,6 +171,43 @@ def _parses(text: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _settings(text: str) -> list[str]:
+    """The lines of a TOML text, where a value over several lines is one item."""
+    lines, items = text.splitlines(), []
+    while lines:
+        size = 1
+        if _OPENS.search(lines[0]) and not _parses(lines[0]):
+            ends = range(2, len(lines) + 1)
+            size = next((n for n in ends if _parses("\n".join(lines[:n]))), 1)
+        items.append("\n".join(lines[:size]))
+        del lines[:size]
+    return items
+
+
+def _good_settings(items: list[str], known: KnownValues | None) -> tuple[list[str], list[str]]:
+    """Return (kept, dropped). An item stays when the file with it has no problem."""
+    kept: list[str] = []
+    dropped: list[str] = []
+    table_dropped = False
+    for item in items:
+        header = item.lstrip().startswith("[")
+        table_dropped = table_dropped and not header
+        note = not item.strip() or item.lstrip().startswith("#")
+        text = "\n".join([*kept, item])
+        if (
+            (note or not table_dropped)
+            and not any(real_secrets(line, known) for line in item.splitlines())
+            and _parses(text)
+            and not any(_read_data(tomllib.loads(text))[1:3])
+        ):
+            kept.append(item)
+        else:
+            dropped.append(item)
+            # The keys of a dropped table must not land in the table above it.
+            table_dropped = table_dropped or (header and _parses(item))
+    return kept, dropped
 
 
 def _might_be_auto_tidy(line: str) -> bool:
@@ -243,7 +262,7 @@ def _mask_bad_copies(memdir: Path, known: KnownValues | None) -> list[str]:
 def repair_config(memdir: Path, known: KnownValues | None = None) -> list[str]:
     """Drop what is bad in config.toml, keep a copy, and return what it did.
 
-    It keeps each line that still parses. When a dropped line could be the auto_tidy setting,
+    It keeps each setting that has no problem. When a dropped line could be the auto_tidy setting,
     the file says `off`, so that a repair never turns unattended retires back on. A dropped
     docs_stories line becomes `board`, so that a repair never starts asks that spend tokens. No
     value that looks secret stays in the file or in the copy.
@@ -260,20 +279,7 @@ def repair_config(memdir: Path, known: KnownValues | None = None) -> list[str]:
     plainfile.write_bytes(
         plainfile.inside(memdir, copy), mask(text, known).encode() if has_secret else raw
     )
-    kept: list[str] = []
-    dropped: list[str] = []
-    for line in text.splitlines():
-        if not real_secrets(line, known) and _parses("\n".join([*kept, line])):
-            kept.append(line)
-        else:
-            dropped.append(line)
-    # Dropping a table header can leave its keys at the top level, so this runs until it is clean.
-    while bad := _bad_keys(tomllib.loads("\n".join(kept))):
-        out = [line for line in kept if (m := _KEY_LINE.match(line)) and m.group(1) in bad]
-        if not out:
-            break
-        kept = [line for line in kept if line not in out]
-        dropped += out
+    kept, dropped = _good_settings(_settings(text), known)
     data = tomllib.loads("\n".join(kept))
     if any(_might_be_auto_tidy(line) for line in dropped) and not _mode_ok(data.get("auto_tidy")):
         kept.insert(0, 'auto_tidy = "off"')
