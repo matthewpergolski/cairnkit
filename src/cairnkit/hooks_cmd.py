@@ -513,7 +513,7 @@ def run_install(
             print(adapters.generic_help())
         if name == "antigravity":
             print(adapters.ANTIGRAVITY_TRUST)
-        elif name in adapters.EXPERIMENTAL:
+        if name in adapters.EXPERIMENTAL:
             app = adapters.EXPERIMENTAL[name]
             print(f"Note: the adapter for {app} is experimental. Check it once in the tool.")
         if name == "codex" and (agent != "auto" or adapters.codex_in_use()):

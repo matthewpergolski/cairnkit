@@ -537,9 +537,10 @@ def test_uninstall_says_why_a_changed_generated_file_stays(repo, mem, capsys, re
         assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("name", ["codex", "cursor", "grok", "pi", "opencode"])
+@pytest.mark.parametrize("name", ["codex", "cursor", "grok", "pi", "opencode", "antigravity"])
 def test_only_an_untested_app_is_called_experimental(repo, mem, capsys, name):
     assert main(["hooks", "install", "--agent", name]) == 0
     out = capsys.readouterr().out
-    assert ("adapter for OpenCode 1 is experimental" in out) == (name == "opencode")
-    assert out.count("is experimental") == (name == "opencode")
+    app = {"opencode": "OpenCode 1", "antigravity": "Antigravity CLI"}.get(name)
+    assert out.count("is experimental") == (app is not None)
+    assert app is None or f"adapter for {app} is experimental" in out
