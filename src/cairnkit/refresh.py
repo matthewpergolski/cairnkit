@@ -304,7 +304,7 @@ def repo_line(project: Project, flag: str | None, compare: bool = False) -> str 
 def _ensure_local_block(project: Project, dry_run: bool) -> list[str]:
     """A block that stays in a tracked file still gets its current copy in the local file."""
     path = project.root / rules_target.LOCAL
-    if path.exists() and instructions.START in plainfile.read_text(path, encoding="utf-8"):
+    if _holds(path, instructions.START):
         return []
     if not dry_run:
         instructions.write_block(path)

@@ -99,8 +99,9 @@ def loop_steps(roots: list[Path]) -> list[str]:
 def add_import(path: Path) -> None:
     """Put the import and a blank line at the top, before any text that is already there."""
     with changing(path):
-        old = plainfile.read_text(path, encoding="utf-8")
-        plainfile.write_text(path, f"{IMPORT}\n\n{old}", encoding="utf-8")
+        keep = {"encoding": "utf-8", "errors": plainfile.KEEP_BYTES}
+        old = plainfile.read_text(path, **keep)
+        plainfile.write_text(path, f"{IMPORT}\n\n{old}", **keep)
 
 
 def present(root: Path) -> list[str]:

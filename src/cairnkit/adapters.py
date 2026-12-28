@@ -127,8 +127,8 @@ def _changed_above(text: str) -> bool:
 def holds_ours(path: Path) -> bool:
     """True when the agent file at path holds a memory hook."""
     try:
-        return bool(our_text(path, plainfile.read_text(path, encoding="utf-8")))
-    except (OSError, UnicodeDecodeError):
+        return bool(our_text(path, plainfile.read_text(path, encoding="utf-8", errors="replace")))
+    except OSError:
         return False
 
 
@@ -979,6 +979,12 @@ TEXT_ABOVE_SKIP = (
     "that text and run this command again."
 )
 
+NOT_UTF8_SKIP = (
+    "skip {path}: it has a byte that is not UTF-8, so someone changed it after cairnkit wrote it. "
+    "The tool does not change or delete it. The hooks in it still run. Delete the file to remove "
+    "them. After that, `memory hooks install` writes a new one."
+)
+
 
 def behind_link(checkout: Path, rel: str) -> bool:
     """True when the hook file at rel, or a folder above it in the checkout, is a link.
@@ -1006,9 +1012,12 @@ def _read(path: Path, install: bool = False) -> dict:
 
 
 def _apply_code(path: Path, text: str, checkout: Path, install: bool, dry_run: bool) -> list[str]:
-    old = plainfile.read_text(path, encoding="utf-8") if path.exists() else None
+    keep = plainfile.KEEP_BYTES
+    old = plainfile.read_text(path, encoding="utf-8", errors=keep) if path.exists() else None
     if old is not None and _changed_above(old):
         return [TEXT_ABOVE_SKIP.format(path=path)]
+    if old is not None and _generated(old) and not plainfile.is_utf8(old):
+        return [NOT_UTF8_SKIP.format(path=path)]
     if install:
         if old is not None and not _generated(old):
             return [NOT_OURS_SKIP.format(path=path)]

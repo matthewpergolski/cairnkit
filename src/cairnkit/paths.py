@@ -880,8 +880,9 @@ def _was_set_up(project: Project) -> bool:
     if project.common_dir is None:
         return False
     try:
-        lines = plainfile.read_text(project.common_dir / "info" / "exclude").splitlines()
-    except (OSError, UnicodeDecodeError):
+        path = project.common_dir / "info" / "exclude"
+        lines = plainfile.read_text(path, errors="replace").splitlines()
+    except OSError:
         return False
     return LINK_NAME in lines
 

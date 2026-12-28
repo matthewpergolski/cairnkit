@@ -545,6 +545,15 @@ def guard_body(patterns: GuardPatterns) -> str:
     )
 
 
+def _exact(path: Path) -> str:
+    """Each byte, because a foreign line can hold a CR or any encoding, and it must not change."""
+    return plainfile.read_bytes(path).decode("utf-8", plainfile.KEEP_BYTES)
+
+
+def _write_exact(path: Path, text: str) -> None:
+    plainfile.write_bytes(path, text.encode("utf-8", plainfile.KEEP_BYTES))
+
+
 def _block(body: str) -> str:
     return f"{START}\n{body}{END}\n"
 
@@ -648,7 +657,7 @@ def _write_block(path: Path, body: str, dry_run: bool) -> list[str]:
     if not path.exists():
         new = "#!/bin/sh\n" + ours
     else:
-        old = plainfile.read_text(path)
+        old = _exact(path)
         if markers.find(old, PAIRS)[0] == "broken":
             raise BrokenBlock(path)
         first, _, rest = old.partition("\n")
@@ -660,7 +669,7 @@ def _write_block(path: Path, body: str, dry_run: bool) -> list[str]:
             return []
     if not dry_run:
         made = not path.exists()
-        plainfile.write_text(path, new)
+        _write_exact(path, new)
         if made:  # a hook that the person switched off stays off
             path.chmod(path.stat().st_mode | 0o755)
     return [f"write {path}"]
@@ -717,8 +726,7 @@ def _remove_block(path: Path, dry_run: bool) -> list[str]:
 def _take_out_block(path: Path, dry_run: bool) -> list[str]:
     if not path.is_file():
         return []
-    # Bytes, because a foreign line can hold a CR or any encoding, and it must not change.
-    old = plainfile.read_bytes(path).decode("utf-8", "surrogateescape")
+    old = _exact(path)
     if not holds_block(old):
         return []
     new = _strip(old)
@@ -726,7 +734,7 @@ def _take_out_block(path: Path, dry_run: bool) -> list[str]:
         if new.strip() in ("#!/bin/sh", "") and not path.is_symlink():
             path.unlink()
         else:
-            plainfile.write_bytes(path, new.encode("utf-8", "surrogateescape"))
+            _write_exact(path, new)
     real = f" (through the link {path})" if path.is_symlink() else ""
     return [f"update {os.path.realpath(path) if real else path}{real}"]
 
@@ -952,7 +960,7 @@ def uninstall(project: Project, hook: str, dry_run: bool) -> list[str]:
     if _is_private(project, folder):
         return steps + _remove_block(folder / hook, dry_run)
     steps += _remove_block(project.common_dir / "hooks" / hook, dry_run)
-    if (folder / hook).is_file() and holds_block(plainfile.read_text(folder / hook)):
+    if (folder / hook).is_file() and holds_block(_exact(folder / hook)):
         # That folder can be tracked, or other repos can use it.
         steps.append(
             f"skip {hook}: core.hooksPath is {folder}, and the tool does not change that folder. "

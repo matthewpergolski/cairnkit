@@ -12,8 +12,16 @@ from cairnkit.store import changing
 HEADER = "# Private project memory (a link to a folder outside the repo)"
 
 
+def _lines(path: Path) -> list[str]:
+    return plainfile.read_text(path, errors=plainfile.KEEP_BYTES).splitlines()
+
+
+def _write(path: Path, lines: list[str]) -> None:
+    plainfile.write_text(path, "\n".join(lines) + "\n", errors=plainfile.KEEP_BYTES)
+
+
 def missing_lines(path: Path, lines: list[str]) -> list[str]:
-    have = set(plainfile.read_text(path).splitlines()) if path.is_file() else set()
+    have = set(_lines(path)) if path.is_file() else set()
     return [line for line in lines if line not in have]
 
 
@@ -21,14 +29,14 @@ def append_lines(path: Path, lines: list[str], header: str = HEADER) -> None:
     """Add lines under one header. Older versions wrote the header again with each new line."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with changing(path):
-        old = plainfile.read_text(path).splitlines() if path.is_file() else []
+        old = _lines(path) if path.is_file() else []
         lines = [line for line in lines if line not in old]  # another command can have added one
         if not lines:
             return
         first = old.index(header) if header in old else len(old)
         kept = old[: first + 1] + [line for line in old[first + 1 :] if line != header]
         head = [] if header in old else [header]
-        plainfile.write_text(path, "\n".join([*kept, *head, *lines]) + "\n")
+        _write(path, [*kept, *head, *lines])
 
 
 def exclude_file(project: Project) -> Path | None:
@@ -43,11 +51,10 @@ def drop_lines(project: Project, lines: list[str]) -> list[str]:
     if target is None or not target.is_file():
         return []
     with changing(target):
-        old = plainfile.read_text(target).splitlines()
+        old = _lines(target)
         found = [line for line in lines if line in old]
         if found:
-            left = "\n".join(line for line in old if line not in found) + "\n"
-            plainfile.write_text(target, left)
+            _write(target, [line for line in old if line not in found])
             return [f"remove {', '.join(found)} from {target}"]
     return []
 

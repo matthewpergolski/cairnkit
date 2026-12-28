@@ -24,6 +24,14 @@ _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _FLAGS = os.O_RDONLY | _NONBLOCK | getattr(os, "O_BINARY", 0)
 _WRITE = os.O_WRONLY | os.O_CREAT | _NONBLOCK | getattr(os, "O_BINARY", 0)
 _NO_LINK = getattr(os, "O_NOFOLLOW", 0)
+# The `errors` for a file that a person also writes. A read takes in each byte that is not UTF-8,
+# and a write puts the same byte back.
+KEEP_BYTES = "surrogateescape"
+
+
+def is_utf8(text: str) -> bool:
+    """False for a text that a read with KEEP_BYTES gave and that holds such a byte."""
+    return not any("\udc80" <= char <= "\udcff" for char in text)
 
 
 def through_link(root: Path | str, path: Path | str) -> bool:

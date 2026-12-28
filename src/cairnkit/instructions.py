@@ -118,6 +118,14 @@ def block() -> str:
     return f"{START}\n{text()}{END}\n"
 
 
+def _read(path: Path) -> str:
+    return plainfile.read_text(path, encoding="utf-8", errors=plainfile.KEEP_BYTES)
+
+
+def _write(path: Path, text: str) -> None:
+    plainfile.write_text(path, text, encoding="utf-8", errors=plainfile.KEEP_BYTES)
+
+
 def write_block(path: Path, *, prefix: str = "") -> str:
     """Add or replace the marked block in path. Return what happened."""
     with changing(path):
@@ -130,7 +138,7 @@ def _write_block(path: Path, *, prefix: str = "") -> str:
         path.resolve().parent.mkdir(parents=True, exist_ok=True)  # a dangling link: its target
         plainfile.write_text(path, prefix + new, encoding="utf-8")
         return "created"
-    old = plainfile.read_text(path, encoding="utf-8")
+    old = _read(path)
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
     if found == "broken":
         return "broken"
@@ -139,10 +147,10 @@ def _write_block(path: Path, *, prefix: str = "") -> str:
         updated = old[:start] + new + old[end + len(end_mark) :].removeprefix("\n")
         if updated == old:
             return "unchanged"
-        plainfile.write_text(path, updated, encoding="utf-8")
+        _write(path, updated)
         return "updated"
     sep = "" if old.endswith("\n\n") else ("\n" if old.endswith("\n") else "\n\n")
-    plainfile.write_text(path, old + sep + new, encoding="utf-8")
+    _write(path, old + sep + new)
     return "appended"
 
 
@@ -157,8 +165,8 @@ def remove_block(path: Path, dry_run: bool = False) -> str:
 
 def _remove_block(path: Path, dry_run: bool = False) -> str:
     try:
-        old = plainfile.read_text(path, encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        old = _read(path)
+    except OSError:
         return "missing"
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
     if found != "ok":
@@ -168,7 +176,7 @@ def _remove_block(path: Path, dry_run: bool = False) -> str:
     if updated == old:
         return "unchanged"
     if not dry_run:
-        plainfile.write_text(path, updated, encoding="utf-8")
+        _write(path, updated)
     return "removed"
 
 
@@ -181,7 +189,7 @@ def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
         result = remove_block(path, dry_run)
         if result != "removed" or dry_run:
             return result
-        left = plainfile.read_text(path, encoding="utf-8").strip()
+        left = _read(path).strip()
         if left in ("", rules_target.IMPORT, *(t.prefix.strip() for t in harness_local.TARGETS)):
             remove_file(path, checkout)
     return result
@@ -199,8 +207,8 @@ def replace_block(path: Path, dry_run: bool = False) -> str:
 
 def _replace_block(path: Path, dry_run: bool = False) -> str:
     try:
-        old = plainfile.read_text(path, encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        old = _read(path)
+    except OSError:
         return "missing"
     found, (start_mark, end_mark) = markers.find(old, PAIRS)
     if found != "ok":
@@ -210,14 +218,14 @@ def _replace_block(path: Path, dry_run: bool = False) -> str:
     if updated == old:
         return "unchanged"
     if not dry_run:
-        plainfile.write_text(path, updated, encoding="utf-8")
+        _write(path, updated)
     return "updated"
 
 
 def planned(path: Path) -> str:
     if not path.exists():
         return "create"
-    old = plainfile.read_text(path, encoding="utf-8")
+    old = _read(path)
     found, _ = markers.find(old, PAIRS)
     if found == "ok":
         return "unchanged" if block() in old else "update"
@@ -243,7 +251,7 @@ def migrate_shared_blocks(
             if not path.is_file() or rules_target.is_loop(path):
                 continue
             if is_tracked(project, name):
-                if markers.find(plainfile.read_text(path, encoding="utf-8"), PAIRS)[0] != "missing":
+                if markers.find(_read(path), PAIRS)[0] != "missing":
                     steps.append(
                         f"note: tracked {name} holds an old cairnkit block. The tool does not "
                         f"change a tracked file. {rules_target.LOCAL} holds the current rules."
