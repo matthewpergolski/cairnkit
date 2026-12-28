@@ -179,6 +179,7 @@ say(await Promise.all([read("README.md", false), read("b.md", false)]));
 """
 
 
+@pytest.mark.alone
 @APPS
 def test_reads_made_side_by_side_each_keep_their_reminder(repo, mem, monkeypatch, driver):
     (repo / "b.md").write_text("b\n")
@@ -188,6 +189,7 @@ def test_reads_made_side_by_side_each_keep_their_reminder(repo, mem, monkeypatch
     assert "Stored rule 2." in str(second) and "Stored rule 1." not in str(second)
 
 
+@pytest.mark.alone
 @APPS
 def test_reads_made_side_by_side_share_one_reminder(repo, mem, monkeypatch, driver):
     (repo / "b.md").write_text("b\n")
@@ -254,6 +256,7 @@ def test_a_plugin_finds_the_setting_of_a_memory_in_another_place(repo, mem, monk
     assert reads(thoughts=False) == 0
 
 
+@pytest.mark.alone
 @APPS
 def test_the_app_goes_on_while_a_read_waits(repo, mem, monkeypatch, driver):
     script = """

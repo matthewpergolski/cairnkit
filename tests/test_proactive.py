@@ -195,6 +195,7 @@ def test_thought_arrives_once_after_the_linked_read(repo, mem, replay):
             assert b"CanaryFileContent" not in path.read_bytes()
 
 
+@pytest.mark.alone
 def test_parallel_reads_share_one_reminder_even_after_a_stale_save(repo, mem, replay, monkeypatch):
     (mem / "config.toml").write_text("thoughts = true\nproactive_recall = true\n")
     replay("session-start")
@@ -221,6 +222,7 @@ def test_parallel_reads_share_one_reminder_even_after_a_stale_save(repo, mem, re
     assert FACT["id"] not in replay("prompt", prompt=QUESTION)
 
 
+@pytest.mark.alone
 def test_busy_reminder_lock_skips_without_waiting_or_consuming(repo, mem, replay, monkeypatch):
     fcntl = pytest.importorskip("fcntl")
     (mem / "config.toml").write_text("thoughts = true\n")

@@ -419,6 +419,7 @@ def _drive_pi(repo, *argv):
     return json.loads(done.stdout)
 
 
+@pytest.mark.alone
 def test_pi_with_a_ui_tells_stop_only_when_a_turn_can_start(repo, mem):
     report = _drive_pi(repo, "ui")
     assert report["aborted"] == {"sent": 0, "told": False}
@@ -429,6 +430,7 @@ def test_pi_with_a_ui_tells_stop_only_when_a_turn_can_start(repo, mem):
     assert "README.md" not in report["next"]
 
 
+@pytest.mark.alone
 def test_pi_in_print_mode_holds_stop_for_the_next_prompt(repo, mem):
     report = _drive_pi(repo, "print")
     assert report["idle"] == {"told": False, "sent": []}

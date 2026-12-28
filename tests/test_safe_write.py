@@ -201,6 +201,7 @@ for n in range(40):
 """
 
 
+@pytest.mark.alone
 def test_two_programs_lose_no_change(tmp_path):
     path = tmp_path / "f"
     path.write_text("")
@@ -254,6 +255,7 @@ def test_the_lock_covers_the_read_and_the_write(repo, monkeypatch, name):
     assert seen[last][1] and ("read", True) in seen[:last], seen
 
 
+@pytest.mark.alone
 def test_a_lock_that_stays_taken_changes_nothing_and_names_the_file(repo, monkeypatch, capsys):
     path = repo / ".claude" / "settings.local.json"
     path.parent.mkdir()
