@@ -1160,10 +1160,10 @@ def pre_compact(project: Project, flag: str | None, payload: dict) -> int:
     return 0
 
 
-def grok_runs_twice(project: Project, agent: str) -> bool:
-    """True for a Cursor hook that Grok runs beside the hooks it already has here."""
+def grok_runs_twice(project: Project, event: str, agent: str) -> bool:
+    """True for a Cursor hook that Grok also runs from its own file or Claude Code's here."""
     return agent == "cursor" and any(
-        adapters.holds_ours(project.root / adapters.ADAPTERS[name].rel)
+        adapters.runs_ours(project.root / adapters.ADAPTERS[name].rel, event)
         for name in ("grok", "claude")
     )
 
@@ -1208,7 +1208,7 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
         # A start has no owner evidence, even when it includes lastUserInput.
         return session_start(project, flag, agent, {"session_id": conversation})
     if os.environ.get("GROK_HOOK_EVENT"):
-        if grok_runs_twice(project, agent):
+        if grok_runs_twice(project, event, agent):
             return 0
         agent = "grok"  # Grok also runs the hooks that a project keeps for other tools.
     if event in ("pre-push", "post-merge", "post-commit"):  # post-commit: a hook from 0.3.1

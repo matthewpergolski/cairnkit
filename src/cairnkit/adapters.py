@@ -47,13 +47,15 @@ The core never depends on these tools. Only this module names them.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import re
 import shlex
 import shutil
 import sys
-from collections.abc import Callable
+import tomllib
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -99,7 +101,9 @@ class UnknownEntry(TypeError):
 def our_text(path: Path, text: str) -> str:
     """The part of an agent file that is ours: our hook commands, or the whole generated file.
 
-    A permission or a note in the same file can name a hook, and it connects nothing.
+    A permission or a note in the same file can name a hook, and it connects nothing. A file whose
+    only hooks are in lines that a person added something to is theirs: a refresh after an
+    uninstall must not fill it again.
     """
     if not any(mark in text for mark in MARKS):
         return ""  # most files end here, so the JSON is not read
@@ -108,7 +112,8 @@ def our_text(path: Path, text: str) -> str:
     try:
         data = json.loads(text)
         found = [data.get("hooks"), data.get("cairnkit")] if isinstance(data, dict) else []
-        return "\n".join(command for command in _commands(found) if RUNS_OURS.search(command))
+        lines = [command for command in _commands(found) if RUNS_OURS.search(command)]
+        return "\n".join(lines) if any(map(_whole_line, lines)) else ""
     except (ValueError, RecursionError):  # broken: a command in it still says that it was ours
         return text if RUNS_OURS.search(text) else ""
 
@@ -132,20 +137,49 @@ def holds_ours(path: Path) -> bool:
         return False
 
 
-def runs_ours(path: Path) -> bool:
-    """True when an app that reads this file runs our hooks. A broken file runs nothing."""
+def runs_ours(path: Path, event: str = "") -> bool:
+    """True when an app that reads this file runs a hook of ours, or the hook `event` such as
+    `stop`. A line that a person added something to counts, and a broken file runs nothing."""
     try:
-        return holds_ours(path) and bool(_read(path))
-    except BadConfig:
+        lines = [line for line in _hook_commands(_read(path)) if RUNS_OURS.search(line)]
+    except (OSError, BadConfig):
         return False
+    return any(event in ("", _hook_word(line)) for line in lines)
 
 
 def _ours(handler: dict) -> bool:
     return bool(RUNS_OURS.search(str(handler.get("command", ""))))
 
 
+def _whole_line(command: str) -> bool:
+    """True for a line that a release wrote. In any other line that runs a memory hook, a person
+    added something, such as a second command or a variable."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if words[:2] == ["sh", "-c"]:  # Antigravity's line, which can end before it starts Python
+        del words[:5]
+    if words[-2:] == ["||", "true"]:
+        del words[-2:]
+    if words[1:2] == ["-P"]:
+        del words[1]
+    return len(words) == 7 and words[1] == "-m" and words[3] == "hook" and words[5] == "--agent"
+
+
+def _changed_lines(node: object) -> list[str]:
+    """The lines that run a memory hook and hold something of a person too."""
+    return [c for c in _commands(node) if RUNS_OURS.search(c) and not _whole_line(c)]
+
+
+def _hook_word(command: str) -> str:
+    """The hook that a line runs, such as `stop`."""
+    found = re.search(r" hook (\S+)", command)
+    return found[1] if found else ""
+
+
 def _is_ours(entry: object) -> bool:
-    return isinstance(entry, dict) and _ours(entry)
+    return isinstance(entry, dict) and _ours(entry) and _whole_line(entry["command"])
 
 
 @dataclass
@@ -163,6 +197,8 @@ class Adapter:
 
 class NestedAdapter(Adapter):
     """Claude Code, Codex and Grok: hooks -> Event -> [ {hooks: [handler]} ]."""
+
+    elsewhere: frozenset[str] = frozenset()  # the events that another file runs for this app
 
     def __init__(
         self,
@@ -267,7 +303,9 @@ class NestedAdapter(Adapter):
                 if entries and not groups:
                     del hooks[event]
             # What is ours is in a form that the tool wrote. In another form, a person moved it.
-            if any(RUNS_OURS.search(command) for command in _commands(hooks.get(event))):
+            # A line that a person added something to stays, and `apply` names it.
+            left = [c for c in _commands(hooks.get(event)) if RUNS_OURS.search(c)]
+            if len(left) != len(_changed_lines(hooks.get(event))):
                 raise UnknownEntry(event)
         if held and not hooks:
             del data["hooks"]
@@ -286,15 +324,40 @@ class NestedAdapter(Adapter):
             return [entry]
         return [{**entry, "hooks": kept}] if kept or set(entry) - {"matcher", "hooks"} else []
 
+    def wanted(self, hooks: object) -> dict[str, list[dict]]:
+        """The groups that a file with these hooks needs. A line that a person added something to
+        stays and still runs its hook, so that hook gets no second line."""
+        added = {event: [group] for event, group in self._groups().items()}
+        found = {}
+        for event, groups in {**added, **self._tool_groups()}.items():
+            lines = _changed_lines(hooks.get(event)) if isinstance(hooks, dict) else []
+            kept = {_hook_word(line) for line in lines}
+            found[event] = [g for g in groups if _hook_word(g["hooks"][0]["command"]) not in kept]
+        return {e: groups for e, groups in found.items() if groups and e not in self.elsewhere}
+
     def add(self, data: dict) -> dict:
         data = self.remove(data)
         hooks = data.setdefault("hooks", {})
-        added = [(event, [group]) for event, group in self._groups().items()]
-        for event, groups in [*added, *self._tool_groups().items()]:
+        for event, groups in self.wanted(hooks).items():
             if not isinstance(hooks.setdefault(event, []), list):
                 raise UnknownEntry(event)
             hooks[event].extend(groups)
         return data
+
+    def holds(self, hooks: object) -> frozenset[str]:
+        """The events whose group stands in these hooks as the tool writes it: same matcher and
+        same handler, and no other key that can narrow it."""
+        if not isinstance(hooks, dict):
+            return frozenset()
+        return frozenset(
+            event
+            for event, group in self._groups().items()
+            for entry in (hooks[event] if isinstance(hooks.get(event), list) else [])
+            if isinstance(entry, dict)
+            and isinstance(entry.get("hooks"), list)
+            and group["hooks"][0] in entry["hooks"]
+            and {**entry, "hooks": group["hooks"]} == group
+        )
 
 
 # A read and an Antigravity model call are frequent, so this starts no Python when Thoughts is off.
@@ -873,7 +936,7 @@ ADAPTERS: dict[str, Adapter] = {
     ),
     "antigravity": AntigravityAdapter("antigravity", ".agents/hooks.json"),
     "cursor": CursorAdapter("cursor", ".cursor/hooks.json"),
-    # Grok Build also runs a project's Claude Code hooks. See hooks_cmd.to_connect(). It runs
+    # Grok Build also runs a project's Claude Code hooks. See `from_claude`. It runs
     # Cursor hooks only when its own setting asks for them. See hookrun.grok_runs_twice().
     "grok": NestedAdapter(
         "grok",
@@ -935,6 +998,23 @@ def _empty(data: dict) -> bool:
 
 
 FIX_IT = "The tool left it as it is. Fix it, then run `memory hooks install`."
+KEPT_LINE = (
+    "note {path}: this line holds a memory hook and something of yours, so the tool does not "
+    "change or remove it: {line}"
+)
+GROK_SHORTER = (
+    "note {path}: it no longer holds the hooks that Grok Build runs from {claude}. "
+    "Each one would run twice."
+)
+GROK_ALL = (
+    "note {path}: it holds all hooks for Grok Build, because Grok Build may not run those in "
+    "{claude}: {why}."
+)
+GROK_OTHER_SKIP = (
+    "skip grok: it runs the hooks in {path}. A line there holds more than our command, so it can "
+    "load another memory. Take out what was added, then run `memory hooks install`."
+)
+GROK_SYSTEM = Path("/etc/grok")
 EMPTY = (
     "{path} is empty. It can have lost the settings that it held, so the tool does not take it "
     "for a new file. Put them back, or delete the file. Then run `memory hooks install`."
@@ -1033,6 +1113,111 @@ def _apply_code(path: Path, text: str, checkout: Path, install: bool, dry_run: b
     return [f"remove {path}"]
 
 
+def _grok_home() -> Path:
+    return Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
+
+
+def _disabled_in_grok(word: str) -> bool:
+    """True when Grok Build's list of the hooks that a person switched off in it names `word`."""
+    path = _grok_home() / "disabled-hooks"
+    lines = plainfile.read_text(path, "utf-8").splitlines() if path.exists() else []
+    return any(word in line and not line.lstrip().startswith("#") for line in lines)
+
+
+def _off_switch(checkout: Path) -> str | None:
+    """Why Grok Build may not run the hooks in Claude Code's file here. None: nothing says so.
+
+    From the docs and the public source of Grok Build (checked 2026-12-29): `[compat.claude]
+    hooks`, its variable, the mark of an import, and `disabled-hooks`. A policy that its server
+    sends is in no file. The source does not name Claude Code's `disableAllHooks`, so nobody knows
+    that Grok ignores it. A file that cannot be read counts as a reason.
+    """
+    value = os.environ.get("GROK_CLAUDE_HOOKS_ENABLED")
+    if value is not None and value.strip().lower() not in ("1", "true"):
+        return "GROK_CLAUDE_HOOKS_ENABLED is not true"
+    home = _grok_home()
+    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    configs = [home / "config.toml"]
+    configs += [
+        d / f"{n}.toml" for d in (home, GROK_SYSTEM) for n in ("managed_config", "requirements")
+    ]
+    settings = [checkout / ".claude", user]
+    path = home / "disabled-hooks"
+    try:
+        if _disabled_in_grok("settings"):
+            return f"{path} switches hooks of Claude Code off"
+        for path in configs:
+            data = tomllib.loads(plainfile.read_text(path, "utf-8")) if path.exists() else {}
+            if (
+                data.get("compat", {}).get("claude", {}).get("hooks", True) is not True
+                or data.get("claude_compat", {}).get("imported", False) is not False
+                or "version_overrides" in data
+            ):
+                return f"{path} can keep Grok Build from Claude Code's hooks"
+        for path in (d / n for d in settings for n in ("settings.json", "settings.local.json")):
+            if _read(path).get("disableAllHooks", False) is not False:
+                return f"{path} sets disableAllHooks"
+    except (OSError, ValueError, AttributeError, RecursionError, BadConfig):
+        return f"{path} cannot be read"
+    return None
+
+
+def _hooks_in(name: str, checkout: Path) -> object:
+    """What an app's file here has under `hooks`. None when the file cannot be read."""
+    try:
+        return _read(checkout / ADAPTERS[name].rel).get("hooks")
+    except (OSError, BadConfig):
+        return None
+
+
+def from_claude(checkout: Path, planned: bool = False) -> frozenset[str]:
+    """The events that Grok Build surely runs from Claude Code's file in this checkout. The hook
+    of such an event would run twice if Grok's own file held it too.
+
+    `planned`: a dry run is about to write our hooks into that file."""
+    claude = ADAPTERS["claude"]
+    hooks = _hooks_in("claude", checkout)
+    if planned:
+        hooks = claude.add({"hooks": copy.deepcopy(hooks or {})})["hooks"]
+    held = claude.holds(hooks)
+    return held if held and _off_switch(checkout) is None else frozenset()
+
+
+def runs_twice(checkout: Path) -> bool:
+    """True when Grok Build surely runs a hook of ours from both files here."""
+    held = ADAPTERS["grok"].holds(_hooks_in("grok", checkout))
+    return bool(held and held & from_claude(checkout)) and not _disabled_in_grok("cairnkit")
+
+
+def _other_memory(checkout: Path) -> bool:
+    """True when Claude Code's file can load another memory in Grok Build: a person added
+    something to a line of ours, such as `cd` or MEMORY_DIR."""
+    return bool(_changed_lines(_hooks_in("claude", checkout)))
+
+
+def _for_checkout(name: str, checkout: Path, claude_next: Collection[Path] = ()) -> Adapter:
+    """The adapter for this checkout. Each hook runs once, so Grok's own file leaves out what
+    Claude Code's file surely runs, now or after the run whose plan writes it."""
+    adapter = ADAPTERS[name]
+    if name == "grok":
+        adapter = copy.copy(adapter)
+        adapter.elsewhere = from_claude(checkout, checkout in claude_next)
+    return adapter
+
+
+def _grok_notes(checkout: Path, adapter: Adapter) -> list[str]:
+    """What the person must hear about Grok's own file, beside the steps."""
+    path = checkout / adapter.rel
+    claude = checkout / ADAPTERS["claude"].rel
+    hooks = _hooks_in("grok", checkout)
+    here = hooks if isinstance(hooks, dict) else {}
+    lines = [c for event in adapter.elsewhere for c in _commands(here.get(event))]
+    if any(RUNS_OURS.search(c) and _whole_line(c) for c in lines):
+        return [GROK_SHORTER.format(path=path, claude=claude)]
+    why = _off_switch(checkout) if runs_ours(claude) else None
+    return [GROK_ALL.format(path=path, claude=claude, why=why)] if why else []
+
+
 def _hook_commands(data: dict) -> list[str]:
     return _commands([data.get("hooks"), data.get("cairnkit")])
 
@@ -1052,7 +1237,14 @@ def is_connected(name: str, checkout: Path) -> bool:
             # The tool leaves such a file in place, and the app still runs the hooks in it.
             by_hand = _generated(text) and not plainfile.is_utf8(text)
             return by_hand and json.dumps(sys.executable) in text
-        return set(_hook_commands(adapter.add({}))) <= set(_hook_commands(_read(path)))
+        data = _read(path)
+        if isinstance(adapter, NestedAdapter):
+            needed = _commands(
+                list(_for_checkout(name, checkout).wanted(data.get("hooks")).values())
+            )
+        else:
+            needed = _hook_commands(adapter.add({}))
+        return set(needed) <= set(_hook_commands(data))
     except (OSError, BadConfig):
         return False
 
@@ -1118,8 +1310,10 @@ def _apply_json(
         ) from exc
     except (AttributeError, TypeError) as exc:
         raise BadConfig(f"{path} does not have the shape of a hooks file. {FIX_IT}") from exc
+    changed = _changed_lines(data.get("hooks")) if isinstance(adapter, NestedAdapter) else []
+    kept = [KEPT_LINE.format(path=path, line=line) for line in changed]
     if json.dumps(data, sort_keys=True) == before and path.exists():
-        return []
+        return kept
     verb = "write" if install else "update"
     if not install and _empty(data):
         verb = "remove"
@@ -1129,13 +1323,20 @@ def _apply_json(
         remove_file(path, checkout)
     else:
         plainfile.write_text(path, json.dumps(data, indent=2) + "\n")
-    return [f"{verb} {path}"]
+    return [f"{verb} {path}", *kept]
 
 
 def apply(
-    project: Project, name: str, install: bool, dry_run: bool, checkouts: list[Path] | None = None
+    project: Project,
+    name: str,
+    install: bool,
+    dry_run: bool,
+    checkouts: list[Path] | None = None,
+    claude_next: Collection[Path] = (),
 ) -> list[str]:
-    """Install or remove one adapter in every checkout, or in `checkouts`. Return the steps."""
+    """Install or remove one adapter in every checkout, or in `checkouts`. Return the steps.
+
+    `claude_next`: where the plan of a dry run writes Claude Code's file first."""
     adapter = ADAPTERS[name]
     if isinstance(adapter, FileAdapter):
         return _apply_file(project, adapter, install, dry_run, checkouts)
@@ -1143,6 +1344,7 @@ def apply(
     untracked = False
     for checkout in project.checkouts if checkouts is None else checkouts:
         path = checkout / adapter.rel
+        adapter = _for_checkout(name, checkout, claude_next)
         if is_tracked(project, adapter.rel, checkout):  # each checkout has its own index
             if not install:
                 steps += [TRACKED_STAYS.format(path=path)] if holds_ours(path) else []
@@ -1153,6 +1355,11 @@ def apply(
         if behind_link(checkout, adapter.rel):
             steps.append(LINK_SKIP.format(path=path))
             continue
+        if name == "grok" and install:
+            if _other_memory(checkout) and not holds_ours(path):
+                steps.append(GROK_OTHER_SKIP.format(path=checkout / ADAPTERS["claude"].rel))
+                continue
+            steps += _grok_notes(checkout, adapter)
         with _locked(path, install, dry_run):
             steps += _apply_json(adapter, path, checkout, install, dry_run)
     if install and untracked:
