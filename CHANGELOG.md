@@ -50,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A damaged line that may have ended a note is now also named when its type has one wrong letter, or when the line is cut in its first word.
 - After an update, a note can go because of a damaged line that an older version skipped. The load and `memory check` name that line once more, and `memory repair` says how to bring the note back.
 - `memory show line-HASH` and `memory purge line-HASH --reason WHY --yes` now work for each damaged line. A purge that names such a line gives both commands. A note that only this line ended stays ended.
-- Grok Build gets the hooks from one file in each worktree. A session start removes our part of an extra Grok Build file, and says once when Grok Build has no hooks in a worktree.
+- Grok Build gets each hook in each worktree: from the Claude Code file where it surely runs that, else from its own file. After a compaction, only its own file works, so that hook is always there. A session start takes nothing out of a hook file. It says once in each worktree when Grok Build has no hooks or runs them twice, and `memory hooks install` settles both. A line where you added something to a cairnkit hook stays.
 
 ## [0.6.0] - 2026-12-28
 
