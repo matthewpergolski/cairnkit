@@ -200,8 +200,10 @@ def _remove_block(path: Path, dry_run: bool = False) -> str:
 def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
     """Remove the block, and the file when only what the tool wrote around the block is left."""
     from cairnkit import harness_local, rules_target
-    from cairnkit.ignore import remove_file
+    from cairnkit.ignore import remove_file, tracked_where_it_is
 
+    if plainfile.through_link(checkout, path) and tracked_where_it_is(path):
+        return "missing"  # a repo tracks that file, so the block in it is not ours to change
     with changing(path):
         result = remove_block(path, dry_run)
         if result != "removed" or dry_run:
