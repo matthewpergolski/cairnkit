@@ -211,12 +211,12 @@ def test_a_word_of_change_alone_brings_no_note(mem, capsys):
 
 
 def test_a_note_that_is_named_elsewhere_takes_no_place_of_the_three(mem, capsys):
-    """The replaced note is the closest one. Three others follow it in the hint."""
+    """The save already names the closest note, one of a person. Three others follow it."""
     others = [
         make_fact(f"f-20261001-100{n}", f"The build server keeps {n}0 old logs of the {word}.")
         for n, word in enumerate(["parser", "crawler", "mailer"], 1)
     ]
-    write_facts(mem, [*others, make_fact(OLD, FRIDAY)])
+    write_facts(mem, [*others, make_fact(OLD, FRIDAY, basis="told")])
     out = add(capsys, TUESDAY, *SEEN, "--supersedes", OLD)
     assert all(f"- {note['id']} (stored text" in out for note in others)
 
