@@ -920,7 +920,7 @@ def post_checkout(project: Project, flag: str | None) -> int:
             # Each checkout has its own agent files. Connect what the main checkout connects.
             for name, adapter in adapters.ADAPTERS.items():
                 if adapters.holds_ours(project.main_root / adapter.rel):
-                    adapters.apply(project, name, True, False, checkouts=[project.root])
+                    hooks_cmd.connect(project, name, [project.root], False)
     return 0
 
 
