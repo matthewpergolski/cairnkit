@@ -633,9 +633,9 @@ def add_fact(memory: Memory, args) -> str | None:
             f"not superseded: a person stated {kept['id']}, and {_why_kept(kept, bare)}. "
             f"{fact['id']} is written beside it"
             f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
-            f"{kept['id']} stays active. To replace it, end your message with this "
-            f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
-            f"memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
+            f"{kept['id']} stays active. Tell the owner {ADVICE}. To replace it, end your message "
+            f'with this exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, '
+            f"run: memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
             f'--reason "..."{_pending_replace(memory, args, kept, fact)}'
         )
     elif kept:
@@ -652,7 +652,8 @@ def add_fact(memory: Memory, args) -> str | None:
             f"note: this text was retired before: {old['id']} ({status}{why}). Written as "
             f"{fact['id']}, linked with similar_to.{check}"
         )
-    _print_conflicts(memory, fact, moment, {supersedes} | ({near[0]["id"]} if near else set()))
+    named = {supersedes} | {other["id"] for other in (near[0] if near else None, kept) if other}
+    _print_conflicts(memory, fact, moment, named)
     if near:
         old, score = near
         if outranks(old, mine):
@@ -697,6 +698,13 @@ def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
             print(replace_hint(fact, found))
 
 
+# What the agent tells the owner before a note that a person stated can end.
+ADVICE = (
+    "what you recommend (end it, keep it, or first save the part that still holds) and why in "
+    "one short sentence"
+)
+
+
 def replace_hint(fact: dict, found: list[dict]) -> str:
     """The text for the agent. It is read after about one save in three, so it stays short."""
     new = fact["id"]
@@ -711,9 +719,8 @@ def replace_hint(fact: dict, found: list[dict]) -> str:
         lines.append(
             f"A person stated {', '.join(told)}. Such a note ends only after a clear yes. If {new} "
             "changes it, end your final message with a question: the old and the new decision in "
-            "plain words, what you recommend (end it, keep it, or first save the part that still "
-            f'holds), why in one short sentence, and last exactly "Replace ID with {new}?", or '
-            '"Keep ID?" if you recommend to keep it.'
+            f'plain words, {ADVICE}, and last exactly "Replace ID with {new}?", or "Keep ID?" if '
+            "you recommend to keep it."
         )
     return "\n".join(lines)
 
