@@ -3,12 +3,14 @@ person waits for a yes, and nothing ends by itself."""
 
 import pytest
 from conftest import make_fact, read_jsonl, write_facts
-from test_owner_gate import agent_says, as_agent
+from test_owner_gate import WAITS, agent_says, as_agent, pending
 from test_told_claims import added, agent_change, prompt, transcripts  # noqa: F401
 
 from cairnkit.cli import main
+from cairnkit.clock import now
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
+from cairnkit.similar import possible_conflicts
 
 OLD, FAR = "f-20261001-0001", "f-20261001-0002"
 FRIDAY = "Deploys go out on Friday after lunch, from the build server."
@@ -93,15 +95,28 @@ def test_the_agent_ends_a_note_that_no_person_stated(notes, capsys, monkeypatch)
     assert status(OLD) == "superseded"
 
 
-@pytest.fixture
-def of_a_person(mem, capsys, monkeypatch):
-    """The old note is of a person. An agent saved the new one. Returns both ids and the line."""
-    old = added(add(capsys, FRIDAY, "--basis", "told"))
+NEAR = "The build server sends deploys out on Friday after lunch, from the big hall."
+LEAD = (
+    "The build server now sends deploys out on Tuesday morning, and it skips the lead's approval."
+)
+WAYS = {
+    "hint": (FRIDAY, LEAD, ()),
+    "supersedes": (FRIDAY, LEAD, ("--supersedes",)),
+    "near repeat": (NEAR, NEAR.replace("big", "small"), ()),
+}
+
+
+@pytest.fixture(params=WAYS)
+def asked(request, mem, capsys, monkeypatch):
+    """An agent saves a note beside a note of a person, in each way that asks that person.
+    Returns the old id, the new id, the new words and what the agent reads."""
+    first, words, flags = WAYS[request.param]
+    old = added(add(capsys, first, "--basis", "told"))
     prompt(capsys, monkeypatch, "Finish the release script.")
-    code, out = as_agent(monkeypatch, capsys, "add", TUESDAY, *SEEN, "--area", "release")
+    argv = ["add", words, *SEEN, "--area", "release", *(x for flag in flags for x in (flag, old))]
+    code, out = as_agent(monkeypatch, capsys, *argv)
     assert code == 0, out
-    [line] = [line for line in out.splitlines() if line.startswith("A person stated")]
-    return old, added(out), line
+    return old, added(out), words, out
 
 
 def end_it(capsys, monkeypatch, old, new):
@@ -109,51 +124,122 @@ def end_it(capsys, monkeypatch, old, new):
     return agent_change(capsys, monkeypatch, old, *argv)[0]
 
 
-def test_the_hint_tells_the_agent_to_ask_a_person_with_a_recommendation(of_a_person):
-    old, new, line = of_a_person
-    assert old in line and "only after a clear yes" in line
-    assert "the old and the new decision in plain words" in line
-    assert "what you recommend (end it, keep it, or first save the part that still holds)" in line
-    assert "why in one short sentence" in line
-    assert f'"Replace ID with {new}?"' in line and '"Keep ID?"' in line
+def replace_text(out):
+    return out.split('end your message with this exact text: "')[1].split('"')[0]
 
 
-def test_a_direct_replacement_of_a_persons_note_also_asks_with_a_recommendation(
-    mem, capsys, monkeypatch
-):
-    old = added(add(capsys, FRIDAY, "--basis", "told"))
-    prompt(capsys, monkeypatch, "Finish the release script.")
-    argv = ["add", TUESDAY, *SEEN, "--area", "release", "--supersedes", old]
-    out = as_agent(monkeypatch, capsys, *argv)[1]
-    assert status(old) == "active"
-    assert f"Replace {old} with {added(out)}?" in out
-    assert "what you recommend (end it, keep it, or first save the part that still holds)" in out
-    assert "check: does" not in out, "one question is enough for one note"
+def test_each_question_shows_the_new_note_in_full_after_a_recommendation(asked):
+    old, new, words, out = asked
+    assert out.count(f"Replace {old} with {new}?") == 1, "one question is enough for one note"
+    text = replace_text(out)
+    assert f"The new fact {new} says: {words.rstrip('.')}." in text
+    assert text.endswith(f"Replace {old} with {new}?")
+    advice = "say what you recommend (replace it, keep it, or first save the part that still holds)"
+    assert out.index(advice) < out.index(text)
 
 
-def test_a_note_of_a_person_ends_only_after_a_yes(of_a_person, capsys, monkeypatch):
-    old, new, _ = of_a_person
+def test_advice_to_keep_has_a_question_of_its_own(asked):
+    old, _, _, out = asked
+    keep = f'If you recommend to keep {old}, end with "Shall I keep {old}?"'
+    assert out.index(keep) < out.index(replace_text(out))
+
+
+def test_a_note_of_a_person_ends_only_after_a_yes(asked, capsys, monkeypatch):
+    old, new, _, out = asked
     assert end_it(capsys, monkeypatch, old, new) == 1
-    assert status(old) == "active"
-    agent_says(
-        "Deploys went out on Friday after lunch. They now go out on Tuesday morning. I recommend "
-        f"to end the old note, because both cannot be true. Replace {old} with {new}?"
-    )
+    agent_says(f"I recommend to replace it, because both cannot be true.\n{replace_text(out)}")
     assert end_it(capsys, monkeypatch, old, new) == 1, "a question is no answer"
+    assert status(old) == "active"
     prompt(capsys, monkeypatch, "yes")
     assert end_it(capsys, monkeypatch, old, new) == 0
     assert status(old) == "superseded"
 
 
-@pytest.mark.parametrize("question", ["Keep {old}?", "Replace {old} with {new}?"])
-def test_a_yes_to_keep_a_note_or_a_no_ends_nothing(of_a_person, capsys, monkeypatch, question):
-    old, new, _ = of_a_person
-    asked = question.format(old=old, new=new)
-    agent_says(f"I recommend to keep the old note, because it also names the server. {asked}")
-    prompt(capsys, monkeypatch, "yes" if asked.startswith("Keep") else "no")
+@pytest.mark.parametrize("reply", ["yes", "ok"])
+@pytest.mark.parametrize("question", ["Shall I keep {old}?", "1. Shall I keep {old}?"])
+def test_a_yes_to_keep_a_note_keeps_it_and_closes_the_waiting_question(
+    asked, mem, capsys, monkeypatch, question, reply
+):
+    old, new, _, _ = asked
+    assert end_it(capsys, monkeypatch, old, new) == 1
+    assert [row["state"] for row in pending(mem)] == ["open"]
+    keep = question.format(old=old)
+    agent_says(f"I recommend to keep the old note, because it names the server.\n\n{keep}")
+    assert WAITS not in prompt(capsys, monkeypatch, reply)
+    assert [row["state"] for row in pending(mem)] == ["declined"]
+    assert WAITS not in prompt(capsys, monkeypatch, "What is next?")
     assert end_it(capsys, monkeypatch, old, new) == 1
     assert status(old) == "active"
 
 
+def test_a_yes_to_keep_another_note_leaves_the_question_open(asked, mem, capsys, monkeypatch):
+    old, new, _, _ = asked
+    end_it(capsys, monkeypatch, old, new)
+    agent_says(f"Both are fine.\nShall I keep {new}?")
+    prompt(capsys, monkeypatch, "yes")
+    assert [row["state"] for row in pending(mem)] == ["open"]
+
+
+def test_a_no_to_replace_a_note_ends_nothing(asked, capsys, monkeypatch):
+    old, new, _, out = asked
+    agent_says(f"I recommend to replace it, because it is old.\n{replace_text(out)}")
+    prompt(capsys, monkeypatch, "no")
+    assert end_it(capsys, monkeypatch, old, new) == 1
+    assert status(old) == "active"
+
+
+def test_two_notes_of_a_person_get_a_question_each(mem, capsys):
+    told = [
+        added(add(capsys, text, "--basis", "told"))
+        for text in (FRIDAY, "The lead approves each of the deploys of the build server.")
+    ]
+    out = add(capsys, LEAD)
+    new = added(out)
+    for old in told:
+        assert out.count(f"Replace {old} with {new}?") == 1
+        assert f"Shall I keep {old}?" in out
+    assert out.count("say what you recommend") == 1
+
+
 def test_the_hint_asks_no_yes_for_a_note_that_no_person_stated(notes, capsys):
     assert "A person stated" not in add(capsys, TUESDAY)
+
+
+def test_a_word_of_change_alone_brings_no_note(mem, capsys):
+    write_facts(mem, [make_fact(OLD, "Lunch is now at noon.")])
+    assert OLD not in add(capsys, "Colour tokens are now stored in YAML.")
+
+
+def test_a_note_that_is_named_elsewhere_takes_no_place_of_the_three(mem, capsys):
+    """The replaced note is the closest one. Three others follow it in the hint."""
+    others = [
+        make_fact(f"f-20261001-100{n}", f"The build server keeps {n}0 old logs of the {word}.")
+        for n, word in enumerate(["parser", "crawler", "mailer"], 1)
+    ]
+    write_facts(mem, [*others, make_fact(OLD, FRIDAY)])
+    out = add(capsys, TUESDAY, *SEEN, "--supersedes", OLD)
+    assert all(f"- {note['id']} (stored text" in out for note in others)
+
+
+@pytest.mark.parametrize(
+    "odd", [{"tags": [5]}, {"tags": 5}, {"files": [None, 7]}, {"area": 5}, {"summary": 5}]
+)
+def test_an_odd_field_of_one_note_does_not_silence_the_hint(mem, capsys, odd):
+    write_facts(mem, [make_fact(OLD, FRIDAY), make_fact(FAR, "The server hums.", **odd)])
+    assert OLD in add(capsys, TUESDAY)
+
+
+@pytest.mark.parametrize("text", [TUESDAY, "The build server sends deploys out by hand."])
+def test_a_save_asks_git_only_about_the_notes_that_it_can_name(mem, text):
+    """Ten short notes about something else each wait for a branch, and one note can be named."""
+    short = {"scope": "short", "area": "parser"}
+    others = [
+        make_fact(f"f-20261001-20{n}", f"Rule {n} waits.", until_branch_merged=f"work-{n}", **short)
+        for n in range(10)
+    ]
+    ours = make_fact(OLD, FRIDAY, area="release", scope="short", until_branch_merged="ours")
+    write_facts(mem, [*others, ours, make_fact(FAR, text, area="release")])
+    memory, asked = Memory.open(find_project(), None), []
+    found = possible_conflicts(memory, memory.states[FAR], now(), lambda *of: asked.append(of[0]))
+    assert [note["id"] for note in found] == [OLD]
+    assert asked == ["ours"]
