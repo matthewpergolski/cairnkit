@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from conftest import make_fact, write_facts
 
-from cairnkit import writing
+from cairnkit import store, writing
 from cairnkit.cli import main
 from cairnkit.state import fold
 from cairnkit.store import drop_id, scan
@@ -513,3 +516,62 @@ def test_a_purge_takes_only_the_lines_that_it_names(mem, capsys):
     assert copy not in stored and copy.replace(b"caf", b"kaf") in stored
     assert "The old note" not in _load(capsys) and "The new note" in _load(capsys)
     assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 1
+
+
+def _stopped(*args):
+    raise KeyboardInterrupt
+
+
+def test_a_purge_that_stops_before_its_write_changes_nothing(mem, monkeypatch):
+    path = _damage(mem, OLD_END)
+    ref, raw = scan([path])[1][0].ref, path.read_bytes()
+    purge = ["purge", ref, "--reason", "Settled.", "--yes"]
+    with monkeypatch.context() as patch:
+        patch.setattr(store.os, "replace", _stopped)
+        with pytest.raises(KeyboardInterrupt):
+            main(purge)
+    assert path.read_bytes() == raw
+    assert main(purge) == 0
+    assert _status(mem) == "wrong" and not scan([path])[1]
+
+
+def test_a_purge_that_stops_after_its_write_keeps_the_note_ended(mem, monkeypatch):
+    path = _damage(mem, OLD_END)
+    ref = scan([path])[1][0].ref
+    with monkeypatch.context() as patch:
+        patch.setattr(writing, "_write_tombstone", _stopped)
+        with pytest.raises(KeyboardInterrupt):
+            main(["purge", ref, "--reason", "Settled.", "--yes"])
+    assert _status(mem) == "wrong" and not scan([path])[1]
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("turn", range(3))
+def test_two_purges_a_new_note_and_a_take_back_at_once(mem, repo, turn):
+    path = _damage(mem, OLD_END)
+    ref, good = scan([path])[1][0].ref, path.read_bytes().splitlines()[:2]
+    purge = ["purge", ref, "--reason", "Settled.", "--yes"]
+    commands = [
+        purge,
+        purge,
+        ["add", "A note from another program.", "--basis", "seen", "--source", "session:x"],
+        ["change", NOTE, "--status", "active", "--reason", "It is true."],
+    ]
+    programs = [
+        subprocess.Popen(
+            [sys.executable, "-m", "cairnkit", *command],
+            cwd=repo,
+            env={**os.environ, "MEMORY_NOW": AT.replace(":00+", ":01+")},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for command in commands[turn:] + commands[:turn]
+    ]
+    said = [program.communicate(timeout=60)[0] for program in programs]
+    # The second purge finds no line when the first one ended before it looked.
+    failed = [text for program, text in zip(programs, said, strict=True) if program.returncode]
+    assert all("no damaged line is" in text for text in failed) and len(failed) < 2, said
+    assert not scan([path])[1] and _status(mem) == "active"
+    lines = path.read_bytes().splitlines()
+    assert lines[:2] == good and any(b"A note from another program." in line for line in lines)
