@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the memory is on a disk that is not connected, a load no longer moves the link to an older copy beside the project. It says where the memory was, asks you to connect the disk, and names the copy.
 - The rules block no longer goes through a link into a file that Git tracks, also in another repo or when the link has other capital letters. A message names the file. An uninstall leaves such a file as it is too.
 - When `memory init` points a `memory-bank` link at the memory, or a load repairs a broken one, a message names the place that the link led to. When Git tracks that link, the message also says that Git shows it as changed. Before, it said that nothing in Git changes.
+- When Git gives no answer during `memory init --refresh`, a message says so. The rules block stays as it is, and the refresh does not count as done, so the next one repairs it. Before, the file was called tracked.
 - A purge also finishes the clean-up of an earlier purge that was stopped. It removes only a file with a name that the tool makes. The fact file keeps its rights, so other users of a shared folder can still read it.
 - `memory repair` settles more damaged lines. It and a purge print or copy no value that looks like a secret.
 - `memory search` works when a change record has an empty reason.

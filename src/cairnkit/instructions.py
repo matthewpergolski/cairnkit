@@ -202,7 +202,7 @@ def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
     from cairnkit import harness_local, rules_target
     from cairnkit.ignore import remove_file, tracked_where_it_is
 
-    if plainfile.through_link(checkout, path) and tracked_where_it_is(path):
+    if plainfile.through_link(checkout, path) and tracked_where_it_is(path) is not False:
         return "missing"  # a repo tracks that file, so the block in it is not ours to change
     with changing(path):
         result = remove_block(path, dry_run)
@@ -262,7 +262,7 @@ def migrate_shared_blocks(
     Return (step messages, broken paths).
     """
     from cairnkit import rules_target
-    from cairnkit.ignore import is_tracked, tracked_where_it_is
+    from cairnkit.ignore import NO_ANSWER, git_tracks, tracked_where_it_is
 
     steps: list[str] = []
     broken: list[Path] = []
@@ -278,7 +278,11 @@ def migrate_shared_blocks(
             if not rules_target.holds_block(path):
                 continue
             linked = path.is_symlink() and tracked_where_it_is(path)
-            if linked or is_tracked(project, name, checkout):
+            here = git_tracks(project, name, checkout)
+            if None in (linked, here) and True not in (linked, here):
+                steps.append(f"skip {path}: {NO_ANSWER}. It stays as it is.")
+                continue
+            if linked or here:
                 shown = f"{name} (a link to {path.resolve()})" if linked else name
                 steps.append(
                     f"note: tracked {shown} holds an old cairnkit block. The tool does not "
@@ -315,7 +319,7 @@ def _tracked_link(project, rel: str) -> str | None:
 def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> int:
     """Write the block to an untracked local file. Never write a tracked rules file."""
     from cairnkit import harness_local, rules_target
-    from cairnkit.ignore import exclude, is_tracked, tracked_where_it_is
+    from cairnkit.ignore import NO_ANSWER, exclude, is_tracked, tracked_where_it_is
 
     said = "would " if dry_run else ""
     root = project.root
@@ -367,7 +371,11 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
             "Pick an untracked file with --instructions-file."
         )
         return 1
-    if plainfile.through_link(root, target) and tracked_where_it_is(target):
+    tracked = plainfile.through_link(root, target) and tracked_where_it_is(target)
+    if tracked is None:
+        print(f"error: {clean_path(target)}: {NO_ANSWER}. Nothing was written. Run it again.")
+        return 1
+    if tracked:
         print(
             f"error: {clean_path(rel)} is a link to {clean_path(target.resolve())}, which is "
             "tracked by git. "
@@ -403,7 +411,11 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
                     f"skipped the {harness.harness} local copy"
                 )
                 continue
-            if plainfile.through_link(root, path) and tracked_where_it_is(path):
+            tracked = plainfile.through_link(root, path) and tracked_where_it_is(path)
+            if tracked is None:
+                print(f"note: skipped the {harness.harness} local copy: {NO_ANSWER}")
+                continue
+            if tracked:
                 print(
                     f"note: {harness.rel} links to tracked {clean_path(path.resolve())}; "
                     f"skipped the {harness.harness} local copy"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import add_worktree, git
+from conftest import add_worktree, git, git_that_lists_nothing
 
 from cairnkit import __version__, adapters, githook, instructions, refresh
 from cairnkit.cli import main
@@ -493,3 +493,22 @@ def test_new_guard_patterns_compare_the_builds_again(repo, monkeypatch, capsys):
     new_process(monkeypatch)
     load_text(capsys)
     assert len(plans) == 2
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.local.md", "AGENTS.md"])
+def test_a_refresh_with_no_answer_from_git_is_not_done(repo, tmp_path, monkeypatch, capsys, name):
+    files_from_another_build(monkeypatch)
+    (repo / name).write_text(OLD_BLOCK)
+    with git_that_lists_nothing(monkeypatch, tmp_path / "bin"):
+        assert "memory init --refresh" in load_text(capsys)
+        assert main(["init", "--refresh"]) == 1
+        out = capsys.readouterr().out
+    assert f"skip {repo / name}: git gave no answer" in out
+    assert not [line for line in out.splitlines() if name in line and "tracked" in line]
+    assert (repo / name).read_text() == OLD_BLOCK
+    assert stamp(repo)["commit"] == OLD_BUILD
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+    assert not (repo / name).exists() or (repo / name).read_text() != OLD_BLOCK
