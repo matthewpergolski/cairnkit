@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shlex
 import subprocess
 import sys
@@ -36,6 +38,38 @@ def pytest_collection_modifyitems(config, items):
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+
+
+# A test writes a few small files into its made-up home. A download is far bigger.
+HOME_LIMIT = 10_000_000
+MACHINE = pytest.StashKey[Path]()
+
+
+def written(folder: Path) -> dict[Path, int]:
+    """Bytes on disk of each file below *folder*. Links are not followed."""
+    sizes = {}
+    for place, _, names in os.walk(folder):
+        for name in names:
+            path = Path(place, name)
+            with contextlib.suppress(OSError):  # a program that still runs can remove it
+                sizes[path] = path.lstat().st_blocks * 512
+    return sizes
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """Fail a test that wrote much into its made-up home, so that no test downloads again."""
+    result = yield
+    sizes = written(item.stash[MACHINE]) if MACHINE in item.stash else {}
+    if sum(sizes.values()) > HOME_LIMIT:
+        big = max(sizes, key=sizes.get)
+        pytest.fail(
+            f"this test wrote {sum(sizes.values()) / 1e6:.0f} MB in {len(sizes)} files into its "
+            f"made-up home, and the limit is {HOME_LIMIT / 1e6:.0f} MB. A program that it "
+            f"started can have downloaded something. The biggest file is {big}",
+            pytrace=False,
+        )
+    return result
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -120,7 +154,7 @@ def no_hooks_on_init(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_real_machine(tmp_path_factory, monkeypatch):
+def no_real_machine(request, tmp_path_factory, monkeypatch):
     """An empty home, no network and no real install, so the skills check says nothing.
 
     Also pins XDG_CONFIG_HOME (and cache) under the fake machine. GitHub ubuntu
@@ -131,6 +165,7 @@ def no_real_machine(tmp_path_factory, monkeypatch):
 
     monkeypatch.setattr(install_source, "_direct_url", lambda: None)
     machine = tmp_path_factory.mktemp("machine")  # outside the test's own tmp folder
+    request.node.stash[MACHINE] = machine
     (machine / "home").mkdir()
     monkeypatch.setenv("HOME", str(machine / "home"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(machine / "cache"))
