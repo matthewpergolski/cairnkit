@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import add_worktree, git
 
 from cairnkit import __version__, adapters, githook, instructions, refresh
 from cairnkit.cli import main
@@ -39,6 +40,43 @@ def test_refresh_migrates_tracked_blocks_and_leaves_hand_written_text(repo, caps
     assert claude.read_text() == "@AGENTS.md\n"  # no markers: never appended
     out = capsys.readouterr().out
     assert "remove the rules block" in out and "update the rules block" in out
+
+
+def test_refresh_changes_no_rules_file_that_another_worktree_tracks(repo, capsys):
+    """Each worktree has its own index, so git gets the question there."""
+    assert main(["init"]) == 0
+    other = add_worktree(repo, "feat")
+    (other / "CLAUDE.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(other, "add", "CLAUDE.md")
+    git(other, "commit", "-qm", "rules")
+    capsys.readouterr()
+    for _ in range(2):
+        assert main(["init", "--refresh"]) == 0
+        assert git(other, "status", "--porcelain", "--", "CLAUDE.md") == ""
+        out = capsys.readouterr().out
+        assert f"note: {other / 'CLAUDE.md'} is tracked by git" in out and "by hand" in out
+    assert not (repo / "CLAUDE.local.md").exists()  # this checkout holds no old block
+
+
+def test_refresh_cleans_an_untracked_rules_file_when_only_this_checkout_tracks_it(repo):
+    assert main(["init"]) == 0
+    other = add_worktree(repo, "feat")
+    (other / "AGENTS.md").write_text(f"Mine.\n{OLD_BLOCK}")
+    (repo / "AGENTS.md").write_text("Team text.\n")
+    git(repo, "add", "AGENTS.md")
+    assert main(["init", "--refresh"]) == 0
+    assert (other / "AGENTS.md").read_text() == "Mine.\n"
+
+
+def test_refresh_changes_no_tracked_file_through_a_link(repo, capsys):
+    assert main(["init"]) == 0
+    (repo / "AGENTS.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-qm", "rules")
+    (repo / "CLAUDE.md").symlink_to("AGENTS.md")
+    assert main(["init", "--refresh"]) == 0
+    assert git(repo, "status", "--porcelain", "--", "AGENTS.md") == ""
+    assert "note: tracked CLAUDE.md" in capsys.readouterr().out
 
 
 def test_refresh_leaves_a_broken_block_alone_and_says_so(repo, capsys):

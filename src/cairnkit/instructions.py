@@ -273,12 +273,17 @@ def migrate_shared_blocks(
             path = checkout / name
             if not path.is_file() or rules_target.is_loop(path):
                 continue
-            if is_tracked(project, name):
-                if markers.find(_read(path), PAIRS)[0] != "missing":
-                    steps.append(
-                        f"note: tracked {name} holds an old cairnkit block. The tool does not "
-                        f"change a tracked file.{current}"
-                    )
+            if not rules_target.holds_block(path):
+                continue
+            real = rules_target.link_target(checkout, name) or name
+            if any(is_tracked(project, rel, checkout) for rel in dict.fromkeys((name, real))):
+                steps.append(
+                    f"note: tracked {name} holds an old cairnkit block. The tool does not "
+                    f"change a tracked file.{current}"
+                    if checkout == project.root
+                    else f"note: {path} is tracked by git and holds an old cairnkit block. The "
+                    "tool does not change a tracked file. Take the block out by hand."
+                )
                 continue
             result = remove_block(path, dry_run=dry_run)
             if result == "broken":
