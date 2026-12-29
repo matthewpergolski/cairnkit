@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 from conftest import add_worktree, git
@@ -578,3 +579,282 @@ def test_the_quiet_path_runs_no_program(tools, repo, monkeypatch):
     monkeypatch.setattr(subprocess, "run", no_program)
     monkeypatch.setattr(subprocess, "Popen", no_program)
     hooks_cmd.connect_new_tools(project, None)
+
+
+# --- Grok runs one hook file in each worktree -------------------------------------------
+
+CLAUDE_FILE = ".claude/settings.local.json"
+GROK_LINE = "Grok has no cairnkit hooks"
+
+
+def record(repo, *names):
+    """Write the record of the apps, as a release left it. With no names, return it."""
+    path = repo.parent / "proj.memory" / hooks_cmd.SEEN_FILE
+    if names:
+        path.write_text(json.dumps(sorted(names)) + "\n")
+    return set(json.loads(path.read_text()))
+
+
+def hook_files(checkout):
+    """The hook files with our hooks that Grok runs in this checkout."""
+    return [rel for rel in (CLAUDE_FILE, GROK_FILE) if adapters.runs_ours(checkout / rel)]
+
+
+def write_extra_grok(*checkouts):
+    """As `memory hooks install --agent grok` of 0.4.0 to 0.5.1 did beside Claude's file."""
+    adapters.apply(find_project(), "grok", True, False, checkouts=list(checkouts))
+
+
+def second_checkout(repo, *connected):
+    """A worktree with a link to the memory, where only these apps are connected."""
+    other = add_worktree(repo, "other")
+    for name, adapter in adapters.ADAPTERS.items():
+        if name not in connected:
+            (other / adapter.rel).unlink(missing_ok=True)
+    assert (other / "memory-bank").is_symlink()
+    return other
+
+
+def session_in(checkout, capsys, monkeypatch, agent="codex"):
+    with monkeypatch.context() as there:
+        there.chdir(checkout)
+        return session_start(capsys, agent)
+
+
+@pytest.mark.parametrize("seen", [("claude", "grok"), ("claude", "grok-covered"), ("claude",)])
+def test_a_session_removes_the_extra_grok_file_in_each_checkout(tools, repo, capsys, seen):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    other = second_checkout(repo, "claude")
+    write_extra_grok(repo, other)
+    record(repo, *seen)
+    assert hook_files(repo) == hook_files(other) == [CLAUDE_FILE, GROK_FILE]
+    out = session_start(capsys)
+    assert hook_files(repo) == hook_files(other) == [CLAUDE_FILE]
+    assert not (repo / ".grok").exists() and not (other / ".grok").exists()
+    assert GROK_LINE not in out
+
+
+def test_a_session_takes_only_our_part_of_the_extra_grok_file(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    path = repo / GROK_FILE
+    data = json.loads(path.read_text())
+    mine = {"type": "command", "command": "echo mine"}
+    data["hooks"]["Stop"][0]["hooks"].append(mine)
+    data["note"] = "kept"
+    path.write_text(json.dumps(data))
+    session_start(capsys)
+    assert json.loads(path.read_text()) == {"hooks": {"Stop": [{"hooks": [mine]}]}, "note": "kept"}
+    before = path.read_bytes()
+    session_start(capsys)
+    assert path.read_bytes() == before
+
+
+def other_python(text):
+    return text.replace(sys.executable, "/home/other/python")
+
+
+def without_start(text):
+    data = json.loads(text)
+    del data["hooks"]["SessionStart"]
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("change", [other_python, without_start, lambda text: text + "}"])
+@pytest.mark.parametrize("command", [None, "grok", "auto"])
+def test_the_grok_file_stays_when_claudes_file_may_not_do_its_work(
+    tools, repo, capsys, change, command
+):
+    """A Python that is not this one, a hook that is not there, or a file that nothing can read."""
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    claude, grok = repo / CLAUDE_FILE, repo / GROK_FILE
+    claude.write_text(change(claude.read_text()))
+    git(repo, "add", "-f", CLAUDE_FILE)  # so no install puts it right
+    before = grok.read_bytes()
+    session_start(capsys)
+    if command:
+        assert main(["hooks", "install", "--agent", command]) == 0
+        assert "Not connected: grok" not in capsys.readouterr().out
+    assert grok.read_bytes() == before
+
+
+def test_a_session_leaves_an_extra_grok_file_that_git_tracks_or_a_link_reaches(
+    tools, repo, tmp_path, capsys
+):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    other = second_checkout(repo, "claude")
+    write_extra_grok(repo, other)
+    git(repo, "add", "-f", GROK_FILE)
+    (other / ".grok").rename(tmp_path / "elsewhere")
+    (other / ".grok").symlink_to(tmp_path / "elsewhere")
+    before = (repo / GROK_FILE).read_bytes()
+    session_start(capsys)
+    assert (repo / GROK_FILE).read_bytes() == (other / GROK_FILE).read_bytes() == before
+
+
+def test_one_bad_checkout_does_not_keep_the_extra_file_of_another(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    other = second_checkout(repo, "claude")
+    write_extra_grok(repo, other)
+    data = json.loads((repo / GROK_FILE).read_text())
+    data["hooks"]["Stop"] = {"moved": data["hooks"]["Stop"]}  # a form that only its owner knows
+    (repo / GROK_FILE).write_text(json.dumps(data))
+    session_start(capsys)
+    assert json.loads((repo / GROK_FILE).read_text()) == data
+    assert hook_files(other) == [CLAUDE_FILE]
+
+
+def test_a_new_worktree_gets_one_hook_file_when_the_main_checkout_has_both(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    assert hook_files(add_worktree(repo, "other")) == [CLAUDE_FILE]
+
+
+def test_a_new_worktree_gets_the_grok_file_when_only_grok_is_connected(tools, repo, capsys):
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    assert hook_files(add_worktree(repo, "other")) == [GROK_FILE]
+
+
+def worktree_of_a_branch_with_claudes_file(repo, text):
+    """The branch tracks the file. Start it before setup, and add the worktree after it."""
+    git(repo, "checkout", "-q", "-b", "shares")
+    (repo / ".claude").mkdir()
+    (repo / CLAUDE_FILE).write_text(text)
+    git(repo, "add", "-f", CLAUDE_FILE)
+    git(repo, "commit", "-qm", "share it")
+    git(repo, "checkout", "-q", "main")
+    path = repo / ".worktrees" / "shares"
+
+    def add():
+        git(repo, "worktree", "add", "-q", str(path), "shares")
+        return path
+
+    return add
+
+
+def test_a_new_worktree_whose_branch_holds_our_claude_hooks_gets_no_grok_file(tools, repo):
+    ours = json.dumps(adapters.ADAPTERS["claude"].add({}))
+    add = worktree_of_a_branch_with_claudes_file(repo, ours)
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    assert hook_files(add()) == [CLAUDE_FILE]
+    assert hook_files(repo) == [GROK_FILE]
+
+
+def test_a_new_worktree_whose_branch_holds_another_claude_file_gets_groks(tools, repo):
+    add = worktree_of_a_branch_with_claudes_file(repo, "{}\n")
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    assert hook_files(add()) == [GROK_FILE]
+
+
+def test_new_grok_gets_its_file_only_in_the_worktree_without_claudes(tools, repo, capsys):
+    assert main(["init"]) == 0
+    other = second_checkout(repo)
+    tools.append("grok")
+    out = session_start(capsys)
+    assert hook_files(repo) == [CLAUDE_FILE] and hook_files(other) == [GROK_FILE]
+    assert GROK_LINE not in out
+
+
+def test_a_worktree_where_grok_has_no_hooks_says_so_once(tools, repo, capsys, monkeypatch):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    other = second_checkout(repo)
+    assert GROK_LINE not in session_start(capsys)  # the main checkout has Claude's file
+    assert session_in(other, capsys, monkeypatch).count(GROK_LINE) == 1
+    assert hook_files(other) == []  # a file that went is not written again unasked
+    assert GROK_LINE not in session_in(other, capsys, monkeypatch)
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert hook_files(repo) == [CLAUDE_FILE] and hook_files(other) == [GROK_FILE]
+
+
+@pytest.mark.parametrize("agent", ["codex", "pi", "opencode", "generic"])
+def test_another_app_chosen_beside_claude_and_grok_leaves_grok_out(tools, repo, capsys, agent):
+    tools[:] = ["claude", "codex", "grok"]
+    assert main(["init", "--no-hooks"]) == 0
+    assert main(["hooks", "install", "--agent", agent]) == 0
+    assert GROK_LINE not in session_start(capsys, "codex")
+    tools.append("cursor")
+    assert GROK_LINE not in session_start(capsys, "codex")
+    assert (repo / ".cursor" / "hooks.json").is_file()
+    assert hook_files(repo) == []
+
+
+def test_another_app_chosen_later_does_not_refuse_a_connected_grok(tools, repo, capsys):
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    tools[:] = ["claude", "codex", "grok"]
+    assert main(["hooks", "install", "--agent", "codex"]) == 0
+    assert hook_files(repo) == [GROK_FILE]
+    (repo / GROK_FILE).unlink()
+    assert session_start(capsys, "codex").count(GROK_LINE) == 1
+
+
+@pytest.mark.parametrize("later", [["grok"], ["claude", "grok"]])
+def test_a_plain_install_that_connects_grok_lets_the_line_show_again(tools, repo, capsys, later):
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    (repo / GROK_FILE).unlink()
+    assert GROK_LINE in session_start(capsys, "codex")
+    tools[:] = later
+    assert main(["hooks", "install"]) == 0
+    [rel] = hook_files(repo)
+    assert GROK_LINE not in session_start(capsys, "codex")
+    (repo / rel).unlink()
+    assert session_start(capsys, "codex").count(GROK_LINE) == 1
+    assert hook_files(repo) == []
+
+
+def test_a_plain_install_connects_a_grok_that_was_left_out(tools, repo, capsys):
+    tools[:] = ["codex", "grok"]
+    assert main(["init", "--no-hooks"]) == 0
+    assert main(["hooks", "install", "--agent", "codex"]) == 0
+    assert main(["hooks", "install"]) == 0
+    assert hook_files(repo) == [GROK_FILE]
+    (repo / GROK_FILE).unlink()
+    assert session_start(capsys, "codex").count(GROK_LINE) == 1
+
+
+def test_a_plain_install_that_leaves_grok_out_does_not_repeat_the_line(tools, repo, capsys):
+    (repo / ".claude").mkdir()
+    (repo / CLAUDE_FILE).write_text("{}\n")
+    git(repo, "add", "-f", CLAUDE_FILE)
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    assert GROK_LINE in session_start(capsys, "codex")
+    assert main(["hooks", "install"]) == 0
+    assert GROK_LINE not in session_start(capsys, "codex")
+
+
+@pytest.mark.parametrize(
+    ("seen", "told"),
+    [
+        (("claude", "codex", "grok-covered"), 1),  # 0.6.0: Grok ran Claude's file
+        (("claude", "codex"), 1),  # 0.5.1, which hid Grok beside Claude
+        (("claude", "codex", "grok"), 1),
+        (("claude", "codex", "grok-not-chosen"), 0),
+        (("claude", "codex", "grok-hooks-told", "grok-not-chosen"), 0),
+        (("claude", "codex", "grok", "grok-hooks-told"), 0),
+    ],
+)
+def test_the_record_of_an_older_version_still_works(tools, repo, capsys, seen, told):
+    """Claude's file is gone. Grok gets no file unasked, also when Cursor arrives."""
+    tools[:] = ["codex"]
+    assert main(["init"]) == 0
+    record(repo, *seen)
+    tools[:] = ["claude", "codex", "grok"]
+    assert session_start(capsys, "codex").count(GROK_LINE) == told
+    tools.append("cursor")
+    assert GROK_LINE not in session_start(capsys, "codex")
+    assert (repo / ".cursor" / "hooks.json").is_file()
+    assert hook_files(repo) == []
