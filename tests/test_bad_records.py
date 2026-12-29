@@ -231,6 +231,13 @@ UNREADABLE = {
     "the status is cut": _end().partition("wrong")[0],
     "the line is cut after the id": _end().partition("at")[0],
     "the type is damaged": _end().replace('"change"', f'"ch{HALF}nge"'),
+    "the type has a wrong letter": _end().replace('"change"', '"chamge"'),
+    "the type lost a letter": _end().replace('"change"', '"chnge"'),
+    "a wrong letter, and cut": _end().replace('"change"', '"chamge"').partition(" not true")[0],
+    "a replaced note, a wrong letter": _end("superseded", f'"superseded_by":"{OTHER}"').replace(
+        '"change"', '"changd"'
+    ),
+    "a purge with a wrong letter": _end(kind="tombstone").replace("tombstone", "tombstine"),
 }
 
 
@@ -299,7 +306,10 @@ def test_a_whole_end_after_a_cut_line_is_real(mem, capsys):
     assert "The old note" not in _load(capsys)
 
 
-@pytest.mark.parametrize("line", ['{"type":"tombstone"}', _end()[:30], _end()[:21]])
+@pytest.mark.parametrize(
+    "line",
+    ['{"type":"tombstone"}', *(_end()[:at] for at in (30, 21, 15, 10)), '{"type":"tombst'],
+)
 def test_an_end_with_no_readable_id_is_named_until_the_line_goes(mem, capsys, line):
     path = _damage(mem, line)
     assert main(["repair"]) == 1
@@ -315,8 +325,19 @@ def test_an_end_with_no_readable_id_is_named_until_the_line_goes(mem, capsys, li
     assert "may have ended" not in out and "The old note" in out and "The new note" in out
 
 
-def test_a_damaged_line_that_ended_nothing_gives_no_such_warning(mem, capsys):
-    _damage(mem, f'{{"type":"change","id":"{NOTE}","at":"{AT}","scope":"long","reason":"cu')
+@pytest.mark.parametrize(
+    "line",
+    [
+        f'{{"type":"change","id":"{NOTE}","at":"{AT}","scope":"long","reason":"cu',
+        f'{{"type":"chamge","id":"{NOTE}","at":"{AT}","scope":"long"}}',
+        _end("active").replace("change", "chamge"),
+        '{"type":"fac',
+        '{"type":"repa',
+        '{"type":"',
+    ],
+)
+def test_a_damaged_line_that_ended_nothing_gives_no_such_warning(mem, capsys, line):
+    _damage(mem, line)
     out = _load(capsys)
     assert "1 bad line(s) skipped; run `memory repair`" in out and "may have ended" not in out
 

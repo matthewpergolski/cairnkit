@@ -258,8 +258,19 @@ _STARTS = re.compile(r'\{\s*"type"\s*:')
 _AFTER_STATUS = ("reason", "scope", "held_by", "add_links", "remove_links", "enforced_by", "writer")
 
 
+# A line that is cut in the word of its type.
+_CUT_TYPE = re.compile(r'\{\s*"type"\s*:\s*"(\w+)$')
+_ENDING = ("change", "tombstone")
+
+
 def _readable(value: object) -> str:
     return value if isinstance(value, str) and _READABLE.fullmatch(value) else ""
+
+
+def _one_letter_off(word: str, name: str) -> bool:
+    """`word` is `name` with one letter that is wrong, lost or too many."""
+    pairs = ((word[at:], name[at:]) for at in range(len(name) + 1) if word[:at] == name[:at])
+    return any(a[1:] == b[1:] or a == b[1:] or a[1:] == b for a, b in pairs)
 
 
 def _time_or(value: object, before: str) -> str:
@@ -299,10 +310,14 @@ def _what_it_ended(line: Line, text: str, at: str) -> tuple[dict | None, str | N
     the line ended nothing."""
     fields = line.fields
     kind, known = _readable(fields.get("type")), _readable(fields.get("id"))
+    cut = None if line.whole else _CUT_TYPE.match(text.rstrip())
+    if cut and any(name.startswith(cut[1]) for name in _ENDING):
+        return None, ""
+    meant = next((name for name in _ENDING if kind != name and _one_letter_off(kind, name)), None)
     status = fields.get("status")
     if status is None and isinstance(fields.get("superseded_by"), str):
         status = "superseded"
-    if kind not in ("change", "tombstone"):
+    if kind not in _ENDING and not meant:
         if kind:
             return None, None
         # With no readable type, only an id or a status says that this line is about a note.
@@ -311,13 +326,14 @@ def _what_it_ended(line: Line, text: str, at: str) -> tuple[dict | None, str | N
         return None, found if about else None
     if status == "active":
         return None, None
-    if known and (kind == "tombstone" or isinstance(status, str)):
+    # One wrong letter is no proof of an end: the note stays, and the line is named.
+    if not meant and known and (kind == "tombstone" or isinstance(status, str)):
         names = ("reason", "superseded_by", "held_by", "writer")
         kept = {name: fields[name] for name in names if isinstance(fields.get(name), str)}
         if kind == "change":
             kept["status"] = status
         return {"type": kind, "id": known, "at": _time_or(fields.get("at"), at), **kept}, None
-    if kind == "change" and "status" not in fields:
+    if "change" in (kind, meant) and "status" not in fields and status is None:
         garbled = any("\ufffd" in str(name) for name in fields)
         if not garbled and (line.whole or any(name in fields for name in _AFTER_STATUS)):
             return None, None
