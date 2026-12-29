@@ -67,7 +67,7 @@ def inside(root: Path | str, path: Path | str) -> Path:
 
 def files_in(root: Path | str, folder: Path | str, pattern: str = "*") -> list[Path]:
     """The regular files in folder that match pattern, for a prune to remove. A link is no
-    such file. None when the folder is missing or a link stands from root down to it."""
+    such file. Empty when the folder is missing or a link stands from root down to it."""
     if through_link(root, folder) or not Path(folder).is_dir():
         return []
     return [p for p in sorted(Path(folder).glob(pattern)) if p.is_file() and not p.is_symlink()]

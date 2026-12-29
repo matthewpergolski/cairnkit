@@ -535,6 +535,26 @@ def test_a_purge_that_stops_before_its_write_changes_nothing(mem, monkeypatch):
     assert _status(mem) == "wrong" and not scan([path])[1]
 
 
+@pytest.mark.parametrize("left", [".purge-abc123", ".cairnkit-0123456789abcdef.tmp"])
+def test_a_purge_removes_the_copy_that_a_stopped_one_left(mem, left):
+    assert main(["add", "Text to forget.", "--basis", "seen", "--source", "session:x"]) == 0
+    [path] = store.fact_files(mem)
+    (mem / "facts" / left).write_bytes(path.read_bytes())  # as a kill just before the swap does
+    fact_id = json.loads(path.read_text())["id"]
+    assert main(["purge", fact_id, "--reason", "Settled.", "--yes"]) == 0
+    assert not [p for p in mem.rglob("*") if p.is_file() and b"Text to forget" in p.read_bytes()]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such rights")
+def test_a_purge_keeps_the_rights_of_the_fact_file(mem):
+    assert main(["add", "Text to forget.", "--basis", "seen", "--source", "session:x"]) == 0
+    [path] = store.fact_files(mem)
+    path.chmod(0o664)
+    fact_id = json.loads(path.read_text())["id"]
+    assert main(["purge", fact_id, "--reason", "Settled.", "--yes"]) == 0
+    assert path.stat().st_mode & 0o777 == 0o664
+
+
 def test_a_purge_that_stops_after_its_write_keeps_the_note_ended(mem, monkeypatch):
     path = _damage(mem, OLD_END)
     ref = scan([path])[1][0].ref

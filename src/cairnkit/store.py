@@ -8,7 +8,6 @@ import io
 import json
 import os
 import re
-import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -537,6 +536,11 @@ def _drop_lines(
     memdir: Path, is_gone: Callable[[bytes], bool], instead: dict[str, list[dict]] | None = None
 ) -> int:
     with write_lock(memdir):
+        # The copy that a stopped purge left can hold a text that is purged now. Only a purge makes
+        # such a file, and only under this lock.
+        for name in (".purge-*", ".cairnkit-*.tmp"):
+            for left in plainfile.files_in(memdir, memdir / "facts", name):
+                left.unlink()
         return sum(
             _rewrite(plainfile.inside(memdir, path), is_gone, (instead or {}).get(path.name, []))
             for path in fact_files(memdir)
@@ -551,10 +555,5 @@ def _rewrite(path: Path, is_gone: Callable[[bytes], bool], instead: list[dict]) 
     whole = "".join(encode(record) + "\n" for record in instead).encode("utf-8")
     last = max(gone)
     kept = [whole if at == last else raw for at, raw in enumerate(lines) if at not in gone - {last}]
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".purge-")
-    with os.fdopen(fd, "wb") as fh:
-        fh.writelines(kept)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    plainfile.write_bytes(path, b"".join(kept), follow=False)
     return len(gone)
