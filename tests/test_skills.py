@@ -386,8 +386,8 @@ def test_install_with_no_tool_found_says_so(world, capsys):
 
 def test_install_claude_adds_the_marketplace_then_the_plugin(world, capsys):
     world.dirs(".claude")
-    code, _ = run(capsys, "skills", "install", "pstack", "--tool", "claude", "--yes")
-    assert code == 0
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "claude", "--yes")
+    assert code == 0 and "pstack installed. Restart" in out
     assert world.commands == [
         ["claude", "plugin", "marketplace", "add", "cursor/plugins"],
         ["claude", "plugin", "install", "pstack@cursor-plugins", "--scope", "user"],
