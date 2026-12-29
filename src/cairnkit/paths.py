@@ -198,14 +198,19 @@ def find_project(cwd: Path | None = None) -> Project:
     if top is None:
         found = _repo_above(cwd) if deadline.git_cuts() > cuts else None
         if found:
-            return Project(
-                root=found[0], main_root=found[0], checkouts=[found[0]], common_dir=found[1]
-            )
+            return _project_from_files(*found)
         root = plain_root(cwd)
         return Project(root=root, main_root=root, checkouts=[root])
     root = Path(top)
-    common = Path(run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") or "")
+    shared = run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     first, bare, listed = _read_worktrees(root)
+    if not shared or first is None:  # no answer in time: the files of git say the same
+        found = _repo_above(root)
+        if found:
+            return _project_from_files(*found)
+    if not shared:
+        return Project(root=root, main_root=root, checkouts=[root])
+    common = Path(shared)
     home = first or root
     if home == common and not bare:
         # A submodule or a separate git dir: git lists its git dir, not its checkout.
@@ -294,6 +299,21 @@ def _repo_above(cwd: Path) -> tuple[Path, Path] | None:
                 shared = "."
             return folder, Path(os.path.normpath(found / shared))
     return None
+
+
+def _project_from_files(root: Path, common: Path) -> Project:
+    """The project of a checkout when git gave no answer.
+
+    A linked worktree belongs to the checkout that holds `.git`, or to a bare repo, which has no
+    index. With the worktree as its own home, the load would look for another memory."""
+    home = main_root = root
+    if Path(os.path.normpath(_git_dir(root) or common)) != common:
+        checkout = common.name == ".git" and (common / "index").is_file()
+        if checkout or not (common / "index").is_file():
+            home = common.parent if common.name == ".git" else common
+        main_root = home if checkout else root
+    known = list(dict.fromkeys((main_root, root)))
+    return Project(root=root, main_root=main_root, checkouts=known, common_dir=common, home=home)
 
 
 def plain_root(cwd: Path) -> Path:
