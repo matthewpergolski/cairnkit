@@ -1046,10 +1046,14 @@ def is_connected(name: str, checkout: Path) -> bool:
     path = checkout / adapter.rel
     try:
         if isinstance(adapter, FileAdapter):
-            text = plainfile.read_text(path, encoding="utf-8")
-            return text == adapter.render() or _changed_above(text)
+            text = plainfile.read_text(path, encoding="utf-8", errors=plainfile.KEEP_BYTES)
+            if text == adapter.render() or _changed_above(text):
+                return True
+            # The tool leaves such a file in place, and the app still runs the hooks in it.
+            by_hand = _generated(text) and not plainfile.is_utf8(text)
+            return by_hand and json.dumps(sys.executable) in text
         return set(_hook_commands(adapter.add({}))) <= set(_hook_commands(_read(path)))
-    except (OSError, UnicodeDecodeError, BadConfig):
+    except (OSError, BadConfig):
         return False
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from conftest import git
 
+from cairnkit import adapters
 from cairnkit.cli import main
 from cairnkit.instructions import END, START
 
@@ -114,10 +115,21 @@ def test_a_changed_plugin_file_stays_and_the_other_hooks_go(repo, mem, capsys, a
     for command in (["hooks", "install", "--agent", agent], ["hooks", "uninstall"]):
         capsys.readouterr()
         assert main(command) == 0
-        [line] = [x for x in capsys.readouterr().out.splitlines() if str(path) in x]
+        out = capsys.readouterr().out
+        [line] = [x for x in out.splitlines() if str(path) in x]
         assert line.startswith("skip") and "not UTF-8" in line and "still run" in line
+        assert "Not connected" not in out  # the hooks in the file still run
         assert path.read_bytes() == before
     assert not (repo / ".git" / "hooks" / "pre-commit").exists()
+
+
+def test_a_changed_plugin_file_with_another_python_is_no_connection(repo, mem, monkeypatch):
+    path = repo / ".opencode" / "plugins" / "cairnkit.js"
+    assert main(["hooks", "install", "--agent", "opencode"]) == 0
+    path.write_bytes(path.read_bytes() + b"// " + ACCENT + b"\n")
+    assert adapters.is_connected("opencode", repo)
+    monkeypatch.setattr("sys.executable", "/not/here/python")
+    assert not adapters.is_connected("opencode", repo)
 
 
 def test_a_plugin_file_of_the_person_with_an_old_letter_stays(repo, mem, capsys):
