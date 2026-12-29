@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 from cairnkit import markers, plainfile
@@ -263,6 +264,10 @@ def migrate_shared_blocks(
 
     steps: list[str] = []
     broken: list[Path] = []
+    current = f" {rules_target.LOCAL} holds the current rules."
+    with contextlib.suppress(OSError):
+        if other_encoding(_read(project.root / rules_target.LOCAL)):
+            current = ""  # no command writes the rules there
     for checkout in checkouts if checkouts is not None else [project.root]:
         for name in rules_target.SHARED:
             path = checkout / name
@@ -272,7 +277,7 @@ def migrate_shared_blocks(
                 if markers.find(_read(path), PAIRS)[0] != "missing":
                     steps.append(
                         f"note: tracked {name} holds an old cairnkit block. The tool does not "
-                        f"change a tracked file. {rules_target.LOCAL} holds the current rules."
+                        f"change a tracked file.{current}"
                     )
                 continue
             result = remove_block(path, dry_run=dry_run)

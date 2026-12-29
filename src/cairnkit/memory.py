@@ -167,16 +167,16 @@ class Memory:
             if find_in_closed_fields(state):
                 state = mask_closed_fields(state)
             self.states[state["id"]] = state
-        self.lost_ends = [LostEnd(b, ids) for b in bad if (ids := self._still_open(b))]
-        lost = {end.line.place for end in self.lost_ends}
-        self.errors = [
-            b.message for b in bad if (b.path.name, b.sha) not in done and b.place not in lost
-        ]
-
-    def _still_open(self, line: BadLine) -> list[str]:
-        """The notes that the line can have ended and that no later command ended or replaced."""
         active = {i for i, s in self.states.items() if effective_status(s)[0] == "active"}
-        return [note for note in dict.fromkeys(line.ended) if not note or note in active]
+        self.lost_ends, self.errors = [], []
+        for item in bad:
+            # What no later command ended or replaced.
+            still_open = [i for i in dict.fromkeys(item.ended) if not i or i in active]
+            if still_open:
+                self.lost_ends.append(LostEnd(item, still_open))
+            elif (item.path.name, item.sha) not in done:
+                ends = [e["id"] for e in item.effects if e["id"] not in active]
+                self.errors.append(item.message + "".join(f"; it still ends {i}" for i in ends))
 
     @property
     def where(self) -> str:

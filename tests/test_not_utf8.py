@@ -90,7 +90,7 @@ def test_a_shared_rules_file_with_an_old_letter_stops_no_refresh(repo, mem, trac
     assert path.read_bytes() == b"# " + ACCENT + b"\n"
 
 
-def test_a_refresh_adds_the_block_to_own_local_rules_with_an_old_letter(repo, mem):
+def test_a_refresh_adds_the_block_to_own_local_rules_with_an_old_letter(repo, mem, capsys):
     (repo / "AGENTS.md").write_text(f"{START}\nold rules\n{END}\n")
     git(repo, "add", "AGENTS.md")
     git(repo, "commit", "-qm", "docs")
@@ -99,6 +99,7 @@ def test_a_refresh_adds_the_block_to_own_local_rules_with_an_old_letter(repo, me
     assert main(["init", "--refresh"]) == 0
     assert path.read_bytes().startswith(ACCENT + b"\n")
     assert START.encode() in path.read_bytes()
+    assert "CLAUDE.local.md holds the current rules" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -160,6 +161,17 @@ def test_a_refresh_leaves_local_rules_in_another_encoding(repo, mem, capsys, own
             assert main(command) == 0
             out = capsys.readouterr().out
             assert path.read_bytes() == own + block
+            assert "holds the current rules" not in out
             assert ("CLAUDE.local.md: it is not a UTF-8 text" in out) == (
                 bool(block) or command[0] == "init"
             )
+
+
+def test_a_refresh_goes_on_when_the_local_rules_cannot_be_read(repo, mem):
+    (repo / "AGENTS.md").write_text("Own rules.\n")
+    path = repo / "CLAUDE.local.md"
+    path.write_text("My rule.\n")
+    path.chmod(0)
+    assert main(["init", "--refresh"]) == 0
+    path.chmod(0o600)
+    assert path.read_text() == "My rule.\n"

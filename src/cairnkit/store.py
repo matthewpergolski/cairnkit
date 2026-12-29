@@ -89,10 +89,7 @@ class BadLine:
 
     @property
     def message(self) -> str:
-        if not self.sha:
-            return self.why
-        kept = "".join(f"; it still ends {effect['id']}" for effect in self.effects)
-        return f"{self.place}: {self.why}{kept}"
+        return f"{self.place}: {self.why}" if self.sha else self.why
 
 
 def fact_files(memdir: Path) -> list[Path]:
@@ -254,6 +251,8 @@ def _read_line(raw: bytes) -> Line:
 # An id or a type with no replaced character in it.
 _READABLE = re.compile(r"[\w.-]+")
 _ID_IN_LINE = re.compile(r'"id"\s*:\s*"([^"]+)"')
+# The start of a record. In a text that quotes one, JSON puts a backslash before each quote, so only
+# a write that was cut can have a record after it on the same line.
 _STARTS = re.compile(r'\{\s*"type"\s*:')
 # `memory change` writes the status before these, so a line that is cut after one had no status.
 _AFTER_STATUS = ("reason", "scope", "held_by", "add_links", "remove_links", "enforced_by", "writer")

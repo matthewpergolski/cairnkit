@@ -9,7 +9,7 @@ import pytest
 from conftest import make_fact, write_facts
 
 from cairnkit.cli import main
-from cairnkit.store import drop_id
+from cairnkit.store import drop_id, scan
 
 GOOD = "f-20261001-0001"
 BAD_RECORDS = [
@@ -206,6 +206,17 @@ def test_a_damaged_end_is_named_once_and_a_later_command_can_undo_it(mem, capsys
     assert "The old note" in _load(capsys)
 
 
+def test_the_check_says_that_a_line_ends_a_note_only_while_it_does(mem, capsys):
+    _damage(mem, ENDS["refused, an old letter"])
+    main(["check"])
+    assert f"main.jsonl:3: not valid UTF-8; it still ends {NOTE};" in capsys.readouterr().out
+    assert main(["change", NOTE, "--status", "active", "--reason", "It is true."]) == 0
+    assert "The old note" in _load(capsys)
+    main(["check"])
+    out = capsys.readouterr().out
+    assert "main.jsonl:3: not valid UTF-8;" in out and "still ends" not in out
+
+
 UNREADABLE = {
     "the status is a number": _end().replace('"wrong"', "9" * 5000),
     "the status is cut": _end().partition("wrong")[0],
@@ -228,6 +239,55 @@ def test_a_note_that_may_have_ended_is_named_until_it_is_settled(mem, capsys, li
     main(["repair"])
     assert "may have ended" not in _load(capsys)
     assert main(["check", "--strict"]) == 0
+
+
+def test_the_advice_for_two_notes_on_one_line_settles_both(mem, capsys):
+    cut = _end().partition("at")[0]
+    _damage(mem, cut + cut.replace(NOTE, OTHER))
+    main(["check"])
+    command = capsys.readouterr().out.split("run `memory ")[1].split("`")[0]
+    assert NOTE in command and OTHER in command
+    assert main(command.split()) == 0
+    out = _load(capsys)
+    assert "may have ended" not in out and "about billing" not in out
+
+
+def _quoting(kind, quoted):
+    said = "text" if kind == "fact" else "reason"
+    line = {"type": kind, "id": NOTE, said: f"see {quoted} there"}
+    return json.dumps(line | ({"status": "wrong"} if kind == "change" else {})).encode()
+
+
+@pytest.mark.parametrize("kind", ["fact", "change", "tombstone"])
+@pytest.mark.parametrize("quoted", ["change", "tombstone"])
+def test_a_text_that_quotes_the_end_of_a_note_never_ends_it(tmp_path, kind, quoted):
+    """JSON escapes the quotes in a text. No damage to the line makes them a record."""
+    line = _quoting(kind, _end(kind=quoted).replace(NOTE, OTHER))
+    places = range(1, len(line))
+    long = line[:-1] + b',"n":' + b"9" * 5000 + b"}"
+    forms = [
+        line,
+        long,
+        *(line[:at] for at in places),
+        *(line[at:] for at in places),
+        *(line[:at] + line[at + 1 :] for at in places),
+        *(line[:at] + odd + line[at:] for at in places for odd in (b"\xe9", HALF.encode())),
+        *(long[:at] + b"\xe9" for at in places),
+        *(line[:at] + line for at in places),
+    ]
+    path = tmp_path / "main.jsonl"
+    path.write_bytes(b"\n".join(forms))
+    found, bad = scan([path])
+    assert len(found) + len(bad) == len(forms)
+    assert OTHER not in [item.record["id"] for item in found]
+    assert OTHER not in [effect["id"] for item in bad for effect in item.effects]
+    assert OTHER not in [note for item in bad for note in item.ended]
+
+
+def test_a_whole_end_after_a_cut_line_is_real(mem, capsys):
+    """Only a write that stopped in the middle of a text leaves quotes with no escape."""
+    _damage(mem, '{"type":"fact","id":"f-20261001-0009","text":"see ' + _end())
+    assert "The old note" not in _load(capsys)
 
 
 @pytest.mark.parametrize("line", ['{"type":"tombstone"}', _end()[:30], _end()[:21]])
