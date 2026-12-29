@@ -548,3 +548,16 @@ def test_release_search_distinguishes_versions_from_digit_matches(mem, capsys):
     _, major = run(capsys, "search", "v3")
     assert fact_ids(major) == ["f-20261001-0001"]
     assert "v3.12.7" in major.split("release.md:2:")[1]
+
+
+def test_a_change_with_a_null_reason_does_not_stop_the_search(mem, capsys):
+    empty = {"type": "change", "id": "f-20261001-0001", "scope": "long", "reason": None}
+    write_facts(
+        mem,
+        [
+            make_fact("f-20261001-0001", "Deploy with the script."),
+            {**empty, "at": "2026-10-02T12:00:00+00:00", "writer": "main"},
+        ],
+    )
+    assert main(["search", "deploy"]) == 0
+    assert "Deploy with the script." in capsys.readouterr().out
