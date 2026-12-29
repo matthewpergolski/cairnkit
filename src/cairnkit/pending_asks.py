@@ -222,7 +222,7 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
         if dropped:
             text += f" memory dropped the oldest pending ask: {ask(dropped[0]).rstrip('?')}."
         return text
-    return WAIT
+    return ""  # nothing was written
 
 
 def line(memory: Memory, row: dict) -> str:
