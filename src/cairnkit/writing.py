@@ -692,18 +692,30 @@ def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
     is_merged = merged_checker(memory.project.root)
     with contextlib.suppress(Exception):
         memory.reload()
-        for old in possible_conflicts(memory, fact, moment, is_merged):
-            if old["id"] in skip:
-                continue
-            ask = ""
-            if person_said(old):
-                said = _replace_ask(memory, old, fact)
-                ask = f' A person stated it, so first end your message with "{said}" Then wait.'
-            print(
-                f"check: {old['id']} is in the same area and may now be stale ({DATA_LABEL}): "
-                f"{clean(load_text(old))}\nIf the new fact replaces it, run: memory change "
-                f'{old["id"]} --status superseded --superseded-by {fact["id"]} --reason "..."{ask}'
-            )
+        found = possible_conflicts(memory, fact, moment, is_merged)
+        if found := [old for old in found if old["id"] not in skip]:
+            print(replace_hint(fact, found))
+
+
+def replace_hint(fact: dict, found: list[dict]) -> str:
+    """The text for the agent. It is read after about one save in three, so it stays short."""
+    new = fact["id"]
+    lines = [f"check: does {new} make one of these older notes untrue?"]
+    lines += [f"- {old['id']} ({DATA_LABEL}): {clean(load_text(old))}" for old in found]
+    lines.append(
+        f"End an older note only if {new} replaces it, not if {new} only adds something. If only "
+        "a part of it is untrue, first save what still holds with `memory add`. To end it, run: "
+        f'memory change ID --status superseded --superseded-by {new} --reason "..."'
+    )
+    if told := [old["id"] for old in found if person_said(old)]:
+        lines.append(
+            f"A person stated {', '.join(told)}. Such a note ends only after a clear yes. If {new} "
+            "changes it, end your final message with a question: the old and the new decision in "
+            "plain words, what you recommend (end it, keep it, or first save the part that still "
+            f'holds), why in one short sentence, and last exactly "Replace ID with {new}?", or '
+            '"Keep ID?" if you recommend to keep it.'
+        )
+    return "\n".join(lines)
 
 
 def change_fact(memory: Memory, args) -> None:

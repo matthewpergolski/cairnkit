@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `alone` depend on real time or on the process list, so they run after that, one at a time.
 - A program that a test starts finds no agent app and no network. Before, some tests got the plugin list of Claude Code, about 120 MB for each test.
 - `scripts/verify.sh` and `scripts/e2e.sh` remove their temp folders after a pass. After a failure, they keep them and print the path.
+- When a new note tells of a change (now, moved, no longer), `memory add` names the 3 closest older notes in every area, not only in the same one. It says when to end an old note and when to keep it. It ends nothing. For a note that a person stated, the agent asks that person with a recommendation, and the note still waits for a yes.
 
 ### Fixed
 
