@@ -149,6 +149,16 @@ def plant_django(repo: Path) -> None:
     write(repo / "tools" / "wipe.py", 'if "__main__" == __name__:\n    print(0)\n')
 
 
+def test_scripts_in_two_packages_with_no_other_code_are_listed(mem: Path, repo: Path):
+    write(repo / "pkg" / "__init__.py", "")
+    write(repo / "pkg" / "m.py", "def one():\n    return 1\n")
+    for name in ("a", "b"):
+        write(repo / "pkg" / name / "__init__.py", 'if __name__ == "__main__":\n    print(1)\n')
+    assert main(["docs"]) == 0
+    system = page(repo, "README.md")
+    assert "`pkg/a/__init__.py`" in system and "`pkg/b/__init__.py`" in system
+
+
 def test_a_nested_django_backend_gets_a_page_per_app(mem: Path, repo: Path):
     plant_django(repo)
     assert main(["docs"]) == 0

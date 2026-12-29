@@ -152,14 +152,11 @@ def _system_entry_rows(inv: ProjectInventory, graph: _Graph, page_ids: dict[str,
     """All entry points, with one row for each component that holds several helper scripts."""
     scripts: dict[str, list[EntryPoint]] = {}
     for entry in inv.entry_points:
-        if entry.kind is EntryKind.PYTHON_SCRIPT:
-            scripts.setdefault(_entry_component(entry, graph, inv) or "", []).append(entry)
-    shown = [
-        entry
-        for entry in inv.entry_points
-        if entry.kind is not EntryKind.PYTHON_SCRIPT
-        or len(scripts[_entry_component(entry, graph, inv) or ""]) == 1
-    ]
+        folder = _entry_component(entry, graph, inv)
+        if entry.kind is EntryKind.PYTHON_SCRIPT and folder is not None:
+            scripts.setdefault(folder, []).append(entry)
+    grouped = {id(entry) for group in scripts.values() if len(group) > 1 for entry in group}
+    shown = [entry for entry in inv.entry_points if id(entry) not in grouped]
     rows = _entry_rows(shown[:ENTRY_ROWS])
     for folder, group in sorted(scripts.items()):
         if len(group) > 1:
