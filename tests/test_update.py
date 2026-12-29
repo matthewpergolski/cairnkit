@@ -6,6 +6,7 @@ and a fake `uv` on PATH logs its arguments and writes a fake `memory`.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -766,6 +767,23 @@ def test_a_server_that_refuses_a_fetch_by_id_falls_back(machine, monkeypatch, ca
     assert "--depth" in fetches[1]  # the fallback is bounded too
     built = (machine.log.parent / "uv.log.built").read_text().split()
     assert "late.txt" not in built
+    assert machine.record()["commit"] == checked
+
+
+def test_a_temp_folder_that_cannot_go_is_no_failed_update(machine, monkeypatch, capsys):
+    checked = head(machine.source)
+    real, refused = os.rmdir, []
+
+    def rmdir(path, **more):
+        if os.path.basename(path) == "objects":  # as when a program still writes in it
+            refused.append(path)
+            raise OSError(errno.ENOTEMPTY, "Directory not empty", path)
+        return real(path, **more)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "rmdir", rmdir)
+        assert main(["update", "--source", f"git+{machine.source.as_uri()}"]) == 0
+    assert refused and "Directory not empty" not in capsys.readouterr().err
     assert machine.record()["commit"] == checked
 
 

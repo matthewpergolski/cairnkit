@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When git gives no answer, the load no longer says that a fact lost its source commit.
 - The Git check before a commit waits longer for Git. When it cannot run, it stops the commit and says why and what to do next.
 - `memory repair` keeps a good `commit_msg_guard` setting when another line of `config.toml` is bad, also a list over several lines or `identity_patterns` alone.
+- `memory update` no longer ends with an error only because its temp folder could not be removed.
 
 ## [0.6.0] - 2026-12-28
 

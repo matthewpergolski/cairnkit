@@ -201,7 +201,8 @@ def _checked_update(
         bar.say("No commit is recorded yet. Installing again to record it.")
 
     notes: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="memory-update-") as tmp:
+    # A program that still writes in the folder can stop its removal. That is no failed update.
+    with tempfile.TemporaryDirectory(prefix="memory-update-", ignore_cleanup_errors=True) as tmp:
         folder, found = _fetch(bar, source, found, Path(tmp))
         wheel = _build(bar, uv, folder, Path(tmp))
         _install(bar, uv, source, wheel, found.release)
