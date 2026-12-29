@@ -43,6 +43,7 @@ stateDiagram-v2
     s_active --> s_expired: auto retire: ended or file gone
     s_active --> s_superseded: auto retire: exact repeat
     s_active --> s_expired: a fact the 0.3.1 gate wrote
+    s_active --> s_expired: purge of a damaged line that ended it
     s_active --> s_expired: read time: end date or merged branch
     s_expired --> s_active: memory keep (read-time expiry only)
     g_schema_STATUSES --> s_active: memory change --status
@@ -68,6 +69,7 @@ stateDiagram-v2
 | `active` | `expired` | auto retire: ended or file gone | `autotidy.find` |
 | `active` | `superseded` | auto retire: exact repeat | `autotidy.find` |
 | `active` | `expired` | a fact the 0.3.1 gate wrote | `legacy.clean` |
+| `active` | `expired` | purge of a damaged line that ended it | `writing._whole_end` |
 | `active` | `expired` | read time: end date or merged branch | `state.effective_status` |
 | `expired` | `active` | memory keep (read-time expiry only) | `writing.keep_fact` |
 | Any state but purged | `active` | memory change --status | `writing._one_change` |

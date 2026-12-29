@@ -42,6 +42,9 @@ FACT_LIFECYCLE = Lifecycle(
         Transition("active", "superseded", "auto retire: exact repeat", "autotidy.find"),
         Transition("active", "expired", "a fact the 0.3.1 gate wrote", "legacy.clean"),
         Transition(
+            "active", "expired", "purge of a damaged line that ended it", "writing._whole_end"
+        ),
+        Transition(
             "active", "expired", "end date or merged branch", "state.effective_status", True
         ),
         Transition("expired", "active", "memory keep (read-time expiry only)", "writing.keep_fact"),
