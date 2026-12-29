@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from conftest import git
 
+from cairnkit.adapters import ADAPTERS, holds_ours
+
 HERE = Path(__file__).parent.parent
 ADD = ["--area", "general", "--basis", "seen", "--source", "session:2026-11-01"]
 BAD_TEXT = '{"type":"fact","id":"f-20261001-dead","text":"A true fact that a crash cu'
@@ -104,8 +106,14 @@ class Tools:
 @pytest.fixture
 def tools(repo, old_src, monkeypatch) -> Tools:
     new = Tools(repo, old_src)
+    # The folder of an app connects it, so the old code also reads the hook file of each app.
+    apps = [name for name in ADAPTERS if name != "antigravity"]  # it has no folder in a repo
+    for name in apps:
+        (repo / f".{name}").mkdir()
     assert new.new("init", "--no-default-rules").returncode == 0
     assert new.new("hooks", "install").returncode == 0
+    connected = [name for name in apps if holds_ours(repo / ADAPTERS[name].rel)]
+    assert connected == [name for name in apps if name != "grok"]  # it runs Claude Code's hooks
     monkeypatch.setenv("MEMORY_WRITER", "main")
     return new
 

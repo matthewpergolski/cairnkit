@@ -46,9 +46,9 @@ def test_a_started_program_reaches_a_server_of_the_test():
     "url", ["https://github.com/cursor/plugins", "git@github.com:cursor/plugins"]
 )
 def test_a_started_git_cannot_reach_a_server(url):
-    done = subprocess.run(
-        ["git", "ls-remote", url, "HEAD"], capture_output=True, text=True, timeout=60
-    )
+    english = {**os.environ, "LC_ALL": "C"}  # git translates its messages
+    argv = ["git", "ls-remote", url, "HEAD"]
+    done = subprocess.run(argv, env=english, capture_output=True, text=True, timeout=60)
     assert done.returncode != 0
     assert "not allowed" in done.stderr
 
