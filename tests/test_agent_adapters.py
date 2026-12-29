@@ -555,7 +555,8 @@ def test_uninstall_says_why_a_changed_generated_file_stays(repo, mem, capsys, re
     for command in (["hooks", "uninstall"], ["hooks", "install", "--agent", agent]):
         capsys.readouterr()
         assert main(command) == 0
-        [line] = [x for x in capsys.readouterr().out.splitlines() if str(path) in x]
+        [line, *more] = [x for x in capsys.readouterr().out.splitlines() if str(path) in x]
+        assert ["still hides" in x for x in more] == [True] * ("uninstall" in command)
         assert line.startswith("skip") and "above" in line and "still run" in line
         assert path.read_bytes() == before
 
