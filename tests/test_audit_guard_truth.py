@@ -292,6 +292,31 @@ def test_a_test_file_that_is_there_is_enforced(repo, mem, capsys):
     assert _load(capsys)[1]
 
 
+@pytest.mark.parametrize(
+    "name, there",
+    [
+        ("test_one", True),
+        ("test_one[a-b]", True),
+        ("TestAll::test_two", True),
+        ("TestAll::test_from_a_parent_class", True),
+        ("test_on", False),
+        ("TestGone::test_three", False),
+    ],
+)
+def test_a_rule_can_name_one_test_in_a_file(repo, mem, capsys, name, there):
+    (repo / "tests").mkdir()
+    text = "def test_one(): ...\n\n\nclass TestAll(Base):\n    def test_two(self): ...\n"
+    (repo / "tests" / "test_x.py").write_text(text)
+    _rule(mem, f"test:tests/test_x.py::{name}")
+    assert _load(capsys)[1] is there
+    assert main(["check", "--strict"]) == (0 if there else 1)
+
+
+def test_a_rule_with_a_test_in_a_lost_file_is_not_enforced(repo, mem, capsys):
+    _rule(mem, "test:tests/gone.py::test_one")
+    assert not _load(capsys)[1]
+
+
 def test_a_lint_tool_that_ci_runs_is_enforced(repo, mem, capsys):
     _workflow(repo, "jobs:\n  a:\n    steps:\n      - run: uv run ruff check .\n")
     _rule(mem, "lint:ruff:T201")

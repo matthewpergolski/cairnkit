@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Git hook of yours in another language, such as fish or Python, gets no sh code. If an older version put it there, `memory hooks install` takes it out. A message says how to run both. A hook that starts with `#!/bin/bash -e` now gets the memory part.
 - A marker of another session that goes away or is damaged during a load no longer costs the `## Live work` part.
 - When Git gives no answer in time, a worktree still finds the memory of its own repo, and nothing is written to the current folder.
+- A rule with `enforced_by: test:FILE::NAME` counts as enforced while that test is in the file.
 
 ## [0.6.0] - 2026-12-28
 

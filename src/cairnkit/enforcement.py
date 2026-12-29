@@ -28,6 +28,18 @@ def _git_hook(project: Project, name: str) -> bool:
     return bool(folder) and os.access(folder / name, os.X_OK)
 
 
+def _test(root: Path, value: str) -> bool | None:
+    """`FILE`, or `FILE::NAME` and `FILE::Class::name[case]` as pytest writes one test."""
+    file, *names = value.split("::")
+    if not names or not os.path.isfile(root / file):
+        return not names and os.path.exists(root / file)
+    *classes, test = names
+    if _names_word([root / file], test.partition("[")[0]):
+        return True
+    # A class can take the test from a parent in another file, so then no one can say.
+    return None if classes and _names_word([root / file], classes[-1]) else False
+
+
 def check_exists(project: Project, ref: str) -> bool | None:
     """True or False when a script can look. None for a type that it cannot look at."""
     kind, _, value = ref.partition(":")
@@ -35,7 +47,7 @@ def check_exists(project: Project, ref: str) -> bool | None:
     if kind == "githook":
         return _git_hook(project, value)
     if kind == "test":
-        return os.path.exists(root / value)
+        return _test(root, value)
     if kind == "ci":
         ci = [p for glob in detect.CI_GLOBS for p in sorted(root.glob(glob))]
         return _names_word(ci, value)
