@@ -1502,6 +1502,11 @@ def keeps(sentence: str, fact_id: str, status: str) -> bool:
     return fact_id in re.findall(ID, sentence.lower()) and bool(_keys(sentence) & _KEEPS)
 
 
+def asks_to_keep(sentence: str, fact_id: str) -> bool:
+    """The agent's question whose yes keeps the fact: "Shall I keep ID?"."""
+    return _flat(sentence).lower().rstrip("?").removeprefix("shall i ") == f"keep {fact_id}"
+
+
 def join_ids(ids: list[str]) -> str:
     return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
 

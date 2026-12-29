@@ -17,9 +17,10 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import islice
 
 from cairnkit import deadline
-from cairnkit.ranking import STOPWORDS, fact_text, index_words
+from cairnkit.ranking import STOPWORDS, index_words
 from cairnkit.state import effective_status
 
 NEAR = 0.75
@@ -130,12 +131,22 @@ def similar_pairs(words: dict[str, set[str]], limit: int = MAX_COMPARISONS) -> l
     return found
 
 
+def _subject(state: dict) -> set[str]:
+    """The words of a fact that say what it is about, so without the words of CHANGE.
+
+    A line that another program wrote can hold any value in a field, such as a number as a tag.
+    """
+    parts = [state.get(name) for name in ("summary", "text", "area")]
+    for name in ("tags", "files"):
+        value = state.get(name)
+        parts += value if isinstance(value, list) else [value]
+    text = " ".join(str(part) for part in parts if part is not None)
+    return set(index_words(CHANGE.sub(" ", text))) - STOPWORDS
+
+
 def _closest(fact: dict, states: list[dict]) -> list[dict]:
-    """The states that share most words with the fact, best first. A rare word weighs more."""
-    words = {
-        s["id"]: set(index_words(fact_text({"history": [], **s, "id": ""}))) - STOPWORDS
-        for s in (*states, fact)
-    }
+    """The states that share a word with the fact, closest first. A rare word weighs more."""
+    words = {s["id"]: _subject(s) for s in (*states, fact)}
     held = Counter(word for found in words.values() for word in found)
     weight = {word: math.log(1 + len(words) / n) ** 2 for word, n in held.items()}
 
@@ -152,26 +163,35 @@ def _closest(fact: dict, states: list[dict]) -> list[dict]:
     return sorted(found, key=lambda s: (-share[s["id"]], s["id"]))
 
 
-def possible_conflicts(memory, fact: dict, moment, is_merged) -> list[dict]:
-    """Older active facts that the fact may replace, at most NAMED. It only prompts.
+def possible_conflicts(memory, fact: dict, moment, is_merged, skip=frozenset()) -> list[dict]:
+    """Older active facts that the fact may replace, at most NAMED, and none of `skip`. It only
+    prompts.
 
     A fact that tells of a change (CHANGE) names its closest facts of every area. Any other fact
-    names only facts of its own area that share enough words to disagree.
+    names only facts of its own area that share enough words to disagree. The end of a short-term
+    fact can cost a git call, so it is read last, and only for a fact that can be named.
     """
     states = [
         s
         for s in memory.states.values()
         if s["id"] != fact["id"]
+        and s["id"] not in skip
         and s.get("kind") != "rule"
-        and effective_status(s, moment, is_merged)[0] == "active"
+        and s.get("status", "active") == "active"
     ]
-    if CHANGE.search(fact["text"]):
-        return _closest(fact, states)[:NAMED]
     area = fact.get("area")
-    if not area or area == "general":
+    if CHANGE.search(fact["text"]):
+        ranked = _closest(fact, states)
+    elif area and area != "general":
+        words = tokens(fact["text"])
+        rows = [
+            (overlap(words, tokens(str(s.get("text", "")))), s)
+            for s in states
+            if s.get("area") == area
+        ]
+        rows = [row for row in rows if row[0] >= CONFLICT_OVERLAP]
+        ranked = [s for _, s in sorted(rows, key=lambda row: (-row[0], row[1]["id"]))]
+    else:
         return []
-    words = tokens(fact["text"])
-    rows = [(overlap(words, tokens(str(s.get("text", "")))), s) for s in states]
-    rows = [row for row in rows if row[0] >= CONFLICT_OVERLAP and row[1].get("area") == area]
-    rows.sort(key=lambda row: (-row[0], row[1]["id"]))
-    return [state for _, state in rows[:NAMED]]
+    active = (s for s in ranked if effective_status(s, moment, is_merged)[0] == "active")
+    return list(islice(active, NAMED))

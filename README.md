@@ -973,10 +973,12 @@ promotes each private decision record only on that approval too, also one that i
 `seen` or `guess` (see [Decision records](#decision-records)). Each
 action has one exact question: "End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with
 NEW?", "Purge ID?", "Bring back ID?", "Make ID lasting?", "Mark ID enforced by REF?" and "Make ID
-advisory?". The same holds when an agent brings such a fact back with `memory change ID --status
-active`, unless auto-tidy ended it, or makes a stated rule lasting with `memory keep ID`, or marks
-it enforced (`--enforced-by`) or advisory (`--no-enforced-by`); `--no-enforced-by` stays free when
-no such check exists. The agent ends its message with the fact's own words, its reason, and that
+advisory?". When it advises to keep a fact that a new one could replace, it asks "Shall I keep ID?"
+instead: a yes ends nothing and closes a waiting Replace question for that ID. The same approval
+is needed when an agent brings such a fact back with `memory change ID --status active`, unless
+auto-tidy ended it, or makes a stated rule lasting with `memory keep ID`, or marks it enforced
+(`--enforced-by`) or advisory (`--no-enforced-by`); `--no-enforced-by` stays free when no such check
+exists. The agent ends its message with the fact's own words, its reason, and that
 question as the last sentence ("Your rule ID says: Use uv for Python. The project moved to pip. Mark
 ID wrong?"), the owner says yes, and the agent runs the change in that turn. Or the owner types the
 request: "end ID", "remove ID from memory", "mark ID wrong", "ID is stale", "promote ID to FILE",

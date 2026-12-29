@@ -633,9 +633,9 @@ def add_fact(memory: Memory, args) -> str | None:
             f"not superseded: a person stated {kept['id']}, and {_why_kept(kept, bare)}. "
             f"{fact['id']} is written beside it"
             f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
-            f"{kept['id']} stays active. Tell the owner {ADVICE}. To replace it, end your message "
-            f'with this exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, '
-            f"run: memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
+            f"{kept['id']} stays active. {_ask_person(memory, [kept], fact)} After a yes to "
+            f"that text, run: memory change {kept['id']} --status superseded "
+            f"--superseded-by {fact['id']} "
             f'--reason "..."{_pending_replace(memory, args, kept, fact)}'
         )
     elif kept:
@@ -666,10 +666,13 @@ def add_fact(memory: Memory, args) -> str | None:
                 "Both stay active, because a differing word can make a different fact, and an "
                 "agent task lists the pair."
             )
+        how = "To replace it now,"
+        if person_said(old):
+            how = f"{_ask_person(memory, [old], fact)} After a yes to that text,"
         print(
             f"similar to {old['id']} ({score:.0%} the same words; {DATA_LABEL}): "
             f"{clean(old.get('text'))}\n"
-            f"{fate} To replace it now, run: "
+            f"{fate} {how} run: "
             f"memory change {old['id']} --status superseded --superseded-by {fact['id']} "
             f'--reason "..."'
         )
@@ -688,24 +691,36 @@ def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
     return owner_evidence.owner_ask(memory, [old], "superseded", "", new=new["id"])
 
 
+def _ask_person(memory: Memory, olds: list[dict], new: dict) -> str:
+    """How an agent asks before NEW replaces a fact that a person stated: one form for each place.
+
+    A yes makes the words of NEW bind, so the question shows them in full. Advice to keep the old
+    fact has a question of its own, because a yes to that advice must not replace the fact.
+    """
+    ids = owner_evidence.join_ids([old["id"] for old in olds])
+    asks = [
+        f'If you recommend to keep {old["id"]}, end with "Shall I keep {old["id"]}?" Else end your '
+        f'message with this exact text: "{_replace_ask(memory, old, new)}"'
+        for old in olds
+    ]
+    return " ".join([
+        f"A person stated {ids}. If {new['id']} changes it, ask before it ends: say what you "
+        "recommend (replace it, keep it, or first save the part that still holds) and why in one "
+        "short sentence.",
+        *asks,
+    ])  # fmt: skip
+
+
 def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
     """Name older facts that the new one may replace. The agent decides. Nothing ends here."""
     is_merged = merged_checker(memory.project.root)
     with contextlib.suppress(Exception):
         memory.reload()
-        found = possible_conflicts(memory, fact, moment, is_merged)
-        if found := [old for old in found if old["id"] not in skip]:
-            print(replace_hint(fact, found))
+        if found := possible_conflicts(memory, fact, moment, is_merged, skip):
+            print(replace_hint(memory, fact, found))
 
 
-# What the agent tells the owner before a note that a person stated can end.
-ADVICE = (
-    "what you recommend (end it, keep it, or first save the part that still holds) and why in "
-    "one short sentence"
-)
-
-
-def replace_hint(fact: dict, found: list[dict]) -> str:
+def replace_hint(memory: Memory, fact: dict, found: list[dict]) -> str:
     """The text for the agent. It is read after about one save in three, so it stays short."""
     new = fact["id"]
     lines = [f"check: does {new} make one of these older notes untrue?"]
@@ -715,13 +730,8 @@ def replace_hint(fact: dict, found: list[dict]) -> str:
         "a part of it is untrue, first save what still holds with `memory add`. To end it, run: "
         f'memory change ID --status superseded --superseded-by {new} --reason "..."'
     )
-    if told := [old["id"] for old in found if person_said(old)]:
-        lines.append(
-            f"A person stated {', '.join(told)}. Such a note ends only after a clear yes. If {new} "
-            "changes it, end your final message with a question: the old and the new decision in "
-            f'plain words, {ADVICE}, and last exactly "Replace ID with {new}?", or "Keep ID?" if '
-            "you recommend to keep it."
-        )
+    if told := [old for old in found if person_said(old)]:
+        lines.append(_ask_person(memory, told, fact))
     return "\n".join(lines)
 
 
