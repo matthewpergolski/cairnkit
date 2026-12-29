@@ -43,8 +43,8 @@ checkout. The hook for a compaction is in its own file. When a setting of Grok B
 Claude Code can turn those hooks off, its own file holds all of them. A session start takes
 nothing out of a hook file. When a hook runs twice, the session names the command that keeps one.
 If you add something to a line that runs our hook, that line stays as you wrote it. In Cursor's
-file, an install writes the line again. A line that you changed in Claude Code's file can use
-another memory, so Grok's own file leaves out that hook, and the install says so.
+file, an install writes the line again. When you changed such a line in Claude Code's file,
+Grok uses your line. Its own file leaves out that hook, and the install says so.
 
 The tool never writes a file that git tracks, a file behind a link, or a plugin file of your own.
 Setup then prints `Not connected:` with the name of the app, and a `skip` line says why and
