@@ -39,11 +39,12 @@ It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
 `.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
 `grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code
 hooks. So its own file leaves out each hook that it surely runs from Claude Code's file in that
-checkout. The hook for a compaction is always in its own file. When a setting of Grok Build or
+checkout. The hook for a compaction is in its own file. When a setting of Grok Build or
 Claude Code can turn those hooks off, its own file holds all of them. A session start takes
 nothing out of a hook file. When a hook runs twice, the session names the command that keeps one.
 If you add something to a line that runs our hook, that line stays as you wrote it. In Cursor's
-file, an install writes the line again.
+file, an install writes the line again. A line that you changed in Claude Code's file can use
+another memory, so Grok's own file leaves out that hook, and the install says so.
 
 The tool never writes a file that git tracks, a file behind a link, or a plugin file of your own.
 Setup then prints `Not connected:` with the name of the app, and a `skip` line says why and
