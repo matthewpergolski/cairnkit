@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from cairnkit.instructions import block
-
 
 @dataclass(frozen=True)
 class Target:
@@ -34,20 +32,6 @@ TARGETS = (
     ),
     Target(".pi/APPEND_SYSTEM.md", "Pi"),
 )
-
-# OpenCode: no reliable untracked project rules load without a tracked
-# opencode.json `instructions` entry or an unreleased local-config / plugin path.
-OPENCODE_GAP = (
-    "OpenCode has no stable untracked project rules file. It loads committed "
-    "AGENTS.md and optional `instructions` paths from opencode.json. Do not "
-    "fall back to a tracked write; connect with hooks or a local config the "
-    "user owns outside cairnkit."
-)
-
-
-def body_for(target: Target) -> str:
-    """Full file text for a new harness local file."""
-    return target.prefix + block()
 
 
 def rels() -> tuple[str, ...]:

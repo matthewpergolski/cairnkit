@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from cairnkit import deadline, followups, owner_evidence, pending_asks, plainfile
 from cairnkit.autotidy import outranks
-from cairnkit.clock import now, parse_time, stamp
+from cairnkit.clock import now, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
@@ -1133,8 +1133,3 @@ def fail(message: str, keep_lines: bool = False) -> int:
     lines = message.split("\n") if keep_lines else [message]
     print(f"error: {chr(10).join(map(clean_path, lines))}", file=sys.stderr)
     return 1
-
-
-def check_time_arg(value: str) -> str:
-    parse_time(value)
-    return value

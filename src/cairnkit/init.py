@@ -235,13 +235,6 @@ def ensure_all_linked(project: Project, flag: str | None = None) -> list[str]:
     ]
 
 
-def link_here(project: Project, flag: str | None = None) -> str | None:
-    """Link this checkout when its memory link is missing or dangles. Return a line, or None."""
-    memdir, source = resolve_memory_dir(project, flag)
-    remember(project, memdir, source)
-    return ensure_linked(project, project.root, flag, memdir)
-
-
 def real_folder_warning(project: Project, memdir: Path) -> str | None:
     """Name a real file or folder where the link belongs. Git puts one there on an old branch."""
     link = project.root / LINK_NAME

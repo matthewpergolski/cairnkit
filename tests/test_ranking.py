@@ -1,10 +1,18 @@
 """The word ranking of `memory search`, without the command."""
 
-from cairnkit.ranking import query_terms, stem, words
+from cairnkit.ranking import index_words, query_terms, stem
 
 
 def test_words_drop_filler_and_stem():
-    assert words("The Retries, and the EMAILS!") == ["the", "retry", "and", "the", "email"]
+    assert index_words("The Retries, and the EMAILS!") == [
+        "the",
+        "retry",
+        "retrie",
+        "and",
+        "the",
+        "email",
+        "emails",
+    ]
     assert query_terms("How are email retries handled again?") == [
         "email",
         "retries",

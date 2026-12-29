@@ -182,7 +182,7 @@ def test_an_id_is_one_word_for_search_on_both_sides():
     from cairnkit import ranking
 
     assert ranking.query_terms("f-20261026-a053") == ["f-20261026-a053"]
-    assert ranking.words("See f-20261026-a053, then f-20261026-a054.") == [
+    assert ranking.index_words("See f-20261026-a053, then f-20261026-a054.") == [
         "see",
         "f-20261026-a053",
         "then",

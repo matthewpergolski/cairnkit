@@ -766,7 +766,9 @@ APPROVED_RUN = "memory: the owner approved"
 
 def pending(mem):
     """The rows of asks.json that still wait: each read drops a row whose change is made."""
-    return pending_asks.rows(Memory.open(find_project(), None))
+    memory = Memory.open(find_project(), None)
+    moment = time.time()
+    return [row for row in pending_asks._read(memory) if pending_asks._live(memory, row, moment)]
 
 
 def refused_end(capsys, monkeypatch, *ids, reason="It is stale."):

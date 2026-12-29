@@ -16,7 +16,6 @@ from agent_eval.agents import Agent
 from agent_eval.scoring import NO_MEMORY
 
 PROD_REF = "d523c01"
-MEMORY_LINK = "memory-bank"
 STRIPPED_ENV = (
     "CLAUDECODE",
     "CLAUDE_PID",
@@ -247,7 +246,6 @@ class Sandbox:
     root: Path
     repo: Path
     memory_dir: Path
-    home: Path
     env: dict = field(default_factory=dict)
     setup_env: dict = field(default_factory=dict)
     connect_steps: list[dict] = field(default_factory=list)
@@ -361,11 +359,10 @@ def make_sandbox(
     root: Path,
     *,
     isolated_home: bool,
-    now: datetime | None = None,
     other_agent: Agent | None = None,
 ) -> Sandbox:
     """A new repo, connected as the docs of this build say, seeded with this scenario's facts."""
-    now = now or datetime.now(UTC).astimezone()
+    now = datetime.now(UTC).astimezone()
     root = root.resolve()
     agents = (agent, other_agent) if other_agent and other_agent != agent else (agent,)
     repo = root / "proj"
@@ -406,7 +403,6 @@ def make_sandbox(
         root=root,
         repo=repo,
         memory_dir=root / "proj.memory",
-        home=home,
         env=agent_env,
         setup_env=setup_env,
     )

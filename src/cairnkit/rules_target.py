@@ -107,8 +107,3 @@ def add_import(path: Path) -> None:
 def present(root: Path) -> list[str]:
     """The rules files this checkout has, in the order of LOOKED_AT."""
     return [name for name in LOOKED_AT if (root / name).is_file()]
-
-
-def local_file(_root: Path | None = None) -> str:
-    """The untracked file that holds the cairnkit rules block and tidy promotions."""
-    return LOCAL

@@ -115,7 +115,6 @@ _TEST_LINE = re.compile(
     re.I,
 )
 _NOT_NEEDED = re.compile(r"(?i)not needed,\s*because")
-_SHA = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
 _DISPOSITION = re.compile(r"(?i)\b(?:fixed|accepted|rejected)\b")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
