@@ -265,6 +265,12 @@ def catalog_count() -> int | None:
     return count if isinstance(count, int) and count >= 0 else None
 
 
+def catalog_names() -> list[str] | None:
+    """The skills that the last-seen pstack source had, or None."""
+    names = (_read_json(cache_dir() / CATALOG) or {}).get("skills")
+    return [str(name) for name in names] if isinstance(names, list) else None
+
+
 def source_skill_names(source: Path) -> list[str]:
     """Skill folder names under pstack/skills that have a SKILL.md."""
     folder = source / "pstack" / "skills"
@@ -415,7 +421,7 @@ def _behind_sentence(found: list[Row]) -> str | None:
         state = row.state(latest, available)
         if state == "behind":
             names.append(f"{row.label} {row.installed} (latest {latest})")
-        elif state == "partial":
+        elif state == "partial" and _has_gaps(row.tool, catalog_names()):
             names.append(f"{row.label} {row.installed} (partial)")
     if not names:
         return None
@@ -748,30 +754,43 @@ def _copy_needed(tool: str, source: Path, commit: str, adopt: bool) -> bool:
     marker = _marker(tool)
     version = (_read_json(source / "pstack" / "plugin.json") or {}).get("version")
     names = source_skill_names(source)
-    owned = {str(n) for n in marker.get("skills", []) if isinstance(n, str)}
-    base = skills_dir(tool)
     if marker.get("version") != version or marker.get("commit") != commit:
         return True
+    if _has_gaps(tool, names) or (adopt and _unowned_names(tool, names)):
+        return True
+    owned_agents = {str(n) for n in marker.get("agents", []) if isinstance(n, str)}
+    return any(
+        name not in owned_agents or path.is_symlink() for name, path in _agent_files(tool).items()
+    )
+
+
+def _agent_files(tool: str) -> dict[str, Path]:
+    if tool not in pstack_bundle.BUNDLE_TOOLS:
+        return {}
+    folder = pstack_bundle.agents_dir(tool, tool_home(tool))
+    return {
+        name: folder / pstack_bundle.agent_filename(tool, name)
+        for name in pstack_bundle.AGENT_NAMES
+    }
+
+
+def _has_gaps(tool: str, names: list[str] | None) -> bool:
+    """True when an update can add a skill or an agent. One of the person with the same name
+    stays, so it is no gap. With no list of names, nobody can tell, so the update has to look."""
+    if names is None:
+        return True
+    marker, base = _marker(tool), skills_dir(tool)
+    owned = {str(n) for n in marker.get("skills", []) if isinstance(n, str)}
     for name in names:
-        exists = os.path.lexists(base / name)
-        if not exists:
+        if not os.path.lexists(base / name):
             return True
         if name in owned and not (base / name / "SKILL.md").is_file():
             return True
-        if name not in owned and adopt:
-            return True
     if tool in pstack_bundle.BUNDLE_TOOLS:
-        home = tool_home(tool)
-        if not (base / MARKER_DIR / pstack_bundle.HARNESS[tool]).is_file():
+        doc = pstack_bundle.HARNESS[tool]
+        if marker.get("harness") != doc or not (base / MARKER_DIR / doc).is_file():
             return True
-        owned_agents = {str(n) for n in marker.get("agents", []) if isinstance(n, str)}
-        for name in pstack_bundle.AGENT_NAMES:
-            dest = pstack_bundle.agents_dir(tool, home) / pstack_bundle.agent_filename(tool, name)
-            if not dest.is_file():
-                return True
-            if name not in owned_agents or dest.is_symlink():
-                return True
-    return False
+    return not all(path.is_file() for path in _agent_files(tool).values())
 
 
 def _unowned_names(tool: str, names: list[str]) -> list[str]:
@@ -882,11 +901,19 @@ def run_install(tool: str | None, yes: bool, adopt: bool = False) -> int:
         wanted = [t for t in found if installed_version(t) is not None]
     elif tool == "all":
         found = wanted = [t for t in TOOLS if detected(t)]
-    else:
+    elif detected(tool):
         found = wanted = [tool]
+    else:
+        place = "`agy`" if tool == "antigravity" else clean_path(tool_home(tool))
+        print(
+            f"error: {TOOLS[tool]} is not on this machine ({place} was not found), so nothing was "
+            f"installed. Install {TOOLS[tool]} and start it once. Then run: "
+            f"{COMMAND} --tool {tool}"
+        )
+        return 1
     if not found:
         print(f"No agent tool found (looked for {looked_for()}).")
-        print("Nothing to do. Use --tool NAME to pick one.")
+        print("Nothing was installed. Install one of these tools and start it once.")
         return 0
     if not wanted:
         names = ", ".join(TOOLS[t] for t in found)
@@ -923,6 +950,10 @@ def run_install(tool: str | None, yes: bool, adopt: bool = False) -> int:
     return 0 if ok else 1
 
 
+def _what_is_there(tool: str) -> tuple:
+    return installed_version(tool), installed_skill_count(tool), _marker(tool)
+
+
 def update_note() -> str:
     """For `skills_auto_update = true`: update what is behind. It adds no new tool. Never raises.
 
@@ -931,19 +962,29 @@ def update_note() -> str:
     try:
         latest = latest_version()
         available = catalog_count()
-        stale = [r for r in rows() if r.state(latest, available) in ("behind", "partial")]
+        names = catalog_names()
+        stale = [
+            r
+            for r in rows()
+            if (state := r.state(latest, available)) == "behind"
+            or (state == "partial" and _has_gaps(r.tool, names))
+        ]
         if not stale:
             return ""
+        before = {r.tool: _what_is_there(r.tool) for r in stale}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = run_install(None, True)
-        names = ", ".join(r.label for r in stale)
+        done = [r for r in stale if before[r.tool] != _what_is_there(r.tool)]
         kept = [x for x in out.getvalue().splitlines() if x.startswith("  kept ")]
         places = sorted({x.rsplit(": ", 1)[1].rpartition("/")[0] for x in kept})
         copies = f" Text that can be yours is kept in {', '.join(places)}." if kept else ""
         if code == 0:
-            done = f"pstack updated for {names} (user level). Restart the agent to load it."
-            return f"{done}{copies}\n\n"
+            if not done:
+                return ""
+            labels = ", ".join(r.label for r in done)
+            line = f"pstack updated for {labels} (user level). Restart the agent to load it."
+            return f"{line}{copies}\n\n"
         error = next((x for x in out.getvalue().splitlines() if x.startswith("error:")), "")
         why = error.removeprefix("error: ")[:200] or "see `memory skills status`"
         return f"pstack auto-update failed ({why}).{copies}\n\n"

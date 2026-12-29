@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When Git gives no answer in time, a worktree still finds the memory of its own repo, and nothing is written to the current folder.
 - A rule with `enforced_by: test:FILE::NAME` counts as enforced while that test is in the file.
 - Your yes to a check with `//` in its name, such as a web address, now counts.
+- The line `pstack updated` at the start of a session comes only after a real update. An own skill with the same name as one of pstack no longer counts as behind.
+- `memory skills install pstack --tool NAME` says so when that app is not on the machine, and no longer says `up to date`.
 
 ## [0.6.0] - 2026-12-28
 

@@ -1259,6 +1259,46 @@ def test_the_update_at_session_start_names_the_copy(world, capsys):
     assert "MY EDIT" in kept_text(base) and str(base.parent / "pstack-kept") in note
 
 
+@pytest.mark.parametrize("own", ["skill", "agent", "both"])
+def test_an_own_skill_or_agent_with_the_same_name_is_no_update(world, capsys, own):
+    """It stays for good, so no session may hear of an update, or of a command that ends it."""
+    world.find("codex")
+    if own != "agent":
+        folder = skills.skills_dir("codex") / "tdd"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("MINE")
+    if own != "skill":
+        agent = world.home / ".codex" / "agents" / "poteto-agent.toml"
+        agent.parent.mkdir(parents=True)
+        agent.write_text("MINE")
+    assert run(capsys, "skills", "install", "pstack", "--tool", "codex", "--yes")[0] == 0
+    clones = world.clones
+    for _ in range(2):
+        assert skills.update_note() == "" and skills.behind_line() is None
+    assert world.clones == clones
+    (skills.skills_dir("codex") / "unslop" / "SKILL.md").unlink()  # a real gap
+    assert "partial" in skills.behind_line()
+    assert "updated for Codex" in skills.update_note()
+    assert skills.update_note() == ""
+
+
+def test_an_update_that_changed_nothing_is_not_called_one(world, capsys):
+    world.claude("0.15.30")  # `claude plugin update` ends well and brings no newer version
+    skills.latest_version(force=True)
+    assert skills.update_note() == ""
+    assert any(c[:3] == ["claude", "plugin", "update"] for c in world.commands)
+
+
+@pytest.mark.parametrize("yes", [["--yes"], []])
+def test_an_install_for_a_tool_that_is_not_here_says_so(world, capsys, yes):
+    world.find("cursor")
+    code, out = run(capsys, "skills", "install", "pstack", "--tool", "codex", *yes)
+    assert code == 1 and "up to date" not in out
+    assert "Codex is not on this machine" in out and "nothing was installed" in out
+    assert f"{CMD} --tool codex" in out
+    assert not skills.tool_home("codex").exists()
+
+
 def test_files_that_a_tool_makes_again_are_no_own_text(world, capsys):
     base = edited(world)
     scripts = base / "poteto-mode" / "scripts"
