@@ -246,10 +246,9 @@ def test_near_repeat_print_is_one_labelled_line(mem, capsys):
     assert_labelled_line(out)
 
 
-def test_same_area_check_print_is_one_labelled_line(mem, capsys, monkeypatch):
-    monkeypatch.setattr("cairnkit.similar.CONFLICT_OVERLAP", 0.01)
+def test_replace_hint_print_is_one_labelled_line(mem, capsys):
     add(f"The deploy job pushes the tag. {HOSTILE}", "--area", "deploy")
-    out = run(capsys, "add", "Deploy runs the job by hand.", "--area", "deploy", *S)[0]
+    out = run(capsys, "add", "A person now runs the deploy job.", "--area", "release", *S)[0]
     assert "check:" in out
     assert_nothing_forged(out)
     assert_labelled_line(out)

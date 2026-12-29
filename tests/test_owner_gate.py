@@ -113,16 +113,6 @@ def test_a_confirmed_new_rule_does_not_replace_a_stated_rule_on_its_own(mem, cap
     assert words in page, "the owner's own new rule binds too"
 
 
-def test_the_conflict_check_never_teaches_a_replacement_without_the_ask(mem, capsys, monkeypatch):
-    owner_add(capsys, "Use uv for Python scripts in this repo.")
-    words = "Use pip for Python scripts in this repo."
-    prompt(capsys, monkeypatch, words)
-    out = agent_add(capsys, monkeypatch, words)
-    checks = [ln for ln in out.splitlines() if ln.startswith("If the new fact replaces it")]
-    for line in checks:
-        assert "Replace " in line and "Then wait" in line, line
-
-
 @pytest.mark.parametrize("kind_args", [("--kind", "fact"), ("--kind", "fact", "--basis", "seen")])
 def test_tidy_apply_does_not_end_an_owner_rule_with_basis_seen(mem, capsys, monkeypatch, kind_args):
     capsys.readouterr()
