@@ -234,7 +234,10 @@ _ROUTE_VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "opti
 _OWNERS = {"NinjaAPI": "ninja", "Router": "ninja", "FastAPI": "fastapi", "APIRouter": "fastapi"}
 _APPS = frozenset({"NinjaAPI", "FastAPI"})
 _DEPENDS = frozenset({"Depends", "Security"})
-_WRITE_CALLS = frozenset({"update", "create", "get_or_create", "update_or_create"})
+_WRITE_CALLS = frozenset(
+    {"update", "create", "get_or_create", "update_or_create"}
+    | {"aupdate", "acreate", "aget_or_create", "aupdate_or_create"}
+)
 _PAIR_CALLS = frozenset({"get_or_create", "update_or_create"})  # these give (row, made)
 _ROW_CALLS = frozenset({"get", "create", "first", "last", "latest", "earliest"})
 _QUERY_CALLS = frozenset(
@@ -1477,8 +1480,10 @@ REACH_LIMIT = 400
 _SAVE_VERBS = frozenset(
     {"save", "delete", "create", "update", "bulk_create", "bulk_update", "get_or_create"}
     | {"update_or_create", "select_for_update"}
+    | {"asave", "adelete", "acreate", "aupdate", "abulk_create", "abulk_update"}
+    | {"aget_or_create", "aupdate_or_create"}
 )
-_ROWS_ONLY = frozenset({"save", "delete", "select_for_update"})
+_ROWS_ONLY = frozenset({"save", "delete", "select_for_update", "asave", "adelete"})
 _SEND_NAMES = frozenset({"send", "send_mail", "send_mass_mail", "mail_admins", "mail_managers"})
 
 

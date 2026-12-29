@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory board` with a filter no longer says that no card is blocked when the filter hides one. It gives the number and the command that shows them.
 - `memory docs` no longer stops with an error when two packages hold only a script in their `__init__.py`.
 - `memory docs` lists a Django urls module that is included twice under each of its prefixes.
+- `memory docs` sees a save in async Django code, such as `aupdate` and `acreate`.
 
 ## [0.6.0] - 2026-12-28
 

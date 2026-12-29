@@ -11,14 +11,18 @@ import pytest
 from test_docs_shape import plant, shape, write
 
 from cairnkit.cli import main
+from cairnkit.docs_inventory import inventory
 from cairnkit.docs_shape import (
     CallSite,
+    CodeIndex,
     FieldKind,
     Model,
     Route,
     Schedule,
     StateField,
+    Verb,
     Write,
+    extract,
     shape_json,
 )
 
@@ -511,6 +515,42 @@ def test_a_write_counts_only_on_a_receiver_whose_model_the_code_shows(repo: Path
         ("shop.models.Item", (("state", "'b'"),), "shop.views.pick"),
         ("blog.models.Item", (("published", "False"),), "blog.views.pick"),
     }, "a dict, a form, and a name bound to two things are not models"
+
+
+@pytest.mark.parametrize("prefix", ["", "a"])
+def test_a_save_in_async_code_counts_as_one_in_plain_code(repo: Path, prefix: str):
+    write(repo / "pyproject.toml", '[project]\nname = "shop"\n')
+    write(repo / "shop" / "__init__.py", "")
+    write(
+        repo / "shop" / "models.py",
+        "from django.db import models\n\n\nclass Order(models.Model):\n"
+        "    paid = models.BooleanField(default=False)\n",
+    )
+    calls = {
+        "change": "filter(pk=pk).{}update(paid=True)",
+        "make": "{}create(paid=True)",
+        "find": "{}get_or_create(pk=pk, defaults={{'paid': True}})",
+        "keep": "{}update_or_create(pk=pk, defaults={{'paid': True}})",
+        "drop": "filter(pk=pk).{}delete()",
+    }
+    start, wait = ("async def", "await ") if prefix else ("def", "")
+    write(
+        repo / "shop" / "jobs.py",
+        "from .models import Order\n"
+        + "".join(
+            f"\n\n{start} {name}(pk):\n    {wait}Order.objects.{call.format(prefix)}\n"
+            for name, call in calls.items()
+        ),
+    )
+    inv = inventory(repo)
+    items = extract(repo, inv)
+    writes = {w.function: w.fields for w in items if isinstance(w, Write)}
+    paid = (("paid", "True"),)
+    assert writes == {f"shop.jobs.{name}": paid for name in calls if name != "drop"}
+    index = CodeIndex(inv, items)
+    for name in calls:
+        steps = index.reach(f"shop.jobs.{name}").steps
+        assert [step.verb for step in steps].count(Verb.SAVES) == 1, name
 
 
 def test_two_apps_with_the_same_names_stay_apart(mem: Path, repo: Path):
