@@ -439,6 +439,7 @@ def run_install(
             if c != project.root
         ]
     bad: set[str] = set()
+    # `detect` names Claude Code before Grok, and what Grok's file needs depends on Claude's.
     for name in names:
         if name == "generic":
             continue
