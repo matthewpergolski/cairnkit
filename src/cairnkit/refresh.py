@@ -18,7 +18,7 @@ from pathlib import Path
 from cairnkit import __version__, adapters, githook, instructions, markers, plainfile, rules_target
 from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
-from cairnkit.ignore import exclude
+from cairnkit.ignore import exclude, tracked_where_it_is
 from cairnkit.paths import Project, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
 from cairnkit.skills import cache_dir, is_behind
@@ -374,8 +374,14 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
     for path in block_paths(project, memdir):
         if path.name in shared_names:
             continue  # migrated above; never refresh a tracked shared file in place
-        result = instructions.replace_block(path, dry_run)
-        if result == "updated":
+        result = instructions.replace_block(path, dry_run=True)
+        if result == "updated" and tracked_where_it_is(path):
+            steps.append(
+                f"note: {path} is tracked by git and holds an old cairnkit block. The tool does "
+                "not change a tracked file."
+            )
+        elif result == "updated":
+            instructions.replace_block(path, dry_run)
             steps.append(f"update the rules block in {path}")
         elif result == "broken":
             broken.append(path)

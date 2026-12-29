@@ -51,14 +51,6 @@ def loops(root: Path, extra: str | None = None) -> list[str]:
     return [n for n in dict.fromkeys(names) if is_loop(root / n)]
 
 
-def link_target(root: Path, rel: str) -> str | None:
-    """Where rel really is, as a path relative to root, or None when it is outside root."""
-    try:
-        return (root / rel).resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
-
-
 def holds_block(path: Path) -> bool:
     """True when the file holds a rules block marker, new or old (even a broken one)."""
     return markers.find(_text(path), PAIRS)[0] != "missing"

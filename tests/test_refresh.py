@@ -102,6 +102,57 @@ def test_refresh_changes_no_tracked_file_out_of_the_checkout(repo, capsys, place
         assert "does not change a tracked file" in " ".join(capsys.readouterr().out.split())
 
 
+def team_repo(repo, text="Team text.\n"):
+    other = repo.parent / "team"
+    git(repo, "init", "-q", str(other))
+    git(other, "config", "user.name", "Test")
+    git(other, "config", "user.email", "test@example.invalid")
+    (other / "RULES.md").write_text(text)
+    git(other, "add", "RULES.md")
+    git(other, "commit", "-qm", "rules")
+    return other
+
+
+@pytest.mark.parametrize(
+    "name", ["CLAUDE.local.md", ".cursor/rules/cairnkit.mdc", ".pi/APPEND_SYSTEM.md"]
+)
+def test_no_rules_block_goes_through_a_link_into_a_file_of_another_repo(repo, capsys, name):
+    assert main(["init"]) == 0
+    other = team_repo(repo)
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).symlink_to(other / "RULES.md")
+    for command in (["instructions", "--write-instructions"], ["init", "--refresh"]):
+        capsys.readouterr()
+        main(command)
+        assert git(other, "status", "--porcelain") == ""
+        if command[0] == "instructions":
+            out = capsys.readouterr().out
+            assert str(other / "RULES.md") in out and "tracked" in out
+
+
+def test_refresh_leaves_a_local_rules_file_that_a_team_tracks_through_a_link(repo, capsys):
+    assert main(["init"]) == 0
+    other = team_repo(repo, f"Team text.\n{OLD_BLOCK}")  # an older version wrote it
+    (repo / "CLAUDE.local.md").symlink_to(other / "RULES.md")
+    for _ in range(2):
+        capsys.readouterr()
+        assert main(["init", "--refresh"]) == 0
+        assert git(other, "status", "--porcelain") == ""
+        assert "CLAUDE.local.md is tracked by git" in capsys.readouterr().out
+
+
+def test_a_link_in_other_capital_letters_is_still_the_tracked_file(repo):
+    if not (repo / "readme.MD").exists():
+        pytest.skip("this disk tells capital letters apart")
+    assert main(["init"]) == 0
+    (repo / "AGENTS.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-qm", "rules")
+    (repo / "CLAUDE.md").symlink_to("agents.md")
+    assert main(["init", "--refresh"]) == 0
+    assert git(repo, "status", "--porcelain", "--", "AGENTS.md") == ""
+
+
 def test_refresh_still_cleans_a_linked_file_that_no_repo_tracks(repo):
     assert main(["init"]) == 0
     rules = repo.parent / "RULES.md"

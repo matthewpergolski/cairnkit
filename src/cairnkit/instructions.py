@@ -313,7 +313,7 @@ def _tracked_link(project, rel: str) -> str | None:
 def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> int:
     """Write the block to an untracked local file. Never write a tracked rules file."""
     from cairnkit import harness_local, rules_target
-    from cairnkit.ignore import exclude, is_tracked
+    from cairnkit.ignore import exclude, is_tracked, tracked_where_it_is
 
     said = "would " if dry_run else ""
     root = project.root
@@ -365,10 +365,10 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
             "Pick an untracked file with --instructions-file."
         )
         return 1
-    real = rules_target.link_target(root, rel)
-    if real not in (None, rel) and is_tracked(project, real):
+    if plainfile.through_link(root, target) and tracked_where_it_is(target):
         print(
-            f"error: {clean_path(rel)} is a link to {clean_path(real)}, which is tracked by git. "
+            f"error: {clean_path(rel)} is a link to {clean_path(target.resolve())}, which is "
+            "tracked by git. "
             "Nothing was written. Remove the link, or pick another untracked file."
         )
         return 1
@@ -401,25 +401,21 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
                     f"skipped the {harness.harness} local copy"
                 )
                 continue
-            real_h = rules_target.link_target(root, harness.rel)
-            if real_h not in (None, harness.rel) and is_tracked(project, real_h):
+            if plainfile.through_link(root, path) and tracked_where_it_is(path):
                 print(
-                    f"note: {harness.rel} links to tracked {clean_path(real_h)}; "
+                    f"note: {harness.rel} links to tracked {clean_path(path.resolve())}; "
                     f"skipped the {harness.harness} local copy"
                 )
                 continue
             if planned(path) == "other encoding":
                 print(f"note: skipped the {harness.harness} copy. {other_encoding_message(path)}")
                 continue
-            if dry_run:
-                action = planned(path)
-                print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
-            else:
-                action = write_block(path, prefix=harness.prefix if not path.exists() else "")
-                if action == "broken":
-                    print(markers.broken_message(path, "memory instructions --write-instructions"))
-                    return 1
-                print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
+            prefix = "" if path.exists() else harness.prefix
+            action = planned(path) if dry_run else write_block(path, prefix=prefix)
+            if action == "broken":
+                print(markers.broken_message(path, "memory instructions --write-instructions"))
+                return 1
+            print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
             written.append(harness.rel)
     if not dry_run:
         from cairnkit.refresh import record

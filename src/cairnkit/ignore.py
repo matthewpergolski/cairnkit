@@ -6,7 +6,14 @@ import os
 from pathlib import Path
 
 from cairnkit import plainfile
-from cairnkit.paths import Project, enclosing_trees, holds_project, run_git, tree_env
+from cairnkit.paths import (
+    Project,
+    disk_spelling,
+    enclosing_trees,
+    holds_project,
+    run_git,
+    tree_env,
+)
 from cairnkit.selection import clean_path, shell_word
 from cairnkit.store import changing
 
@@ -84,7 +91,9 @@ def is_tracked(project: Project, rel: str, checkout: Path | None = None) -> bool
 def tracked_where_it_is(path: Path) -> bool:
     """True when a repo tracks the file that path leads to. A link can leave the checkout."""
     real = Path(os.path.realpath(path))
-    listed = run_git(real.parent, "ls-files", "--", real.name, env=tree_env())
+    folder = next(parent for parent in real.parents if parent.is_dir())
+    name = disk_spelling(folder, real.relative_to(folder).as_posix())
+    listed = run_git(folder, "ls-files", "--", name, env=tree_env())
     if listed is None:  # no repo there, or git cannot say
         return any(os.path.lexists(folder / ".git") for folder in real.parents)
     return bool(listed)
