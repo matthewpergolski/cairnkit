@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import http.server
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,15 @@ def test_a_started_program_cannot_fetch_a_page():
     done = program(code, "https://github.com/robots.txt")
     assert done.returncode != 0
     assert "Connection refused" in done.stderr
+
+
+def test_a_started_program_reaches_a_server_of_the_test():
+    """A stand-in for a model provider runs on this computer, so the dead proxy must not take it."""
+    code = "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=20)"
+    with http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler) as server:
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        done = program(code, f"http://127.0.0.1:{server.server_port}/")
+    assert "HTTP Error 501" in done.stderr
 
 
 @pytest.mark.parametrize(
@@ -57,7 +68,8 @@ def leave(folder):
 
 def test_passes(tmp_path):
     leave(tmp_path)
-
+"""
+SKIPS = """
 
 def test_skips(tmp_path):
     leave(tmp_path)
@@ -82,7 +94,9 @@ def inner_run(tmp_path: Path, text: str) -> tuple[str, list[str]]:
     inner.write_text(text)
     argv = ["-m", "pytest", "-c", str(ROOT / "pyproject.toml"), "-p", "conftest", str(inner)]
     paths = os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")])
-    env = {**os.environ, "TMPDIR": str(tmp_path / "temp"), "PYTHONPATH": paths}
+    temp = str(tmp_path / "temp")
+    own = {"TMPDIR": temp, "PYTEST_DEBUG_TEMPROOT": temp, "PYTHONPATH": paths}
+    env = {**os.environ, **own}
     done = subprocess.run(
         [sys.executable, *argv], cwd=tmp_path, env=env, capture_output=True, text=True
     )
@@ -91,13 +105,13 @@ def inner_run(tmp_path: Path, text: str) -> tuple[str, list[str]]:
 
 
 def test_a_run_that_passes_leaves_no_file(tmp_path):
-    out, left = inner_run(tmp_path, INNER)
+    out, left = inner_run(tmp_path, INNER + SKIPS)
     assert "1 passed, 1 skipped" in out
     assert left == []
 
 
 def test_a_failed_test_keeps_its_files_and_a_download_is_a_failure(tmp_path):
     out, left = inner_run(tmp_path, INNER + FAILS)
-    assert "2 failed, 1 passed, 1 skipped" in out
+    assert "2 failed, 1 passed" in out
     assert "test_downloads" in out and "wrote 20 MB in 1 files into its made-up home" in out
     assert left == ["home.txt", "own.txt", "pack", "temp.txt"]

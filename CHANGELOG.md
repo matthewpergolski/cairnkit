@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `scripts/verify.sh` runs the tests side by side, one per processor and 4 at most. Tests marked
   `alone` depend on real time or on the process list, so they run after that, one at a time.
+- A program that a test starts finds no agent app and no network. Before, some tests got the plugin list of Claude Code, about 120 MB for each test.
+- `scripts/verify.sh` and `scripts/e2e.sh` remove their temp folders after a pass. After a failure, they keep them and print the path.
 
 ### Fixed
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 import contextlib
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 import zlib
 from pathlib import Path
@@ -43,9 +45,10 @@ def pytest_collection_modifyitems(config, items):
 # A test writes a few small files into its made-up home. A download is far bigger.
 HOME_LIMIT = 10_000_000
 MACHINE = pytest.StashKey[Path]()
+FAILED = pytest.StashKey[bool]()
 
 
-def written(folder: Path) -> dict[Path, int]:
+def written(folder: str | Path) -> dict[Path, int]:
     """Bytes on disk of each file below *folder*. Links are not followed."""
     sizes = {}
     for place, _, names in os.walk(folder):
@@ -60,7 +63,9 @@ def written(folder: Path) -> dict[Path, int]:
 def pytest_runtest_call(item):
     """Fail a test that wrote much into its made-up home, so that no test downloads again."""
     result = yield
-    sizes = written(item.stash[MACHINE]) if MACHINE in item.stash else {}
+    # A test can also set a home of its own.
+    homes = filter(None, (item.stash.get(MACHINE, None), os.environ.get("HOME")))
+    sizes = {path: size for home in homes for path, size in written(home).items()}
     if sum(sizes.values()) > HOME_LIMIT:
         big = max(sizes, key=sizes.get)
         pytest.fail(
@@ -70,6 +75,55 @@ def pytest_runtest_call(item):
             pytrace=False,
         )
     return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item):
+    report = yield
+    if report.failed:
+        item.stash[FAILED] = True
+    return report
+
+
+def without_agents(path: str, folder: Path) -> str:
+    """*path* (a PATH) with no agent app on it.
+
+    A folder that holds one can also hold node or uv. So a folder of links to its other programs
+    takes its place.
+    """
+    from cairnkit.adapters import BINARIES
+
+    apps = set(BINARIES.values())
+    places = []
+    for n, entry in enumerate(path.split(os.pathsep)):
+        place = Path(entry).absolute()
+        if entry and any(os.path.lexists(place / app) for app in apps):
+            links = folder / str(n)
+            links.mkdir(parents=True)
+            for program in place.iterdir():
+                if program.name not in apps:
+                    (links / program.name).symlink_to(program)
+            entry = str(links)
+        places.append(entry)
+    return os.pathsep.join(places)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def closed_programs(tmp_path_factory):
+    """Each program that a test starts gets this environment: no agent app and no network.
+
+    The stubs in `no_real_machine` stop only the code that runs inside the test process.
+    """
+    nowhere = "http://127.0.0.1:9"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", without_agents(os.environ["PATH"], tmp_path_factory.mktemp("path")))
+        for name in ("http_proxy", "https_proxy", "all_proxy"):
+            patch.setenv(name, nowhere)
+            patch.setenv(name.upper(), nowhere)
+        for name in ("no_proxy", "NO_PROXY"):
+            patch.setenv(name, "127.0.0.1,localhost")  # a stand-in server of a test
+        patch.setenv("GIT_ALLOW_PROTOCOL", "file")  # git reaches only folders of this computer
+        yield
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -160,10 +214,16 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
     Also pins XDG_CONFIG_HOME (and cache) under the fake machine. GitHub ubuntu
     runners often set XDG_CONFIG_HOME to the real ~/.config; without this pin,
     OpenCode detection escapes HOME and tests share / pollute the runner.
+
+    Temporary files go under the fake machine too, and it goes away when the test passes.
     """
-    from cairnkit import install_source, skills
+    from cairnkit import install_source, paths, skills
 
     monkeypatch.setattr(install_source, "_direct_url", lambda: None)
+    # The folder of a passed test goes away, and a later test can get the same path.
+    monkeypatch.setattr(install_source, "_CHECKOUT_HEADS", {})
+    for name in ("_INDEX_COPIES", "_INDEX_PATHS", "_LISTED"):
+        monkeypatch.setattr(paths, name, {})
     machine = tmp_path_factory.mktemp("machine")  # outside the test's own tmp folder
     request.node.stash[MACHINE] = machine
     (machine / "home").mkdir()
@@ -172,6 +232,9 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(machine / "config"))
     # The OpenCode transcript reader looks in XDG_DATA_HOME, so no test reads a real database.
     monkeypatch.setenv("XDG_DATA_HOME", str(machine / "data"))
+    (machine / "tmp").mkdir()
+    monkeypatch.setenv("TMPDIR", str(machine / "tmp"))
+    monkeypatch.setattr(tempfile, "tempdir", None)  # read TMPDIR again
 
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")
@@ -180,6 +243,9 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(skills, "_which", lambda name: None)
     monkeypatch.setattr(skills, "_run", lambda argv, timeout=120: (1, "tests run no commands"))
     monkeypatch.setattr(skills, "checkout", offline)
+    yield
+    if FAILED not in request.node.stash:
+        shutil.rmtree(machine, ignore_errors=True)
 
 
 @pytest.fixture
@@ -356,7 +422,6 @@ def owner_said(monkeypatch, text: str, session: str = "s") -> None:
     Claude Code's does, so the claim check can prove it."""
     import io
     import json
-    import tempfile
 
     from cairnkit.cli import main
 

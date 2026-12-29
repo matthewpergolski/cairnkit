@@ -39,4 +39,6 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+# Keep only the folders of failed tests.
+tmp_path_retention_policy = "failed"
 markers = ["alone: depends on real time or on the process list, so nothing runs beside it"]

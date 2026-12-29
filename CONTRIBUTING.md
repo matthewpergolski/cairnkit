@@ -13,6 +13,13 @@ bash scripts/install-verify-pre-push.sh   # optional: local pre-push runs verify
 test the mark `@pytest.mark.alone` when it measures time, relies on a short wait, sets a real time
 limit or reads the process list. Those tests run one at a time.
 
+The tests use no network and find no agent app. For each program that a test starts,
+`closed_programs` in `tests/conftest.py` sets the environment: a `PATH` without the agent apps, a
+dead proxy, and a Git that reaches only folders. A program can ignore the proxy, as `fetch` in
+Node does, so do not start one that fetches. A test fails when it writes more than 10 MB into its
+made-up home. When all tests pass, `verify.sh` and `e2e.sh` remove their
+folders. After a failure, they keep the folder and print its path.
+
 The optional pre-push hook lives under `.git/hooks/` and keeps a cairnkit
 marked tidy block when one is already there, so the two chain.
 
