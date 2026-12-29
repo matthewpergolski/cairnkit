@@ -79,6 +79,36 @@ def test_refresh_changes_no_tracked_file_through_a_link(repo, capsys):
     assert "note: tracked CLAUDE.md" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("place", ["another repo", "another worktree", "a repo in a folder"])
+@pytest.mark.parametrize("linked_in", ["this checkout", "a worktree"])
+def test_refresh_changes_no_tracked_file_out_of_the_checkout(repo, capsys, place, linked_in):
+    assert main(["init"]) == 0
+    here = repo if linked_in == "this checkout" else add_worktree(repo, "linked")
+    if place == "another worktree":
+        other = add_worktree(repo, "feat")
+    else:
+        other = (here if place == "a repo in a folder" else repo.parent) / "team"
+        git(repo, "init", "-q", str(other))
+    (other / "RULES.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(other, "add", "RULES.md")
+    git(other, "commit", "-qm", "rules")
+    (here / "CLAUDE.md").symlink_to(other / "RULES.md")
+    capsys.readouterr()
+    for _ in range(2):
+        assert main(["init", "--refresh"]) == 0
+        assert git(other, "status", "--porcelain", "--", "RULES.md") == ""
+        assert "does not change a tracked file" in " ".join(capsys.readouterr().out.split())
+
+
+def test_refresh_still_cleans_a_linked_file_that_no_repo_tracks(repo):
+    assert main(["init"]) == 0
+    rules = repo.parent / "RULES.md"
+    rules.write_text(f"Mine.\n{OLD_BLOCK}")
+    (repo / "CLAUDE.md").symlink_to(rules)
+    assert main(["init", "--refresh"]) == 0
+    assert rules.read_text() == "Mine.\n"
+
+
 def test_refresh_leaves_a_broken_block_alone_and_says_so(repo, capsys):
     assert main(["init"]) == 0
     agents = repo / "AGENTS.md"

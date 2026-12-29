@@ -260,7 +260,7 @@ def migrate_shared_blocks(
     Return (step messages, broken paths).
     """
     from cairnkit import rules_target
-    from cairnkit.ignore import is_tracked
+    from cairnkit.ignore import is_tracked, tracked_where_it_is
 
     steps: list[str] = []
     broken: list[Path] = []
@@ -275,10 +275,11 @@ def migrate_shared_blocks(
                 continue
             if not rules_target.holds_block(path):
                 continue
-            real = rules_target.link_target(checkout, name) or name
-            if any(is_tracked(project, rel, checkout) for rel in dict.fromkeys((name, real))):
+            linked = path.is_symlink() and tracked_where_it_is(path)
+            if linked or is_tracked(project, name, checkout):
+                shown = f"{name} (a link to {path.resolve()})" if linked else name
                 steps.append(
-                    f"note: tracked {name} holds an old cairnkit block. The tool does not "
+                    f"note: tracked {shown} holds an old cairnkit block. The tool does not "
                     f"change a tracked file.{current}"
                     if checkout == project.root
                     else f"note: {path} is tracked by git and holds an old cairnkit block. The "

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from cairnkit import plainfile
@@ -78,6 +79,15 @@ def is_tracked(project: Project, rel: str, checkout: Path | None = None) -> bool
         return False
     listed = run_git(checkout or project.root, "ls-files", "--", rel)
     return listed is None or bool(listed)  # git cannot say: never risk a write to a tracked file
+
+
+def tracked_where_it_is(path: Path) -> bool:
+    """True when a repo tracks the file that path leads to. A link can leave the checkout."""
+    real = Path(os.path.realpath(path))
+    listed = run_git(real.parent, "ls-files", "--", real.name, env=tree_env())
+    if listed is None:  # no repo there, or git cannot say
+        return any(os.path.lexists(folder / ".git") for folder in real.parents)
+    return bool(listed)
 
 
 def keep_out_of_git(project: Project, memdir: Path) -> list[str]:
