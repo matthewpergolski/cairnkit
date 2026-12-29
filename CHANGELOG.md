@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A purge also finishes the clean-up of an earlier purge that was stopped. It removes only a file with a name that the tool makes. The fact file keeps its rights, so other users of a shared folder can still read it.
 - `memory repair` settles more damaged lines. It and a purge print or copy no value that looks like a secret.
 - `memory search` works when a change record has an empty reason.
+- `AUTO_TIDY = "off"` in capital letters now turns the automatic tidy off, and `memory check` names the right key.
 
 ## [0.6.0] - 2026-12-28
 
