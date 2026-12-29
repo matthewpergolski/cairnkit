@@ -572,6 +572,9 @@ def board_text(memory: Memory, board: Board, rows: list[Row], show_all: bool, fi
             out += ["", f"{heading} ({_count(group)})"]
             for row in group:
                 out += _row_lines(memory, row)
+        elif key == "blocked" and board.counts[key]:
+            hidden = f"{board.counts[key]} card(s), hidden by the filter"
+            out += ["", f"{heading}: {hidden}. Run `memory board` to see them."]
         elif key in EMPTY and not (filtered and key != "blocked"):
             out += ["", f"{heading}: {EMPTY[key]}"]
         if key == "done" and board.older_done:
