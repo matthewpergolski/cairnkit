@@ -163,6 +163,7 @@ def _reach(name: str, targets: list[Path], steps: list[str], dry_run: bool) -> i
         or (name == "grok" and "SessionStart" in adapters.from_claude(checkout))
         or (dry_run and f"write {checkout / rel}" in steps)
         for checkout in targets
+        if name != "claude" or not adapters.claude_off_by(checkout)
     )
 
 
@@ -466,6 +467,9 @@ def run_install(
             steps += adapters.apply(
                 project, "grok", True, dry_run, both, _claude_plan(steps, targets, dry_run)
             )
+    if "claude" in names:
+        off = [path for path in map(adapters.claude_off_by, targets) if path]
+        steps += [adapters.CLAUDE_OFF.format(path=path) for path in dict.fromkeys(off)]
     asked = [name for name in names if name != "generic"]
     reach = {name: _reach(name, targets, steps, dry_run) for name in asked}
     missing = [name for name in asked if not reach[name]]

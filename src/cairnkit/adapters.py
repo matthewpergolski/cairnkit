@@ -61,7 +61,7 @@ from pathlib import Path
 
 from cairnkit import plainfile
 from cairnkit.ignore import exclude, is_tracked, remove_file
-from cairnkit.paths import Project
+from cairnkit.paths import Project, run_git
 from cairnkit.store import changing
 
 MARK = "cairnkit hook"
@@ -180,6 +180,15 @@ def _hook_word(command: str) -> str:
 
 def _is_ours(entry: object) -> bool:
     return isinstance(entry, dict) and _ours(entry) and _whole_line(entry["command"])
+
+
+def _add_handler(events: dict, event: str, handler: dict) -> None:
+    """Add a hook of ours. A line that a person added something to still runs its hook, so that hook
+    gets no second line."""
+    here = events.setdefault(event, [])
+    kept = {_hook_word(line) for line in _changed_lines(here)}
+    if _hook_word(handler["command"]) not in kept:
+        here.append(handler)
 
 
 @dataclass
@@ -403,17 +412,11 @@ class AntigravityAdapter(Adapter):
 
     def remove(self, data: dict) -> dict:
         group = data.get("cairnkit", {})
-        for name, event in self.events:
+        for name, _ in self.events:
             handlers = group.get(name, [])
             if not isinstance(handlers, list):
                 raise TypeError
-            kept = [
-                h
-                for h in handlers
-                if not str(h.get("command", "")).endswith(
-                    f" -m cairnkit hook {event} --agent antigravity"
-                )
-            ]
+            kept = [h for h in handlers if not (_ours(h) and _whole_line(h["command"]))]
             if len(kept) != len(handlers):
                 if kept:
                     group[name] = kept
@@ -429,9 +432,7 @@ class AntigravityAdapter(Adapter):
             command = hook_command(event, self.name)
             if event == "pre-invocation":
                 command = f"sh -c {shlex.quote(UNLESS_OFF)} sh '{{}}' {command}"
-            group.setdefault(name, []).append(
-                {"type": "command", "command": command, "timeout": 10}
-            )
+            _add_handler(group, name, {"type": "command", "command": command, "timeout": 10})
         return data
 
 
@@ -443,7 +444,7 @@ class CursorAdapter(Adapter):
         if not isinstance(hooks, dict):
             return data
         for event in list(hooks):
-            kept = [h for h in hooks[event] if not _ours(h)]
+            kept = [h for h in hooks[event] if not (_ours(h) and _whole_line(h["command"]))]
             if kept:
                 hooks[event] = kept
             else:
@@ -454,28 +455,15 @@ class CursorAdapter(Adapter):
         data = self.remove(data)
         data.setdefault("version", 1)
         hooks = data.setdefault("hooks", {})
-        hooks.setdefault("sessionStart", []).append(
-            {"command": hook_command("session-start", "cursor"), "timeout": 10}
-        )
-        hooks.setdefault("stop", []).append(
-            {"command": hook_command("stop", "cursor"), "timeout": 30, "loop_limit": 1}
-        )
-        hooks.setdefault("postToolUse", []).append(
-            {
-                "command": hook_command("after-shell", "cursor"),
-                "timeout": 5,
-                "matcher": "Shell|Write|Delete|Read",
-            }
-        )
-        hooks.setdefault("beforeSubmitPrompt", []).append(
-            {"command": hook_command("prompt", "cursor"), "timeout": 5}
-        )
-        hooks.setdefault("postToolUseFailure", []).append(
-            {"command": hook_command("after-shell", "cursor"), "timeout": 5}
-        )
-        hooks.setdefault("preCompact", []).append(
-            {"command": hook_command("pre-compact", "cursor"), "timeout": 5}
-        )
+        for event, word, more in (
+            ("sessionStart", "session-start", {"timeout": 10}),
+            ("stop", "stop", {"timeout": 30, "loop_limit": 1}),
+            ("postToolUse", "after-shell", {"timeout": 5, "matcher": "Shell|Write|Delete|Read"}),
+            ("beforeSubmitPrompt", "prompt", {"timeout": 5}),
+            ("postToolUseFailure", "after-shell", {"timeout": 5}),
+            ("preCompact", "pre-compact", {"timeout": 5}),
+        ):
+            _add_handler(hooks, event, {"command": hook_command(word, "cursor"), **more})
         return data
 
 
@@ -1003,6 +991,14 @@ KEPT_LINE = (
     "note {path}: this line holds a memory hook and something of yours, so the tool does not "
     "change or remove it: {line}"
 )
+NOW_HIDDEN = (
+    "note {path}: git no longer shows this file, because the memory hooks in it are for this "
+    "machine only. `memory hooks uninstall` makes git show it again."
+)
+CLAUDE_OFF = (
+    "skip claude: {path} sets disableAllHooks, so Claude Code runs no hook here. To connect it, "
+    "take that setting out."
+)
 GROK_SHORTER = (
     "note {path}: it no longer holds the hooks that Grok Build runs from {claude}. "
     "Each one would run twice."
@@ -1115,6 +1111,26 @@ def _apply_code(path: Path, text: str, checkout: Path, install: bool, dry_run: b
     return [f"remove {path}"]
 
 
+def _claude_home() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def claude_off_by(checkout: Path) -> Path | None:
+    """The settings file that switches each hook of Claude Code off here. The nearest file that has
+    the setting decides. A policy of a company is not read."""
+    here = checkout / ".claude"
+    for path in (
+        here / "settings.local.json",
+        here / "settings.json",
+        _claude_home() / "settings.json",
+    ):
+        with contextlib.suppress(OSError, BadConfig):
+            value = _read(path).get("disableAllHooks")
+            if value is not None:
+                return path if value is True else None
+    return None
+
+
 def _grok_home() -> Path:
     return Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
 
@@ -1151,12 +1167,11 @@ def _off_switch(checkout: Path) -> str | None:
     if value is not None and value.strip().lower() not in ("1", "true"):
         return "GROK_CLAUDE_HOOKS_ENABLED is not true"
     home = _grok_home()
-    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     configs = [home / "config.toml"]
     configs += [
         d / f"{n}.toml" for d in (home, GROK_SYSTEM) for n in ("managed_config", "requirements")
     ]
-    settings = [checkout / ".claude", user]
+    settings = [checkout / ".claude", _claude_home()]
     path = home / "disabled-hooks"
     try:
         if _disabled_in_grok("settings"):
@@ -1207,10 +1222,10 @@ def runs_twice(checkout: Path) -> bool:
 def changed_lines(name: str, path: Path) -> list[str]:
     """The lines with a hook of ours in this app's file that an install and a refresh leave as
     they are, because they hold something of a person too."""
-    if not isinstance(ADAPTERS[name], NestedAdapter):
+    if isinstance(ADAPTERS[name], FileAdapter):
         return []
     try:
-        return _changed_lines(_read(path).get("hooks"))
+        return _changed_lines(_hook_parts(_read(path)))
     except (OSError, BadConfig):
         return []
 
@@ -1260,13 +1275,17 @@ def _grok_notes(checkout: Path, adapter: Adapter) -> list[str]:
         return [*notes, GROK_SHORTER.format(path=path, claude=claude)]
     try:
         why = _off_switch(checkout) if _read(claude) and runs_ours(claude) else None
-    except BadConfig as exc:  # no app runs a hook from that file
+    except (OSError, BadConfig) as exc:  # no app runs a hook from that file
         why = str(exc).rstrip(".") if holds_ours(claude) else None
     return notes or ([GROK_ALL.format(path=path, claude=claude, why=why)] if why else [])
 
 
+def _hook_parts(data: dict) -> list:
+    return [data.get("hooks"), data.get("cairnkit")]
+
+
 def _hook_commands(data: dict) -> list[str]:
-    return _commands([data.get("hooks"), data.get("cairnkit")])
+    return _commands(_hook_parts(data))
 
 
 def is_connected(name: str, checkout: Path) -> bool:
@@ -1290,9 +1309,9 @@ def is_connected(name: str, checkout: Path) -> bool:
                 list(_for_checkout(name, checkout).wanted(data.get("hooks")).values())
             )
         else:
-            needed = _hook_commands(adapter.add({}))
+            needed = _hook_commands(adapter.add(copy.deepcopy(data)))
         return set(needed) <= set(_hook_commands(data))
-    except (OSError, BadConfig):
+    except (OSError, BadConfig, AttributeError, TypeError):
         return False
 
 
@@ -1333,12 +1352,19 @@ def _apply_file(
     return steps
 
 
+@contextlib.contextmanager
 def _locked(path: Path, install: bool, dry_run: bool):
-    """Hold the lock on the file, so that two commands do not lose each other's change."""
-    if dry_run or not (install or path.exists()):
-        return contextlib.nullcontext()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return changing(path)
+    """Hold the lock on the file, so that two commands do not lose each other's change. A file that
+    this user may not read or write stops only the setup of its own app."""
+    try:
+        if dry_run or not (install or path.exists()):
+            yield
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with changing(path):
+            yield
+    except OSError as exc:
+        raise BadConfig(f"{path} cannot be used ({exc.strerror or exc}). {FIX_IT}") from exc
 
 
 def _apply_json(
@@ -1357,8 +1383,7 @@ def _apply_json(
         ) from exc
     except (AttributeError, TypeError) as exc:
         raise BadConfig(f"{path} does not have the shape of a hooks file. {FIX_IT}") from exc
-    changed = _changed_lines(data.get("hooks")) if isinstance(adapter, NestedAdapter) else []
-    kept = [KEPT_LINE.format(path=path, line=line) for line in changed]
+    kept = [KEPT_LINE.format(path=path, line=x) for x in _changed_lines(_hook_parts(data))]
     if json.dumps(data, sort_keys=True) == before and path.exists():
         return kept
     verb = "write" if install else "update"
@@ -1371,6 +1396,14 @@ def _apply_json(
     else:
         plainfile.write_text(path, json.dumps(data, indent=2) + "\n")
     return [f"{verb} {path}", *kept]
+
+
+def _git_showed(adapter: Adapter, path: Path, checkout: Path) -> bool:
+    """True when git still lists this file, which holds something of a person too."""
+    if ".local." in adapter.rel:  # private by its name
+        return False
+    shown = run_git(checkout, "ls-files", "-o", "--exclude-standard", "--", adapter.rel)
+    return bool(shown) and not _empty(adapter.remove(_read(path)))
 
 
 def apply(
@@ -1408,6 +1441,8 @@ def apply(
                 continue  # Claude Code's file runs each hook
         with _locked(path, install, dry_run):
             steps += _apply_json(adapter, path, checkout, install, dry_run)
+        if install and _git_showed(adapter, path, checkout):
+            steps.append(NOW_HIDDEN.format(path=path))
     if install and untracked:
         steps += exclude(project, [adapter.rel], dry_run)
     return steps

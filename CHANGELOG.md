@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The check before a shell command protects your fact files in more cases.
 - The uninstall steps in the README say how to tell the Scrum skill of cairnkit from your own skill with that name. `docs/update.md` and `docs/thoughts.md` say when a refresh is due and when a note can come again.
 - The command that takes a private path out of a commit now works for a name with a space or a quote. The message about a plugin file with a letter in an old encoding says that its hooks may still run.
+- A line in the Cursor or Antigravity file that holds a cairnkit hook and a command of yours stays, at an install and at an uninstall. A message names it. Before, the whole line went.
+- Setup no longer calls Claude Code connected when `disableAllHooks` is on. It names the settings file. A hook file that cannot be read or written now stops only the setup of that app, not of the Git hooks and the other apps.
+- When setup hides your own hook file, such as `.cursor/hooks.json`, from `git status`, a message says so.
 
 ## [0.6.0] - 2026-12-28
 

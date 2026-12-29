@@ -6,6 +6,7 @@ import io
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import add_worktree, git
@@ -566,3 +567,58 @@ def test_only_an_untested_app_is_called_experimental(repo, mem, capsys, name):
     app = {"opencode": "OpenCode 1", "antigravity": "Antigravity CLI"}.get(name)
     assert out.count("is experimental") == (app is not None)
     assert app is None or f"adapter for {app} is experimental" in out
+
+
+MIXED = {
+    "cursor": (".cursor/hooks.json", "stop", "stop", lambda e: {"version": 1, "hooks": e}),
+    "antigravity": (
+        ".agents/hooks.json",
+        "SessionStart",
+        "session-start",
+        lambda e: {"cairnkit": e},
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MIXED)
+def test_a_line_with_an_own_command_stays_and_gets_no_second_hook(repo, mem, capsys, name):
+    rel, event, word, wrap = MIXED[name]
+    line = f"make lint; {adapters.hook_command(word, name)}"
+    path = repo / rel
+    path.parent.mkdir()
+    path.write_text(json.dumps(wrap({event: [{"command": line}]})))
+    for _ in range(2):
+        capsys.readouterr()
+        assert main(["hooks", "install", "--agent", name]) == 0
+        out = capsys.readouterr().out
+        assert f"note {path}: this line holds" in out and "Not connected" not in out
+        found = [c for c in adapters._commands(json.loads(path.read_text())) if f" {word} " in c]
+        assert found == [line]
+    assert main(["hooks", "uninstall"]) == 0
+    assert adapters._commands(json.loads(path.read_text())) == [line]
+    assert git(repo, "status", "--porcelain", "-uall") == f"?? {rel}\n"
+
+
+SWITCHES = [".claude/settings.json", ".claude/settings.local.json", "~/.claude/settings.json"]
+
+
+@pytest.mark.parametrize("place", SWITCHES)
+def test_claude_code_with_its_hooks_off_is_not_called_connected(repo, mem, capsys, place):
+    path = Path(place).expanduser() if place[0] == "~" else repo / place
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"disableAllHooks": true}')
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    out = capsys.readouterr().out
+    assert "Not connected: claude" in out
+    [line] = [x for x in out.splitlines() if x.startswith("skip claude")]
+    assert str(path) in line and "disableAllHooks" in line
+
+
+def test_a_nearer_setting_that_turns_the_hooks_on_wins(repo, mem, capsys):
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.json").write_text('{"disableAllHooks": true}')
+    (repo / ".claude" / "settings.local.json").write_text('{"disableAllHooks": false}')
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    assert "Not connected" not in capsys.readouterr().out
