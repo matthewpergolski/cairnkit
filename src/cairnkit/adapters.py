@@ -137,6 +137,15 @@ def holds_ours(path: Path) -> bool:
         return False
 
 
+def may_hold_hook(path: Path) -> bool:
+    """True when the text at path names a memory hook, or when nobody can read it."""
+    try:
+        text = plainfile.read_text(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return True
+    return any(mark in text for mark in MARKS)
+
+
 def runs_ours(path: Path, event: str = "") -> bool:
     """True when an app that reads this file runs a hook of ours, or the hook `event` such as
     `stop`. A line that a person added something to counts, and a broken file runs nothing."""
@@ -992,8 +1001,8 @@ KEPT_LINE = (
     "change or remove it: {line}"
 )
 NOW_HIDDEN = (
-    "note {path}: git no longer shows this file, because the memory hooks in it are for this "
-    "machine only. `memory hooks uninstall` makes git show it again."
+    "note {path}: git {now} this file, because the memory hooks in it are for this machine only. "
+    "It stays hidden after `memory hooks uninstall`, which names the line that hides it."
 )
 CLAUDE_OFF = (
     "skip claude: {path} sets disableAllHooks, so Claude Code runs no hook here. To connect it, "
@@ -1442,7 +1451,8 @@ def apply(
         with _locked(path, install, dry_run):
             steps += _apply_json(adapter, path, checkout, install, dry_run)
         if install and _git_showed(adapter, path, checkout):
-            steps.append(NOW_HIDDEN.format(path=path))
+            now = "would no longer show" if dry_run else "no longer shows"
+            steps.append(NOW_HIDDEN.format(path=path, now=now))
     if install and untracked:
         steps += exclude(project, [adapter.rel], dry_run)
     return steps

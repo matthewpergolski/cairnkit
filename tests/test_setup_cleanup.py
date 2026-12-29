@@ -227,21 +227,30 @@ def test_init_in_a_real_repo_still_says_nothing_in_git_changes(repo, capsys):
 OWN_CURSOR = '{"version": 1, "hooks": {"stop": [{"command": "make lint"}]}}'
 
 
-def test_an_own_hooks_file_is_named_when_git_hides_it_and_shows_again(repo, mem, capsys):
+def hidden_notes(capsys):
+    """The notes of an uninstall about files that git still hides."""
+    capsys.readouterr()
+    assert main(["hooks", "uninstall"]) == 0
+    return [x for x in capsys.readouterr().out.splitlines() if "still hides" in x]
+
+
+def test_an_own_hooks_file_is_named_when_git_hides_it_and_stays_hidden(repo, mem, capsys):
     path = repo / ".cursor" / "hooks.json"
     path.parent.mkdir()
     path.write_text(OWN_CURSOR)
-    for turn in range(2):
+    for turn, args in enumerate((["--dry-run"], [], [])):
         capsys.readouterr()
-        assert main(["hooks", "install"]) == 0
-        said = [
-            x for x in capsys.readouterr().out.splitlines() if x.startswith("note") and "git" in x
-        ]
-        assert len([x for x in said if str(path) in x]) == (turn == 0)
-    assert git(repo, "status", "--porcelain", "-uall") == ""
-    assert main(["hooks", "uninstall"]) == 0
+        assert main(["hooks", "install", *args]) == 0
+        said = [x for x in capsys.readouterr().out.splitlines() if x.startswith(f"note {path}")]
+        words = ["git would no longer show", "git no longer shows"][turn : turn + 1]
+        assert len(said) == len(words) and all(w in x for w, x in zip(words, said, strict=True))
+    [note] = hidden_notes(capsys)
     assert json.loads(path.read_text()) == json.loads(OWN_CURSOR)
-    assert git(repo, "status", "--porcelain", "-uall") == "?? .cursor/hooks.json\n"
+    assert git(repo, "status", "--porcelain", "-uall") == ""
+    exclude = repo / ".git" / "info" / "exclude"
+    number = exclude_text(repo).splitlines().index(".cursor/hooks.json") + 1
+    assert note.startswith(f"note {path}: ") and "memory hook" not in note
+    assert f"line {number} of {exclude} is `.cursor/hooks.json`" in note
 
 
 def test_a_file_that_git_did_not_show_gives_no_note(repo, mem, capsys):
@@ -256,19 +265,52 @@ def test_a_file_that_git_did_not_show_gives_no_note(repo, mem, capsys):
     )
 
 
-def test_uninstall_keeps_an_own_exclude_line_and_a_private_file_hidden(repo, mem):
+def test_uninstall_keeps_the_line_of_each_file_that_is_still_there(repo, mem, capsys):
+    """Whoever wrote the line, and also for an app that was never connected."""
     exclude = repo / ".git" / "info" / "exclude"
-    own = ".cursor/hooks.json\n"
-    exclude.write_text(own + exclude.read_text())
-    settings = repo / ".claude" / "settings.local.json"
-    settings.parent.mkdir()
-    settings.write_text('{"permissions": {"allow": ["Bash(ls)"]}}')
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    exclude.write_text(exclude.read_text() + ".codex/\n")
+    own = repo / ".codex" / "hooks.json"
+    own.parent.mkdir()
+    own.write_text("{}")
+    [note] = hidden_notes(capsys)
+    assert note.startswith(f"note {own}: ") and "`.codex/`" in note
+    assert ".codex/" in exclude_text(repo).splitlines()
+    assert ".claude/settings.local.json" not in exclude_text(repo).splitlines()
+    assert git(repo, "status", "--porcelain", "-uall") == ""
+
+
+def test_uninstall_keeps_a_line_while_another_worktree_holds_the_file(repo, mem, capsys):
+    side = add_worktree(repo, "side")
     (repo / ".cursor").mkdir()
-    assert main(["hooks", "install"]) == 0
-    assert main(["hooks", "uninstall"]) == 0
-    lines = exclude_text(repo).splitlines()
-    assert lines.count(".cursor/hooks.json") == 1
-    assert "permissions" in settings.read_text() and ".claude/settings.local.json" in lines
+    assert main(["hooks", "install", "--agent", "cursor"]) == 0
+    own = side / ".cursor" / "hooks.json"
+    own.parent.mkdir(exist_ok=True)
+    own.write_text(OWN_CURSOR)
+    [note] = hidden_notes(capsys)
+    assert not (repo / ".cursor" / "hooks.json").exists() and note.startswith(f"note {own}: ")
+    assert ".cursor/hooks.json" in exclude_text(repo).splitlines()
+    assert git(side, "status", "--porcelain", "-uall") == ""
+
+
+@pytest.mark.parametrize("closed", [".codex/hooks.json", ".codex"])
+def test_uninstall_keeps_the_line_of_a_file_that_nobody_may_read(repo, mem, capsys, closed):
+    path = repo / ".codex" / "hooks.json"
+    assert main(["hooks", "install", "--agent", "codex"]) == 0
+    old = (repo / closed).stat().st_mode
+    (repo / closed).chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("this user may read each file")
+        capsys.readouterr()
+        main(["hooks", "uninstall"])
+        out = capsys.readouterr().out
+    finally:
+        (repo / closed).chmod(old)
+    assert "cairnkit hook" in path.read_text()
+    assert ".codex/hooks.json" in exclude_text(repo).splitlines()
+    assert git(repo, "status", "--porcelain", "-uall") == ""
+    assert closed == ".codex" or (f"note {path}: git still hides" in out and "first take" in out)
 
 
 def test_a_file_that_nobody_may_read_does_not_stop_the_other_setup(repo, mem, capsys):

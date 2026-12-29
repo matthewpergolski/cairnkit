@@ -298,14 +298,15 @@ rm -f .memory-path       # only if you used --path
 ```
 
 `memory hooks uninstall` takes back only what the tool wrote: hooks, rules blocks, the folders that
-this leaves empty, and their `.git/info/exclude` lines. Your own text and files stay. It changes no
-tracked file.
+this leaves empty, and the `.git/info/exclude` lines of files that are gone. Your own text and files
+stay. It changes no tracked file.
 
 These stay, and you can remove them by hand:
 
 - the lines `memory-bank` and `.memory-path` in `.git/info/exclude`;
-- in the same file, the line of a private file that still holds text of yours, such as
-  `CLAUDE.local.md` or `.claude/settings.local.json`;
+- in the same file, the line of each file that is still there, such as a `.cursor/hooks.json` with a
+  hook of yours. Git still hides that file, and a message names the line. To share the file, take
+  out any memory hook in it, then the line;
 - tracked hooks in `.githooks/`, a pointer line in `AGENTS.md`, or a block in a global
   `core.hooksPath` folder, that an older version wrote;
 - the `memory-bank` link in each other worktree. Remove it there too;

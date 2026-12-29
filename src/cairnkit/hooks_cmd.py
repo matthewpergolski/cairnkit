@@ -21,7 +21,13 @@ from cairnkit import (
     rules,
     rules_target,
 )
-from cairnkit.ignore import NO_ANSWER, drop_lines, git_tracks, tracked_where_it_is
+from cairnkit.ignore import (
+    NO_ANSWER,
+    drop_lines,
+    exclude_file,
+    git_tracks,
+    tracked_where_it_is,
+)
 from cairnkit.init import can_link, ensure_all_linked, is_linked
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import (
@@ -575,18 +581,53 @@ def _take_back_blocks(project: Project, dry_run: bool) -> list[str]:
     return steps
 
 
+STILL_HIDDEN = (
+    "note {path}: git still hides this file, because line {number} of {exclude} is `{line}`. To "
+    "share the file, {first}take that line out."
+)
+
+
+def _gone(path: Path) -> bool:
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:  # a folder with no read right can still hold it
+        return False
+    return False
+
+
+def _hidden_by(checkout: Path, rel: str) -> tuple[str, str] | None:
+    """The number and the text of the line in git's exclude file that hides this file."""
+    said = run_git(checkout, "check-ignore", "-v", "--", rel) or ""
+    found = re.match(r"(.*?):(\d+):(.*)\t", said)
+    if not found or found[3].startswith("!"):
+        return None
+    return (found[2], found[3]) if found[1].strip('"').endswith("info/exclude") else None
+
+
 def _take_back_exclude(project: Project) -> list[str]:
-    """The exclude lines of files that hold nothing of ours now, so git shows a person's own file
-    again. A file with `.local.` in its name is private, so it stays hidden while it is there. The
-    link stays, so its lines stay."""
+    """The exclude lines of files that are now gone. The link stays, so its lines stay.
 
-    def private(path: Path) -> bool:
-        ours = adapters.holds_ours(path) or rules_target.holds_block(path)
-        return ours or ".local." in path.name
-
+    The line of a file that is still there stays too, whoever wrote it, and a note names it. A
+    private file that git shows by mistake is worse than a line too many."""
     rels = [*(adapter.rel for adapter in adapters.ADAPTERS.values()), *refresh.BLOCK_FILES]
-    kept = {r for r in rels for c in project.checkouts if os.path.lexists(c / r) and private(c / r)}
-    return drop_lines(project, [r for r in rels if r not in kept])
+    there = [(c, rel) for rel in rels for c in project.checkouts if not _gone(c / rel)]
+    kept = {rel for _, rel in there}
+    steps = drop_lines(project, [rel for rel in rels if rel not in kept])
+    for checkout, rel in there:
+        if line := _hidden_by(checkout, rel):
+            first = adapters.may_hold_hook(checkout / rel)
+            steps.append(
+                STILL_HIDDEN.format(
+                    path=checkout / rel,
+                    number=line[0],
+                    line=line[1],
+                    exclude=exclude_file(project),
+                    first="first take each memory hook out of it, then " if first else "",
+                )
+            )
+    return steps
 
 
 def run_uninstall(project: Project, dry_run: bool) -> int:

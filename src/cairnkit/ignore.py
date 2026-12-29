@@ -54,18 +54,15 @@ def exclude_file(project: Project) -> Path | None:
 
 
 def drop_lines(project: Project, lines: list[str]) -> list[str]:
-    """Take lines that the tool wrote back out of .git/info/exclude. Return the steps.
-
-    A line above the header is the person's own, and it stays."""
+    """Take lines back out of .git/info/exclude. Return the steps."""
     target = exclude_file(project)
     if target is None or not target.is_file():
         return []
     with changing(target):
         old = _lines(target)
-        first = old.index(HEADER) if HEADER in old else len(old)
-        found = [line for line in lines if line in old[first:]]
+        found = [line for line in lines if line in old]
         if found:
-            _write(target, old[:first] + [line for line in old[first:] if line not in found])
+            _write(target, [line for line in old if line not in found])
             return [f"remove {', '.join(found)} from {target}"]
     return []
 

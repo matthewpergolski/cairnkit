@@ -594,9 +594,13 @@ def test_a_line_with_an_own_command_stays_and_gets_no_second_hook(repo, mem, cap
         assert f"note {path}: this line holds" in out and "Not connected" not in out
         found = [c for c in adapters._commands(json.loads(path.read_text())) if f" {word} " in c]
         assert found == [line]
+    capsys.readouterr()
     assert main(["hooks", "uninstall"]) == 0
     assert adapters._commands(json.loads(path.read_text())) == [line]
-    assert git(repo, "status", "--porcelain", "-uall") == f"?? {rel}\n"
+    # The line holds a path of this machine, so git must not offer the file for a commit.
+    assert git(repo, "status", "--porcelain", "-uall") == ""
+    [note] = [x for x in capsys.readouterr().out.splitlines() if "still hides" in x]
+    assert note.startswith(f"note {path}: ") and "first take each memory hook out" in note
 
 
 SWITCHES = [".claude/settings.json", ".claude/settings.local.json", "~/.claude/settings.json"]
