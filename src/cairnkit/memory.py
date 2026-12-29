@@ -139,8 +139,10 @@ class Memory:
     def reload(self) -> None:
         located, bad = scan(fact_files(self.dir))
         done = repaired_lines(self.dir, located)
-        self.records = [item.record for item in located]
-        self.records += [effect for item in bad for effect in item.effects]
+        # In the order of the files: of two changes in one second, the later line counts.
+        rows = [(item.path, item.line, [item.record]) for item in located]
+        rows += [(item.path, item.line, item.effects) for item in bad]
+        self.records = [rec for *_, recs in sorted(rows, key=lambda r: r[:2]) for rec in recs]
         self.secret_lines = []
         for item in bad:
             found = find_secrets(item.text, self.env)

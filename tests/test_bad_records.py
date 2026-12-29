@@ -217,6 +217,15 @@ def test_the_check_says_that_a_line_ends_a_note_only_while_it_does(mem, capsys):
     assert "main.jsonl:3: not valid UTF-8;" in out and "still ends" not in out
 
 
+def test_a_take_back_in_the_same_second_as_a_damaged_end_counts(mem, capsys, monkeypatch):
+    _damage(mem, ENDS["refused, an old letter"])
+    monkeypatch.setenv("MEMORY_NOW", AT)
+    assert main(["change", NOTE, "--status", "active", "--reason", "It is true."]) == 0
+    assert "The old note" in _load(capsys)
+    assert main(["change", NOTE, "--status", "wrong", "--reason", "It is not."]) == 0
+    assert "The old note" not in _load(capsys)
+
+
 UNREADABLE = {
     "the status is a number": _end().replace('"wrong"', "9" * 5000),
     "the status is cut": _end().partition("wrong")[0],

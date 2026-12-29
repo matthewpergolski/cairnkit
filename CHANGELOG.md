@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory docs` no longer stops with an error when two packages hold only a script in their `__init__.py`.
 - `memory docs` lists a Django urls module that is included twice under each of its prefixes.
 - `memory docs` sees a save in async Django code, such as `aupdate` and `acreate`.
+- A command that brings a note back now works also in the same second as a damaged line that ended the note.
 
 ## [0.6.0] - 2026-12-28
 
