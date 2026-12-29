@@ -1063,8 +1063,8 @@ TEXT_ABOVE_SKIP = (
 
 NOT_UTF8_SKIP = (
     "skip {path}: it has a byte that is not UTF-8, so someone changed it after cairnkit wrote it. "
-    "The tool does not change or delete it. The hooks in it still run. Delete the file to remove "
-    "them. After that, `memory hooks install` writes a new one."
+    "The tool does not change or delete it. The hooks in it may still run. Delete the file to "
+    "remove them. After that, `memory hooks install` writes a new one."
 )
 
 

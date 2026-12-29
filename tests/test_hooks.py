@@ -325,7 +325,10 @@ def test_pre_commit_refuses_a_memory_folder_with_any_name(repo, capsys, folder):
     git(repo, "add", "-A")
     capsys.readouterr()
     assert main(["hook", "pre-commit"]) == 1
-    assert f"{folder}/facts/main.jsonl" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert f"{folder}/facts/main.jsonl" in said
+    subprocess.run(said.partition("Unstage them: ")[2], shell=True, cwd=repo, check=True)
+    assert git(repo, "diff", "--cached", "--name-only") == ""
     git(repo, "reset", "-q")
     (repo / "naïve 保.txt").write_text("not private")
     git(repo, "add", "naïve 保.txt")

@@ -8,8 +8,8 @@ Thoughts is off by default. You turn it on for each project.
 
 ## Turn it on
 
-Thoughts comes with the first release after 0.5.1. Run `memory update`, then
-`memory --version`. If it still says 0.5.1, that release is not out yet.
+Thoughts comes with release 0.6.0. `memory --version` shows the version that you
+have, and `memory update` gets the newest one.
 
 You need a project where you ran `memory init`.
 

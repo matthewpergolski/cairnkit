@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When memory cannot write a pending ask, it no longer says that it keeps the ask.
 - The check before a shell command protects your fact files in more cases.
 - The uninstall steps in the README say how to tell the Scrum skill of cairnkit from your own skill with that name. `docs/update.md` and `docs/thoughts.md` say when a refresh is due and when a note can come again.
+- The command that takes a private path out of a commit now works for a name with a space or a quote. The message about a plugin file with a letter in an old encoding says that its hooks may still run.
 
 ## [0.6.0] - 2026-12-28
 
