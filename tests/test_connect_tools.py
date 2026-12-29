@@ -1068,8 +1068,11 @@ def test_a_setting_that_nobody_can_read_does_not_give_grok_a_second_memory(
 ):
     add_to_line(repo / CLAUDE_FILE, "SessionStart", lambda line: f"MEMORY_DIR=/other {line}")
     off_in_a_config_that_nobody_can_read(repo, grok_home, None)
+    capsys.readouterr()
     assert main(["hooks", "install", "--agent", "grok"]) == 0
     assert not own(repo) & {"SessionStart", "PostCompact"}
+    out = capsys.readouterr().out
+    assert "it has no cairnkit hook for" in out and "it holds all hooks" not in out
 
 
 def test_a_changed_line_in_claudes_shared_file_counts_too(notes, repo, capsys):

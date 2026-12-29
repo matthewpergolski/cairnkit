@@ -1264,7 +1264,7 @@ def _grok_notes(checkout: Path, adapter: Adapter) -> list[str]:
         why = _off_switch(checkout) if _read(claude) and runs_ours(claude) else None
     except BadConfig as exc:  # no app runs a hook from that file
         why = str(exc).rstrip(".") if holds_ours(claude) else None
-    return [*notes, GROK_ALL.format(path=path, claude=claude, why=why)] if why else notes
+    return notes or ([GROK_ALL.format(path=path, claude=claude, why=why)] if why else [])
 
 
 def _hook_commands(data: dict) -> list[str]:
