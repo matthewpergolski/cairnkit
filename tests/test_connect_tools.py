@@ -678,8 +678,35 @@ def test_the_grok_file_stays_when_claudes_file_may_not_do_its_work(
     session_start(capsys)
     if command:
         assert main(["hooks", "install", "--agent", command]) == 0
-        assert "Not connected: grok" not in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "Not connected: grok" not in out and "removes the extra" not in out
+        assert command != "grok" or f"note {claude}" in out or "Grok's own file stays" in out
     assert grok.read_bytes() == before
+
+
+def test_a_dry_run_names_the_extra_grok_file_and_changes_nothing(tools, repo, capsys):
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "claude", "--dry-run"]) == 0
+    assert f"would remove {repo / GROK_FILE}" in capsys.readouterr().out
+    assert hook_files(repo) == [GROK_FILE]
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    assert f"remove {repo / GROK_FILE}" in capsys.readouterr().out
+    assert hook_files(repo) == [CLAUDE_FILE]
+
+
+def test_a_session_removes_the_extra_grok_file_in_a_folder_without_git(
+    tools, tmp_path, capsys, monkeypatch
+):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(folder)
+    session_start(capsys)
+    assert hook_files(folder) == [CLAUDE_FILE]
 
 
 def test_a_session_leaves_an_extra_grok_file_that_git_tracks_or_a_link_reaches(
