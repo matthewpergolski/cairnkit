@@ -27,7 +27,7 @@ import re
 import shlex
 import sys
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from cairnkit import markers, plainfile
@@ -39,7 +39,8 @@ START = "# >>> cairnkit >>>"
 END = "# <<< cairnkit <<<"
 # The markers before the rename. A block found with them is replaced by a new one.
 PAIRS = ((START, END), ("# >>> project-memory >>>", "# <<< project-memory <<<"))
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+# The programs that can run our sh code. fish and csh cannot.
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ash", "ksh", "mksh"})
 GUARD_MARK = "# Refuse AI self-attribution lines."
 GUARD_REF = "githook:commit-msg"
 IDENTITY_MARK = "# Refuse an AI author or committer."
@@ -558,6 +559,30 @@ def _block(body: str) -> str:
     return f"{START}\n{body}{END}\n"
 
 
+def _interpreter(first: str) -> tuple[str, bool]:
+    """The program that a `#!` line names, and whether it gets options. `env` runs the next word."""
+    words = first[2:].split() if first.startswith("#!") else []
+    if words and PurePosixPath(words[0]).name in ("env", "busybox"):
+        words = [word for word in words[1:] if not word.startswith("-") and "=" not in word]
+    return (PurePosixPath(words[0]).name, len(words) > 1) if words else ("", False)
+
+
+def _is_sh(first: str) -> bool:
+    return _interpreter(first)[0] in SHELLS
+
+
+def _for_line(first: str, body: str) -> str:
+    """The body for a hook with this first line. `#!/bin/bash -e` ends a script at each command
+    that fails, and our part handles its own failures, so `-e` and `-u` rest while it runs."""
+    if not _interpreter(first)[1]:
+        return body
+    return (
+        "cairnkit_set=$-; set +eu\n"
+        + body
+        + "".join(f"case $cairnkit_set in (*{x}*) set -{x} ;; esac\n" for x in "eu")
+    )
+
+
 def _strip(text: str) -> str:
     _, (start_mark, end_mark) = markers.find(text, PAIRS)
     start, end = text.find(start_mark), text.find(end_mark)
@@ -617,6 +642,14 @@ def _switched_off(path: Path) -> bool:
     return path.is_file() and not os.access(path, os.X_OK)
 
 
+def _foreign_line(path: Path) -> str | None:
+    """The first line of a hook that is no sh script and that does not run the memory, or None."""
+    if not path.is_file() or _runs_memory(path, path.name):
+        return None
+    first = plainfile.read_text(path, errors="replace").partition("\n")[0]
+    return None if _is_sh(first) else first
+
+
 def _why_not(project: Project, path: Path) -> str | None:
     """Why the tool leaves this hook as the person set it up, with what does not run. Or None."""
     part = OUR_PART.get(path.name, "the memory part")
@@ -629,6 +662,20 @@ def _why_not(project: Project, path: Path) -> str | None:
         return (
             f"{path} is switched off (it has no run right), so {part} does not run here. "
             f"To switch it on: chmod +x {shlex.quote(str(path))}"
+        )
+    first = _foreign_line(path)
+    if first is not None and not first.startswith("#!"):
+        return (
+            f"{path} has no `#!` line, so the tool cannot tell its language, and {part} does not "
+            "run here. If it is an sh script, put `#!/bin/sh` on its first line. Then run "
+            "`memory hooks install`"
+        )
+    if first is not None:
+        own = f"{path.name}.own"
+        return (
+            f"{path} is not an sh script, and {part} is sh code, so it does not run here. To run "
+            f"both: rename your hook to {own}, run `memory hooks install`, then add this as the "
+            f'last line of the new {path.name}: "$(dirname "$0")"/{own} "$@"'
         )
     return None
 
@@ -653,18 +700,23 @@ def write_block(path: Path, body: str, dry_run: bool) -> list[str]:
 
 
 def _write_block(path: Path, body: str, dry_run: bool) -> list[str]:
-    ours = _block(body)
     if not path.exists():
-        new = "#!/bin/sh\n" + ours
+        new = "#!/bin/sh\n" + _block(body)
     else:
         old = _exact(path)
         if markers.find(old, PAIRS)[0] == "broken":
             raise BrokenBlock(path)
         first, _, rest = old.partition("\n")
-        is_shell = first.startswith("#!") and any(first.rstrip().endswith(s) for s in SHELLS)
-        if not holds_block(old) and not is_shell:
-            return [f"skip {path}: not a shell script. Add this by hand:\n{ours}"]
-        new = f"{first}\n{ours}{_strip(rest)}"
+        if _is_sh(first):
+            new = f"{first}\n{_block(_for_line(first, body))}{_strip(rest)}"
+        elif not first.startswith("#!") and holds_block(old):  # the person put it there
+            _, (start, end) = markers.find(old, PAIRS)
+            after = old[old.index(end) + len(end) :].removeprefix("\n")
+            new = old[: old.index(start)] + _block(body) + after
+        elif rest.startswith(tuple(start for start, _ in PAIRS)):
+            new = f"{first}\n{_strip(rest)}"  # an older version put sh code in it
+        else:
+            return []
         if new == old:
             return []
     if not dry_run:

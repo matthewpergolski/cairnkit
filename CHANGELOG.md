@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory repair` keeps a good `commit_msg_guard` setting when another line of `config.toml` is bad, also a list over several lines or `identity_patterns` alone.
 - `memory update` no longer ends with an error only because its temp folder could not be removed.
 - `memory init --refresh` no longer changes a `CLAUDE.md` or `AGENTS.md` that Git tracks in another worktree, or that a link leads to. It names the file.
+- A Git hook of yours in another language, such as fish or Python, gets no sh code. If an older version put it there, `memory hooks install` takes it out. A message says how to run both. A hook that starts with `#!/bin/bash -e` now gets the memory part.
 
 ## [0.6.0] - 2026-12-28
 
