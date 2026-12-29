@@ -269,13 +269,13 @@ def test_grok_works_while_a_claude_file_with_our_hooks_is_broken(tools, repo, ca
     assert main(["init"]) == 0
     path = repo / CLAUDE
     good = path.read_text()
-    assert ours(path) and not (repo / GROK).exists()
+    assert ours(path) and list(json.loads((repo / GROK).read_text())["hooks"]) == ["PostCompact"]
     path.write_text(broken(good))
     capsys.readouterr()
     assert main(["hooks", "install", "--agent", "grok"]) == 0
     out = capsys.readouterr().out
     assert f"{path} is not valid JSON" in out and "`memory hooks install`" in out
-    assert ours(repo / GROK)
+    assert "SessionStart" in json.loads((repo / GROK).read_text())["hooks"]
     path.write_text(good)
     assert main(["hooks", "install"]) == 0
-    assert ours(path) and not (repo / GROK).exists()
+    assert ours(path) and list(json.loads((repo / GROK).read_text())["hooks"]) == ["PostCompact"]

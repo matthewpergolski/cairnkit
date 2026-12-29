@@ -112,8 +112,7 @@ def tools(repo, old_src, monkeypatch) -> Tools:
         (repo / f".{name}").mkdir()
     assert new.new("init", "--no-default-rules").returncode == 0
     assert new.new("hooks", "install").returncode == 0
-    connected = [name for name in apps if holds_ours(repo / ADAPTERS[name].rel)]
-    assert connected == [name for name in apps if name != "grok"]  # it runs Claude Code's hooks
+    assert all(holds_ours(repo / ADAPTERS[name].rel) for name in apps)
     monkeypatch.setenv("MEMORY_WRITER", "main")
     return new
 

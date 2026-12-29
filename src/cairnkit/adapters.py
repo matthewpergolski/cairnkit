@@ -1214,7 +1214,10 @@ def _grok_notes(checkout: Path, adapter: Adapter) -> list[str]:
     lines = [c for event in adapter.elsewhere for c in _commands(here.get(event))]
     if any(RUNS_OURS.search(c) and _whole_line(c) for c in lines):
         return [GROK_SHORTER.format(path=path, claude=claude)]
-    why = _off_switch(checkout) if runs_ours(claude) else None
+    try:
+        why = _off_switch(checkout) if _read(claude) and runs_ours(claude) else None
+    except BadConfig as exc:  # no app runs a hook from that file
+        why = str(exc).rstrip(".") if holds_ours(claude) else None
     return [GROK_ALL.format(path=path, claude=claude, why=why)] if why else []
 
 
