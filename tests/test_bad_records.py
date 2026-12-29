@@ -198,6 +198,49 @@ def test_a_damaged_line_that_ends_a_note_still_ends_it(mem, capsys, line):
     assert main(["check", "--strict"]) == 0
 
 
+OLD_END = ENDS["refused, an old letter"]
+
+
+def _settled_by_the_older_tool(mem, line):
+    """The older tool skipped the end, so the note loaded there. Its row names no note."""
+    path = _damage(mem, line)
+    sha = scan([path])[1][0].sha
+    row = {"file": path.name, "sha": sha, "line": 3, "at": AT, "writer": "main"}
+    (mem / "repairs.jsonl").write_text(json.dumps(row) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (OLD_END, f"It still ends {NOTE}. If that note is true, run `memory change {NOTE}"),
+        (ENDS["purged, cut after the id"], f"It still purges {NOTE}. If that note is true, write"),
+    ],
+    ids=["ended", "purged"],
+)
+def test_an_end_that_an_older_tool_skipped_is_named_after_the_update(mem, capsys, line, said):
+    _settled_by_the_older_tool(mem, line)
+    for _ in range(2):
+        out = _load(capsys)
+        assert "The old note" not in out and "1 bad line(s) skipped; run `memory repair`" in out
+    main(["check"])
+    assert f"it still ends {NOTE};" in capsys.readouterr().out
+    assert main(["repair"]) == 0
+    assert said in capsys.readouterr().out
+    assert "bad line" not in _load(capsys)
+    assert main(["repair"]) == 0
+    assert capsys.readouterr().out == "Nothing to repair.\n"
+
+
+@pytest.mark.parametrize("status", ["active", "expired"])
+def test_an_old_end_is_not_named_when_a_later_command_decided(mem, capsys, status):
+    _settled_by_the_older_tool(mem, OLD_END)
+    assert main(["change", NOTE, "--status", "active", "--reason", "It is true."]) == 0
+    if status != "active":
+        assert main(["change", NOTE, "--status", status, "--reason", "It ended."]) == 0
+    out = _load(capsys)
+    assert "bad line" not in out and ("The old note" in out) == (status == "active")
+
+
 def test_a_damaged_end_is_named_once_and_a_later_command_can_undo_it(mem, capsys):
     _damage(mem, ENDS["refused, half a character"])
     assert main(["check"]) == 1

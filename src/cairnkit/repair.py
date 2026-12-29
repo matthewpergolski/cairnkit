@@ -21,6 +21,15 @@ from cairnkit.store import REPAIRS, append_records, fact_files, repaired_lines, 
 SHOWN = 300
 
 
+def _ended(memory: Memory, note: str) -> str:
+    if memory.states[note]["status"] == "purged":
+        return f'It still purges {note}. If that note is true, write it again: `memory add "TEXT"`.'
+    return (
+        f"It still ends {note}. If that note is true, run "
+        f"`memory change {note} --status active --reason WHY`."
+    )
+
+
 def run_repair(memory: Memory) -> int:
     located, bad = scan(fact_files(memory.dir))
     done = repaired_lines(memory.dir, located)
@@ -29,9 +38,11 @@ def run_repair(memory: Memory) -> int:
     at = stamp(now())
     records: list[dict] = []
 
-    def settle(path, line: int, sha: str, why: str, text: str) -> None:
+    def settle(path, line: int, sha: str, why: str, text: str, ends: list[str]) -> None:
         held = clean(readable(text, memory.env))[:SHOWN]
         print(f"{path.name}:{line}: {clean(mask(why, memory.env))}\n  It held: {held}")
+        for note in ends:
+            print(f"  {clean(mask(_ended(memory, note), memory.env))}")
         # No text from the line goes in the record: the line can hold a secret, and purge must find
         # each copy by its id.
         records.append(
@@ -41,6 +52,7 @@ def run_repair(memory: Memory) -> int:
                 "line": line,
                 "at": at,
                 "writer": writer,
+                **({"ended": ends} if ends else {}),
             }
         )
 
@@ -49,8 +61,9 @@ def run_repair(memory: Memory) -> int:
         held = clean(readable(line.text, memory.env))[:SHOWN]
         print(f"{place}: not settled, because it may have ended a note\n  It held: {held}")
     for item in bad:
-        if item.place not in lost and item.sha and (item.path.name, item.sha) not in done:
-            settle(item.path, item.line, item.sha, item.why, item.text)
+        if item.place not in lost and item.sha and not memory.settled(item, done):
+            ends = list(dict.fromkeys(memory.ended_by(item)))
+            settle(item.path, item.line, item.sha, item.why, item.text, ends)
     for item in located:
         if (item.path.name, item.sha) in done:
             continue
@@ -60,7 +73,7 @@ def run_repair(memory: Memory) -> int:
         if why:
             rec = item.record
             text = str(rec.get("text") or rec.get("reason") or "")
-            settle(item.path, item.line, item.sha, "; ".join(why), text)
+            settle(item.path, item.line, item.sha, "; ".join(why), text, [])
     # Two files can hold the same bad bytes, and a line can appear twice. One record covers each.
     unique = {(r["file"], r["sha"]): r for r in records}
     if unique:

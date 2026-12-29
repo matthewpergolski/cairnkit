@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory docs` sees a save in async Django code, such as `aupdate` and `acreate`.
 - A command that brings a note back now works also in the same second as a damaged line that ended the note.
 - A damaged line that may have ended a note is now also named when its type has one wrong letter, or when the line is cut in its first word.
+- After an update, a note can go because of a damaged line that an older version skipped. The load and `memory check` name that line once more, and `memory repair` says how to bring the note back.
 
 ## [0.6.0] - 2026-12-28
 

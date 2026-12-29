@@ -93,6 +93,16 @@ class LostEnd:
         )
 
 
+def _is_the_end(end: dict, state: dict | None, purged: set[str]) -> bool:
+    """No other line ended this note, and none brought it back."""
+    if state is None:
+        return False
+    if end["type"] == "tombstone":
+        return end["id"] not in purged
+    changes = [change for change in state["history"] if change.get("status") is not None]
+    return bool(changes) and changes[-1] is end
+
+
 def _replace(fact_id: str) -> str:
     return (
         f'write the same words without the value with `memory add "TEXT" --supersedes '
@@ -119,6 +129,8 @@ class Memory:
     masked: dict[str, list[str]] = field(default_factory=dict)
     secret_lines: list[SecretLine] = field(default_factory=list)
     lost_ends: list[LostEnd] = field(default_factory=list)
+    # (file name, line hash) of a damaged line -> the ends of notes that only it holds.
+    still_ends: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
     env: EnvValues = field(default_factory=EnvValues)
 
     @classmethod
@@ -160,8 +172,14 @@ class Memory:
                 self.secret_lines.append(
                     SecretLine(item.path.name, item.line, item.sha, found, text)
                 )
-        self.states, self.masked = {}, {}
-        for fact_id, state in fold(self.records).items():
+        self.states, self.masked, self.still_ends = {}, {}, {}
+        states = fold(self.records)
+        purged = {i.record["id"] for i in located if i.record["type"] == "tombstone"}
+        for item in bad:
+            ends = [e for e in item.effects if _is_the_end(e, states.get(e["id"]), purged)]
+            if ends:
+                self.still_ends.setdefault((item.path.name, item.sha), []).extend(ends)
+        for fact_id, state in states.items():
             found = find_in_record(state, self.env)
             if found:
                 self.masked[fact_id] = found
@@ -176,9 +194,18 @@ class Memory:
             still_open = [i for i in dict.fromkeys(item.ended) if not i or i in active]
             if still_open:
                 self.lost_ends.append(LostEnd(item, still_open))
-            elif (item.path.name, item.sha) not in done:
-                ends = [e["id"] for e in item.effects if e["id"] not in active]
+            elif not self.settled(item, done):
+                ends = dict.fromkeys(self.ended_by(item))
                 self.errors.append(item.message + "".join(f"; it still ends {i}" for i in ends))
+
+    def ended_by(self, item: BadLine) -> list[str]:
+        """The notes that are ended by this damaged line and by nothing else."""
+        return [end["id"] for end in self.still_ends.get((item.path.name, item.sha), [])]
+
+    def settled(self, item: BadLine, done: dict[tuple[str, str], set[str]]) -> bool:
+        """A repair settled this line, and it named each note that the line ends."""
+        told = done.get((item.path.name, item.sha))
+        return told is not None and told.issuperset(self.ended_by(item))
 
     @property
     def where(self) -> str:

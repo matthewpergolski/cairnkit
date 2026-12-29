@@ -371,14 +371,15 @@ def scan(files: list[Path]) -> tuple[list[Located], list[BadLine]]:
     return found, bad
 
 
-def repaired_lines(memdir: Path, located: list[Located]) -> set[tuple[str, str]]:
-    """(file name, line hash) of each line that `memory repair` settled.
+def repaired_lines(memdir: Path, located: list[Located]) -> dict[tuple[str, str], set[str]]:
+    """(file name, line hash) of each line that `memory repair` settled, with the notes that the
+    repair named as ended by it. The tool of 0.6.0 named none, because there no such note ended.
 
     The tool of 0.3.1 refuses each commit when a fact file holds a record type it does not know, so
     the settlements live beside the fact files. A dev build before that wrote `repair` records.
     """
-    done = {
-        (item.record["file"], item.record["sha"])
+    done: dict[tuple[str, str], set[str]] = {
+        (item.record["file"], item.record["sha"]): set()
         for item in located
         if item.record.get("type") == "repair"
     }
@@ -386,7 +387,7 @@ def repaired_lines(memdir: Path, located: list[Located]) -> set[tuple[str, str]]
         for raw in plainfile.read_bytes(memdir / REPAIRS).split(b"\n"):
             with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
                 row = json.loads(raw)
-                done.add((row["file"], row["sha"]))
+                done.setdefault((row["file"], row["sha"]), set()).update(row.get("ended") or [])
     return done
 
 

@@ -403,6 +403,10 @@ holds a type it does not know. The line stays in its file. A reader and `memory 
 counting a line whose bytes match. A new bad line has other bytes. A dev build before this
 wrote the same fields to a fact file with `"type": "repair"`, and a reader still accepts that.
 
+When a damaged line is the only thing that ends a fact, the row names that fact in `ended`, and
+the repair says how to bring it back. A row with no `ended`, from an older tool, does not settle
+such a line.
+
 A repair does not settle a line that may have ended a fact that still loads. The load and
 `memory check` name that line until the fact is ended or replaced. When the line holds no
 readable id, they name it until `memory purge line-HASH --reason WHY --yes` removes it.
@@ -414,6 +418,7 @@ readable id, they name it until `memory purge line-HASH --reason WHY --yes` remo
 | `line` | no | The line number when it was written. |
 | `at` | yes | The time. |
 | `writer` | yes | The writer. |
+| `ended` | no | The ids of the facts that only this line ends. |
 
 ### Example
 
