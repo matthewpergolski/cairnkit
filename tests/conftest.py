@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import shlex
 import shutil
@@ -48,7 +49,7 @@ MACHINE = pytest.StashKey[Path]()
 FAILED = pytest.StashKey[bool]()
 
 
-def written(folder: str | Path) -> dict[Path, int]:
+def written(folder: Path) -> dict[Path, int]:
     """Bytes on disk of each file below *folder*. Links are not followed."""
     sizes = {}
     for place, _, names in os.walk(folder):
@@ -63,9 +64,13 @@ def written(folder: str | Path) -> dict[Path, int]:
 def pytest_runtest_call(item):
     """Fail a test that wrote much into its made-up home, so that no test downloads again."""
     result = yield
-    # A test can also set a home of its own.
-    homes = filter(None, (item.stash.get(MACHINE, None), os.environ.get("HOME")))
-    sizes = {path: size for home in homes for path, size in written(home).items()}
+    sizes = {}
+    if machine := item.stash.get(MACHINE, None):
+        sizes = written(machine)
+        # A test can set a home of its own. After `monkeypatch.undo()` it is the real one: not read.
+        home = Path(os.environ.get("HOME", machine))
+        if home.is_relative_to(machine.parent):
+            sizes |= written(home)
     if sum(sizes.values()) > HOME_LIMIT:
         big = max(sizes, key=sizes.get)
         pytest.fail(
@@ -106,6 +111,23 @@ def without_agents(path: str, folder: Path) -> str:
             entry = str(links)
         places.append(entry)
     return os.pathsep.join(places)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def new_paths(tmp_path_factory):
+    """No folder of a test gets the path of an earlier one.
+
+    pytest removes the folder of a passed test and gives its number again. The product keeps
+    answers for a path as long as the process lives, so a later test would get an old answer.
+    """
+    make, number = tmp_path_factory.mktemp, itertools.count()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            tmp_path_factory,
+            "mktemp",
+            lambda name, numbered=True: make(f"{name[:25]}-{next(number)}-", numbered),
+        )
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -217,13 +239,9 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
 
     Temporary files go under the fake machine too, and it goes away when the test passes.
     """
-    from cairnkit import install_source, paths, skills
+    from cairnkit import install_source, skills
 
     monkeypatch.setattr(install_source, "_direct_url", lambda: None)
-    # The folder of a passed test goes away, and a later test can get the same path.
-    monkeypatch.setattr(install_source, "_CHECKOUT_HEADS", {})
-    for name in ("_INDEX_COPIES", "_INDEX_PATHS", "_LISTED"):
-        monkeypatch.setattr(paths, name, {})
     machine = tmp_path_factory.mktemp("machine")  # outside the test's own tmp folder
     request.node.stash[MACHINE] = machine
     (machine / "home").mkdir()

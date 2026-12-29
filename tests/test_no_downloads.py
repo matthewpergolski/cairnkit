@@ -68,6 +68,21 @@ def leave(folder):
 
 def test_passes(tmp_path):
     leave(tmp_path)
+
+
+SEEN = set()
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_with_a_long_name_that_pytest_cuts(tmp_path, n):
+    # The product keeps answers for a path in one process, so no path comes back.
+    assert not SEEN & {tmp_path, os.environ["HOME"]}
+    SEEN.update({tmp_path, os.environ["HOME"]})
+
+
+def test_undoes_its_patches_and_sees_the_real_home(monkeypatch):
+    monkeypatch.undo()
+    assert Path(os.environ["HOME"], "big").is_file()
 """
 SKIPS = """
 
@@ -95,7 +110,15 @@ def inner_run(tmp_path: Path, text: str) -> tuple[str, list[str]]:
     argv = ["-m", "pytest", "-c", str(ROOT / "pyproject.toml"), "-p", "conftest", str(inner)]
     paths = os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")])
     temp = str(tmp_path / "temp")
-    own = {"TMPDIR": temp, "PYTEST_DEBUG_TEMPROOT": temp, "PYTHONPATH": paths}
+    real_home = tmp_path / "real-home"
+    real_home.mkdir()
+    (real_home / "big").write_bytes(b"x" * 20_000_000)
+    own = {
+        "HOME": str(real_home),
+        "TMPDIR": temp,
+        "PYTEST_DEBUG_TEMPROOT": temp,
+        "PYTHONPATH": paths,
+    }
     env = {**os.environ, **own}
     done = subprocess.run(
         [sys.executable, *argv], cwd=tmp_path, env=env, capture_output=True, text=True
@@ -106,12 +129,12 @@ def inner_run(tmp_path: Path, text: str) -> tuple[str, list[str]]:
 
 def test_a_run_that_passes_leaves_no_file(tmp_path):
     out, left = inner_run(tmp_path, INNER + SKIPS)
-    assert "1 passed, 1 skipped" in out
+    assert "4 passed, 1 skipped" in out
     assert left == []
 
 
 def test_a_failed_test_keeps_its_files_and_a_download_is_a_failure(tmp_path):
     out, left = inner_run(tmp_path, INNER + FAILS)
-    assert "2 failed, 1 passed" in out
+    assert "2 failed, 4 passed" in out
     assert "test_downloads" in out and "wrote 20 MB in 1 files into its made-up home" in out
     assert left == ["home.txt", "own.txt", "pack", "temp.txt"]
