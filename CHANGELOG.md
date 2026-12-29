@@ -31,11 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Git check before a commit waits longer for Git. When it cannot run, it stops the commit and says why and what to do next.
 - `memory repair` keeps a good `commit_msg_guard` setting when another line of `config.toml` is bad, also a list over several lines or `identity_patterns` alone.
 - `memory update` no longer ends with an error only because its temp folder could not be removed.
-- `memory init --refresh` no longer changes a `CLAUDE.md` or `AGENTS.md` that Git tracks in another worktree, or that a link leads to. It names the file.
+- `memory init --refresh` no longer changes a `CLAUDE.md` or `AGENTS.md` that Git tracks in another worktree, or that a link leads to, also in another repo. It names the file.
 - A Git hook of yours in another language, such as fish or Python, gets no sh code. If an older version put it there, `memory hooks install` takes it out. A message says how to run both. A hook that starts with `#!/bin/bash -e` now gets the memory part.
 - A marker of another session that goes away or is damaged during a load no longer costs the `## Live work` part.
 - When Git gives no answer in time, a worktree still finds the memory of its own repo, and nothing is written to the current folder.
-- A rule with `enforced_by: test:FILE::NAME` counts as enforced while that test is in the file.
+- A rule with `enforced_by: test:FILE::NAME` counts as enforced while that test is in the file. In a Python file, a name that is only in a comment or a text does not count. When a parent class in another file can hold the test, the load lists the rule as advisory, and `memory check` says that it could not confirm the test.
 - Your yes to a check with `//` in its name, such as a web address, now counts.
 - The line `pstack updated` at the start of a session comes only after a real update. An own skill with the same name as one of pstack no longer counts as behind.
 - `memory skills install pstack --tool NAME` says so when that app is not on the machine, and no longer says `up to date`.

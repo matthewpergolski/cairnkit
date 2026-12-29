@@ -334,7 +334,7 @@ hex characters. A new id must not exist in any fact file.
 | `branch_tip` | no | The full commit hash of that branch when the fact was written, from a local branch or a remote copy. Absent when no ref had the name. It is the record that the branch existed (section 4). |
 | `links` | no | A list of `{"rel": ..., "id": ...}`. `rel` is `related`, `depends_on`, `caused_by`, `contradicts` or `similar_to`. |
 | `pinned` | no | `true` loads the fact in every session. Use it rarely. |
-| `enforced_by` | no | Rules only. The check that fails when the rule is broken, as `<type>:<value>`: `githook:commit-msg`, `lint:ruff:T201`, `test:tests/test_x.py`, `test:tests/test_x.py::test_name`, `ci:<job>`. No spaces, at most 120 characters after the colon. A rule without it is advisory. On a rule that an agent wrote, the load does not print it on the owner's rule line, and `enforced_by` does not make it an enforced rule; `memory show` prints it. |
+| `enforced_by` | no | Rules only. The check that fails when the rule is broken, as `<type>:<value>`: `githook:commit-msg`, `lint:ruff:T201`, `test:tests/test_x.py`, `test:tests/test_x.py::test_name`, `ci:<job>`. No spaces, at most 120 characters after the colon. A rule without it is advisory. So is a rule that names one test which is not in the file, or which can only come from elsewhere, such as a parent class in another file. On a rule that an agent wrote, the load does not print it on the owner's rule line, and `enforced_by` does not make it an enforced rule; `memory show` prints it. |
 | `preset_rule` | no | Rules from a preset only. The rule key, for example `dev.tests`. `memory preset add` uses it to add each rule once. |
 | `writer` | yes | The writer name. |
 

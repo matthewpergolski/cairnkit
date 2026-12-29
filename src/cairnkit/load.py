@@ -226,18 +226,20 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     false_claims = [
         s for s in instructions if owner_ref(s) and enforcement.is_false(memory.project, s)
     ]
-    enforced = [s for s in instructions if owner_ref(s) and s not in false_claims]
+    unsure = [s for s in instructions if owner_ref(s) and enforcement.is_unsure(memory.project, s)]
+    enforced = [s for s in instructions if owner_ref(s) and s not in false_claims + unsure]
     advisory = [s for s in instructions if not owner_ref(s)]
     if enforced:
         out.append("## Enforced rules (a check fails if broken)")
         out += [render(s, with_files=False) for s in enforced]
-    if advisory or false_claims:
+    if advisory or false_claims or unsure:
         out.append("## Advisory rules")
         out += [render(s, with_files=False) for s in advisory]
         out += [
             f"{render({**s, 'enforced_by': None}, with_files=False)} "
-            f"(no check found for {name(s['enforced_by'])})"
-            for s in false_claims
+            f"({said} {name(s['enforced_by'])})"
+            for said, found in (("no check found for", false_claims), ("could not confirm", unsure))
+            for s in found
         ]
     owner_approvals = [s for s in rules if owner_rule(s) and s["id"] in one_time]
     if owner_approvals:

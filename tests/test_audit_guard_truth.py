@@ -13,7 +13,7 @@ import sys
 import pytest
 from conftest import git, make_fact, write_facts
 
-from cairnkit import githook, refresh
+from cairnkit import enforcement, githook, refresh
 from cairnkit.cli import main
 from cairnkit.paths import find_project
 
@@ -292,24 +292,126 @@ def test_a_test_file_that_is_there_is_enforced(repo, mem, capsys):
     assert _load(capsys)[1]
 
 
+PY_TESTS = '''"""A text that names test_in_a_text."""
+import unittest
+from unittest import TestCase
+
+from shared import Base, test_imported
+
+# test_in_a_comment ran here once.
+CASES = ["test_in_a_list"]
+
+
+def test_one(): ...
+
+
+if CASES:
+    async def test_under_an_if(): ...
+
+
+class TestAlone:
+    """test_gone was here."""
+
+    def test_two(self): ...
+
+    class TestInner:
+        def test_three(self): ...
+
+
+class TestChild(TestAlone): ...
+
+
+class TestUnit(TestCase, unittest.TestCase, object): ...
+
+
+class TestAll(Base):
+    def test_two(self): ...
+
+
+class TestOff(TestAlone):
+    test_two = None
+
+
+@add_tests
+class TestMade: ...
+
+
+def helper():
+    def test_in_a_function(): ...
+'''
+JS_TESTS = """import { it } from "vitest";
+// it("skips-this", () => {});
+/* it("old-one") */
+# old-two
+it("keeps-order", () => {}); // see by-the-way
+class CheckAll extends Base {}
+"""
+
+
 @pytest.mark.parametrize(
-    "name, there",
+    "file, name, there",
     [
-        ("test_one", True),
-        ("test_one[a-b]", True),
-        ("TestAll::test_two", True),
-        ("TestAll::test_from_a_parent_class", True),
-        ("test_on", False),
-        ("TestGone::test_three", False),
+        ("test_x.py", "test_one", True),
+        ("test_x.py", "test_one[a-b]", True),
+        ("test_x.py", "test_one[a::b]", True),
+        ("test_x.py", "test_under_an_if", True),
+        ("test_x.py", "test_three", False),
+        ("test_x.py", "test_two", True),
+        ("test_x.py", "TestAlone", True),
+        ("test_x.py", "TestAlone::test_two", True),
+        ("test_x.py", "TestAlone::TestInner::test_three", True),
+        ("test_x.py", "TestChild::test_two", True),
+        ("test_x.py", "TestAll::test_two", True),
+        ("test_x.py", "TestAll::test_from_a_parent_class", None),
+        ("test_x.py", "TestMade::test_two", None),
+        ("test_x.py", "TestOff::test_two", None),
+        ("test_x.py", "test_imported", None),
+        ("test_x.py", "test_on", False),
+        ("test_x.py", "test_in_a_comment", False),
+        ("test_x.py", "test_in_a_text", False),
+        ("test_x.py", "test_in_a_list", False),
+        ("test_x.py", "test_in_a_function", False),
+        ("test_x.py", "TestAlone::test_one", False),
+        ("test_x.py", "TestAlone::test_gone", False),
+        ("test_x.py", "TestChild::test_gone", False),
+        ("test_x.py", "TestUnit::test_gone", False),
+        ("test_x.py", "TestGone::test_three", False),
+        ("test_x.py", "test_one::test_two", False),
+        ("test_bad.py", "test_one", None),
+        ("[id]/x.test.ts", "keeps-order", True),
+        ("[id]/x.test.ts", "CheckAll::from-base", None),
+        ("[id]/x.test.ts", "by-the-way", None),
+        ("[id]/x.test.ts", "skips-this", False),
+        ("[id]/x.test.ts", "old-one", False),
+        ("[id]/x.test.ts", "old-two", False),
+        ("[id]/x.test.ts", "gone", False),
     ],
 )
-def test_a_rule_can_name_one_test_in_a_file(repo, mem, capsys, name, there):
+def test_a_rule_can_name_one_test_in_a_file(repo, mem, file, name, there):
+    (repo / "tests" / "[id]").mkdir(parents=True)
+    (repo / "tests" / "test_x.py").write_text(PY_TESTS)
+    (repo / "tests" / "test_bad.py").write_text("def test_one(:\n")
+    (repo / "tests" / "[id]" / "x.test.ts").write_text(JS_TESTS)
+    assert enforcement.check_exists(find_project(), f"test:tests/{file}::{name}") is there
+
+
+@pytest.mark.parametrize(
+    "name, there",
+    [("TestAlone::test_two", True), ("TestAlone::test_gone", False), ("TestAll::test_gone", None)],
+)
+def test_only_a_test_that_is_surely_there_makes_a_rule_enforced(repo, mem, capsys, name, there):
     (repo / "tests").mkdir()
-    text = "def test_one(): ...\n\n\nclass TestAll(Base):\n    def test_two(self): ...\n"
-    (repo / "tests" / "test_x.py").write_text(text)
-    _rule(mem, f"test:tests/test_x.py::{name}")
-    assert _load(capsys)[1] is there
-    assert main(["check", "--strict"]) == (0 if there else 1)
+    (repo / "tests" / "test_x.py").write_text(PY_TESTS)
+    ref = f"test:tests/test_x.py::{name}"
+    _rule(mem, ref)
+    out, enforced = _load(capsys)
+    assert enforced is (there is True)
+    assert (f"(no check found for {ref})" in out) is (there is False)
+    assert (f"(could not confirm {ref})" in out) is (there is None)
+    assert main(["check", "--strict"]) == (1 if there is False else 0)
+    assert (f"could not confirm {ref}" in capsys.readouterr().out) is (there is None)
+    assert main(["check", "--advisory"]) == 0
+    assert ("0 advisory rule(s)" in capsys.readouterr().out) is (there is True)
 
 
 def test_a_rule_with_a_test_in_a_lost_file_is_not_enforced(repo, mem, capsys):
