@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An update from a Git address keeps an encoded character, such as `%23`, in its login part.
 - `memory board` with a filter no longer says that no card is blocked when the filter hides one. It gives the number and the command that shows them.
 - `memory docs` no longer stops with an error when two packages hold only a script in their `__init__.py`.
+- `memory docs` lists a Django urls module that is included twice under each of its prefixes.
 
 ## [0.6.0] - 2026-12-28
 

@@ -316,12 +316,15 @@ def routes(
     found: list[Route] = []
     mounts: list[Mount] = []
     seen: set[str] = set()
+    served: set[tuple[str, str]] = set()  # a module and the prefix of an include that reaches it
     mounted: set[tuple[str, str]] = set()
 
-    def walk(path: str, prefix: str, depth: int) -> None:
-        if path in seen or depth > 6:
+    def walk(path: str, prefix: str, trail: tuple[str, ...]) -> None:
+        """`trail` holds the modules that lead here, so an include of one of them stops."""
+        if path in trail or (path, prefix) in served or len(trail) > 6:
             return
         seen.add(path)
+        served.add((path, prefix))
         for pattern in facts[path].urlpatterns:
             full = prefix + pattern.route
             if pattern.include is None:
@@ -343,7 +346,7 @@ def routes(
                 continue
             target = index.resolve(roots[path], (pattern.include,))
             if target and target in facts:
-                walk(target, full, depth + 1)
+                walk(target, full, (*trail, path))
 
     starts = sorted(
         index.resolve(roots[path], (item.root_urlconf,)) or ""
@@ -351,11 +354,11 @@ def routes(
         if item.root_urlconf
     )
     for start in starts:
-        if start in facts:
-            walk(start, "", 0)
+        if start in facts and start not in seen:
+            walk(start, "", ())
     for path in sorted(facts):
         if facts[path].urlpatterns and path not in seen:
-            walk(path, "", 0)
+            walk(path, "", ())
     for path in sorted(facts):
         found.extend(item.route for item in facts[path].routes if (path, item.owner) not in mounted)
     return found, mounts
