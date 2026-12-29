@@ -8,7 +8,9 @@ import json
 import pytest
 from conftest import make_fact, write_facts
 
+from cairnkit import writing
 from cairnkit.cli import main
+from cairnkit.state import fold
 from cairnkit.store import drop_id, scan
 
 GOOD = "f-20261001-0001"
@@ -451,3 +453,63 @@ def test_a_purge_of_a_line_says_first_what_to_do_with_its_note(mem, capsys):
     assert main(["change", NOTE, "--status", "wrong", "--reason", "It was ended."]) == 0
     assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
     assert not scan([path])[1] and "The old note" not in _load(capsys)
+
+
+def _status(mem):
+    facts = sorted((mem / "facts").glob("*.jsonl"))
+    records = [json.loads(raw) for path in facts for raw in path.read_bytes().split(b"\n") if raw]
+    return fold(records)[NOTE]["status"]
+
+
+# A branch whose file sorts before main.jsonl, main itself, and one whose file sorts after it.
+WRITERS = ["feat", "main", "zeta"]
+
+
+@pytest.mark.parametrize("purger", WRITERS)
+@pytest.mark.parametrize("at", [AT, "5"], ids=["the same second", "no readable time"])
+def test_an_end_wins_over_an_earlier_take_back_on_each_branch(mem, monkeypatch, purger, at):
+    path = _damage(mem, _end("active").replace("It is not", "It is"))
+    torn = _end(more='"reason":"caf\udce9"').replace(f'"{AT}"', at if at == "5" else f'"{at}"')
+    path.write_bytes(path.read_bytes() + torn.encode("utf-8", "surrogateescape") + b"\n")
+    ref = scan([path])[1][0].ref
+    monkeypatch.setenv("MEMORY_WRITER", purger)
+    monkeypatch.setenv("MEMORY_NOW", AT)
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
+    assert _status(mem) == "wrong"
+    assert main(["check", "--strict"]) == 0
+
+
+@pytest.mark.parametrize("purger", WRITERS)
+@pytest.mark.parametrize("second", ["the same second", "a second later"])
+def test_a_take_back_from_another_program_wins_over_a_purge(mem, monkeypatch, purger, second):
+    """The purge read the files before the other program wrote."""
+    path = _damage(mem, ENDS["refused, an old letter"])
+    ref = scan([path])[1][0].ref
+    monkeypatch.setenv("MEMORY_WRITER", purger)
+    monkeypatch.setenv("MEMORY_NOW", AT)
+    later = AT if second == "the same second" else AT.replace(":00+", ":01+")
+    back = _end("active").replace(f'"{AT}"', f'"{later}"') + "\n"
+    drop = writing.drop_line
+
+    def slow(*args):
+        with path.open("a") as other:
+            other.write(back)
+        return drop(*args)
+
+    monkeypatch.setattr(writing, "drop_line", slow)
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
+    assert _status(mem) == "active"
+
+
+def test_a_purge_takes_only_the_lines_that_it_names(mem, capsys):
+    """Two copies go. A line with other bytes stays, and the end is written once."""
+    path = _damage(mem, OLD_END)
+    copy = path.read_bytes().splitlines(keepends=True)[-1]
+    path.write_bytes(path.read_bytes() + copy)
+    (mem / "facts" / "zeta.jsonl").write_bytes(copy + copy.replace(b"caf", b"kaf"))
+    ref = scan([path])[1][0].ref
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
+    stored = b"".join(item.read_bytes() for item in sorted((mem / "facts").glob("*.jsonl")))
+    assert copy not in stored and copy.replace(b"caf", b"kaf") in stored
+    assert "The old note" not in _load(capsys) and "The new note" in _load(capsys)
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 1

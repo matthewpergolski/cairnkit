@@ -382,7 +382,7 @@ in one append. When the check of one ID refuses, it writes no record.
 `memory purge ID --reason secret --yes` writes one tombstone and removes all
 other lines for that id, in every fact file. `ID` must be the id of a record, or the
 `line-HASH` that `memory check` or a purge prints for a damaged line. When only that line ended
-a fact, the purge first writes that end again as a good line. A purge refuses text that looks
+a fact, the purge puts that end in the place of the line, as a good line. A purge refuses text that looks
 secret as an id or a reason. It refuses a fact with a mask that holds true text, unless a
 live fact supersedes it, or the call gives both `--reason secret` and `--yes`.
 

@@ -525,25 +525,36 @@ def drop_id(memdir: Path, fact_id: str) -> int:
     return _drop_lines(memdir, is_gone)
 
 
-def drop_line(memdir: Path, sha: str) -> int:
-    """Rewrite each fact file without the lines with this hash, the hash that `scan` gives."""
-    return _drop_lines(memdir, lambda raw: _line_sha(raw) == sha)
+def drop_line(memdir: Path, sha: str, instead: dict[str, list[dict]]) -> int:
+    """Rewrite each fact file without the lines with this hash, the hash that `scan` gives.
+
+    `instead` holds, by file name, the records that take the place of the last such line. In that
+    place they count before and after the same records as the line did, also in one second."""
+    return _drop_lines(memdir, lambda raw: _line_sha(raw) == sha, instead)
 
 
-def _drop_lines(memdir: Path, is_gone: Callable[[bytes], bool]) -> int:
+def _drop_lines(
+    memdir: Path, is_gone: Callable[[bytes], bool], instead: dict[str, list[dict]] | None = None
+) -> int:
     with write_lock(memdir):
-        return sum(_rewrite(plainfile.inside(memdir, path), is_gone) for path in fact_files(memdir))
+        return sum(
+            _rewrite(plainfile.inside(memdir, path), is_gone, (instead or {}).get(path.name, []))
+            for path in fact_files(memdir)
+        )
 
 
-def _rewrite(path: Path, is_gone: Callable[[bytes], bool]) -> int:
+def _rewrite(path: Path, is_gone: Callable[[bytes], bool], instead: list[dict]) -> int:
     lines = list(io.BytesIO(plainfile.read_bytes(path)))
-    kept = [raw for raw in lines if not is_gone(raw)]
-    if len(kept) == len(lines):
+    gone = {at for at, raw in enumerate(lines) if is_gone(raw)}
+    if not gone:
         return 0
+    whole = "".join(encode(record) + "\n" for record in instead).encode("utf-8")
+    last = max(gone)
+    kept = [whole if at == last else raw for at, raw in enumerate(lines) if at not in gone - {last}]
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".purge-")
     with os.fdopen(fd, "wb") as fh:
         fh.writelines(kept)
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
-    return len(lines) - len(kept)
+    return len(gone)

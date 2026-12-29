@@ -1046,13 +1046,14 @@ def _write_tombstone(memory: Memory, fact_id: str, reason: str) -> None:
     _refresh_followups(memory)
 
 
-def _whole_end(memory: Memory, end: dict) -> dict:
+def _whole_end(memory: Memory, end: dict, writer: str) -> dict:
     """The end of a note that only a damaged line holds, as a record that can be read."""
     reason = end.get("reason", "")
     if not reason.strip() or find_secrets(reason, memory.env):
         reason = "Ended by a damaged line."
-    whole = {**end, "at": end["at"] or stamp(now()), "reason": reason}
-    whole["writer"] = writer_name(memory.project.root)
+    # With no time at all, the end is the only change of the note. A later one must still win.
+    at = end["at"] or memory.states[end["id"]].get("learned_at") or stamp(now())
+    whole = {**end, "at": at, "reason": reason, "writer": writer}
     if validate_record(whole):  # the line lost a part, such as the id of the newer note
         names = ("type", "id", "at", "writer")
         whole = {name: whole[name] for name in names} | {"status": "expired", "reason": reason}
@@ -1081,12 +1082,13 @@ def _purge_line(memory: Memory, ref: str, reason: str, yes: bool) -> int:
             f"`memory show {ref}` and write again what is true. Run again with --yes to purge."
         )
     sha = ref.removeprefix("line-")
-    # A note that only this line ended must not come back.
-    ends = [e for (_, held), found in memory.still_ends.items() if held == sha for e in found]
-    if ends:
-        records = [_whole_end(memory, end) for end in ends]
-        append_records(memory.writer_file(records[0]["writer"]), records, root=memory.dir)
-    dropped = drop_line(memory.dir, sha)
+    # A note that only this line ended must not come back, so the end stays, as a good line.
+    instead = {}
+    for (file, held), ends in memory.still_ends.items():
+        if held == sha:
+            whole = {end["id"]: _whole_end(memory, end, Path(file).stem) for end in ends}
+            instead[file] = list(whole.values())
+    dropped = drop_line(memory.dir, sha, instead)
     _write_tombstone(memory, ref, reason)
     return dropped
 
