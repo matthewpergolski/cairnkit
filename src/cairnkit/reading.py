@@ -10,7 +10,7 @@ from cairnkit.clock import now
 from cairnkit.memory import Memory
 from cairnkit.paths import merged_checker
 from cairnkit.secretscan import mask, readable
-from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, render
+from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, clean_path, render
 from cairnkit.state import effective_status
 
 OWNER_WORDS = {
@@ -36,6 +36,18 @@ def run_show(memory: Memory, fact_id: str) -> int:
             print(clean(f"{end.line.place}: {readable(end.line.text, memory.env)}"))
             print(FRAME_FOOTER)
             print(end.problem)
+            return 0
+    for item in memory.bad_lines:
+        if item.sha and item.ref == fact_id:
+            print(FRAME_HEADER)
+            print(clean(f"{item.place}: {readable(item.text, memory.env)}"))
+            print(FRAME_FOOTER)
+            print(
+                f"This line is damaged ({clean(item.why)}), so no note in it loads. `[hidden]` is "
+                f"a part that could be a secret. The whole line is line {item.line} of "
+                f"{clean_path(item.path)}. To remove it, write again what is true, then run "
+                f"`memory purge {item.ref} --reason WHY --yes`."
+            )
             return 0
     state = memory.states.get(fact_id)
     if state is None:

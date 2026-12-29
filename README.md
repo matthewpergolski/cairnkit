@@ -1045,7 +1045,7 @@ exits 1, with the list in its text. A rule counts as shown only once that text w
 **The only deletion is `purge`**, for a secret or private data stored by
 mistake: `memory purge ID --reason secret --yes`. It removes every line for
 that id and writes a tombstone (id, date, reason, no content). The ID is a
-record's id, or the `line-HASH` that `memory check` prints for a damaged line.
+record's id, or the `line-HASH` that `memory check` or a purge prints for a damaged line.
 Purge refuses a fact with a mask that holds true text, until a new fact replaces
 it with `--supersedes` or you give both `--reason secret` and `--yes`.
 

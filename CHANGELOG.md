@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A command that brings a note back now works also in the same second as a damaged line that ended the note.
 - A damaged line that may have ended a note is now also named when its type has one wrong letter, or when the line is cut in its first word.
 - After an update, a note can go because of a damaged line that an older version skipped. The load and `memory check` name that line once more, and `memory repair` says how to bring the note back.
+- `memory show line-HASH` and `memory purge line-HASH --reason WHY --yes` now work for each damaged line. A purge that names such a line gives both commands. A note that only this line ended stays ended.
 
 ## [0.6.0] - 2026-12-28
 

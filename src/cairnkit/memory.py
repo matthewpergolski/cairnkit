@@ -129,6 +129,7 @@ class Memory:
     masked: dict[str, list[str]] = field(default_factory=dict)
     secret_lines: list[SecretLine] = field(default_factory=list)
     lost_ends: list[LostEnd] = field(default_factory=list)
+    bad_lines: list[BadLine] = field(default_factory=list)  # the settled ones too
     # (file name, line hash) of a damaged line -> the ends of notes that only it holds.
     still_ends: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
     env: EnvValues = field(default_factory=EnvValues)
@@ -155,7 +156,7 @@ class Memory:
         rows = [(item.path, item.line, [item.record]) for item in located]
         rows += [(item.path, item.line, item.effects) for item in bad]
         self.records = [rec for *_, recs in sorted(rows, key=lambda r: r[:2]) for rec in recs]
-        self.secret_lines = []
+        self.secret_lines, self.bad_lines = [], bad
         for item in bad:
             found = find_secrets(item.text, self.env)
             if found:

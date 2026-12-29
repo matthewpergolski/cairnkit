@@ -402,3 +402,52 @@ def test_a_purge_leaves_a_damaged_line_of_another_note(mem, line):
     path.write_text(f"{own}\n{line}\n{own.replace('purge', HALF)}\n")
     assert drop_id(mem, NOTE) == 2
     assert path.read_text() == line + "\n"
+
+
+def test_a_damaged_line_that_a_purge_names_can_be_read_and_removed(mem, capsys):
+    """A cut line that runs into another note: a purge of either note leaves it."""
+    path = mem / "facts" / "main.jsonl"
+    good = json.dumps(make_fact(NOTE, "Text to purge."))
+    torn = json.dumps(make_fact(NOTE, "Cut text"))[:60] + json.dumps(make_fact(OTHER, "Keep"))
+    path.write_text(f"{good}\n{torn}\n")
+    assert main(["purge", NOTE, "--reason", "Private.", "--yes"]) == 0
+    out = capsys.readouterr().out
+    show, purge = (out.split(f"`memory {word} ")[1].split("`")[0] for word in ("show", "purge"))
+    assert main(["show", show]) == 0
+    assert f"The whole line is line 1 of {path}" in capsys.readouterr().out
+    ref = purge.split()[0]
+    assert main(["purge", ref, "--reason", "Settled."]) == 1
+    assert f"memory show {ref}" in capsys.readouterr().err and torn in path.read_text()
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
+    assert torn not in path.read_text()
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 1
+    assert f"no damaged line is {ref}" in capsys.readouterr().err
+    assert main(["check", "--strict"]) == 0
+
+
+BAD_ENDS = {name: line for name, line in ENDS.items() if "old letter" in name or "cut" in name}
+BAD_ENDS["replaced, the new id is lost"] = _end("superseded", '"superseded_by":5')
+BAD_ENDS["replaced, an old letter"] = _end("superseded", f'"superseded_by":"{OTHER}","n":"\udce9"')
+
+
+@pytest.mark.parametrize("line", BAD_ENDS.values(), ids=BAD_ENDS)
+def test_a_purge_of_a_damaged_line_does_not_bring_its_note_back(mem, capsys, line):
+    path = _damage(mem, line)
+    ref = scan([path])[1][0].ref
+    assert "The old note" not in _load(capsys)
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
+    assert not scan([path])[1]
+    assert "The old note" not in _load(capsys)
+    assert main(["check", "--strict"]) == 0
+
+
+def test_a_purge_of_a_line_says_first_what_to_do_with_its_note(mem, capsys):
+    path = _damage(mem, UNREADABLE["the line is cut after the id"])
+    ref = scan([path])[1][0].ref
+    raw = path.read_bytes()
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 1
+    assert f"memory change {NOTE} --status wrong" in capsys.readouterr().err
+    assert path.read_bytes() == raw
+    assert main(["change", NOTE, "--status", "wrong", "--reason", "It was ended."]) == 0
+    assert main(["purge", ref, "--reason", "Settled.", "--yes"]) == 0
+    assert not scan([path])[1] and "The old note" not in _load(capsys)

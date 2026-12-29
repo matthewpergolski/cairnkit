@@ -1046,23 +1046,47 @@ def _write_tombstone(memory: Memory, fact_id: str, reason: str) -> None:
     _refresh_followups(memory)
 
 
+def _whole_end(memory: Memory, end: dict) -> dict:
+    """The end of a note that only a damaged line holds, as a record that can be read."""
+    reason = end.get("reason", "")
+    if not reason.strip() or find_secrets(reason, memory.env):
+        reason = "Ended by a damaged line."
+    whole = {**end, "at": end["at"] or stamp(now()), "reason": reason}
+    whole["writer"] = writer_name(memory.project.root)
+    if validate_record(whole):  # the line lost a part, such as the id of the newer note
+        names = ("type", "id", "at", "writer")
+        whole = {name: whole[name] for name in names} | {"status": "expired", "reason": reason}
+    return whole
+
+
 def _purge_line(memory: Memory, ref: str, reason: str, yes: bool) -> int:
-    line = next((line for line in memory.secret_lines if line.ref == ref), None)
-    lost = next((e.line for e in memory.lost_ends if e.line.ref == ref and not any(e.ids)), None)
-    if line is None and lost:
-        if not yes:
-            raise Refused(
-                f"purge removes {ref} for good. It may have ended a note, so end that note first. "
-                "Run again with --yes to purge."
-            )
-        line = lost
-    elif line is None:
+    secret = next((line for line in memory.secret_lines if line.ref == ref), None)
+    lost = next((end for end in memory.lost_ends if end.line.ref == ref), None)
+    damaged = next((line for line in memory.bad_lines if line.sha and line.ref == ref), None)
+    if secret:
+        if not _says_secret(reason, yes):
+            raise Refused(_line_route("this line", ref))
+    elif damaged is None:
+        raise Refused(f"no damaged line is {ref}. `memory check` names each.")
+    elif lost and any(lost.ids):
+        raise Refused(lost.problem)
+    elif not yes and lost:
         raise Refused(
-            f"no line with a value that looks secret is {ref}. `memory check` names each."
+            f"purge removes {ref} for good. It may have ended a note, so end that note first. "
+            "Run again with --yes to purge."
         )
-    elif not _says_secret(reason, yes):
-        raise Refused(_line_route("this line", ref))
-    dropped = drop_line(memory.dir, line.sha)
+    elif not yes:
+        raise Refused(
+            f"purge removes {ref} for good, and it can hold text that is in no note. Read it with "
+            f"`memory show {ref}` and write again what is true. Run again with --yes to purge."
+        )
+    sha = ref.removeprefix("line-")
+    # A note that only this line ended must not come back.
+    ends = [e for (_, held), found in memory.still_ends.items() if held == sha for e in found]
+    if ends:
+        records = [_whole_end(memory, end) for end in ends]
+        append_records(memory.writer_file(records[0]["writer"]), records, root=memory.dir)
+    dropped = drop_line(memory.dir, sha)
     _write_tombstone(memory, ref, reason)
     return dropped
 
@@ -1119,12 +1143,14 @@ def purge_leftovers(memory: Memory, fact_id: str) -> list[str]:
             f"note: {names}: an old copy of a damaged file. A purge does not change it, and it "
             "can still hold the text. Read it, then delete it if you do not need it."
         )
-    named = [item for item in scan(fact_files(memory.dir))[1] if fact_id in item.text]
-    if named:
-        places = ", ".join(item.place for item in named)
+    named = [i for i in scan(fact_files(memory.dir))[1] if i.sha and fact_id in i.text]
+    for item in named:
+        why = "secret" if find_secrets(item.text, memory.env) else "WHY"
         notes.append(
-            f"note: {places}: a damaged line of another note, or of no readable note, also names "
-            f"{fact_id}. It stays, and it can hold the text. To read it, open the file."
+            f"note: {item.place}: a damaged line of another note, or of no readable note, also "
+            f"names {fact_id}. It stays, and it can hold the text. Read it with `memory show "
+            f"{item.ref}`. If you do not need it, run `memory purge {item.ref} --reason {why} "
+            "--yes`."
         )
     return notes
 
