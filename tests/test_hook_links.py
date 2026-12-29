@@ -175,3 +175,14 @@ def test_a_block_that_the_person_put_in_a_hook_with_no_first_line_is_refreshed(r
     hook.write_text("echo own\n")
     said = out(capsys, "hooks", "install")
     assert hook.read_text() == "echo own\n" and "has no `#!` line" in said
+
+
+@pytest.mark.parametrize("gone", [[], ["post-merge"]], ids=["all others run", "one is missing"])
+def test_a_hook_that_the_person_set_so_is_no_job_of_the_check(repo, linked, capsys, gone):
+    out(capsys, "hooks", "install")
+    for name in gone:
+        (repo / ".git" / "hooks" / name).unlink()
+    said = out(capsys, "check")
+    assert gone or any("note: " in x and str(linked) in x for x in said.splitlines())
+    to_do = [x for x in said.splitlines() if "are missing" in x]
+    assert len(to_do) == len(gone) and all("pre-commit" not in x for x in to_do)

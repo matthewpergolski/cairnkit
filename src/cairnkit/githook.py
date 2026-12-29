@@ -956,11 +956,11 @@ def hook_state(project: Project) -> HookState:
         )
     if len(missing) == len(PERSONAL_HOOKS):
         return HookState("the git hooks are not installed. `memory hooks install` adds them.")
-    left = [why for hook in missing if (why := _why_not(project, folder / hook))]
-    if missing and len(left) == len(missing):
-        return HookState(f"git hooks: {'. '.join(left)}.")
+    left = {hook: why for hook in missing if (why := _why_not(project, folder / hook))}
+    if left and len(left) == len(missing):
+        return HookState(f"note: git hooks: {'. '.join(left.values())}.")
     if missing:
-        names = ", ".join(missing)
+        names = ", ".join(hook for hook in missing if hook not in left)
         return HookState(f"these git hooks are missing: {names}. `memory hooks install` adds them.")
     where = _running_file(project, PERSONAL_HOOKS[0]).parent
     shown = (

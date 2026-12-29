@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory search` works when a change record has an empty reason.
 - `AUTO_TIDY = "off"` in capital letters now turns the automatic tidy off, and `memory check` names the right key.
 - `memory migrate` now finds the points of a note that begins with a `---` line, and the points after a code block that shows another fence.
+- A Git hook that is a link out of the Git folder, or that you switched off, is now a note in `memory check` and no longer an open job. The check also no longer says that `memory hooks install` adds it.
 
 ## [0.6.0] - 2026-12-28
 
