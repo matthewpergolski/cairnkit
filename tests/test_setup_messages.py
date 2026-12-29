@@ -167,41 +167,39 @@ def test_an_app_connected_in_one_checkout_only_says_so(found, repo, capsys):
     assert "cursor (in 1 of 2 checkouts)" in line(out, "Agents connected: ")
 
 
-def test_grok_is_named_when_the_claude_file_that_it_uses_was_skipped(found, repo, capsys):
+def test_grok_gets_its_own_file_when_claudes_was_skipped(found, repo, capsys):
     found[:] = ["claude", "grok"]
     track(repo, "claude")
     out = init(capsys)
-    assert "claude" in line(out, "Not connected: ") and "grok" in line(out, "Not connected: ")
-    assert "memory hooks install --agent grok" in out
-    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert "Not connected: claude." in out and "Agents connected: grok." in out
     assert adapters.holds_ours(repo / adapters.ADAPTERS["grok"].rel)
 
 
 @pytest.mark.parametrize("tracked", [True, False], ids=["teammate", "older version"])
-def test_grok_is_not_connected_by_a_claude_file_of_another_setup(
+def test_grok_gets_its_own_file_beside_a_claude_file_of_another_setup(
     found, repo, capsys, monkeypatch, tracked
 ):
-    """Grok runs that file, so a file of its own would run each hook twice where both work."""
+    """That file may not run here, so Grok's own holds each hook until Claude's is put right."""
     found[:] = ["claude", "grok"]
     init(capsys, "--no-hooks")
     path = track(repo, "claude", of_teammate(monkeypatch, "claude"))
     if not tracked:
         git(repo, "rm", "-q", "--cached", str(path))
+    before = path.read_text()
     grok = repo / adapters.ADAPTERS["grok"].rel
-    for args in ((), ("--dry-run",)):
+    for args in (("--dry-run",), ()):
         assert main(["hooks", "install", "--agent", "grok", *args]) == 0
         out = capsys.readouterr().out
-        assert "Not connected: grok." in out and not line(out, "Agents: ")
-        why = line(out, "skip grok")
-        assert str(path) in why and "memory hooks install --agent claude" in why
-        assert not grok.exists()
+        assert line(out, "Agents: ") == "Agents: grok" and "Not connected" not in out
+        assert grok.exists() == (not args)
+    assert "session-start" in grok.read_text() and path.read_text() == before
     out = init(capsys)
-    assert not grok.exists()
     if tracked:
-        assert "Not connected: claude, grok." in out
-        assert "--agent grok" not in out  # that command connects nothing here
+        assert "Not connected: claude." in out and "Agents connected: grok." in out
+        assert "session-start" in grok.read_text()
     else:
-        assert "Agents connected: claude." in out and "Not connected" not in out
+        assert "Agents connected: claude, grok." in out and "Not connected" not in out
+        assert "session-start" not in grok.read_text() and "pre-compact" in grok.read_text()
 
 
 def test_a_dry_run_names_what_a_real_run_connects(found, repo, capsys):

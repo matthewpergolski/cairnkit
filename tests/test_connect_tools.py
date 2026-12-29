@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from conftest import add_worktree, git
@@ -32,6 +33,46 @@ def session_start(capsys, agent="claude"):
     capsys.readouterr()
     assert main(["hook", "session-start", "--agent", agent]) == 0
     return capsys.readouterr().out
+
+
+CLAUDE_FILE = ".claude/settings.local.json"
+GROK_FILE = ".grok/hooks/cairnkit.json"
+GROK_LINE = "Grok has no cairnkit hooks"
+TWICE_LINE = "Grok runs cairnkit hooks twice"
+ALL = {
+    "SessionStart",
+    "Stop",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "UserPromptSubmit",
+    "SubagentStart",
+    "PostCompact",
+}
+ONLY_COMPACTION = {"PostCompact"}  # Claude Code's file has no hook that Grok runs then
+
+
+def events(path):
+    """The events with a hook of ours in this file, once for each hook. A bad file has none."""
+    try:
+        hooks = json.loads(path.read_text())["hooks"]
+    except (OSError, ValueError, KeyError):
+        return []
+    return [
+        event
+        for event, groups in hooks.items()
+        for command in adapters._commands(groups)
+        if event in ALL and "cairnkit hook" in command
+    ]
+
+
+def grok_runs(checkout):
+    """What Grok runs of ours in this checkout, from Claude Code's file and from its own."""
+    return sorted([*events(checkout / CLAUDE_FILE), *events(checkout / GROK_FILE)])
+
+
+def own(checkout):
+    """The events that Grok's own file holds."""
+    return set(events(checkout / GROK_FILE))
 
 
 def codex_session(day: str, home=None):
@@ -206,16 +247,19 @@ def test_no_connected_tool_and_no_record_means_no_sync(tools, repo, capsys):
     assert not (repo / ".codex" / "hooks.json").exists()
 
 
-def test_grok_stops_when_claude_arrives_so_each_hook_runs_once(repo, capsys, monkeypatch):
-    found = ["grok"]
-    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", True)
-    monkeypatch.setattr(adapters, "detect", lambda project: list(found))
+def test_grok_keeps_its_file_when_claude_arrives(tools, repo, capsys):
+    """A session start takes no hook away. It names the command that keeps one of each."""
+    tools[:] = ["grok"]
     assert main(["init"]) == 0
-    assert (repo / ".grok" / "hooks" / "cairnkit.json").is_file()
-    found[:] = ["claude"]
-    session_start(capsys, "grok")
-    assert (repo / ".claude" / "settings.local.json").is_file()
-    assert not (repo / ".grok" / "hooks" / "cairnkit.json").exists()
+    before = (repo / GROK_FILE).read_bytes()
+    tools[:] = ["claude", "grok"]
+    out = session_start(capsys, "grok")
+    assert (repo / GROK_FILE).read_bytes() == before
+    assert set(grok_runs(repo)) == ALL and own(repo) == ALL
+    out += session_start(capsys, "codex")
+    assert out.count(TWICE_LINE) == 1
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert grok_runs(repo) == sorted(ALL)
 
 
 def test_grok_keeps_its_hooks_beside_cursor(repo, capsys, monkeypatch):
@@ -231,9 +275,6 @@ def test_grok_keeps_its_hooks_beside_cursor(repo, capsys, monkeypatch):
     assert (repo / ".grok" / "hooks" / "cairnkit.json").is_file()
 
 
-GROK_FILE = ".grok/hooks/cairnkit.json"
-
-
 @pytest.mark.parametrize("others", [["cursor", "grok"], ["claude", "cursor", "grok"]])
 def test_grok_is_connected_when_only_cursor_is(tools, repo, capsys, others):
     """The Claude program can be on the computer and not connected here."""
@@ -245,12 +286,13 @@ def test_grok_is_connected_when_only_cursor_is(tools, repo, capsys, others):
     assert (repo / GROK_FILE).is_file()
 
 
-def test_grok_that_arrives_beside_a_connected_claude_stays_out(tools, repo, capsys):
+def test_grok_that_arrives_beside_a_connected_claude_gets_the_compaction_hook(tools, repo, capsys):
     assert main(["init"]) == 0
     tools[:] = ["cursor", "grok"]  # the Claude program is gone, and its hook file is not
     session_start(capsys)
     assert (repo / ".cursor" / "hooks.json").is_file()
-    assert not (repo / GROK_FILE).exists()
+    assert own(repo) == ONLY_COMPACTION and grok_runs(repo) == sorted(ALL)
+    assert git(repo, "status", "--porcelain") == ""
 
 
 def test_lost_grok_hooks_are_named_once_and_not_restored(tools, repo, capsys):
@@ -268,16 +310,13 @@ def test_lost_grok_hooks_are_named_once_and_not_restored(tools, repo, capsys):
     assert (repo / GROK_FILE).is_file() and (repo / ".cursor" / "hooks.json").is_file()
 
 
-def test_explicit_grok_beside_claude_writes_no_second_file(tools, repo, capsys):
-    """Grok runs Claude Code's file. A second file would run each hook twice."""
-    tools[:] = ["claude", "grok"]
+def test_explicit_grok_beside_claude_runs_each_hook_once(tools, repo, capsys):
+    """Grok runs Claude Code's file. A second whole file would run each hook twice."""
     assert main(["init"]) == 0
-    assert (repo / ".claude" / "settings.local.json").is_file()
-    capsys.readouterr()
+    assert not (repo / GROK_FILE).exists()
+    tools[:] = ["claude", "grok"]
     assert main(["hooks", "install", "--agent", "grok"]) == 0
-    out = capsys.readouterr().out
-    assert not (repo / GROK_FILE).exists(), out
-    assert "Claude Code" in out and "twice" in out
+    assert own(repo) == ONLY_COMPACTION and grok_runs(repo) == sorted(ALL)
 
 
 def test_explicit_grok_beside_a_foreign_claude_file_writes_its_own(tools, repo, capsys):
@@ -298,29 +337,25 @@ def test_a_session_elsewhere_leaves_the_claude_worktree_alone(tools, repo, capsy
     other = add_worktree(repo, "other")
     assert main(["load"]) == 0
     assert main(["hooks", "install", "--agent", "claude"]) == 0
-    claude = repo / ".claude" / "settings.local.json"
-    assert claude.is_file() and (other / ".claude" / "settings.local.json").is_file()
-    claude.unlink()
+    before = (other / CLAUDE_FILE).read_bytes()
+    (repo / CLAUDE_FILE).unlink()
     tools[:] = ["claude", "grok"]
     session_start(capsys, "grok")
-    assert (repo / GROK_FILE).is_file()
-    assert not (other / GROK_FILE).exists()
-    assert (other / ".claude" / "settings.local.json").is_file()
+    assert own(repo) == ALL
+    assert own(other) == ONLY_COMPACTION and grok_runs(other) == sorted(ALL)
+    assert (other / CLAUDE_FILE).read_bytes() == before
 
 
-def test_claude_removed_without_cursor_is_told_once(tools, repo, capsys):
-    """Cursor is not connected. The next session that prints its notes says so, once."""
+def test_grok_goes_on_when_a_claude_that_came_later_goes(tools, repo, capsys):
+    """Its own file stayed, so nothing is lost and there is nothing to say."""
     tools[:] = ["grok"]
     assert main(["init"]) == 0
     tools[:] = ["claude", "grok"]
-    assert "Grok has no" not in session_start(capsys, "codex")
-    assert not (repo / GROK_FILE).exists()
-    (repo / ".claude" / "settings.local.json").unlink()
+    assert GROK_LINE not in session_start(capsys, "codex")
+    (repo / CLAUDE_FILE).unlink()
     out = session_start(capsys, "codex")
-    assert out.count("Grok has no cairnkit hooks") == 1
-    assert "connects" in out and "restores" not in out
-    assert not (repo / GROK_FILE).exists()
-    assert "Grok has no" not in session_start(capsys, "codex")
+    assert GROK_LINE not in out and TWICE_LINE not in out
+    assert grok_runs(repo) == sorted(ALL)
 
 
 def test_upgrade_with_cursor_still_connects_grok(tools, repo, capsys):
@@ -371,30 +406,37 @@ def test_no_message_for_never_connected(tools, repo, capsys):
         ["grok", "cursor", "claude"],
     ],
 )
-def test_three_tools_in_any_order_leave_one_grok_file(tools, repo, capsys, order):
+def test_three_tools_in_any_order_leave_no_hook_out(tools, repo, capsys, order):
+    """Each hook runs. When Grok came before Claude, one command ends the double runs."""
     tools[:] = [order[0]]
     assert main(["init"]) == 0
+    said = ""
     for name in order[1:]:
         tools.append(name)
-        session_start(capsys, name)
-    claude = (repo / ".claude" / "settings.local.json").is_file()
-    grok = (repo / GROK_FILE).is_file()
+        said += session_start(capsys, name)
     assert (repo / ".cursor" / "hooks.json").is_file()
-    assert claude and not grok
+    assert set(grok_runs(repo)) == ALL
+    said += session_start(capsys, "codex")
+    twice = order.index("grok") < order.index("claude")
+    assert said.count(TWICE_LINE) == twice
+    assert twice or grok_runs(repo) == sorted(ALL)
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert grok_runs(repo) == sorted(ALL)
 
 
 def test_removing_claude_after_a_normal_init_tells_once(tools, repo, capsys):
-    """Claude and Grok at init. Grok is left out by a guess, and losing Claude's file says so."""
+    """Claude and Grok at init. Grok ran Claude's file, and losing that file says so."""
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
-    assert not (repo / GROK_FILE).exists()
-    (repo / ".claude" / "settings.local.json").unlink()
+    assert own(repo) == ONLY_COMPACTION
+    (repo / CLAUDE_FILE).unlink()
     out = session_start(capsys, "codex")
-    assert out.count("Grok has no cairnkit hooks") == 1
-    assert not (repo / GROK_FILE).exists()
+    assert out.count(GROK_LINE) == 1
     tools[:] = ["grok"]
-    assert "Grok has no" not in session_start(capsys, "codex")
-    assert not (repo / GROK_FILE).exists()
+    assert GROK_LINE not in session_start(capsys, "codex")
+    assert own(repo) == ONLY_COMPACTION
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert own(repo) == ALL
 
 
 def test_a_claude_only_record_tells_once_when_grok_arrives(tools, repo, capsys):
@@ -408,19 +450,18 @@ def test_a_claude_only_record_tells_once_when_grok_arrives(tools, repo, capsys):
     assert "Grok has no" not in session_start(capsys, "codex")
 
 
-def test_a_tracked_claude_file_tells_once_and_writes_no_grok_file(tools, repo, capsys):
-    path = repo / ".claude" / "settings.local.json"
+def test_a_tracked_claude_file_without_our_hooks_gives_grok_its_own_file(tools, repo, capsys):
+    path = repo / CLAUDE_FILE
     path.parent.mkdir()
     path.write_text("{}\n")
-    git(repo, "add", "-f", ".claude/settings.local.json")
+    git(repo, "add", "-f", CLAUDE_FILE)
     git(repo, "commit", "-qm", "track claude settings")
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
-    out = session_start(capsys, "codex")
-    assert out.count("Grok has no cairnkit hooks") == 1
-    assert not (repo / GROK_FILE).exists()
+    assert own(repo) == ALL
     assert path.read_text() == "{}\n"
-    assert "Grok has no" not in session_start(capsys, "codex")
+    assert GROK_LINE not in session_start(capsys, "codex")
+    assert git(repo, "status", "--porcelain") == ""
 
 
 def test_an_old_record_says_connects_not_restores(tools, repo, capsys):
@@ -479,62 +520,63 @@ def test_cursor_after_a_covered_grok_does_not_reconnect(tools, repo, capsys):
     assert main(["init"]) == 0
     tools.append("cursor")
     session_start(capsys, "codex")
-    assert not (repo / GROK_FILE).exists()
-    (repo / ".claude" / "settings.local.json").unlink()
+    assert own(repo) == ONLY_COMPACTION
+    (repo / CLAUDE_FILE).unlink()
     out = session_start(capsys, "codex")
-    assert not (repo / GROK_FILE).exists()
-    assert out.count("Grok has no cairnkit hooks") == 1
+    assert own(repo) == ONLY_COMPACTION
+    assert out.count(GROK_LINE) == 1
     assert (repo / ".cursor" / "hooks.json").is_file()
 
 
-def test_grok_that_arrives_under_claude_stays_out_after_cursor(tools, repo, capsys):
+def test_grok_that_arrives_under_claude_stays_as_it_is_after_cursor(tools, repo, capsys):
     tools[:] = ["claude"]
     assert main(["init"]) == 0
     tools.append("grok")
     session_start(capsys, "codex")
     tools.append("cursor")
     session_start(capsys, "codex")
-    (repo / ".claude" / "settings.local.json").unlink()
+    (repo / CLAUDE_FILE).unlink()
     out = session_start(capsys, "codex")
-    assert not (repo / GROK_FILE).exists()
-    assert out.count("Grok has no cairnkit hooks") == 1
+    assert own(repo) == ONLY_COMPACTION
+    assert out.count(GROK_LINE) == 1
 
 
-def test_explicit_grok_removes_our_extra_file_and_says_so(tools, repo, capsys):
+@pytest.mark.parametrize("agent", ["grok", "claude", "auto"])
+def test_an_install_keeps_one_of_each_hook_and_says_so(tools, repo, capsys, agent):
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
-    adapters.apply(find_project(), "grok", install=True, dry_run=False)
-    assert (repo / GROK_FILE).is_file()
+    write_extra_grok(repo)
     capsys.readouterr()
-    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert main(["hooks", "install", "--agent", agent]) == 0
     out = capsys.readouterr().out
-    assert not (repo / GROK_FILE).exists(), out
-    assert "removes" in out and "twice" in out
+    assert own(repo) == ONLY_COMPACTION and grok_runs(repo) == sorted(ALL), out
+    assert "no longer holds" in out and "twice" in out
+    assert main(["hooks", "install", "--agent", agent]) == 0
+    assert "no longer holds" not in capsys.readouterr().out
 
 
-def test_explicit_grok_leaves_a_file_that_is_not_ours(tools, repo, capsys):
+def test_explicit_grok_keeps_what_a_person_has_in_the_file(tools, repo, capsys):
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
-    path = repo / GROK_FILE
-    path.parent.mkdir(parents=True)
-    path.write_text('{"kept": true}\n')
-    capsys.readouterr()
+    (repo / GROK_FILE).write_text('{"kept": true}\n')
     assert main(["hooks", "install", "--agent", "grok"]) == 0
-    assert path.read_text() == '{"kept": true}\n'
+    assert json.loads((repo / GROK_FILE).read_text())["kept"] is True
+    assert own(repo) == ONLY_COMPACTION
 
 
 def test_an_explicit_grok_install_lets_the_line_show_again(tools, repo, capsys):
     tools[:] = ["grok"]
     assert main(["init"]) == 0
     (repo / GROK_FILE).unlink()
-    assert "Grok has no" in session_start(capsys, "codex")
+    assert GROK_LINE in session_start(capsys, "codex")
     assert main(["hooks", "install", "--agent", "grok"]) == 0
     tools[:] = ["claude", "grok"]
     assert main(["hooks", "install", "--agent", "claude"]) == 0
-    (repo / ".claude" / "settings.local.json").unlink()
+    assert grok_runs(repo) == sorted(ALL)
+    (repo / CLAUDE_FILE).unlink()
     out = session_start(capsys, "codex")
-    assert out.count("Grok has no cairnkit hooks") == 1
-    assert not (repo / GROK_FILE).exists()
+    assert out.count(GROK_LINE) == 1
+    assert own(repo) == ONLY_COMPACTION
 
 
 def test_claude_in_this_checkout_leaves_grok_in_the_other(tools, repo, capsys):
@@ -549,10 +591,8 @@ def test_claude_in_this_checkout_leaves_grok_in_the_other(tools, repo, capsys):
         find_project(), "auto", False, True, None, None, quiet=True, this_checkout=True
     )
     assert code == 0
-    assert (repo / ".claude" / "settings.local.json").is_file()
-    assert not (repo / GROK_FILE).exists()
-    assert not (other / ".claude" / "settings.local.json").exists()
-    assert (other / GROK_FILE).is_file()
+    assert (repo / CLAUDE_FILE).is_file() and own(repo) == ONLY_COMPACTION
+    assert not (other / CLAUDE_FILE).exists() and own(other) == ALL
 
 
 def test_a_tracked_claude_file_does_not_remove_grok(tools, repo, capsys):
@@ -581,10 +621,7 @@ def test_the_quiet_path_runs_no_program(tools, repo, monkeypatch):
     hooks_cmd.connect_new_tools(project, None)
 
 
-# --- Grok runs one hook file in each worktree -------------------------------------------
-
-CLAUDE_FILE = ".claude/settings.local.json"
-GROK_LINE = "Grok has no cairnkit hooks"
+# --- Grok runs each hook, and once where that is sure -----------------------------------
 
 
 def record(repo, *names):
@@ -602,7 +639,10 @@ def hook_files(checkout):
 
 def write_extra_grok(*checkouts):
     """As `memory hooks install --agent grok` of 0.4.0 to 0.5.1 did beside Claude's file."""
-    adapters.apply(find_project(), "grok", True, False, checkouts=list(checkouts))
+    for checkout in checkouts:
+        (checkout / GROK_FILE).parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(adapters.ADAPTERS["grok"].add({}), indent=2) + "\n"
+        (checkout / GROK_FILE).write_text(text)
 
 
 def second_checkout(repo, *connected):
@@ -622,20 +662,44 @@ def session_in(checkout, capsys, monkeypatch, agent="codex"):
 
 
 @pytest.mark.parametrize("seen", [("claude", "grok"), ("claude", "grok-covered"), ("claude",)])
-def test_a_session_removes_the_extra_grok_file_in_each_checkout(tools, repo, capsys, seen):
+def test_a_session_names_the_double_once_in_each_checkout(tools, repo, capsys, monkeypatch, seen):
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
     other = second_checkout(repo, "claude")
     write_extra_grok(repo, other)
     record(repo, *seen)
-    assert hook_files(repo) == hook_files(other) == [CLAUDE_FILE, GROK_FILE]
-    out = session_start(capsys)
-    assert hook_files(repo) == hook_files(other) == [CLAUDE_FILE]
-    assert not (repo / ".grok").exists() and not (other / ".grok").exists()
-    assert GROK_LINE not in out
+    before = (repo / GROK_FILE).read_bytes()
+    for checkout in (repo, other):
+        out = session_in(checkout, capsys, monkeypatch)
+        assert out.count(TWICE_LINE) == 1 and GROK_LINE not in out
+        assert CLAUDE_FILE in out and GROK_FILE in out
+        assert "`memory hooks install --agent grok`" in out
+        assert TWICE_LINE not in session_in(checkout, capsys, monkeypatch)
+    assert (repo / GROK_FILE).read_bytes() == (other / GROK_FILE).read_bytes() == before
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    for checkout in (repo, other):
+        assert grok_runs(checkout) == sorted(ALL)
+        out = session_in(checkout, capsys, monkeypatch)
+        assert TWICE_LINE not in out and GROK_LINE not in out
 
 
-def test_a_session_takes_only_our_part_of_the_extra_grok_file(tools, repo, capsys):
+def test_a_settled_double_that_comes_back_is_named_again(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    assert TWICE_LINE in session_start(capsys)
+    assert main(["hooks", "install"]) == 0
+    write_extra_grok(repo)
+    assert session_start(capsys).count(TWICE_LINE) == 1
+
+
+def test_no_line_about_a_double_where_grok_is_not_on_the_machine(tools, repo, capsys):
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    assert TWICE_LINE not in session_start(capsys)
+
+
+def test_an_install_takes_only_our_part_of_the_extra_grok_file(tools, repo, capsys):
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
     write_extra_grok(repo)
@@ -646,7 +710,11 @@ def test_a_session_takes_only_our_part_of_the_extra_grok_file(tools, repo, capsy
     data["note"] = "kept"
     path.write_text(json.dumps(data))
     session_start(capsys)
-    assert json.loads(path.read_text()) == {"hooks": {"Stop": [{"hooks": [mine]}]}, "note": "kept"}
+    assert json.loads(path.read_text()) == data
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    after = json.loads(path.read_text())
+    assert after["note"] == "kept" and after["hooks"]["Stop"] == [{"hooks": [mine]}]
+    assert set(after["hooks"]) == {"Stop", "PostCompact"}
     before = path.read_bytes()
     session_start(capsys)
     assert path.read_bytes() == before
@@ -662,41 +730,256 @@ def without_start(text):
     return json.dumps(data)
 
 
-@pytest.mark.parametrize("change", [other_python, without_start, lambda text: text + "}"])
-@pytest.mark.parametrize("command", [None, "grok", "auto"])
-def test_the_grok_file_stays_when_claudes_file_may_not_do_its_work(
-    tools, repo, capsys, change, command
+def narrowed_start(text):
+    """The matcher of 0.3.1 to 0.5.1. Grok starts a session as `new` or `load`."""
+    return text.replace("startup|resume|clear|compact|new|load", "startup|resume|clear|compact")
+
+
+def parked(text):
+    return text.replace('"hooks": {', '"hooks_off": {', 1)
+
+
+@pytest.mark.parametrize(
+    ("change", "only"),
+    [
+        (other_python, ALL),
+        (lambda text: text + "}", ALL),
+        (parked, ALL),
+        (without_start, {"SessionStart", "PostCompact"}),
+        (narrowed_start, {"SessionStart", "PostCompact"}),
+    ],
+    ids=["other python", "broken", "parked", "no start", "narrowed start"],
+)
+def test_grok_keeps_each_hook_that_claudes_file_does_not_surely_run(
+    tools, repo, capsys, change, only
 ):
-    """A Python that is not this one, a hook that is not there, or a file that nothing can read."""
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
     write_extra_grok(repo)
     claude, grok = repo / CLAUDE_FILE, repo / GROK_FILE
-    claude.write_text(change(claude.read_text()))
+    text = change(claude.read_text())
+    assert text != claude.read_text()
+    claude.write_text(text)
     git(repo, "add", "-f", CLAUDE_FILE)  # so no install puts it right
     before = grok.read_bytes()
-    session_start(capsys)
-    if command:
-        assert main(["hooks", "install", "--agent", command]) == 0
-        out = capsys.readouterr().out
-        assert "Not connected: grok" not in out and "removes the extra" not in out
-        assert command != "grok" or f"note {claude}" in out or "Grok's own file stays" in out
+    out = session_start(capsys)
     assert grok.read_bytes() == before
+    assert (TWICE_LINE in out) == (only != ALL)
+    for agent in ("claude", "grok", "auto"):
+        assert main(["hooks", "install", "--agent", agent]) == 0
+        assert own(repo) == only
+        assert "Not connected: grok" not in capsys.readouterr().out
+    assert TWICE_LINE not in session_start(capsys)
 
 
-def test_a_dry_run_names_the_extra_grok_file_and_changes_nothing(tools, repo, capsys):
+def off_in_config(repo, home, monkeypatch):
+    (home / ".grok/config.toml").write_text("[compat.claude]\nhooks = false\n")
+
+
+def off_by_import(repo, home, monkeypatch):
+    (home / ".grok/config.toml").write_text("[claude_compat]\nimported = true\n")
+
+
+def off_in_a_config_that_nobody_can_read(repo, home, monkeypatch):
+    (home / ".grok/config.toml").write_text("[compat.claude\n")
+
+
+def off_in_a_managed_config(repo, home, monkeypatch):
+    (home / ".grok/managed_config.toml").write_text("[compat.claude]\nhooks = false\n")
+
+
+def off_in_groks_other_home(repo, home, monkeypatch):
+    (home / "moved").mkdir()
+    (home / "moved/config.toml").write_text("[compat.claude]\nhooks = false\n")
+    monkeypatch.setenv("GROK_HOME", str(home / "moved"))
+
+
+def off_by_variable(repo, home, monkeypatch):
+    monkeypatch.setenv("GROK_CLAUDE_HOOKS_ENABLED", "0")
+
+
+def off_in_groks_list(repo, home, monkeypatch):
+    (home / ".grok/disabled-hooks").write_text("settings.local:session_start:0\n")
+
+
+def off_in_claudes_file(repo, home, monkeypatch):
+    path = repo / CLAUDE_FILE
+    data = json.loads(path.read_text()) if path.exists() else {}
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({**data, "disableAllHooks": True}))
+
+
+def off_in_claudes_shared_file(repo, home, monkeypatch):
+    (repo / ".claude").mkdir(exist_ok=True)
+    (repo / ".claude/settings.json").write_text('{"disableAllHooks": true}')
+
+
+def off_in_claudes_home(repo, home, monkeypatch):
+    (home / ".claude").mkdir(exist_ok=True)
+    (home / ".claude/settings.json").write_text('{"disableAllHooks": true}')
+
+
+SWITCHES = [
+    off_in_config,
+    off_by_import,
+    off_in_a_config_that_nobody_can_read,
+    off_in_a_managed_config,
+    off_in_groks_other_home,
+    off_by_variable,
+    off_in_groks_list,
+    off_in_claudes_file,
+    off_in_claudes_shared_file,
+    off_in_claudes_home,
+]
+
+
+@pytest.fixture
+def grok_home():
+    home = Path(os.environ["HOME"])
+    (home / ".grok").mkdir(parents=True, exist_ok=True)
+    return home
+
+
+@pytest.mark.parametrize("switch", SWITCHES)
+def test_grok_keeps_its_whole_file_when_claudes_hooks_may_be_off_for_it(
+    tools, repo, grok_home, capsys, monkeypatch, switch
+):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    before = (repo / GROK_FILE).read_bytes()
+    switch(repo, grok_home, monkeypatch)
+    out = session_start(capsys)
+    assert TWICE_LINE not in out and GROK_LINE not in out
+    for agent in ("claude", "grok", "auto"):
+        assert main(["hooks", "install", "--agent", agent]) == 0
+        out = capsys.readouterr().out
+        assert "may not run" in out and "no longer holds" not in out
+    assert (repo / GROK_FILE).read_bytes() == before
+
+
+@pytest.mark.parametrize("switch", SWITCHES)
+def test_grok_gets_its_whole_file_when_claudes_hooks_may_be_off_for_it(
+    tools, repo, grok_home, capsys, monkeypatch, switch
+):
+    tools[:] = ["claude", "grok"]
+    switch(repo, grok_home, monkeypatch)
+    assert main(["init"]) == 0
+    assert own(repo) == ALL
+    assert "may not run" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text", ["[compat.claude]\nhooks = true\n", "[ui]\ntheme = 'dark'\n"])
+def test_a_grok_config_that_keeps_claudes_hooks_on_changes_nothing(
+    tools, repo, grok_home, capsys, text
+):
+    (grok_home / ".grok/config.toml").write_text(text)
+    (grok_home / ".grok/disabled-hooks").write_text("# settings\nlint:stop:0\n")
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    assert grok_runs(repo) == sorted(ALL)
+    write_extra_grok(repo)
+    assert TWICE_LINE in session_start(capsys)
+
+
+def add_to_line(path, event, change):
+    """A person puts something of theirs into our line for this event."""
+    data = json.loads(path.read_text())
+    [handler] = data["hooks"][event][0]["hooks"]
+    handler["command"] = change(handler["command"])
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    return handler["command"]
+
+
+def commands(path, event):
+    return adapters._commands(json.loads(path.read_text())["hooks"].get(event))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [lambda line: f"{line}; echo done", lambda line: f"cd sub && {line}"],
+    ids=["after", "before"],
+)
+@pytest.mark.parametrize(
+    ("name", "event"), [("claude", "Stop"), ("grok", "Stop"), ("codex", "Stop")]
+)
+def test_a_line_that_a_person_added_to_stays(tools, repo, capsys, name, event, change):
+    tools[:] = [name]
+    assert main(["init"]) == 0
+    path = repo / adapters.ADAPTERS[name].rel
+    line = add_to_line(path, event, change)
+    capsys.readouterr()
+    for command in (["hooks", "install", "--agent", name], ["init", "--refresh"]):
+        assert main(command) == 0
+        assert commands(path, event) == [line]  # and no second line that runs the hook again
+        assert len(commands(path, "SessionStart")) == 1
+    out = capsys.readouterr().out
+    assert f"note {path}" in out and line in out
+    assert main(["hooks", "uninstall"]) == 0
+    assert line in capsys.readouterr().out
+    assert commands(path, event) == [line] and not commands(path, "SessionStart")
+    before = path.read_bytes()
+    assert main(["init", "--refresh"]) == 0
+    session_start(capsys, "generic")
+    assert path.read_bytes() == before  # nothing comes back after an uninstall
+
+
+def test_a_changed_line_in_the_extra_grok_file_stays_at_an_install(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    line = add_to_line(repo / GROK_FILE, "Stop", lambda line: f"{line}; echo done")
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert line in capsys.readouterr().out
+    assert own(repo) == {"Stop", "PostCompact"}
+    assert commands(repo / GROK_FILE, "Stop") == [line]
+    assert TWICE_LINE not in session_start(capsys)  # the command cannot settle that one
+
+
+def test_grok_gets_no_file_beside_a_claude_line_that_can_load_another_memory(tools, repo, capsys):
+    assert main(["init"]) == 0
+    line = add_to_line(repo / CLAUDE_FILE, "SessionStart", lambda line: f"MEMORY_DIR=/other {line}")
+    tools[:] = ["claude", "grok"]
+    session_start(capsys)
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    out = capsys.readouterr().out
+    assert f"skip grok: it runs the hooks in {repo / CLAUDE_FILE}" in out
+    assert not (repo / GROK_FILE).exists()
+    assert commands(repo / CLAUDE_FILE, "SessionStart") == [line]
+
+
+def test_a_refresh_keeps_one_of_each_hook(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    assert main(["init", "--refresh"]) == 0
+    assert grok_runs(repo) == sorted(ALL)
+
+
+def test_a_refresh_gives_grok_its_hooks_back_when_claudes_file_is_gone(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    (repo / CLAUDE_FILE).unlink()
+    assert main(["init", "--refresh"]) == 0
+    assert own(repo) == ALL
+
+
+def test_a_dry_run_names_what_the_grok_file_loses_and_changes_nothing(tools, repo, capsys):
     tools[:] = ["grok"]
     assert main(["init"]) == 0
+    before = (repo / GROK_FILE).read_bytes()
     capsys.readouterr()
     assert main(["hooks", "install", "--agent", "claude", "--dry-run"]) == 0
-    assert f"would remove {repo / GROK_FILE}" in capsys.readouterr().out
-    assert hook_files(repo) == [GROK_FILE]
+    out = capsys.readouterr().out
+    assert f"would write {repo / GROK_FILE}" in out and "no longer holds" in out
+    assert hook_files(repo) == [GROK_FILE] and (repo / GROK_FILE).read_bytes() == before
     assert main(["hooks", "install", "--agent", "claude"]) == 0
-    assert f"remove {repo / GROK_FILE}" in capsys.readouterr().out
-    assert hook_files(repo) == [CLAUDE_FILE]
+    out = capsys.readouterr().out
+    assert f"write {repo / GROK_FILE}" in out and "no longer holds" in out
+    assert grok_runs(repo) == sorted(ALL)
 
 
-def test_a_session_removes_the_extra_grok_file_in_a_folder_without_git(
+def test_a_double_in_a_folder_without_git_is_named_and_settled(
     tools, tmp_path, capsys, monkeypatch
 ):
     folder = tmp_path / "plain"
@@ -705,13 +988,16 @@ def test_a_session_removes_the_extra_grok_file_in_a_folder_without_git(
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
     write_extra_grok(folder)
-    session_start(capsys)
-    assert hook_files(folder) == [CLAUDE_FILE]
+    assert session_start(capsys).count(TWICE_LINE) == 1
+    assert own(folder) == ALL
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert grok_runs(folder) == sorted(ALL)
 
 
-def test_a_session_leaves_an_extra_grok_file_that_git_tracks_or_a_link_reaches(
-    tools, repo, tmp_path, capsys
+def test_no_line_about_a_double_that_no_command_can_settle(
+    tools, repo, tmp_path, capsys, monkeypatch
 ):
+    """Git tracks one Grok file, and a link leads to the other."""
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
     other = second_checkout(repo, "claude")
@@ -720,28 +1006,32 @@ def test_a_session_leaves_an_extra_grok_file_that_git_tracks_or_a_link_reaches(
     (other / ".grok").rename(tmp_path / "elsewhere")
     (other / ".grok").symlink_to(tmp_path / "elsewhere")
     before = (repo / GROK_FILE).read_bytes()
-    session_start(capsys)
+    assert TWICE_LINE not in session_in(repo, capsys, monkeypatch)
+    assert TWICE_LINE not in session_in(other, capsys, monkeypatch)
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
     assert (repo / GROK_FILE).read_bytes() == (other / GROK_FILE).read_bytes() == before
 
 
-def test_one_bad_checkout_does_not_keep_the_extra_file_of_another(tools, repo, capsys):
-    tools[:] = ["claude", "grok"]
-    assert main(["init"]) == 0
-    other = second_checkout(repo, "claude")
-    write_extra_grok(repo, other)
-    data = json.loads((repo / GROK_FILE).read_text())
-    data["hooks"]["Stop"] = {"moved": data["hooks"]["Stop"]}  # a form that only its owner knows
-    (repo / GROK_FILE).write_text(json.dumps(data))
-    session_start(capsys)
-    assert json.loads((repo / GROK_FILE).read_text()) == data
-    assert hook_files(other) == [CLAUDE_FILE]
-
-
-def test_a_new_worktree_gets_one_hook_file_when_the_main_checkout_has_both(tools, repo, capsys):
+def test_an_install_leaves_a_grok_file_in_a_form_that_only_its_owner_knows(tools, repo, capsys):
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
     write_extra_grok(repo)
-    assert hook_files(add_worktree(repo, "other")) == [CLAUDE_FILE]
+    data = json.loads((repo / GROK_FILE).read_text())
+    data["hooks"]["Stop"] = {"moved": data["hooks"]["Stop"]}
+    (repo / GROK_FILE).write_text(json.dumps(data))
+    assert TWICE_LINE not in session_start(capsys)
+    assert main(["hooks", "install", "--agent", "grok"]) == 1
+    assert "skip grok" in capsys.readouterr().out
+    assert json.loads((repo / GROK_FILE).read_text()) == data
+
+
+def test_a_new_worktree_runs_each_hook_once_when_the_main_checkout_has_both(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    other = add_worktree(repo, "other")
+    assert grok_runs(other) == sorted(ALL) and own(other) == ONLY_COMPACTION
+    assert git(other, "status", "--porcelain") == ""
 
 
 def test_a_new_worktree_gets_the_grok_file_when_only_grok_is_connected(tools, repo, capsys):
@@ -767,13 +1057,14 @@ def worktree_of_a_branch_with_claudes_file(repo, text):
     return add
 
 
-def test_a_new_worktree_whose_branch_holds_our_claude_hooks_gets_no_grok_file(tools, repo):
+def test_a_new_worktree_whose_branch_holds_our_claude_hooks_runs_each_once(tools, repo):
     ours = json.dumps(adapters.ADAPTERS["claude"].add({}))
     add = worktree_of_a_branch_with_claudes_file(repo, ours)
     tools[:] = ["grok"]
     assert main(["init"]) == 0
-    assert hook_files(add()) == [CLAUDE_FILE]
-    assert hook_files(repo) == [GROK_FILE]
+    other = add()
+    assert grok_runs(other) == sorted(ALL) and own(other) == ONLY_COMPACTION
+    assert own(repo) == ALL
 
 
 def test_a_new_worktree_whose_branch_holds_another_claude_file_gets_groks(tools, repo):
@@ -784,13 +1075,14 @@ def test_a_new_worktree_whose_branch_holds_another_claude_file_gets_groks(tools,
     assert hook_files(add()) == [GROK_FILE]
 
 
-def test_new_grok_gets_its_file_only_in_the_worktree_without_claudes(tools, repo, capsys):
+def test_new_grok_gets_its_whole_file_only_in_the_worktree_without_claudes(tools, repo, capsys):
     assert main(["init"]) == 0
     other = second_checkout(repo)
     tools.append("grok")
     out = session_start(capsys)
-    assert hook_files(repo) == [CLAUDE_FILE] and hook_files(other) == [GROK_FILE]
-    assert GROK_LINE not in out
+    assert own(repo) == ONLY_COMPACTION and own(other) == ALL
+    assert grok_runs(repo) == grok_runs(other) == sorted(ALL)
+    assert GROK_LINE not in out and TWICE_LINE not in out
 
 
 def test_a_worktree_where_grok_has_no_hooks_says_so_once(tools, repo, capsys, monkeypatch):
@@ -801,8 +1093,11 @@ def test_a_worktree_where_grok_has_no_hooks_says_so_once(tools, repo, capsys, mo
     assert session_in(other, capsys, monkeypatch).count(GROK_LINE) == 1
     assert hook_files(other) == []  # a file that went is not written again unasked
     assert GROK_LINE not in session_in(other, capsys, monkeypatch)
+    (repo / CLAUDE_FILE).unlink()  # the line in one checkout does not silence the other
+    assert session_in(repo, capsys, monkeypatch).count(GROK_LINE) == 1
+    assert GROK_LINE not in session_in(repo, capsys, monkeypatch)
     assert main(["hooks", "install", "--agent", "grok"]) == 0
-    assert hook_files(repo) == [CLAUDE_FILE] and hook_files(other) == [GROK_FILE]
+    assert own(repo) == own(other) == ALL
 
 
 @pytest.mark.parametrize("agent", ["codex", "pi", "opencode", "generic"])
@@ -835,9 +1130,10 @@ def test_a_plain_install_that_connects_grok_lets_the_line_show_again(tools, repo
     assert GROK_LINE in session_start(capsys, "codex")
     tools[:] = later
     assert main(["hooks", "install"]) == 0
-    [rel] = hook_files(repo)
+    assert grok_runs(repo) == sorted(ALL)
     assert GROK_LINE not in session_start(capsys, "codex")
-    (repo / rel).unlink()
+    for rel in hook_files(repo):
+        (repo / rel).unlink()
     assert session_start(capsys, "codex").count(GROK_LINE) == 1
     assert hook_files(repo) == []
 
@@ -850,17 +1146,6 @@ def test_a_plain_install_connects_a_grok_that_was_left_out(tools, repo, capsys):
     assert hook_files(repo) == [GROK_FILE]
     (repo / GROK_FILE).unlink()
     assert session_start(capsys, "codex").count(GROK_LINE) == 1
-
-
-def test_a_plain_install_that_leaves_grok_out_does_not_repeat_the_line(tools, repo, capsys):
-    (repo / ".claude").mkdir()
-    (repo / CLAUDE_FILE).write_text("{}\n")
-    git(repo, "add", "-f", CLAUDE_FILE)
-    tools[:] = ["claude", "grok"]
-    assert main(["init"]) == 0
-    assert GROK_LINE in session_start(capsys, "codex")
-    assert main(["hooks", "install"]) == 0
-    assert GROK_LINE not in session_start(capsys, "codex")
 
 
 @pytest.mark.parametrize(
@@ -884,4 +1169,28 @@ def test_the_record_of_an_older_version_still_works(tools, repo, capsys, seen, t
     tools.append("cursor")
     assert GROK_LINE not in session_start(capsys, "codex")
     assert (repo / ".cursor" / "hooks.json").is_file()
+    assert hook_files(repo) == []
+
+
+def test_a_session_after_0_6_0_changes_no_file_and_an_install_adds_the_compaction(
+    tools, repo, capsys
+):
+    """0.6.0 left Grok on Claude's file and wrote no file for it."""
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    (repo / GROK_FILE).unlink()
+    record(repo, "claude", "grok-covered")
+    out = session_start(capsys)
+    assert hook_files(repo) == [CLAUDE_FILE]
+    assert GROK_LINE not in out and TWICE_LINE not in out
+    assert main(["hooks", "install"]) == 0
+    assert grok_runs(repo) == sorted(ALL)
+
+
+def test_nothing_comes_back_for_grok_after_an_uninstall(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    assert main(["hooks", "uninstall"]) == 0
+    session_start(capsys, "codex")
+    assert main(["init", "--refresh"]) == 0
     assert hook_files(repo) == []
