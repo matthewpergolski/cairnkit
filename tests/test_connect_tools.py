@@ -1075,13 +1075,33 @@ def test_a_setting_that_nobody_can_read_does_not_give_grok_a_second_memory(
     assert "it has no cairnkit hook for" in out and "it holds all hooks" not in out
 
 
-def test_a_changed_line_in_claudes_shared_file_counts_too(notes, repo, capsys):
-    line = json.loads((repo / CLAUDE_FILE).read_text())["hooks"]["SessionStart"][0]
-    line["hooks"][0]["command"] = "cd /other && " + line["hooks"][0]["command"]
-    (repo / ".claude/settings.json").write_text(json.dumps({"hooks": {"SessionStart": [line]}}))
-    assert main(["hooks", "install", "--agent", "grok"]) == 0
-    assert "SessionStart" in capsys.readouterr().out
-    assert not (repo / GROK_FILE).exists()
+def test_grok_keeps_its_hooks_beside_a_shared_claude_file_that_does_not_work_here(
+    tools, repo, capsys, monkeypatch
+):
+    """Git tracks a teammate's `.claude/settings.json`. Its lines start a program that is not here,
+    and the person connected only Grok."""
+    text = json.dumps(adapters.ADAPTERS["claude"].add({})).replace(
+        sys.executable, "/home/mate/bin/uv run python"
+    )
+    shared = repo / ".claude/settings.json"
+    shared.parent.mkdir()
+    shared.write_text(text)
+    git(repo, "add", "-f", ".claude/settings.json")
+    git(repo, "commit", "-qm", "share the settings")
+    tools[:] = ["grok"]
+    assert main(["init"]) == 0
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
+    assert main(["add", "The fact of this project.", *add]) == 0
+    assert own(repo) == ALL
+    before = (repo / GROK_FILE).read_bytes()
+    for command in (["hooks", "install", "--agent", "grok"], ["init", "--refresh"]):
+        capsys.readouterr()
+        assert main(command) == 0
+        assert "it has no cairnkit hook for" not in capsys.readouterr().out
+        assert own(repo) == ALL and (repo / GROK_FILE).read_bytes() == before
+    seen = grok_reads(repo, monkeypatch, capsys, *GROK_SESSION)
+    assert seen.count("The fact of this project.") == 2  # after the start and the compaction
+    assert shared.read_text() == text
 
 
 @pytest.mark.parametrize("path", ["--path /other", "--path=/other"])
