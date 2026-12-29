@@ -44,7 +44,6 @@ _COUNTS = re.compile(r"(?i)\bCounts\b")
 _NOT_A_BLOCKER = re.compile(r"(?i)\b(?:not a|no)\s+blocker\b")
 _DISPOSITION_CLOSE = re.compile(r"(?i)\b(?:fixed|rejected)\b")
 _DISPOSITION_ANY = re.compile(r"(?i)\b(?:fixed|accepted|rejected)\b")
-_SHA = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
 _BEGIN = re.compile(r"<!--\s*CURSOR_AGENT_PR_BODY_BEGIN\s*-->", re.I)
 _END = re.compile(r"<!--\s*CURSOR_AGENT_PR_BODY_END\s*-->", re.I)
 

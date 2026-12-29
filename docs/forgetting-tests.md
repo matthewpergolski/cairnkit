@@ -165,9 +165,10 @@ better for agents. The owner can reverse it. It is not in the list of accepted r
 
 ## Results: the same facts, only the clock moves
 
-`benchmarks/forgetting/clockcheck.py` measures the share of needed facts after a gap with no
-writes. The 0.3.1 load falls when `STALE_DAYS = 90` removes facts from its folds. With no folding,
-the score does not change. The recency term only orders facts, so it is not a hidden age limit.
+`benchmarks/forgetting/clockcheck.py`, at the tag `forgetting-tests-2026-10`, measures the share
+of needed facts after a gap with no writes. The 0.3.1 load falls when `STALE_DAYS = 90` removes
+facts from its folds. With no folding, the score does not change. The recency term only orders
+facts, so it is not a hidden age limit.
 
 | Gap in days | 14 | 30 | 60 | 90 | 120 | 365 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -243,8 +244,9 @@ Each item was reproduced by hand against 0.3.1 after real agents reported it:
 
 - A second run of the harness gave the same result in all 660 rows, in 46 seconds.
 - `fixture_replay.py` and `clockcheck.py` were run again and gave the numbers on this page.
-- These numbers come from commit `2326ea0`. Later commits remove folding, so the folding
-  rows run only at that commit.
+- These numbers come from commit `2326ea0`, which has the tag `forgetting-tests-2026-10`. Later
+  commits remove folding, so the folding rows and these two scripts run only at that tag. To run
+  them, see [the benchmark README](../benchmarks/README.md#forgetting-benchmark).
 
 ## Tests after this record
 
