@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory repair` settles more damaged lines. It and a purge print or copy no value that looks like a secret.
 - `memory search` works when a change record has an empty reason.
 - `AUTO_TIDY = "off"` in capital letters now turns the automatic tidy off, and `memory check` names the right key.
+- `memory migrate` now finds the points of a note that begins with a `---` line, and the points after a code block that shows another fence.
 
 ## [0.6.0] - 2026-12-28
 
