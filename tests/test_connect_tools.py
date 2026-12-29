@@ -253,10 +253,9 @@ def test_grok_keeps_its_file_when_claude_arrives(tools, repo, capsys):
     assert main(["init"]) == 0
     before = (repo / GROK_FILE).read_bytes()
     tools[:] = ["claude", "grok"]
-    out = session_start(capsys, "grok")
+    out = session_start(capsys, "codex")  # Grok itself gets the text at its first tool result
     assert (repo / GROK_FILE).read_bytes() == before
     assert set(grok_runs(repo)) == ALL and own(repo) == ALL
-    out += session_start(capsys, "codex")
     assert out.count(TWICE_LINE) == 1
     assert main(["hooks", "install", "--agent", "grok"]) == 0
     assert grok_runs(repo) == sorted(ALL)
