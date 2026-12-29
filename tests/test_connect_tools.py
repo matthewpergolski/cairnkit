@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +15,7 @@ from conftest import add_worktree, git
 
 from cairnkit import adapters, hooks_cmd
 from cairnkit.cli import main
-from cairnkit.paths import find_project
+from cairnkit.paths import find_project, resolve_memory_dir
 
 TRUST = " /hooks"
 TODAY = "2026-11-01T12:00:00+00:00"
@@ -48,6 +50,7 @@ ALL = {
     "SubagentStart",
     "PostCompact",
 }
+CLAUDE_EVENTS = sorted(ALL - {"PostCompact"})
 ONLY_COMPACTION = {"PostCompact"}  # Claude Code's file has no hook that Grok runs then
 
 
@@ -935,16 +938,172 @@ def test_a_changed_line_in_the_extra_grok_file_stays_at_an_install(tools, repo, 
     assert TWICE_LINE not in session_start(capsys)  # the command cannot settle that one
 
 
-def test_grok_gets_no_file_beside_a_claude_line_that_can_load_another_memory(tools, repo, capsys):
-    assert main(["init"]) == 0
-    line = add_to_line(repo / CLAUDE_FILE, "SessionStart", lambda line: f"MEMORY_DIR=/other {line}")
+@pytest.fixture
+def notes(tools, repo, tmp_path, monkeypatch):
+    """This project has a memory with one fact. Return the memory of another project."""
+    add = ["--area", "x", "--basis", "seen", "--source", "session:1"]
     tools[:] = ["claude", "grok"]
-    session_start(capsys)
+    assert main(["init"]) == 0
+    assert main(["add", "The fact of this project.", *add]) == 0
+    folder = tmp_path / "other project"
+    folder.mkdir()
+    with monkeypatch.context() as there:
+        there.chdir(folder)
+        assert main(["init", "--no-hooks"]) == 0
+        assert main(["add", "The fact of the other project.", *add]) == 0
+        return resolve_memory_dir(find_project(), None)[0]
+
+
+def grok_reads(checkout, monkeypatch, capsys, *run):
+    """The memory that each hook line gives a Grok session here, as text. `run` is the events."""
+    found = ""
+    monkeypatch.setenv("GROK_HOOK_EVENT", "x")
+    for event in run:
+        for rel in (CLAUDE_FILE, GROK_FILE):
+            path = checkout / rel
+            for line in commands(path, event) if path.exists() else []:
+                with monkeypatch.context() as there:
+                    if "MEMORY_DIR=" in line:
+                        there.setenv("MEMORY_DIR", shlex.split(line)[0].partition("=")[2])
+                    payload = {"session_id": "s", "source": "new", "tool_name": "Read"}
+                    there.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+                    capsys.readouterr()
+                    words = shlex.split(line.partition(";")[0])
+                    assert main(words[words.index("hook") :]) == 0
+                    found += capsys.readouterr().out
+    monkeypatch.delenv("GROK_HOOK_EVENT")
+    return found
+
+
+GROK_SESSION = ("SessionStart", "PostToolUse", "PostCompact", "PostToolUse", "Stop")
+
+
+@pytest.mark.parametrize("changed", [CLAUDE_EVENTS, ["SessionStart"]], ids=["all", "start"])
+@pytest.mark.parametrize(
+    "command",
+    [["hooks", "install"], ["hooks", "install", "--agent", "grok"], ["init", "--refresh"]],
+    ids=["plain", "grok", "refresh"],
+)
+@pytest.mark.parametrize("before", ["small", "whole", "none"])
+def test_a_grok_session_never_loads_two_memories(
+    notes, repo, capsys, monkeypatch, command, before, changed
+):
+    """The person pointed our lines in Claude Code's file at the memory of another project."""
+    if before == "whole":
+        write_extra_grok(repo)
+    elif before == "none":
+        (repo / GROK_FILE).unlink()
+    claude = repo / CLAUDE_FILE
+    for event in changed:
+        add_to_line(claude, event, lambda line: f"MEMORY_DIR={shlex.quote(str(notes))} {line}")
+    text = claude.read_text()
+    capsys.readouterr()
+    assert main(command) == 0
+    out = capsys.readouterr().out
+    seen = grok_reads(repo, monkeypatch, capsys, *GROK_SESSION)
+    assert "The fact of this project." not in seen
+    if len(changed) > 1:
+        assert "The fact of the other project." in seen
+    assert claude.read_text() == text and not (repo / GROK_FILE).exists()
+    if before != "none" or "--refresh" not in command:  # a refresh looks only at files that exist
+        assert "it has no cairnkit hook for" in out and "SessionStart" in out
+        assert "PostCompact" in out and "another memory" in out
+    assert main(command) == 0
+    assert not (repo / GROK_FILE).exists()
+
+
+@pytest.mark.parametrize("changed", [CLAUDE_EVENTS, ["SessionStart"]], ids=["all", "start"])
+def test_a_compaction_loads_no_second_memory_before_any_install(
+    notes, repo, capsys, monkeypatch, changed
+):
+    """Grok's file with the compaction hook was there before the person changed Claude's lines."""
+    for event in changed:
+        pointed = f"MEMORY_DIR={shlex.quote(str(notes))} "
+        add_to_line(repo / CLAUDE_FILE, event, lambda line, pointed=pointed: pointed + line)
+    assert own(repo) == ONLY_COMPACTION
+    seen = grok_reads(repo, monkeypatch, capsys, *GROK_SESSION)
+    assert "The fact of this project." not in seen
+
+
+def test_a_compaction_loads_the_memory_again_when_the_start_is_ours(
+    notes, repo, capsys, monkeypatch
+):
+    add_to_line(repo / CLAUDE_FILE, "Stop", lambda line: f"{line}; echo done")
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    seen = grok_reads(repo, monkeypatch, capsys, *GROK_SESSION)
+    assert seen.count("The fact of this project.") == 2  # after the start and the compaction
+
+
+def test_grok_keeps_the_hooks_that_nobody_changed_in_claudes_file(tools, repo, capsys):
+    """Claude's stop is changed and its prompt hook is gone. Grok needs the second one."""
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    write_extra_grok(repo)
+    line = add_to_line(repo / CLAUDE_FILE, "Stop", lambda line: f"{line}; echo done")
+    data = json.loads((repo / CLAUDE_FILE).read_text())
+    del data["hooks"]["UserPromptSubmit"]
+    (repo / CLAUDE_FILE).write_text(json.dumps(data))
+    git(repo, "add", "-f", CLAUDE_FILE)
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert "it has no cairnkit hook for Stop." in capsys.readouterr().out
+    assert own(repo) == {"UserPromptSubmit", "PostCompact"}  # the start is ours, so its memory is
+    assert commands(repo / CLAUDE_FILE, "Stop") == [line]
+
+
+def test_a_changed_line_that_grok_surely_does_not_run_leaves_grok_its_file(
+    notes, repo, grok_home, capsys
+):
+    add_to_line(repo / CLAUDE_FILE, "SessionStart", lambda line: f"MEMORY_DIR=/other {line}")
+    off_in_config(repo, grok_home, None)
+    capsys.readouterr()
     assert main(["hooks", "install", "--agent", "grok"]) == 0
     out = capsys.readouterr().out
-    assert f"skip grok: it runs the hooks in {repo / CLAUDE_FILE}" in out
+    assert own(repo) == ALL
+    assert "may not run" in out and "another memory" not in out
+
+
+def test_a_setting_that_nobody_can_read_does_not_give_grok_a_second_memory(
+    notes, repo, grok_home, capsys
+):
+    add_to_line(repo / CLAUDE_FILE, "SessionStart", lambda line: f"MEMORY_DIR=/other {line}")
+    off_in_a_config_that_nobody_can_read(repo, grok_home, None)
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert not own(repo) & {"SessionStart", "PostCompact"}
+
+
+def test_a_changed_line_in_claudes_shared_file_counts_too(notes, repo, capsys):
+    line = json.loads((repo / CLAUDE_FILE).read_text())["hooks"]["SessionStart"][0]
+    line["hooks"][0]["command"] = "cd /other && " + line["hooks"][0]["command"]
+    (repo / ".claude/settings.json").write_text(json.dumps({"hooks": {"SessionStart": [line]}}))
+    assert main(["hooks", "install", "--agent", "grok"]) == 0
+    assert "SessionStart" in capsys.readouterr().out
     assert not (repo / GROK_FILE).exists()
-    assert commands(repo / CLAUDE_FILE, "SessionStart") == [line]
+
+
+@pytest.mark.parametrize("path", ["--path /other", "--path=/other"])
+def test_a_cursor_hook_stays_quiet_in_grok_beside_a_claude_line_with_another_memory(
+    notes, repo, capsys, monkeypatch, path
+):
+    """Cursor's own hook here would load the memory of this project too."""
+    add_to_line(
+        repo / CLAUDE_FILE, "SessionStart", lambda line: line.replace(" hook ", f" hook {path} ")
+    )
+    monkeypatch.setenv("GROK_HOOK_EVENT", "x")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": "s"})))
+    capsys.readouterr()
+    assert main(["hook", "session-start", "--agent", "cursor"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_new_worktree_with_a_changed_claude_line_gives_grok_no_second_memory(tools, repo):
+    data = adapters.ADAPTERS["claude"].add({})
+    start = data["hooks"]["SessionStart"][0]["hooks"][0]
+    start["command"] = f"MEMORY_DIR=/other {start['command']}"
+    add = worktree_of_a_branch_with_claudes_file(repo, json.dumps(data))
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    assert not (add() / GROK_FILE).exists()
 
 
 def test_a_refresh_keeps_one_of_each_hook(tools, repo, capsys):
@@ -1193,3 +1352,46 @@ def test_nothing_comes_back_for_grok_after_an_uninstall(tools, repo, capsys):
     session_start(capsys, "codex")
     assert main(["init", "--refresh"]) == 0
     assert hook_files(repo) == []
+
+
+def test_claude_that_cannot_be_connected_names_grok_and_the_next_session_connects_it(
+    tools, repo, capsys
+):
+    """Git tracks the Claude file of a teammate, whose Python is not here."""
+    (repo / ".claude").mkdir()
+    theirs = other_python(json.dumps(adapters.ADAPTERS["claude"].add({})))
+    (repo / CLAUDE_FILE).write_text(theirs)
+    git(repo, "add", "-f", CLAUDE_FILE)
+    tools[:] = ["claude", "grok"]
+    assert main(["init", "--no-hooks"]) == 0
+    for args in (["--dry-run"], []):
+        capsys.readouterr()
+        assert main(["hooks", "install", "--agent", "claude", *args]) == 0
+        out = capsys.readouterr().out
+        assert "Not connected: claude, grok." in out
+        assert "skip grok" in out and "`memory hooks install --agent grok`" in out
+    assert "grok" not in record(repo)
+    session_start(capsys, "codex")
+    assert own(repo) == ALL
+
+
+def test_claude_whose_hooks_grok_does_not_read_names_grok_too(
+    tools, repo, grok_home, capsys, monkeypatch
+):
+    off_in_config(repo, grok_home, monkeypatch)
+    tools[:] = ["claude", "grok"]
+    assert main(["init", "--no-hooks"]) == 0
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    assert "Not connected: grok." in capsys.readouterr().out
+    session_start(capsys, "codex")
+    assert own(repo) == ALL
+
+
+def test_claude_that_grok_runs_too_does_not_name_grok(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init", "--no-hooks"]) == 0
+    capsys.readouterr()
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    assert "Not connected" not in capsys.readouterr().out
+    assert "grok" in record(repo)

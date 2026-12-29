@@ -11,9 +11,9 @@ import subprocess
 import sys
 
 import pytest
-from conftest import git, make_fact, write_facts
+from conftest import add_worktree, git, make_fact, write_facts
 
-from cairnkit import enforcement, githook, refresh
+from cairnkit import adapters, enforcement, githook, refresh
 from cairnkit.cli import main
 from cairnkit.paths import find_project
 
@@ -221,6 +221,47 @@ def test_an_agent_hook_with_a_gone_python_is_named(repo, mem, capsys):
     assert "memory check: ok" not in out
     assert main(["init", "--refresh"]) == 0
     assert GONE not in path.read_text()
+
+
+@pytest.mark.parametrize("every", [False, True], ids=["one line", "each line"])
+@pytest.mark.parametrize("name", ["claude", "codex", "grok"])
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_a_gone_python_in_a_line_that_a_person_changed_is_not_for_a_refresh(
+    repo, mem, capsys, name, every, where
+):
+    """A refresh leaves that line, so the text must not ask for one. It ends when the line does."""
+    checkout = add_worktree(repo, "other") if where == "worktree" else repo
+    assert main(["hooks", "install", "--agent", name]) == 0
+    path = checkout / adapters.ADAPTERS[name].rel
+    data = json.loads(path.read_text())
+    for event in list(data["hooks"]) if every else ["Stop"]:
+        for group in data["hooks"][event]:
+            [handler] = group["hooks"]
+            handler["command"] = handler["command"].replace(sys.executable, GONE) + "; echo done"
+    path.write_text(json.dumps(data))
+    text = path.read_text()
+    for command in (["status"], ["init", "--refresh"], ["load"]):
+        capsys.readouterr()
+        assert main(command) == 0
+    out = capsys.readouterr().out
+    assert f"{path} runs {GONE}" in out and sys.executable in out
+    assert "is gone, so they do nothing" not in out and "It rewrites them in place" not in out
+    assert json.loads(path.read_text()) == json.loads(text)
+    path.write_text(text.replace(GONE, sys.executable))  # what the line asks for
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    assert "is gone" not in capsys.readouterr().out
+
+
+def test_an_old_start_in_a_line_that_a_person_changed_is_not_for_a_refresh(repo, mem, capsys):
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    path = repo / ".claude" / "settings.local.json"
+    data = json.loads(path.read_text())
+    [handler] = data["hooks"]["Stop"][0]["hooks"]
+    handler["command"] = handler["command"].replace(" -P ", " ") + "; echo done"
+    path.write_text(json.dumps(data))
+    assert main(["init", "--refresh"]) == 0
+    assert refresh.repo_line(find_project(), None) is None
 
 
 def test_the_python_line_stays_quiet_when_nothing_is_wrong(repo, mem):
