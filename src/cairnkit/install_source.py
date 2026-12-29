@@ -231,28 +231,15 @@ def _path_at_pin(path: str) -> tuple[str, str | None]:
     return before, after
 
 
-def _protect_userinfo(url: str) -> str:
-    """Percent-encode ``?`` and ``#`` in userinfo so urlsplit keeps the authority."""
+def _take_login(url: str) -> tuple[str, str]:
+    """The URL without its userinfo, and the userinfo as it is written, with its ``@``.
+
+    ``urlsplit`` ends the authority at a ``?`` or ``#``, also at one in a password. Git gets the
+    same characters as the person wrote, because an escape such as ``%23`` can be needed there."""
     scheme, sep, rest = url.partition("://")
-    if not sep:
-        return url
-    slash = rest.find("/")
-    authority = rest if slash < 0 else rest[:slash]
-    tail = "" if slash < 0 else rest[slash:]
-    if "@" not in authority:
-        return url
-    userinfo, _, hostport = authority.rpartition("@")
-    safe = userinfo.replace("?", "%3F").replace("#", "%23")
-    return f"{scheme}://{safe}@{hostport}{tail}"
-
-
-def _restore_userinfo(netloc: str) -> str:
-    """Undo only the userinfo escapes added by ``_protect_userinfo``."""
-    if "@" not in netloc:
-        return netloc
-    userinfo, _, hostport = netloc.rpartition("@")
-    userinfo = userinfo.replace("%3F", "?").replace("%23", "#")
-    return f"{userinfo}@{hostport}"
+    authority, slash, tail = rest.partition("/")
+    login, at, host = authority.rpartition("@")
+    return f"{scheme}{sep}{host}{slash}{tail}", login + at
 
 
 def _split_scp(text: str) -> tuple[str, str | None]:
@@ -291,7 +278,8 @@ def _split_vcs(text: str) -> tuple[str, str | None]:
         return _split_scp(text)
     if "://" not in text:
         return text, None
-    parts = urlsplit(_protect_userinfo(text))
+    bare, login = _take_login(text)
+    parts = urlsplit(bare)
     path, path_pin = _path_at_pin(parts.path)
     query_pin = _query_pin(parts.query)
     fragment = parts.fragment
@@ -303,7 +291,7 @@ def _split_vcs(text: str) -> tuple[str, str | None]:
         pin = unquote(fragment)
     else:
         pin = None
-    clean = urlunsplit((parts.scheme, _restore_userinfo(parts.netloc), path, "", ""))
+    clean = urlunsplit((parts.scheme, login + parts.netloc, path, "", ""))
     return clean, pin
 
 

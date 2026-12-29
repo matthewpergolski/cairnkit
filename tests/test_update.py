@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -1063,6 +1064,21 @@ def _pin(source):
             "https://user:p?ss@github.com/example/cairnkit.git",
             "v0.3.0",
         ),
+        (
+            "git+https://user:p%23ss@github.com/example/cairnkit.git",
+            "https://user:p%23ss@github.com/example/cairnkit.git",
+            None,
+        ),
+        (
+            "git+https://user:p%3Fss@github.com/example/cairnkit.git@v0.3.0",
+            "https://user:p%3Fss@github.com/example/cairnkit.git",
+            "v0.3.0",
+        ),
+        (
+            "git+https://user:p%23?ss@github.com/example/cairnkit.git?rev=v0.3.0",
+            "https://user:p%23?ss@github.com/example/cairnkit.git",
+            "v0.3.0",
+        ),
         (f"git+{CLEAN}#egg=cairnkit", CLEAN, None),
         (f"git+{CLEAN}#subdirectory=src", CLEAN, None),
         (f"git+{CLEAN}?rev=v0.3.0&subdirectory=src", CLEAN, "v0.3.0"),
@@ -1076,9 +1092,7 @@ def test_pin_forms_share_one_clean_remote(raw, clean, pin):
     assert install_source._split_vcs(source.spec) == (source.spec, None)
     assert _pin(source) == pin
     # A label holds no user name or password.
-    shown = clean
-    for secret in ("user:token@", "user:p?ss@", "user:p#ss@"):
-        shown = shown.replace(secret, "***@")
+    shown = re.sub(r"//user:[^@]+@", "//***@", clean)
     assert "user" not in source.label
     if pin:
         assert source.label == f"{shown} @ {pin} (git)"

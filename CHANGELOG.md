@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory skills install pstack --tool NAME` says so when that app is not on the machine, and no longer says `up to date`.
 - An edit to a tracked file with a name such as `café.py` counts as work, so the check at a stop sees it.
 - The daily tidy also runs in a session that is open for more than a day with `auto_tidy = "on"` or `"report"`, not only with `"auto"`.
+- An update from a Git address keeps an encoded character, such as `%23`, in its login part.
 
 ## [0.6.0] - 2026-12-28
 
