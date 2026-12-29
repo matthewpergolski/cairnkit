@@ -12,9 +12,22 @@ if [ "${shard%%/*}" = 1 ]; then
 fi
 # Most tests run side by side, one per processor and 4 at most. Tests marked `alone`
 # depend on real time or on the process list, so they run after that, one at a time.
+# Their folders go away when all tests pass. After a failure, the folders of the failed tests stay.
+# With no template, mktemp on macOS does not read TMPDIR.
+temp="${TMPDIR:-/tmp}"
+temp="$(mktemp -d "${temp%/}/cairnkit-verify.XXXXXX")"
+passed=
+finish() {
+  if [ -z "$passed" ]; then  # not the exit code: it is 0 here when a signal stops the script
+    echo "verify: not all tests passed. Their folders are in $temp" >&2
+  elif ! rm -rf "$temp"; then
+    echo "verify: could not remove $temp" >&2
+  fi
+}
+trap finish EXIT
 side=0 alone=0
-uv run --group dev pytest --shard="$shard" -m "not alone" -n auto --maxprocesses=4 "$@" || side=$?
-uv run --group dev pytest --shard="$shard" -m alone "$@" || alone=$?
+uv run --group dev pytest --shard="$shard" -m "not alone" -n auto --maxprocesses=4 --basetemp="$temp/side" "$@" || side=$?
+uv run --group dev pytest --shard="$shard" -m alone --basetemp="$temp/alone" "$@" || alone=$?
 # Code 5 means that no test matched. One part can be empty when you name the tests to run.
 # Without names, an empty part is a lost check.
 if [ $# -gt 0 ] && [ "$side$alone" != 55 ]; then
@@ -22,4 +35,5 @@ if [ $# -gt 0 ] && [ "$side$alone" != 55 ]; then
   [ "$alone" != 5 ] || alone=0
 fi
 [ "$side" = 0 ] || exit "$side"
-exit "$alone"
+[ "$alone" = 0 ] || exit "$alone"
+passed=yes

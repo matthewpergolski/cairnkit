@@ -167,6 +167,45 @@ def test_verify_fails_when_a_part_fails_or_is_lost(tmp_path, side, alone, args, 
     assert done.stdout.split() == ["run", "run"], "the second part runs after a failure too"
 
 
+def _folder(script: Path, tmp_path: Path, uv: str) -> tuple[str, list[Path]]:
+    """Run a check script with a stand-in for `uv`. Return its messages and what it left."""
+    (tmp_path / "temp").mkdir()
+    fake = tmp_path / "uv"
+    fake.write_text(f"#!/bin/sh\n{uv}\n")
+    fake.chmod(0o755)
+    path = f"{tmp_path}{os.pathsep}{os.environ['PATH']}"
+    env = {**os.environ, "VERIFY_SHARD": "2/2", "PATH": path, "TMPDIR": str(tmp_path / "temp")}
+    done = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+    return done.stderr, list((tmp_path / "temp").iterdir())
+
+
+# A stand-in for a pytest run: it writes a file in the folder that verify.sh gives it.
+RUN = 'for a; do case "$a" in --basetemp=*) mkdir "${a#*=}"; touch "${a#*=}/file";; esac; done\n'
+
+
+def test_verify_removes_its_folder_when_all_tests_pass(tmp_path):
+    probe = RUN + f'echo "$*" >> "{tmp_path}/calls"'
+    said, left = _folder(VERIFY, tmp_path, probe)
+    assert (tmp_path / "calls").read_text().count("--basetemp=") == 2
+    assert (said, left) == ("", [])
+
+
+@pytest.mark.parametrize(
+    ("end", "parts"),
+    [('case "$*" in *"not alone"*) exit 1;; esac', 2), ("kill -TERM $PPID", 1)],
+    ids=["a-test-fails", "the-script-is-stopped"],
+)
+def test_verify_keeps_and_names_its_folder_without_a_pass(tmp_path, end, parts):
+    said, left = _folder(VERIFY, tmp_path, RUN + end)
+    assert len(left) == 1 and str(left[0]) in said
+    assert len(list(left[0].glob("*/file"))) == parts
+
+
+def test_e2e_keeps_and_names_its_folder_when_it_fails(tmp_path):
+    said, left = _folder(E2E, tmp_path, "exit 3")
+    assert len(left) == 1 and str(left[0]) in said
+
+
 REAL_TIME = {"monotonic", "perf_counter", "processes_with_marker", "assert_marker_gone"}
 
 
