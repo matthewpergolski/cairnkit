@@ -213,15 +213,15 @@ def ensure_linked(
     except OSError:
         return None
     repaired = link.is_symlink()
+    before = f" (it led to {os.readlink(link)})" if repaired else ""
     try:
         if repaired:
             link.unlink()
         link.symlink_to(target, target_is_directory=True)
     except OSError:
         return None
-    return (
-        f"memory: {'relinked' if repaired else 'linked'} {clean_path(link)} -> {clean_path(target)}"
-    )
+    done = "relinked" if repaired else "linked"
+    return f"memory: {done} {clean_path(link)} -> {clean_path(target + before)}"
 
 
 def ensure_all_linked(project: Project, flag: str | None = None) -> list[str]:
@@ -387,11 +387,22 @@ def run_init(
             steps.append(f"add {count} rule fact(s) to {memdir / 'facts'}")
             rule_lines = lines
 
+    linked = f"linked as {LINK_NAME}; "
     for checkout, action, _ in plans:
         link = checkout / LINK_NAME
         target = os.path.relpath(memdir, checkout)
         if action == "ok":
             continue
+        if action == "relink" and pointer_tracked(link) is not False:
+            linked = ""
+            say(
+                f"note: git tracks {clean_path(link)}, so the tool does not change it. This "
+                "repo's record names the memory."
+            )
+            continue
+        if action == "relink" and link.exists():
+            old = clean_path(link.resolve())
+            say(f"note: {clean_path(link)} led to {old}. That folder stays as it is.")
         steps.append(f"{action} link {link} -> {target}")
         if dry_run:
             continue
@@ -415,9 +426,7 @@ def run_init(
         say(line)
     if not dry_run:
         state = "ready" if steps else "already set up"
-        say(
-            f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; nothing in git changes)."
-        )
+        say(f"Memory {state}: {clean_path(memdir)} ({linked}nothing in git changes).")
     older_note = f"note: {unproven_note(older, start=False)}" if older else None
     for note in (left_note, older_note, beside_line(project, memdir), owner_line(project, memdir)):
         if note:

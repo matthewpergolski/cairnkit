@@ -13,7 +13,7 @@ import os
 import shutil
 
 import pytest
-from conftest import git, make_fact, write_facts
+from conftest import add_worktree, git, make_fact, write_facts
 
 from cairnkit.cli import main
 from cairnkit.paths import find_project, plain_root, resolve_memory_dir
@@ -71,6 +71,44 @@ def test_a_tracked_link_does_not_choose_the_memory(repo, tmp_path, capsys, monke
     main(["load"])
     out = capsys.readouterr().out
     assert MARKER not in out
+
+
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_init_leaves_a_memory_bank_link_that_git_tracks(repo, capsys, monkeypatch, where):
+    (repo / "own").mkdir()
+    (repo / "own" / "plan.md").write_text("My plan.\n")
+    (repo / "memory-bank").symlink_to("own")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "link")
+    here = repo if where == "main" else add_worktree(repo, "side")
+    monkeypatch.chdir(here)
+    for _ in range(2):
+        capsys.readouterr()
+        assert main(["init", "--no-default-rules"]) == 0
+        out = capsys.readouterr().out
+        assert "git tracks" in out and "linked as" not in out
+        assert os.readlink(here / "memory-bank") == "own"
+        assert git(repo, "status", "--porcelain") == git(here, "status", "--porcelain") == ""
+    assert main(["add", "A note beside the link."]) == 0
+    assert "A note beside the link." in session_start(capsys, monkeypatch)
+
+
+def test_init_names_the_folder_that_an_own_link_led_to(repo, tmp_path, capsys):
+    own = tmp_path / "my notes"
+    own.mkdir()
+    (repo / "memory-bank").symlink_to(own)
+    assert main(["init", "--no-default-rules"]) == 0
+    assert f"memory-bank led to {own}" in capsys.readouterr().out
+    assert own.is_dir()
+    assert main(["init", "--no-default-rules"]) == 0
+    assert "led to" not in capsys.readouterr().out
+
+
+def test_a_load_names_the_place_that_a_broken_link_led_to(repo, mem, tmp_path, capsys):
+    (repo / "memory-bank").unlink()
+    (repo / "memory-bank").symlink_to(tmp_path / "gone")
+    assert main(["load"]) == 0
+    assert f"(it led to {tmp_path / 'gone'})" in capsys.readouterr().out
 
 
 def test_a_tracked_memory_folder_does_not_load(repo, capsys, monkeypatch):
