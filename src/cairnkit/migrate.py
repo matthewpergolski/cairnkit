@@ -463,7 +463,7 @@ def _references(project: Project, memdir: Path, source_dir: Path) -> tuple[list[
         if text is None:
             continue
         named |= named_old_files(text, is_note)
-        new, _count = rewrite_text(text, exists)
+        new = rewrite_text(text, exists)
         found = judgment_items(rel, new, exists, rewritten)
         lines = text.splitlines()
         for item in found:

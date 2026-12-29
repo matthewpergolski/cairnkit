@@ -375,16 +375,10 @@ def _dotted_parts(expr: ast.expr) -> list[str] | None:
 class _Project:
     """The project's Python modules by import name, to give each name its full dotted path."""
 
-    def __init__(self, modules: list[_Module], inv: ProjectInventory):
+    def __init__(self, modules: list[_Module]):
         self.modules: dict[str, _Module] = {}
         for mod in modules:
             self.modules.setdefault(mod.name, mod)
-        self.names = {
-            py.qualname(item.path, item.root)
-            for item in inv.files
-            if item.language is Language.PYTHON
-        }
-        self.names |= {name.rsplit(".", 1)[0] for name in self.names if "." in name}
 
     def canonical(self, dotted: str) -> str:
         """Follow re-exports to the module that defines the name: `events.models.Event` when
@@ -1501,7 +1495,7 @@ class CodeIndex:
 
     def __init__(self, inv: ProjectInventory, shape: Shape):
         self.modules = _modules(inv)
-        self.project = _Project(self.modules, inv)
+        self.project = _Project(self.modules)
         # The Writes of each function and of the functions defined inside it, by each dotted
         # start of the writer's name.
         self.own_writes: dict[str, list[Write]] = {}
@@ -1651,7 +1645,7 @@ def extract(root: Path, inv: ProjectInventory) -> Shape:
     """The shape of the project, from the files the inventory read. A file that cannot be read
     or parsed adds nothing."""
     modules = _modules(inv)
-    project = _Project(modules, inv)
+    project = _Project(modules)
     by_path = {mod.path: mod for mod in modules}
     items: list[Item] = []
 

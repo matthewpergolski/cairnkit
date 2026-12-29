@@ -336,8 +336,3 @@ def test_harness_local_copies_are_written_and_excluded(repo):
     assert git(repo, "status", "--porcelain") == ""
     assert ".cursor/rules" not in git(repo, "status", "--porcelain")
     assert ".pi/" not in git(repo, "status", "--porcelain")
-
-
-def test_opencode_gap_is_documented():
-    assert "OpenCode" in harness_local.OPENCODE_GAP
-    assert "tracked" in harness_local.OPENCODE_GAP.lower()

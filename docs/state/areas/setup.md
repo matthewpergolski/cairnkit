@@ -26,7 +26,7 @@ diagramLinks: {}
 | Module | Imports from other areas |
 |---|---|
 | `candidates` | facts, core |
-| `harness_local` | rules |
+| `harness_local` | none |
 | `init` | load, rules, core |
 | `install_source` | core |
 | `migrate` | hooks, load, facts, rules, trust, core |

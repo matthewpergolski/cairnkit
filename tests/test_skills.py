@@ -893,12 +893,6 @@ def test_the_running_tool_is_unknown_with_no_marker_and_names_both_of_two(monkey
     assert skills.running_tool() == "claude+cursor"
 
 
-def test_the_hook_agent_beats_the_environment(monkeypatch):
-    monkeypatch.setenv("CLAUDECODE", "1")
-    assert skills.running_tool("codex") == "codex"
-    assert skills.running_tool("generic") == "claude"
-
-
 def test_status_by_hand_still_lists_every_tool(world, capsys):
     world.dirs(".codex", ".cursor")
     _, out = run(capsys, "skills", "status")

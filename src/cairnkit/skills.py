@@ -394,13 +394,11 @@ def in_agent_shell() -> bool:
     return any(os.environ.get(name) for name in AGENT_SHELL_MARKERS)
 
 
-def running_tool(agent: str | None = None) -> str | None:
+def running_tool() -> str | None:
     """The agent tool that runs this session, or None when it is not known.
 
-    The hook's `--agent` wins. Any marker means an agent, so the markers of two tools name both.
+    Any marker means an agent, so the markers of two tools name both.
     """
-    if agent in TOOLS:
-        return agent
     found = [t for t, names in MARKERS.items() if any(os.environ.get(n) for n in names)]
     return "+".join(found) or None
 

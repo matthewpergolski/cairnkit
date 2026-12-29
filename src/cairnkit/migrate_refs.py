@@ -97,7 +97,6 @@ URL_RE = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]*://[^\s'\"`<>()]*")
 # `echo` and `printf` up to the end of the command. `$(...)` runs a command, so it stays.
 ECHO_RE = re.compile(r"(?<![\w.-])(?:echo|printf)(?=[^\S\n])(?:[^;&|<>()\n`$]|\$(?!\())*")
 SCRIPT_SUFFIXES = {".py", ".sh", ".mjs", ".js", ".ts"}
-SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".worktrees"}
 MAX_BYTES = 500_000
 MAX_DOCS = 200
 MAX_REFS = 40
@@ -278,19 +277,16 @@ def stray_files(memdir: Path) -> list[str]:
     ]
 
 
-def rewrite_text(text: str, exists: Callable[[str], bool]) -> tuple[str, int]:
-    """Move `memory-bank/REL` to `memory-bank/notes/REL` when `exists(REL)`. Return (text, n)."""
-    count = 0
+def rewrite_text(text: str, exists: Callable[[str], bool]) -> str:
+    """Move `memory-bank/REL` to `memory-bank/notes/REL` when `exists(REL)`."""
 
     def move(match: re.Match) -> str:
-        nonlocal count
         rel = match.group(1)
         if is_new_layout(rel) or not exists(rel):
             return match.group(0)
-        count += 1
         return f"{LINK_NAME}/notes/{rel}"
 
-    return PATH_RE.sub(move, text), count
+    return PATH_RE.sub(move, text)
 
 
 def named_old_files(text: str, is_note: Callable[[str], bool]) -> set[str]:

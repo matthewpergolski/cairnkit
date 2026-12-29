@@ -98,8 +98,6 @@ class Process:
     """A story about files. `subjects()` does not build one. The story file does."""
 
     name: str
-    title: str
-    paths: tuple[str, ...]
     scenarios: tuple[Scenario, ...] = ()
 
 
@@ -125,18 +123,6 @@ class Subject:
         tails = Counter(need.name.rsplit(".", 1)[-1] for need in self.needs)
         return [need for need in self.needs if not any(need.met_by(t, tails) for t in tokens)]
 
-    @property
-    def sources(self) -> tuple[str, ...]:
-        if isinstance(self.origin, Process):
-            return self.origin.paths
-        found = {self.origin.source.path} if hasattr(self.origin, "source") else set()
-        if isinstance(self.origin, StateGroup):
-            found |= {f.source.path for f in self.origin.fields}
-            found |= {w.source.path for w in self.origin.writes}
-        if self.reach:
-            found |= {source.path for _, source in self.reach.functions}
-        return tuple(sorted(found))
-
 
 def process_subject(
     name: str,
@@ -156,7 +142,7 @@ def process_subject(
         needs=tuple(Need(NeedKind.SOURCE, path) for path in paths),
         worth=False,
         score=0,
-        origin=Process(name, title, tuple(paths), tuple(scenarios)),
+        origin=Process(name, tuple(scenarios)),
     )
 
 
