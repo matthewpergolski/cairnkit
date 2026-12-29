@@ -304,6 +304,8 @@ tracked file.
 These stay, and you can remove them by hand:
 
 - the lines `memory-bank` and `.memory-path` in `.git/info/exclude`;
+- in the same file, the line of a private file that still holds text of yours, such as
+  `CLAUDE.local.md` or `.claude/settings.local.json`;
 - tracked hooks in `.githooks/`, a pointer line in `AGENTS.md`, or a block in a global
   `core.hooksPath` folder, that an older version wrote;
 - the `memory-bank` link in each other worktree. Remove it there too;

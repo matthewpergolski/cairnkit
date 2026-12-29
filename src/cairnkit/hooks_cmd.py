@@ -21,7 +21,7 @@ from cairnkit import (
     rules,
     rules_target,
 )
-from cairnkit.ignore import drop_lines, is_tracked
+from cairnkit.ignore import NO_ANSWER, drop_lines, git_tracks, tracked_where_it_is
 from cairnkit.init import can_link, ensure_all_linked, is_linked
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import (
@@ -544,28 +544,49 @@ def _take_back_blocks(project: Project, dry_run: bool) -> list[str]:
     """The rules blocks that `--write-instructions` wrote. A tracked file never changes."""
     memdir, _ = resolve_memory_dir(project)
     steps = []
-    for checkout in project.checkouts:
-        for path in refresh.block_paths(project, memdir):
-            if not path.is_relative_to(checkout):
+    for path in refresh.block_paths(project, memdir):
+        # A worktree can lie in another one. The inner one says whether git tracks the file.
+        around = [c for c in project.checkouts if path.is_relative_to(c)]
+        if not around:
+            continue
+        checkout = max(around, key=lambda c: len(c.parts))
+        where = str(path)
+        tracked = git_tracks(project, path.relative_to(checkout).as_posix(), checkout)
+        if tracked is False and plainfile.through_link(checkout, path):
+            tracked = tracked_where_it_is(path)
+            where += f" leads to {os.path.realpath(path)}, which"
+        if tracked is not False:
+            if not rules_target.holds_block(path):
                 continue
-            if is_tracked(project, path.relative_to(checkout).as_posix(), checkout):
-                continue
-            result = instructions.take_back_block(path, checkout, dry_run)
-            if result == "removed":
-                steps.append(f"remove the rules block from {path}")
-            elif result == "broken":
-                steps.append(f"skip {markers.broken_message(path, 'memory hooks uninstall')}")
-            elif result == "other encoding":
-                steps.append(f"skip {instructions.other_encoding_message(path)}")
+            steps.append(
+                f"note: {where} is tracked by git and holds a cairnkit block. The tool does not "
+                "change a tracked file. To remove the block, take it out by hand."
+                if tracked
+                else f"skip {path}: {NO_ANSWER}. It stays as it is."
+            )
+            continue
+        result = instructions.take_back_block(path, checkout, dry_run)
+        if result == "removed":
+            steps.append(f"remove the rules block from {path}")
+        elif result == "broken":
+            steps.append(f"skip {markers.broken_message(path, 'memory hooks uninstall')}")
+        elif result == "other encoding":
+            steps.append(f"skip {instructions.other_encoding_message(path)}")
     return steps
 
 
 def _take_back_exclude(project: Project) -> list[str]:
-    """The exclude lines of files that are now gone. The link stays, so its lines stay."""
+    """The exclude lines of files that hold nothing of ours now, so git shows a person's own file
+    again. A file with `.local.` in its name is private, so it stays hidden while it is there. The
+    link stays, so its lines stay."""
+
+    def private(path: Path) -> bool:
+        ours = adapters.holds_ours(path) or rules_target.holds_block(path)
+        return ours or ".local." in path.name
+
     rels = [*(adapter.rel for adapter in adapters.ADAPTERS.values()), *refresh.BLOCK_FILES]
-    return drop_lines(
-        project, [r for r in rels if not any(os.path.lexists(c / r) for c in project.checkouts)]
-    )
+    kept = {r for r in rels for c in project.checkouts if os.path.lexists(c / r) and private(c / r)}
+    return drop_lines(project, [r for r in rels if r not in kept])
 
 
 def run_uninstall(project: Project, dry_run: bool) -> int:

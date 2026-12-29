@@ -139,8 +139,11 @@ def test_refresh_leaves_a_local_rules_file_that_a_team_tracks_through_a_link(rep
         assert main(["init", "--refresh"]) == 0
         assert git(other, "status", "--porcelain") == ""
         assert "CLAUDE.local.md is tracked by git" in capsys.readouterr().out
+    capsys.readouterr()
     assert main(["hooks", "uninstall"]) == 0
     assert git(other, "status", "--porcelain") == ""
+    [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("note")]
+    assert str(repo / "CLAUDE.local.md") in line and str(other / "RULES.md") in line
 
 
 def test_a_link_in_other_capital_letters_is_still_the_tracked_file(repo):

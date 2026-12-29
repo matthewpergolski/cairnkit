@@ -1,11 +1,14 @@
 """Setup survives one bad tool file. Uninstall takes back what it wrote, and only that."""
 
 import json
+import os
 import subprocess
 
-from conftest import git
+import pytest
+from conftest import add_worktree, git
 
 from cairnkit.cli import main
+from cairnkit.instructions import END, START
 
 HEADER = "# Private project memory (a link to a folder outside the repo)"
 ALL_TOOLS = ("claude", "codex", "cursor", "grok", "pi", "opencode")
@@ -219,3 +222,81 @@ def test_init_in_a_real_repo_still_says_nothing_in_git_changes(repo, capsys):
     assert "nothing in git changes" in capsys.readouterr().out
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True)
     assert status.stdout == b""
+
+
+OWN_CURSOR = '{"version": 1, "hooks": {"stop": [{"command": "make lint"}]}}'
+
+
+def test_an_own_hooks_file_is_named_when_git_hides_it_and_shows_again(repo, mem, capsys):
+    path = repo / ".cursor" / "hooks.json"
+    path.parent.mkdir()
+    path.write_text(OWN_CURSOR)
+    for turn in range(2):
+        capsys.readouterr()
+        assert main(["hooks", "install"]) == 0
+        said = [
+            x for x in capsys.readouterr().out.splitlines() if x.startswith("note") and "git" in x
+        ]
+        assert len([x for x in said if str(path) in x]) == (turn == 0)
+    assert git(repo, "status", "--porcelain", "-uall") == ""
+    assert main(["hooks", "uninstall"]) == 0
+    assert json.loads(path.read_text()) == json.loads(OWN_CURSOR)
+    assert git(repo, "status", "--porcelain", "-uall") == "?? .cursor/hooks.json\n"
+
+
+def test_a_file_that_git_did_not_show_gives_no_note(repo, mem, capsys):
+    path = repo / ".cursor" / "hooks.json"
+    path.parent.mkdir()
+    path.write_text(OWN_CURSOR)
+    (repo / ".gitignore").write_text(".cursor\n")
+    capsys.readouterr()
+    assert main(["hooks", "install"]) == 0
+    assert str(path) not in "".join(
+        x for x in capsys.readouterr().out.splitlines() if x.startswith("note")
+    )
+
+
+def test_uninstall_keeps_an_own_exclude_line_and_a_private_file_hidden(repo, mem):
+    exclude = repo / ".git" / "info" / "exclude"
+    own = ".cursor/hooks.json\n"
+    exclude.write_text(own + exclude.read_text())
+    settings = repo / ".claude" / "settings.local.json"
+    settings.parent.mkdir()
+    settings.write_text('{"permissions": {"allow": ["Bash(ls)"]}}')
+    (repo / ".cursor").mkdir()
+    assert main(["hooks", "install"]) == 0
+    assert main(["hooks", "uninstall"]) == 0
+    lines = exclude_text(repo).splitlines()
+    assert lines.count(".cursor/hooks.json") == 1
+    assert "permissions" in settings.read_text() and ".claude/settings.local.json" in lines
+
+
+def test_a_file_that_nobody_may_read_does_not_stop_the_other_setup(repo, mem, capsys):
+    (repo / ".cursor").mkdir()
+    bad = repo / ".cursor" / "hooks.json"
+    bad.write_text("{}")
+    bad.chmod(0o444)
+    (repo / ".claude").mkdir()
+    if os.access(bad, os.W_OK):
+        pytest.skip("this user may write each file")
+    capsys.readouterr()
+    assert main(["hooks", "install"]) == 0
+    out = capsys.readouterr().out
+    assert "skip cursor: " in out and str(bad) in out and "Not connected: cursor" in out
+    assert (repo / ".claude" / "settings.local.json").is_file()
+    assert (repo / ".git" / "hooks" / "pre-commit").is_file()
+
+
+def test_uninstall_changes_no_tracked_rules_file_of_a_worktree_in_the_repo(repo, mem, capsys):
+    (repo / "AGENTS.md").write_text(f"Team text.\n{START}\nOld text.\n{END}\n")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-qm", "rules")
+    side = add_worktree(repo, "side")
+    capsys.readouterr()
+    assert main(["hooks", "uninstall"]) == 0
+    out = capsys.readouterr().out
+    assert git(repo, "status", "--porcelain", "--", "AGENTS.md") == ""
+    assert git(side, "status", "--porcelain", "--", "AGENTS.md") == ""
+    for path in (repo / "AGENTS.md", side / "AGENTS.md"):
+        [line] = [x for x in out.splitlines() if x.startswith("note") and f"{path} " in x]
+        assert "tracked by git" in line and "by hand" in line

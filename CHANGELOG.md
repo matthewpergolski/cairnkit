@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A line in the Cursor or Antigravity file that holds a cairnkit hook and a command of yours stays, at an install and at an uninstall. A message names it. Before, the whole line went.
 - Setup no longer calls Claude Code connected when `disableAllHooks` is on. It names the settings file. A hook file that cannot be read or written now stops only the setup of that app, not of the Git hooks and the other apps.
 - When setup hides your own hook file, such as `.cursor/hooks.json`, from `git status`, a message says so.
+- An uninstall no longer changes a tracked `AGENTS.md` or `CLAUDE.md` in a worktree that lies inside the project folder. It names each tracked file that still holds a cairnkit block. It keeps your own lines in `.git/info/exclude`, and Git shows your own hook file again.
 
 ## [0.6.0] - 2026-12-28
 
