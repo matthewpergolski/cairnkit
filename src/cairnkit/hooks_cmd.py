@@ -166,6 +166,13 @@ def _reach(name: str, targets: list[Path], steps: list[str], dry_run: bool) -> i
     )
 
 
+GROK_SKIP = (
+    "skip grok: it has no hook file of its own here, and Claude Code's file may not run the hooks "
+    "for it. "
+    "`memory hooks install --agent grok` connects it."
+)
+
+
 def _claude_plan(steps: list[str], targets: list[Path], dry_run: bool) -> list[Path]:
     """Where this dry run would write Claude Code's file, so the file does not hold it yet."""
     rel = adapters.ADAPTERS["claude"].rel
@@ -375,6 +382,8 @@ def _grok_record(
         return ["grok"], [GROK_PASSED, GROK_COVERED, *told]
     if _grok_settled(seen):
         return [], []
+    if agent == "claude" and not _reach("grok", targets, [], False):
+        return [], []  # Grok has no hooks, so the next session connects it or says so
     if agent == "claude" or any(_claude_hooks(checkout) for checkout in targets):
         return ["grok"], []
     # Cursor alone is no choice against Grok: until 0.5.1, Cursor's file stood for both.
@@ -460,6 +469,14 @@ def run_install(
     asked = [name for name in names if name != "generic"]
     reach = {name: _reach(name, targets, steps, dry_run) for name in asked}
     missing = [name for name in asked if not reach[name]]
+    if (
+        agent == "claude"
+        and "grok" in adapters.detect(project)
+        and GROK_PASSED not in (_seen(memdir) or [])
+        and not _reach("grok", targets, steps, dry_run)
+    ):
+        missing.append("grok")
+        steps.append(GROK_SKIP)
     names = [name for name in names if name not in bad]
     if has_memory and not dry_run:
         # A file to fix stays out of the record, so the next look tries it again.

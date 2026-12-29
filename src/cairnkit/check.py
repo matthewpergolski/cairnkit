@@ -697,6 +697,9 @@ def _read_health(
     )
     if repo:
         health.todo.append(repo)
+    changed = refresh.changed_line(project)
+    if changed:
+        health.todo.append(changed)
     note = preset_note(project, memdir)
     if note:
         health.info.append(note)

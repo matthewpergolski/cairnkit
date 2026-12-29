@@ -218,11 +218,13 @@ def _hook_texts(project: Project) -> list[str]:
     """The text of each git hook that holds memory's hooks, and our part of each agent file."""
     folder = githook.hooks_dir(project) if project.is_git else None
     hooks = [folder / hook for hook in _local_hooks(project)] if folder else []
-    texts = [
-        _agent_text(checkout / adapters.ADAPTERS[name].rel)
-        for name, holders in _agents(project).items()
-        for checkout in holders
-    ]
+    texts = []
+    for name, holders in _agents(project).items():
+        for path in (checkout / adapters.ADAPTERS[name].rel for checkout in holders):
+            text = _agent_text(path)
+            for line in adapters.changed_lines(name, path):  # a refresh leaves these as they are
+                text = text.replace(line, "")
+            texts.append(text)
     for path in hooks:
         with contextlib.suppress(OSError):
             texts.append(plainfile.read_text(path, encoding="utf-8", errors="replace"))
@@ -243,6 +245,25 @@ def gone_python_line(project: Project, texts: list[str] | None = None) -> str | 
     return (
         f"memory: this repo's hooks run {', '.join(gone)}, which is gone, so they do nothing. "
         f"Run `{COMMAND}` now. It rewrites them in place."
+    )
+
+
+def changed_line(project: Project) -> str | None:
+    """One line when a hook line that a person changed runs a Python that is gone."""
+    found = [
+        (path, gone)
+        for name, adapter in adapters.ADAPTERS.items()
+        for path in (checkout / adapter.rel for checkout in project.checkouts)
+        if (gone := gone_pythons(project, adapters.changed_lines(name, path)))
+    ]
+    if not found:
+        return None
+    where = "; ".join(f"{path} runs {', '.join(gone)}" for path, gone in found)
+    return (
+        "memory: a hook line that holds something of the person too runs a Python that is gone, so "
+        f"that hook does nothing: {where}. `{COMMAND}` does not change such a line. Tell the "
+        f"person to write {sys.executable} there, or to delete the line and run "
+        "`memory hooks install`."
     )
 
 

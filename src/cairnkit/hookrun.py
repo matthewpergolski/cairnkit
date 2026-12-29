@@ -1211,6 +1211,10 @@ def run_hook(project: Project, flag: str | None, event: str, agent: str) -> int:
         if grok_runs_twice(project, event, agent):
             return 0
         agent = "grok"  # Grok also runs the hooks that a project keeps for other tools.
+        if event == "pre-compact" and "PostCompact" in adapters.changed_in_claude(project.root):
+            return (
+                0  # the start of this session can be from another memory, so do not load this one
+            )
     if event in ("pre-push", "post-merge", "post-commit"):  # post-commit: a hook from 0.3.1
         return git_event(project, flag)
     if event == "pre-push-note":
