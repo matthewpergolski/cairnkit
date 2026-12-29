@@ -93,26 +93,53 @@ def test_the_agent_ends_a_note_that_no_person_stated(notes, capsys, monkeypatch)
     assert status(OLD) == "superseded"
 
 
-def test_a_note_of_a_person_ends_only_after_a_yes(mem, capsys, monkeypatch):
+@pytest.fixture
+def of_a_person(mem, capsys, monkeypatch):
+    """The old note is of a person. An agent saved the new one. Returns both ids and the line."""
     old = added(add(capsys, FRIDAY, "--basis", "told"))
     prompt(capsys, monkeypatch, "Finish the release script.")
     code, out = as_agent(monkeypatch, capsys, "add", TUESDAY, *SEEN, "--area", "release")
     assert code == 0, out
-    new = added(out)
     [line] = [line for line in out.splitlines() if line.startswith("A person stated")]
-    assert old in line and "only after the owner's yes" in line
-    question = line.split('"')[1].replace("ID", old)
+    return old, added(out), line
+
+
+def end_it(capsys, monkeypatch, old, new):
     argv = ["--status", "superseded", "--superseded-by", new, "--reason", "Another day."]
+    return agent_change(capsys, monkeypatch, old, *argv)[0]
 
-    code, out = agent_change(capsys, monkeypatch, old, *argv)
-    assert code == 1, out
+
+def test_the_hint_tells_the_agent_to_ask_a_person_with_a_recommendation(of_a_person):
+    old, new, line = of_a_person
+    assert old in line and "only after a clear yes" in line
+    assert "the old and the new decision in plain words" in line
+    assert "what you recommend (end it, keep it, or first save the part that still holds)" in line
+    assert "why in one short sentence" in line
+    assert f'"Replace ID with {new}?"' in line and '"Keep ID?"' in line
+
+
+def test_a_note_of_a_person_ends_only_after_a_yes(of_a_person, capsys, monkeypatch):
+    old, new, _ = of_a_person
+    assert end_it(capsys, monkeypatch, old, new) == 1
     assert status(old) == "active"
-
-    agent_says(f"The old note says Friday, and the new one says Tuesday. {question}")
+    agent_says(
+        "Deploys went out on Friday after lunch. They now go out on Tuesday morning. I recommend "
+        f"to end the old note, because both cannot be true. Replace {old} with {new}?"
+    )
+    assert end_it(capsys, monkeypatch, old, new) == 1, "a question is no answer"
     prompt(capsys, monkeypatch, "yes")
-    code, out = agent_change(capsys, monkeypatch, old, *argv)
-    assert code == 0, out
+    assert end_it(capsys, monkeypatch, old, new) == 0
     assert status(old) == "superseded"
+
+
+@pytest.mark.parametrize("question", ["Keep {old}?", "Replace {old} with {new}?"])
+def test_a_yes_to_keep_a_note_or_a_no_ends_nothing(of_a_person, capsys, monkeypatch, question):
+    old, new, _ = of_a_person
+    asked = question.format(old=old, new=new)
+    agent_says(f"I recommend to keep the old note, because it also names the server. {asked}")
+    prompt(capsys, monkeypatch, "yes" if asked.startswith("Keep") else "no")
+    assert end_it(capsys, monkeypatch, old, new) == 1
+    assert status(old) == "active"
 
 
 def test_the_hint_asks_no_yes_for_a_note_that_no_person_stated(notes, capsys):
