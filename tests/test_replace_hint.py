@@ -118,6 +118,19 @@ def test_the_hint_tells_the_agent_to_ask_a_person_with_a_recommendation(of_a_per
     assert f'"Replace ID with {new}?"' in line and '"Keep ID?"' in line
 
 
+def test_a_direct_replacement_of_a_persons_note_also_asks_with_a_recommendation(
+    mem, capsys, monkeypatch
+):
+    old = added(add(capsys, FRIDAY, "--basis", "told"))
+    prompt(capsys, monkeypatch, "Finish the release script.")
+    argv = ["add", TUESDAY, *SEEN, "--area", "release", "--supersedes", old]
+    out = as_agent(monkeypatch, capsys, *argv)[1]
+    assert status(old) == "active"
+    assert f"Replace {old} with {added(out)}?" in out
+    assert "what you recommend (end it, keep it, or first save the part that still holds)" in out
+    assert "check: does" not in out, "one question is enough for one note"
+
+
 def test_a_note_of_a_person_ends_only_after_a_yes(of_a_person, capsys, monkeypatch):
     old, new, _ = of_a_person
     assert end_it(capsys, monkeypatch, old, new) == 1
