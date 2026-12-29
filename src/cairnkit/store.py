@@ -30,6 +30,8 @@ WRITE_LOCK = ".write.lock"
 # A write still waits this long after git used the whole budget: the fact comes first.
 WRITE_LOCK_FLOOR = 1.0
 REPAIRS = "repairs.jsonl"
+# The two names that a purge gave its copy: `mkstemp` up to 0.6.0, and `plainfile.write_bytes`.
+PURGE_COPY = re.compile(r"\.purge-[a-z0-9_]{8}|\.cairnkit-[0-9a-f]{16}\.tmp")
 
 
 class LockBusy(Exception):
@@ -538,8 +540,8 @@ def _drop_lines(
     with write_lock(memdir):
         # The copy that a stopped purge left can hold a text that is purged now. Only a purge makes
         # such a file, and only under this lock.
-        for name in (".purge-*", ".cairnkit-*.tmp"):
-            for left in plainfile.files_in(memdir, memdir / "facts", name):
+        for left in plainfile.files_in(memdir, memdir / "facts", ".*"):
+            if PURGE_COPY.fullmatch(left.name):
                 left.unlink()
         return sum(
             _rewrite(plainfile.inside(memdir, path), is_gone, (instead or {}).get(path.name, []))

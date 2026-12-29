@@ -1,5 +1,6 @@
 """`memory search` ranks by words, not by an all-words match."""
 
+import pytest
 from conftest import make_fact, write_facts
 
 from cairnkit.cli import main
@@ -550,13 +551,14 @@ def test_release_search_distinguishes_versions_from_digit_matches(mem, capsys):
     assert "v3.12.7" in major.split("release.md:2:")[1]
 
 
-def test_a_change_with_a_null_reason_does_not_stop_the_search(mem, capsys):
-    empty = {"type": "change", "id": "f-20261001-0001", "scope": "long", "reason": None}
+@pytest.mark.parametrize("reason", [None, 5, True, ["a list"], {"a": "table"}])
+def test_a_reason_that_is_no_text_does_not_stop_the_search(mem, capsys, reason):
+    odd = {"type": "change", "id": "f-20261001-0001", "scope": "long", "reason": reason}
     write_facts(
         mem,
         [
             make_fact("f-20261001-0001", "Deploy with the script."),
-            {**empty, "at": "2026-10-02T12:00:00+00:00", "writer": "main"},
+            {**odd, "at": "2026-10-02T12:00:00+00:00", "writer": "main"},
         ],
     )
     assert main(["search", "deploy"]) == 0

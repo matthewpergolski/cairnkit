@@ -535,7 +535,7 @@ def test_a_purge_that_stops_before_its_write_changes_nothing(mem, monkeypatch):
     assert _status(mem) == "wrong" and not scan([path])[1]
 
 
-@pytest.mark.parametrize("left", [".purge-abc123", ".cairnkit-0123456789abcdef.tmp"])
+@pytest.mark.parametrize("left", [".purge-ab_12xyz", ".cairnkit-0123456789abcdef.tmp"])
 def test_a_purge_removes_the_copy_that_a_stopped_one_left(mem, left):
     assert main(["add", "Text to forget.", "--basis", "seen", "--source", "session:x"]) == 0
     [path] = store.fact_files(mem)
@@ -543,6 +543,24 @@ def test_a_purge_removes_the_copy_that_a_stopped_one_left(mem, left):
     fact_id = json.loads(path.read_text())["id"]
     assert main(["purge", fact_id, "--reason", "Settled.", "--yes"]) == 0
     assert not [p for p in mem.rglob("*") if p.is_file() and b"Text to forget" in p.read_bytes()]
+
+
+OWN_FILES = [
+    ".purge-list.txt",
+    ".purge-me",
+    ".cairnkit-notes.tmp",
+    ".cairnkit-0123456789abcdeg.tmp",
+]
+
+
+@pytest.mark.parametrize("own", OWN_FILES)
+def test_a_purge_leaves_a_file_that_only_looks_like_its_copy(mem, own):
+    assert main(["add", "Text to forget.", "--basis", "seen", "--source", "session:x"]) == 0
+    (mem / "facts" / own).write_text("My list.\n")
+    [path] = store.fact_files(mem)
+    fact_id = json.loads(path.read_text())["id"]
+    assert main(["purge", fact_id, "--reason", "Settled.", "--yes"]) == 0
+    assert (mem / "facts" / own).read_text() == "My list.\n"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no such rights")
