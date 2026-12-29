@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Git hook that is a link out of the Git folder, or that you switched off, is now a note in `memory check` and no longer an open job. The check also no longer says that `memory hooks install` adds it.
 - When memory cannot write a pending ask, it no longer says that it keeps the ask.
 - The check before a shell command protects your fact files in more cases.
+- The uninstall steps in the README say how to tell the Scrum skill of cairnkit from your own skill with that name. `docs/update.md` and `docs/thoughts.md` say when a refresh is due and when a note can come again.
 
 ## [0.6.0] - 2026-12-28
 

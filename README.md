@@ -314,7 +314,9 @@ These stay, and you can remove them by hand:
   `agents` names are files in `~/.codex/agents` and `~/.config/opencode/agents`. In Claude Code, run
   `claude plugin uninstall pstack@cursor-plugins`. An update copied text that can be yours to
   `pstack-kept`, beside a `skills` folder;
-- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`.
+- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`. Remove
+  one only when the last line of its `SKILL.md` begins with `<!-- cairnkit scrum`. Another skill
+  with that name is your own. If you changed the text of ours, copy it first.
 
 An MCP client is not a hook, so the steps above leave it connected. If you registered
 `memory mcp` for this project, remove that entry from the settings of each client. Then

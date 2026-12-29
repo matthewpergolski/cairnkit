@@ -70,7 +70,9 @@ Possible context for the file you read (no approval):
 --- end of stored notes ---
 ```
 
-Ask the agent to read the file again. The same note does not come a second time.
+Ask the agent to read the file again. The same note does not come a second time in this way.
+After the agent changes the file, the note can come once more, as a fact that matches the
+changed files.
 If another note names the file, that note can come.
 
 The order matters. In a small project, every note fits in the text that the agent
@@ -122,6 +124,7 @@ Thoughts says nothing when it is not sure. These cases are normal:
 
 Some apps have more limits:
 
+- **Claude Code** gets a note only for its Read tool, not for a read with a shell command.
 - **Codex** reads files with shell commands. Thoughts knows `cat`, `cat -n`, `head`, `tail`
   and `sed -n` with a line range, also joined with `&&`, `;` or a new line. It stays quiet
   for a read in a pipe, for `rg`, for a command with `cd` or a loop, and for a file over 2 MB.
