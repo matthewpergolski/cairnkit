@@ -268,3 +268,17 @@ def test_a_good_memory_has_nothing_to_repair(mem, capsys):
     code, out = _run(capsys, "repair")
     assert code == 0 and "Nothing to repair." in out
     assert (mem / "facts" / "main.jsonl").read_bytes() == before
+
+
+def test_repair_settles_a_damaged_end_and_copies_no_value_from_its_id(mem, capsys):
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    end = {"type": "tombstone", "id": token, "at": "2026-10-02T12:00:00+00:00", "reason": "x"}
+    line = json.dumps({**end, "writer": "main"}).encode().replace(b'"x"', b'"\xe9"') + b"\n"
+    write_facts(mem, [make_fact(GOOD, "A note that stays.")])
+    with (mem / "facts" / "main.jsonl").open("ab") as fh:
+        fh.write(line)
+    _, checked = _run(capsys, "check")
+    _, repaired = _run(capsys, "repair")
+    assert "main.jsonl:2" in repaired
+    settled = (mem / "repairs.jsonl").read_text()
+    assert token not in checked + repaired + settled

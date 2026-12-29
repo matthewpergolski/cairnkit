@@ -32,6 +32,7 @@ from cairnkit.schema import MAX_FILES, RELS, file_problem, stated, validate_reco
 from cairnkit.secretscan import (
     ENV_VALUE,
     MASK,
+    find_in_closed_fields,
     find_in_record,
     find_secrets,
     has_real_text,
@@ -1054,7 +1055,8 @@ def _whole_end(memory: Memory, end: dict, writer: str) -> dict:
     # With no time at all, the end is the only change of the note. A later one must still win.
     at = end["at"] or memory.states[end["id"]].get("learned_at") or stamp(now())
     whole = {**end, "at": at, "reason": reason, "writer": writer}
-    if validate_record(whole):  # the line lost a part, such as the id of the newer note
+    # The line lost a part, such as the id of the newer note, or a part holds a value.
+    if validate_record(whole) or find_in_closed_fields(whole) or find_in_record(whole, memory.env):
         names = ("type", "id", "at", "writer")
         whole = {name: whole[name] for name in names} | {"status": "expired", "reason": reason}
     return whole

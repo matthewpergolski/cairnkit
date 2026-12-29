@@ -595,3 +595,14 @@ def test_two_purges_a_new_note_and_a_take_back_at_once(mem, repo, turn):
     assert not scan([path])[1] and _status(mem) == "active"
     lines = path.read_bytes().splitlines()
     assert lines[:2] == good and any(b"A note from another program." in line for line in lines)
+
+
+@pytest.mark.parametrize("field", ["held_by", "superseded_by"])
+def test_a_purge_of_a_damaged_end_copies_no_value_to_the_new_line(mem, capsys, field):
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    status = "promoted" if field == "held_by" else "superseded"
+    path = _damage(mem, _end(status, f'"{field}":"{token}","n":"\udce9"'))
+    ref = scan([path])[1][0].ref
+    assert main(["purge", ref, "--reason", "secret", "--yes"]) == 0
+    assert token not in path.read_text()
+    assert "The old note" not in _load(capsys)

@@ -94,8 +94,9 @@ class LostEnd:
 
 
 def _is_the_end(end: dict, state: dict | None, purged: set[str]) -> bool:
-    """No other line ended this note, and none brought it back."""
-    if state is None:
+    """No other line ended this note, and none brought it back. An id that holds a value names no
+    note, and the ids go to the output and to `repairs.jsonl`."""
+    if state is None or find_secrets(end["id"]):
         return False
     if end["type"] == "tombstone":
         return end["id"] not in purged
