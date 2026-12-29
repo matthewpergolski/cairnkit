@@ -593,6 +593,21 @@ def test_a_typed_mark_enforced_lets_the_agent_enforce(mem, capsys, monkeypatch):
     assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
 
 
+@pytest.mark.parametrize("ref", ["manual:https://wiki.example.com/lint", "ci:a//b"])
+@pytest.mark.parametrize("typed", [True, False])
+def test_the_yes_for_a_check_with_two_slashes_counts(mem, capsys, monkeypatch, ref, typed):
+    a = ref_rule(capsys)
+    ask = f"Mark {a} enforced by {ref}?"
+    if not typed:
+        agent_says(ask)
+    prompt(capsys, monkeypatch, ask.replace("?", ".") if typed else "yes")
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", f"{ref}x", "--reason", "x")
+    assert code == 1, out
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", ref, "--reason", "x")
+    assert code == 0, out
+    assert changes_of(mem, a)[-1]["enforced_by"] == ref
+
+
 def test_an_agent_cannot_make_an_enforced_stated_rule_advisory(mem, repo, capsys, monkeypatch):
     (repo / "tests").mkdir(exist_ok=True)
     (repo / "tests" / "test_uv.py").write_text("")

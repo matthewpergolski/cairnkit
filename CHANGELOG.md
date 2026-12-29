@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A marker of another session that goes away or is damaged during a load no longer costs the `## Live work` part.
 - When Git gives no answer in time, a worktree still finds the memory of its own repo, and nothing is written to the current folder.
 - A rule with `enforced_by: test:FILE::NAME` counts as enforced while that test is in the file.
+- Your yes to a check with `//` in its name, such as a web address, now counts.
 
 ## [0.6.0] - 2026-12-28
 
