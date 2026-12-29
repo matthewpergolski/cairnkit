@@ -70,9 +70,9 @@ Possible context for the file you read (no approval):
 --- end of stored notes ---
 ```
 
-Ask the agent to read the file again. The same note does not come a second time in this way.
-After the agent changes the file, the note can come once more, as a fact that matches the
-changed files.
+Ask the agent to read the file again. The same note does not come a second time. There is one
+exception: when the agent read several files at the same time, the note can come once more after
+a change to the file. Its heading is then `These stored facts match the files you changed:`.
 If another note names the file, that note can come.
 
 The order matters. In a small project, every note fits in the text that the agent
