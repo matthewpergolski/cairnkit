@@ -1363,8 +1363,8 @@ def _locked(path: Path, install: bool, dry_run: bool):
         path.parent.mkdir(parents=True, exist_ok=True)
         with changing(path):
             yield
-    except OSError as exc:
-        raise BadConfig(f"{path} cannot be used ({exc.strerror or exc}). {FIX_IT}") from exc
+    except PermissionError as exc:
+        raise BadConfig(f"{path} cannot be used ({exc.strerror}). {FIX_IT}") from exc
 
 
 def _apply_json(

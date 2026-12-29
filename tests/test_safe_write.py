@@ -226,7 +226,7 @@ FILES = {
     "codex": (".codex/hooks.json", "{}"),
     "plugin": (".pi/extensions/cairnkit.ts", adapters.HEADERS[0] + "\n"),
     "exclude": (".git/info/exclude", "own\n"),
-    "drop": (".git/info/exclude", "own\n"),
+    "drop": (".git/info/exclude", f"{ignore.HEADER}\nown\n"),
     "git hook": (".git/hooks/pre-commit", "#!/bin/sh\necho own\n"),
     "rules": ("CLAUDE.local.md", "own\n"),
     "import": ("CLAUDE.local.md", "own\n"),
