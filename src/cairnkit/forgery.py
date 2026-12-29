@@ -67,9 +67,10 @@ _SCRIPT_WRITES = re.compile(
 _REDIRECT = re.compile(r"^(?:\d+|&)?>>?(?P<target>.*)$")
 # A repo seldom holds a `.sessions/` folder, so a bare one is the memory folder's.
 _BARE_SESSIONS = re.compile(r"^(?:\./)?\.sessions/")
-# Programs whose last argument is where they write, and programs that write each file argument.
-_TO_LAST = frozenset({"cp", "mv", "install", "ln", "rsync"})
-_TO_EACH = frozenset({"tee", "touch", "truncate", "rm", "unlink"})
+# Programs whose last argument is where they write, and programs that change each file
+# argument: `mv` takes a file out of its folder too.
+_TO_LAST = frozenset({"cp", "install", "ln", "rsync"})
+_TO_EACH = frozenset({"tee", "touch", "truncate", "rm", "unlink", "mv"})
 REFUSED = (
     "memory: this call did not run. It would {what}. Only the owner at a terminal and the agent "
     "tool's hooks may do that, because it decides what counts as the owner's words. Run `memory` "
@@ -221,8 +222,9 @@ def _memory_paths(memory_dir: str, link: str) -> re.Pattern:
 
 
 def _write_targets(words: list[str]) -> list[str]:
-    """The files a plain shell step writes: redirect targets, the destination of cp/mv/tee and the
-    like, `dd of=`, and the files of `sed -i` or `perl -i`. `2>/dev/null` and `2>&1` write none."""
+    """The files a plain shell step writes: redirect targets, the destination of cp/tee and the
+    like, both ends of `mv`, `dd of=`, and the files of `sed -i` or `perl -i`. `2>/dev/null` and
+    `2>&1` write none."""
     targets: list[str] = []
     rest: list[str] = []
     index = 0
@@ -242,12 +244,11 @@ def _write_targets(words: list[str]) -> list[str]:
     head, args = PurePath(rest[0]).name, [w for w in rest[1:] if not w.startswith("-")]
     options = _options(rest[1:], COPY_OPTIONS, leading=False)[0] if head in _TAKES_FOLDER else []
     folders = [value for name, value in options if name in ("-t", "--target-directory")]
-    if folders:
-        targets += folders
-    elif head in _TO_LAST and args:
-        targets.append(args[-1])
-    elif head in _TO_EACH:
+    targets += folders
+    if head in _TO_EACH:
         targets += args
+    elif head in _TO_LAST and args and not folders:
+        targets.append(args[-1])
     elif head == "dd":
         targets += [w[3:] for w in rest[1:] if w.startswith("of=")]
     elif head in ("sed", "perl") and any(w.startswith("-i") for w in rest[1:]):

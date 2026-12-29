@@ -61,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory migrate` now finds the points of a note that begins with a `---` line, and the points after a code block that shows another fence.
 - A Git hook that is a link out of the Git folder, or that you switched off, is now a note in `memory check` and no longer an open job. The check also no longer says that `memory hooks install` adds it.
 - When memory cannot write a pending ask, it no longer says that it keeps the ask.
+- The check before a shell command protects your fact files in more cases.
 
 ## [0.6.0] - 2026-12-28
 
