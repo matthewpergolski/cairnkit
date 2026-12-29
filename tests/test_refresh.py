@@ -89,6 +89,8 @@ def test_refresh_changes_no_tracked_file_out_of_the_checkout(repo, capsys, place
     else:
         other = (here if place == "a repo in a folder" else repo.parent) / "team"
         git(repo, "init", "-q", str(other))
+        git(other, "config", "user.name", "Test")
+        git(other, "config", "user.email", "test@example.invalid")
     (other / "RULES.md").write_text(f"Team text.\n{OLD_BLOCK}")
     git(other, "add", "RULES.md")
     git(other, "commit", "-qm", "rules")
