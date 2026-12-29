@@ -525,6 +525,7 @@ def run_load(states, specs, point, pol, ctx, budget, rng):
         secret_notes=list,
         env=None,
         errors=[],
+        lost_ends=[],
         config={"areas": {}},
     )
     with (

@@ -248,8 +248,10 @@ def test_the_lock_covers_the_read_and_the_write(repo, monkeypatch, name):
 
         return call
 
-    monkeypatch.setattr(plainfile, "write_text", watched(plainfile.write_text, "write"))
-    monkeypatch.setattr(plainfile, "read_text", watched(plainfile.read_text, "read"))
+    for word in ("read", "write"):
+        for kind in ("text", "bytes"):  # a Git hook keeps its bytes
+            real = getattr(plainfile, f"{word}_{kind}")
+            monkeypatch.setattr(plainfile, f"{word}_{kind}", watched(real, word))
     CHANGES[name](path)
     last = max(i for i, (word, _) in enumerate(seen) if word == "write")
     assert seen[last][1] and ("read", True) in seen[:last], seen
