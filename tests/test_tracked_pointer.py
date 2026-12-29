@@ -13,7 +13,7 @@ import os
 import shutil
 
 import pytest
-from conftest import add_worktree, git, make_fact, write_facts
+from conftest import add_worktree, git, git_that_lists_nothing, make_fact, write_facts
 
 from cairnkit.cli import main
 from cairnkit.paths import find_project, plain_root, resolve_memory_dir
@@ -73,8 +73,8 @@ def test_a_tracked_link_does_not_choose_the_memory(repo, tmp_path, capsys, monke
     assert MARKER not in out
 
 
-@pytest.mark.parametrize("where", ["main", "worktree"])
-def test_init_leaves_a_memory_bank_link_that_git_tracks(repo, capsys, monkeypatch, where):
+def tracked_own_link(repo, monkeypatch, where="main"):
+    """A link that git tracks and that leads to a folder of the person. Return its checkout."""
     (repo / "own").mkdir()
     (repo / "own" / "plan.md").write_text("My plan.\n")
     (repo / "memory-bank").symlink_to("own")
@@ -82,15 +82,38 @@ def test_init_leaves_a_memory_bank_link_that_git_tracks(repo, capsys, monkeypatc
     git(repo, "commit", "-qm", "link")
     here = repo if where == "main" else add_worktree(repo, "side")
     monkeypatch.chdir(here)
-    for _ in range(2):
+    return here
+
+
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_init_relinks_a_link_that_git_tracks_and_says_so(repo, capsys, monkeypatch, where):
+    here = tracked_own_link(repo, monkeypatch, where)
+    for turn in range(2):
         capsys.readouterr()
         assert main(["init", "--no-default-rules"]) == 0
         out = capsys.readouterr().out
-        assert "git tracks" in out and "linked as" not in out
-        assert os.readlink(here / "memory-bank") == "own"
-        assert git(repo, "status", "--porcelain") == git(here, "status", "--porcelain") == ""
-    assert main(["add", "A note beside the link."]) == 0
-    assert "A note beside the link." in session_start(capsys, monkeypatch)
+        led = f"note: {here / 'memory-bank'} led to {here / 'own'}. That folder stays as it is."
+        assert (led in out) is (turn == 0)
+        assert "nothing in git changes" not in out
+        assert "git shows " in out and f"{here / 'memory-bank'} as changed" in out
+        assert git(here, "status", "--porcelain") == " M memory-bank\n"
+        assert main(["check", "--strict"]) == 0
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    assert (here / ".claude" / "settings.local.json").is_file()
+    assert (here / "own" / "plan.md").read_text() == "My plan.\n"
+    git(here, "commit", "-q", "--no-verify", "-am", "a link that git holds as it is")
+    capsys.readouterr()
+    assert main(["init", "--no-default-rules"]) == 0
+    assert (where == "main") is ("nothing in git changes" in capsys.readouterr().out)
+
+
+def test_init_says_when_git_gives_no_answer_about_the_link(repo, tmp_path, capsys, monkeypatch):
+    tracked_own_link(repo, monkeypatch)
+    with git_that_lists_nothing(monkeypatch, tmp_path / "bin"):
+        assert main(["init", "--no-default-rules", "--no-hooks"]) == 0
+    out = capsys.readouterr().out
+    assert "git gave no answer" in out and "git tracks" not in out
+    assert "nothing in git changes" not in out and "as changed" not in out
 
 
 def test_init_names_the_folder_that_an_own_link_led_to(repo, tmp_path, capsys):

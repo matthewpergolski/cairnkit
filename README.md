@@ -47,6 +47,9 @@ file, an install writes the line again. When you changed such a line in Claude C
 Grok uses your line. Its own file leaves out that hook, and the install says so.
 
 The tool never writes a file that git tracks, a file behind a link, or a plugin file of your own.
+The one exception is a `memory-bank` link that git tracks: `memory init` points it at the memory,
+or no agent could connect. It says where the link led, and that git shows the link as changed. Do
+not commit that change.
 Setup then prints `Not connected:` with the name of the app, and a `skip` line says why and
 what to do.
 
