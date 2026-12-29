@@ -176,6 +176,8 @@ def auto_retire_note(project: Project, flag: str | None) -> str:
         result = gated_auto_tidy(project, flag, count_session=True)
         if result is None:
             return ""
+        with contextlib.suppress(Exception):  # the stop hook tidies again a day after this
+            autotidy.mark_tidied(Memory.open(project, flag))
         decision, items, retired = result
         lines = [f"auto-tidy {n}." for n in decision.notes]
         if retired:

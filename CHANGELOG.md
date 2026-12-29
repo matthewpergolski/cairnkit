@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The line `pstack updated` at the start of a session comes only after a real update. An own skill with the same name as one of pstack no longer counts as behind.
 - `memory skills install pstack --tool NAME` says so when that app is not on the machine, and no longer says `up to date`.
 - An edit to a tracked file with a name such as `café.py` counts as work, so the check at a stop sees it.
+- The daily tidy also runs in a session that is open for more than a day with `auto_tidy = "on"` or `"report"`, not only with `"auto"`.
 
 ## [0.6.0] - 2026-12-28
 

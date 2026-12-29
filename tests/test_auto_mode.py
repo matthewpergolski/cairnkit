@@ -3,8 +3,10 @@
 import io
 import json
 
+import pytest
 from conftest import make_fact, read_jsonl, write_facts
 
+from cairnkit import hookrun
 from cairnkit.cli import main
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
@@ -168,6 +170,31 @@ def test_forced_report_never_turns_on(mem, capsys, monkeypatch):
     for day in (DAY0, DAY1, DAY2, DAY8, DAY8):
         start(capsys, monkeypatch, day)
     assert status(A) == "active"
+
+
+def stop(capsys, monkeypatch, when):
+    monkeypatch.setenv("MEMORY_NOW", when)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": "s"})))
+    assert main(["hook", "stop", "--agent", "claude"]) == 0
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("mode", ["on", "report", "auto"])
+def test_a_long_session_tidies_once_a_day_in_each_mode(mem, capsys, monkeypatch, mode):
+    (mem / "config.toml").write_text(f'auto_tidy = "{mode}"\n')
+    runs = []
+    real = hookrun.gated_auto_tidy
+    monkeypatch.setattr(
+        hookrun, "gated_auto_tidy", lambda *a, **k: (runs.append(1), real(*a, **k))[1]
+    )
+    start(capsys, monkeypatch, DAY0)
+    write_facts(mem, pair(A, B, "Deploys need a clean tree."))
+    stop(capsys, monkeypatch, "2026-10-20T20:00:00+00:00")
+    assert len(runs) == 1 and status(A) == "active"
+    for _ in range(2):
+        stop(capsys, monkeypatch, DAY1)
+    assert len(runs) == 2
+    assert status(A) == ("superseded" if mode == "on" else "active")
 
 
 # --- preset rules that a memory lacks go into the same task -----------------------
