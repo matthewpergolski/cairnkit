@@ -164,8 +164,8 @@ files for Cursor, Pi and OpenCode do not report a file read.
 
 Two apps can have no file at all, and `--refresh` does not add one:
 
-- **Grok Build**, when Claude Code is not connected. An older version could remove
-  `.grok/hooks/cairnkit.json`. To add it, run `memory hooks install --agent grok`. Where
-  Claude Code is connected, Grok Build runs its hooks, and the command adds no second file.
+- **Grok Build**, in a checkout where Claude Code is not connected. An older version could remove
+  `.grok/hooks/cairnkit.json`. To add it, run `memory hooks install --agent grok`. In a checkout
+  where Claude Code is connected, Grok Build runs its hooks, and the command adds no second file.
 - **Antigravity CLI**. Release 0.5.1 and older releases wrote no file for it. To add it, run
   `memory hooks install --agent antigravity`.

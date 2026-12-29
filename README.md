@@ -38,7 +38,8 @@ memory search docker
 It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
 `.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
 `grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code
-hooks, so the tool writes the Grok adapter only when Claude Code is not connected here.
+hooks. So in each checkout and worktree, it gets our hooks from one file: Claude Code's file
+where that holds them, or else its own.
 
 The tool never writes a file that git tracks, a file behind a link, or a plugin file of your own.
 Setup then prints `Not connected:` with the name of the app, and a `skip` line says why and
