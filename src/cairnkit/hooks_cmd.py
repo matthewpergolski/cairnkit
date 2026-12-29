@@ -493,15 +493,23 @@ def run_install(
         if name == "grok":
             rel = adapters.ADAPTERS["grok"].rel
             for checkout in targets:
-                if _claude_hooks(checkout):
+                if _claude_hooks(checkout) and (
+                    _claude_replaces_grok(checkout) or not adapters.runs_ours(checkout / rel)
+                ):
                     action = (
                         "removes the extra Grok file"
-                        if adapters.holds_ours(checkout / rel)
+                        if adapters.runs_ours(checkout / rel)
                         else "writes no second file"
                     )
                     steps.append(
                         f"note {checkout}: Grok runs Claude Code's hooks here, so this "
                         f"command {action}. Each hook would run twice."
+                    )
+                elif _claude_hooks(checkout):
+                    steps.append(
+                        f"note {checkout}: Claude Code's file may not run the same hooks here, so "
+                        "Grok's own file stays. `memory hooks install --agent claude` puts that "
+                        "right, or says what to do."
                     )
                 elif adapters.holds_ours(checkout / adapters.ADAPTERS["claude"].rel):
                     steps.append(
