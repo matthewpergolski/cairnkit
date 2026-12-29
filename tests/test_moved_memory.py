@@ -2,9 +2,11 @@
 
 import json
 import os
+import shutil
 import subprocess
 
-from conftest import git
+import pytest
+from conftest import add_worktree, git
 
 from cairnkit.cli import main
 
@@ -200,6 +202,35 @@ def test_memory_moved_out_of_reach_says_what_is_needed(repo, mem, capsys, tmp_pa
     code, out = run(capsys, "init", "--no-default-rules", "--path", str(far))
     assert code == 0, out
     assert FACT in run(capsys, "load")[1]
+
+
+@pytest.mark.parametrize("stated", [True, False], ids=["memory-path", "link only"])
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_a_memory_on_a_disk_that_is_away_is_not_replaced_by_an_old_copy(
+    repo, mem, capsys, tmp_path, monkeypatch, stated, where
+):
+    stored(repo, mem, capsys)
+    disk = tmp_path / "disk"
+    shutil.copytree(mem, disk / mem.name)
+    assert main(["init", "--no-default-rules", "--path", str(disk / mem.name)]) == 0
+    if not stated:
+        (repo / ".memory-path").unlink()
+    if where == "worktree":
+        monkeypatch.chdir(add_worktree(repo, "side"))
+    assert str(disk) in run(capsys, "load")[1]
+    old = {p: p.read_bytes() for p in mem.rglob("*") if p.is_file()}
+
+    disk.rename(tmp_path / "away")
+    for command in (["load"], ["add", "A new note."], ["init"], ["load"]):
+        out = run(capsys, *command)[1]
+        assert FACT not in out
+        assert f"was at {disk / mem.name}, and it is not there. If it is on another disk" in out
+        assert f"`memory init --path {mem}`" in out  # the old copy is named, and a person chooses
+    assert {p: p.read_bytes() for p in mem.rglob("*") if p.is_file()} == old
+
+    (tmp_path / "away").rename(disk)
+    out = run(capsys, "load")[1]
+    assert FACT in out and str(disk) in out
 
 
 def test_session_start_says_a_memory_is_lost(repo, mem, capsys, tmp_path):
