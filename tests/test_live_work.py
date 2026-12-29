@@ -74,6 +74,30 @@ def test_uncommitted_files_of_another_checkout_are_named(repo, mem, capsys, monk
     assert live_lines(plain_load(capsys)) == lines
 
 
+@pytest.mark.parametrize("held", [b"/caf\xe9", b"/a\0b", b"", None])
+def test_a_damaged_or_lost_marker_costs_only_itself(repo, mem, capsys, monkeypatch, held):
+    """None: the other session stops between the look into the folder and the read."""
+    other = add_worktree(repo, "wip")
+    (other / "new.txt").write_text("x\n")
+    work(capsys, monkeypatch, "busy")
+    [marker] = (mem / ".sessions" / "live").iterdir()
+    if held is None:
+        real = live.plainfile.files_in
+
+        def then_lost(*args):
+            found = real(*args)
+            for path in found:
+                if path == marker:
+                    path.unlink()
+            return found
+
+        monkeypatch.setattr(live.plainfile, "files_in", then_lost)
+    else:
+        marker.write_bytes(held)
+    [line] = live_lines(start(capsys, monkeypatch))
+    assert ".worktrees/wip" in line and "new.txt" in line
+
+
 def test_the_files_of_a_checkout_are_bounded(repo, mem, capsys, monkeypatch):
     other = add_worktree(repo, "big")
     for number in range(9):

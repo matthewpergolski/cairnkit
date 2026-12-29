@@ -91,12 +91,13 @@ def _others_at_work(memory: Memory, session: str | None) -> dict[str, float]:
     limit = time.time() - WORKING_SECONDS
     found: dict[str, float] = {}
     for marker in plainfile.files_in(memory.dir, _folder(memory)):
-        seen_at = marker.stat().st_mtime
-        if seen_at < limit:
-            marker.unlink(missing_ok=True)
-        elif not (mine and marker.name.startswith(mine)):
-            path = plainfile.read_text(marker, encoding="utf-8")
-            found[path] = max(seen_at, found.get(path, 0.0))
+        with contextlib.suppress(OSError, UnicodeDecodeError):  # a stop removes markers at once
+            seen_at = marker.stat().st_mtime
+            if seen_at < limit:
+                marker.unlink(missing_ok=True)
+            elif not (mine and marker.name.startswith(mine)):
+                path = plainfile.read_text(marker, encoding="utf-8")
+                found[path] = max(seen_at, found.get(path, 0.0))
     return found
 
 
@@ -107,7 +108,8 @@ def _sharers(memory: Memory, session: str) -> list[str]:
     limit = time.time() - WORKING_SECONDS
     found = set()
     for marker in plainfile.files_in(memory.dir, _folder(memory)):
-        with contextlib.suppress(OSError, UnicodeDecodeError):  # a stop removes markers at once
+        # A stop removes markers at once, and Path.resolve refuses a NUL with a ValueError.
+        with contextlib.suppress(OSError, ValueError):
             if marker.name != mine and marker.stat().st_mtime >= limit:
                 found.add(_place(memory, plainfile.read_text(marker, encoding="utf-8")))
     return sorted(found)
