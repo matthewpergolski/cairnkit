@@ -1217,20 +1217,18 @@ def changed_lines(name: str, path: Path) -> list[str]:
 
 def changed_in_claude(checkout: Path) -> frozenset[str]:
     """The events that Grok's own file leaves to a line that a person changed in Claude Code's.
+    A shared `settings.json` does not count: its lines can be a teammate's, and may not run here.
 
     Such a line can use another memory, with `cd` or MEMORY_DIR, and one session must not load
     two. The hook for a compaction loads the memory of the start again, so it goes with the start.
     """
-    claude, found = ADAPTERS["claude"], set()
-    for rel in (claude.rel, *claude.shared):
-        with contextlib.suppress(OSError, BadConfig):
-            hooks = _read(checkout / rel).get("hooks")
-            for event, groups in hooks.items() if isinstance(hooks, dict) else ():
-                if _changed_lines(groups):
-                    found.add(event)
+    hooks = _hooks_in("claude", checkout)
+    if not isinstance(hooks, dict) or _claude_off():
+        return frozenset()
+    found = {event for event, groups in hooks.items() if _changed_lines(groups)}
     if "SessionStart" in found:
         found.add("PostCompact")
-    return frozenset() if _claude_off() else frozenset(found) & {*ADAPTERS["grok"]._groups()}
+    return frozenset(found & {*ADAPTERS["grok"]._groups()})
 
 
 def _for_checkout(name: str, checkout: Path, claude_next: Collection[Path] = ()) -> Adapter:
@@ -1256,7 +1254,7 @@ def _grok_notes(checkout: Path, adapter: Adapter) -> list[str]:
     notes = []
     if theirs:
         events = ", ".join(sorted(theirs))
-        notes = [GROK_THEIRS.format(path=path, claude=checkout / ".claude", events=events)]
+        notes = [GROK_THEIRS.format(path=path, claude=claude, events=events)]
     lines = [c for event in adapter.elsewhere - theirs for c in _commands(here.get(event))]
     if any(RUNS_OURS.search(c) and _whole_line(c) for c in lines):
         return [*notes, GROK_SHORTER.format(path=path, claude=claude)]
