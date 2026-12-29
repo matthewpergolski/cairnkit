@@ -22,7 +22,7 @@ from cairnkit.clock import now, stamp
 from cairnkit.install_source import SKIP_DIRS, SKIP_SUFFIXES
 from cairnkit.load import changed_paths
 from cairnkit.memory import Memory
-from cairnkit.paths import current_branch, run_git, writer_name
+from cairnkit.paths import current_branch, git_names, run_git, writer_name
 from cairnkit.reading import note_files
 from cairnkit.secretscan import mask
 from cairnkit.selection import areas_for_paths, name
@@ -149,17 +149,9 @@ def is_memory_path(path: str, root: Path, memory_dir: Path | None) -> bool:
 
 
 def _untracked_paths(root: Path) -> list[str]:
-    out = run_git(root, "status", "--porcelain", "--untracked-files=all", timeout=2.0) or ""
-    found = []
-    for line in out.splitlines():
-        if len(line) < 4 or line[:2] != "??":
-            continue
-        raw = line[3:]
-        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-            raw = raw[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-        if raw:
-            found.append(raw)
-    return found
+    args = ("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    listed = git_names(run_git(root, *args, timeout=2.0))
+    return [line[3:] for line in listed if line.startswith("?? ")]
 
 
 def is_junk_path(path: str) -> bool:
@@ -184,10 +176,10 @@ def durable_untracked(path: str) -> bool:
 def _durable_tracked_paths(root: Path, memory_dir: Path | None) -> list[str]:
     """Tracked paths that changed under HEAD, minus memory and junk."""
     specs = _pathspecs(root, memory_dir)
-    listed = run_git(root, "diff", "--name-only", "HEAD", "--", *specs, timeout=2.0) or ""
+    listed = run_git(root, "diff", "--name-only", "-z", "HEAD", "--", *specs, timeout=2.0)
     paths = []
-    for path in listed.splitlines():
-        if not path or is_memory_path(path, root, memory_dir) or is_junk_path(path):
+    for path in git_names(listed):
+        if is_memory_path(path, root, memory_dir) or is_junk_path(path):
             continue
         if path not in paths:
             paths.append(path)
@@ -284,8 +276,8 @@ def files_outside_git(root: Path, memory_dir: Path | None) -> list[str]:
 
 
 def _deleted(root: Path, *commits: str) -> set[str]:
-    args = ("diff", "--name-only", "--diff-filter=D", "-M", *commits)
-    return set((run_git(root, *args, timeout=2.0) or "").splitlines())
+    args = ("diff", "--name-only", "-z", "--diff-filter=D", "-M", *commits)
+    return set(git_names(run_git(root, *args, timeout=2.0)))
 
 
 def _deleted_here(root: Path, head: str) -> set[str]:
@@ -317,9 +309,8 @@ def tracked_files_gone(root: Path, memory_dir: Path | None, head: str) -> list[s
     if run_git(root, "merge-base", "--is-ancestor", head, "HEAD", timeout=2.0) is None:
         return []
     specs = _pathspecs(root, memory_dir)
-    args = ("diff", "--name-only", "--diff-filter=D", "-M", head, "--", *specs)
-    listed = run_git(root, *args, timeout=2.0) or ""
-    gone = [path for path in listed.splitlines() if path and not is_junk_path(path)]
+    args = ("diff", "--name-only", "-z", "--diff-filter=D", "-M", head, "--", *specs)
+    gone = [p for p in git_names(run_git(root, *args, timeout=2.0)) if not is_junk_path(p)]
     if not gone:
         return []
     here = _deleted_here(root, head)

@@ -191,6 +191,11 @@ def run_git(
     return result.stdout.strip()
 
 
+def git_names(listed: str | None) -> list[str]:
+    """The paths in the output of a git command with `-z`. Without it, git quotes `café.py`."""
+    return [name for name in (listed or "").split("\0") if name]
+
+
 def find_project(cwd: Path | None = None) -> Project:
     cwd = Path(cwd or Path.cwd()).absolute()
     cuts = deadline.git_cuts()
@@ -1365,7 +1370,7 @@ def _changed_lines(diff: str) -> list[str]:
 def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
     """True when one recent commit of the base makes the whole change of the branch."""
     want = _changed_lines(run_git(root, "diff", "--no-ext-diff", "--no-color", fork, tip) or "")
-    files = (run_git(root, "diff", "--name-only", fork, tip) or "").splitlines()
+    files = git_names(run_git(root, "diff", "--name-only", "-z", fork, tip))
     if not want or not files:
         return False
     log = run_git(

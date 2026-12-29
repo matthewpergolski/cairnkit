@@ -35,6 +35,7 @@ from cairnkit.paths import (
     current_branch,
     default_branch,
     earlier_names,
+    git_names,
     load_owner_line,
     merged_checker,
     run_git,
@@ -76,12 +77,12 @@ WATCH_RESERVE = 1.0  # the seconds of the load budget that the watch leaves to t
 
 def changed_paths(root: Path, branch: str | None) -> list[str]:
     """The files of the work in progress: uncommitted changes, and the branch's own diff."""
-    uncommitted = run_git(root, "diff", "--name-only", "HEAD", timeout=GIT_TIMEOUT) or ""
-    paths = uncommitted.splitlines()
+    paths = git_names(run_git(root, "diff", "--name-only", "-z", "HEAD", timeout=GIT_TIMEOUT))
     base = default_branch(root)
     if base and branch and base != branch:
-        out = run_git(root, "diff", "--name-only", f"{base}...HEAD", timeout=GIT_TIMEOUT) or ""
-        paths += [line for line in out.splitlines() if line not in paths]
+        args = ("diff", "--name-only", "-z", f"{base}...HEAD")
+        out = git_names(run_git(root, *args, timeout=GIT_TIMEOUT))
+        paths += [path for path in out if path not in paths]
     return paths
 
 
