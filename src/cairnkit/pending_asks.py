@@ -136,12 +136,6 @@ def _live(memory: Memory, row: dict, moment: float) -> bool:
     return moment - row["at"] < (DECLINED_DAYS if declined else ASK_DAYS) * 86400
 
 
-def rows(memory: Memory) -> list[dict]:
-    """The rows that still wait, oldest first."""
-    moment = time.time()
-    return [row for row in _read(memory) if _live(memory, row, moment)]
-
-
 def _change(memory: Memory, change: Callable[[list[dict]], object]) -> object:
     """Read, reconcile, change and write the rows under the lock, so parallel writers keep each
     row."""
@@ -228,7 +222,7 @@ def save(memory: Memory, states: list[dict], status: str, reason: str, path=None
         if dropped:
             text += f" memory dropped the oldest pending ask: {ask(dropped[0]).rstrip('?')}."
         return text
-    return WAIT
+    return ""  # nothing was written
 
 
 def line(memory: Memory, row: dict) -> str:

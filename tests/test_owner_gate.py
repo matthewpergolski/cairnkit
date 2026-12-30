@@ -593,6 +593,21 @@ def test_a_typed_mark_enforced_lets_the_agent_enforce(mem, capsys, monkeypatch):
     assert [c.get("author") for c in changes_of(mem, a)] == ["agent:claude"]
 
 
+@pytest.mark.parametrize("ref", ["manual:https://wiki.example.com/lint", "ci:a//b"])
+@pytest.mark.parametrize("typed", [True, False])
+def test_the_yes_for_a_check_with_two_slashes_counts(mem, capsys, monkeypatch, ref, typed):
+    a = ref_rule(capsys)
+    ask = f"Mark {a} enforced by {ref}?"
+    if not typed:
+        agent_says(ask)
+    prompt(capsys, monkeypatch, ask.replace("?", ".") if typed else "yes")
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", f"{ref}x", "--reason", "x")
+    assert code == 1, out
+    code, out = agent_change(capsys, monkeypatch, a, "--enforced-by", ref, "--reason", "x")
+    assert code == 0, out
+    assert changes_of(mem, a)[-1]["enforced_by"] == ref
+
+
 def test_an_agent_cannot_make_an_enforced_stated_rule_advisory(mem, repo, capsys, monkeypatch):
     (repo / "tests").mkdir(exist_ok=True)
     (repo / "tests" / "test_uv.py").write_text("")
@@ -766,7 +781,9 @@ APPROVED_RUN = "memory: the owner approved"
 
 def pending(mem):
     """The rows of asks.json that still wait: each read drops a row whose change is made."""
-    return pending_asks.rows(Memory.open(find_project(), None))
+    memory = Memory.open(find_project(), None)
+    moment = time.time()
+    return [row for row in pending_asks._read(memory) if pending_asks._live(memory, row, moment)]
 
 
 def refused_end(capsys, monkeypatch, *ids, reason="It is stale."):
@@ -1225,6 +1242,7 @@ def timed(call, *args, **kwargs):
     return call(*args, **kwargs), time.monotonic() - start
 
 
+@pytest.mark.alone
 def test_a_big_one_line_prompt_keeps_its_typed_rule(mem, capsys, monkeypatch):
     rule = "Never push to main without a review."
     _, spent = timed(prompt, capsys, monkeypatch, f"{rule}\nHere is the response:\n{BIG_JSON}")
@@ -1243,6 +1261,7 @@ def test_a_take_back_with_a_big_paste_ends_the_approval(mem, capsys, monkeypatch
     assert code == 1, out
 
 
+@pytest.mark.alone
 def test_a_big_prompt_in_the_transcript_keeps_the_proof_fast(mem, capsys, monkeypatch):
     rule = "Never push to main without a review."
     blob = json.dumps({f"k{n}": f"v{n}" for n in range(6000)}, separators=(",", ":"))
@@ -1438,6 +1457,7 @@ for state in states:
 """
 
 
+@pytest.mark.alone
 def test_two_sessions_that_save_at_once_keep_every_row(mem, repo, capsys, monkeypatch):
     ids = [added(owner_add(capsys, f"Rule number {n} holds.")) for n in range(1, 13)]
     env = {**os.environ, "CLAUDECODE": "1"}
@@ -1489,3 +1509,12 @@ def test_a_stop_with_pending_asks_does_not_block(mem, capsys, monkeypatch, agent
 def test_a_stop_with_pending_asks_still_blocks_for_a_statement(mem, capsys, monkeypatch, agent):
     fid, out = stop_after_a_refusal(mem, capsys, monkeypatch, agent, STATEMENT)
     assert '"decision": "block"' in out and f"End {fid}?" not in out, out
+
+
+def test_a_change_that_could_not_be_kept_is_not_called_kept(mem, capsys, monkeypatch):
+    def full(*_args):
+        raise OSError("no space")
+
+    fid = added(owner_add(capsys, UV_RULE))
+    monkeypatch.setattr(pending_asks, "_change", full)
+    assert "keeps this ask" not in refused_end(capsys, monkeypatch, fid)

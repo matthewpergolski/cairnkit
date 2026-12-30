@@ -180,6 +180,7 @@ def test_a_group_of_few_words_stays_inside_the_comparison_limit(monkeypatch):
     assert len(calls) <= similar.MAX_COMPARISONS
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("fault", ["slow", "missing"])
 def test_git_interruption_keeps_last_complete_task_until_next_refresh(mem, monkeypatch, fault):
     words = "alpha beta gamma delta epsilon zeta eta theta iota"

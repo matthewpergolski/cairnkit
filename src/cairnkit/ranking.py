@@ -80,11 +80,6 @@ def forms(word: str) -> list[str]:
     return found
 
 
-def words(text: str) -> list[str]:
-    """The lower-case, stemmed words of a text, in order, repeats kept."""
-    return [stem(w) for w in WORD.findall(text.lower())]
-
-
 def index_forms(word: str) -> list[str]:
     """A number can find a release, but a release query never searches its digits."""
     if "." in word:
@@ -138,7 +133,7 @@ def fact_text(state: dict) -> str:
             state.get("area", ""),
             " ".join(state.get("tags", [])),
             " ".join(map(str, state.get("files") or [])),
-            " ".join(c.get("reason", "") for c in state["history"]),
+            " ".join(str(c.get("reason") or "") for c in state["history"]),
         ]
     )
 

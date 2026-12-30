@@ -126,8 +126,9 @@ resamples of the probes) of the difference between two systems.
   load prefers newer facts.
 
 `gold@load` counts a fact by its id. [The test record](../docs/forgetting-tests.md#limits)
-found at commit `2326ea0` that `.48` also counted facts that showed only an id, and that
-text alone scored `.45`. Each fact that loads now shows its text.
+found at tag `forgetting-tests-2026-10` (commit `2326ea0`) that `.48` also counted facts
+that showed only an id, and that text alone scored `.45`. Each fact that loads now shows
+its text.
 
 ## Forgetting benchmark
 
@@ -138,9 +139,6 @@ results and the limits. Read its limits before you use a number. These are the f
   `cairnkit.load.build_output` under each policy. It stubs only the inputs: clock,
   branch, changed paths, active set and use. The decision rule is at the top of the
   file. It was written before the first run.
-- `forgetting/clockcheck.py` measures the same facts under a later clock.
-- `forgetting/fixture_replay.py` runs the coding fixture as written, and separates
-  shown text from a fact that shows only an id.
 
 ```sh
 uv run python benchmarks/forgetting/harness.py --seeds 30 --out /tmp/forgetting.json
@@ -149,6 +147,17 @@ uv run python benchmarks/forgetting/harness.py --seeds 30 --out /tmp/forgetting.
 The result is JSON. The `summary` key holds one row for each scenario, policy and
 label. `tests/test_forgetting_eval.py` guards the measured load with a small run.
 
-`clockcheck.py` and `fixture_replay.py` measure the removed scenario folding, so they
-run only at commit `2326ea0`. At `HEAD` they stop with an import or attribute error.
-Rows for the 0.3.1 load also run only at that commit.
+Two more scripts measure the removed scenario folding, so they are only at the tag
+`forgetting-tests-2026-10` (commit `2326ea0`). `clockcheck.py` measures the same facts
+under a later clock. `fixture_replay.py` runs the coding fixture as written, and separates
+shown text from a fact that shows only an id. To run them, start in a clone of this repo:
+
+```sh
+git fetch origin tag forgetting-tests-2026-10
+git worktree add ../forgetting-tests forgetting-tests-2026-10
+cd ../forgetting-tests
+uv run python benchmarks/forgetting/clockcheck.py
+uv run python benchmarks/forgetting/fixture_replay.py
+```
+
+Rows for the 0.3.1 load also run only at that tag.

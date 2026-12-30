@@ -93,6 +93,7 @@ sources:
   - src/cairnkit/transfer.py
   - src/cairnkit/update.py
   - src/cairnkit/usage.py
+  - src/cairnkit/watched.py
   - src/cairnkit/writing.py
 diagramLinks:
   a_cli: area-cli

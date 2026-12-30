@@ -4,25 +4,37 @@ on:
   push:
     branches: [main, dev]
   pull_request:
-    # edited: re-run review-gate when the description is cleaned after open
+    # edited: check the new title and text again (identity, review-gate)
     types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
+# A new commit, or a reopen, stops the older run of the same pull request.
+# Each other run is alone in its group, so it stops no run and no run stops it:
+# - a push to main or dev
+# - an edit of the title or text, which skips the tests
+# - a re-run, which can be of an older commit
+concurrency:
+  group: >-
+    ci-${{ github.event_name == 'pull_request' && github.event.action != 'edited' &&
+    github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test-shard:
-    # Body/title edits only need review-gate / pr-standards; skip the matrix.
+    # A title or text edit changes no code; skip the matrix.
     if: github.event_name != 'pull_request' || github.event.action != 'edited'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.12", "3.15"]
-        # macOS runs the suite about 4 times slower than Linux (about 80
-        # minutes in 2026-11, past the job time limit). Each shard runs a
-        # quarter of the tests (--shard in tests/conftest.py), so a macOS
-        # shard ends near 20 minutes and the suite has room to grow.
+        # macOS runs the suite about 4 times slower than Linux (about 48
+        # minutes in 2026-12, with the tests side by side in verify.sh).
+        # Each shard runs a quarter of the tests (--shard in
+        # tests/conftest.py), so a macOS shard ends near 12 minutes and
+        # the suite has room to grow.
         shard: ["1/4", "2/4", "3/4", "4/4"]
     name: test (${{ matrix.os }}, python ${{ matrix.python }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
@@ -32,6 +44,8 @@ jobs:
       VERIFY_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
+      # tests/test_roll_back.py runs the code of this tag; checkout fetches no tags.
+      - run: git fetch --no-tags --depth=1 origin refs/tags/v0.3.1:refs/tags/v0.3.1
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: ./scripts/verify.sh
@@ -69,7 +83,8 @@ jobs:
       - run: bash scripts/e2e.sh
 
   identity:
-    if: github.event_name != 'pull_request' || github.event.action != 'edited'
+    # No `if`: this job reads the title and text, so it must also run on an
+    # edit. GitHub counts a skipped job as passed.
     name: identity
     runs-on: ubuntu-latest
     timeout-minutes: 5

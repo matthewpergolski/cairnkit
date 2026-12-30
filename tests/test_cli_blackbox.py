@@ -1,8 +1,7 @@
 """Black-box test: run the installed `cairnkit` and `memory` scripts in a temp repo.
 
 It uses no import of the package. It checks only exit codes, files and output, so
-another implementation can run the same steps. A dead proxy keeps it off the
-network.
+another implementation can run the same steps. conftest.py keeps it off the network.
 """
 
 from __future__ import annotations
@@ -20,27 +19,13 @@ BIN = Path(sys.executable).parent
 
 
 @pytest.fixture
-def run(repo, tmp_path):
-    env = {
-        **os.environ,
-        "HOME": str(tmp_path / "home"),
-        "XDG_CACHE_HOME": str(tmp_path / "cache"),
-        "http_proxy": "http://127.0.0.1:9",
-        "https_proxy": "http://127.0.0.1:9",
-        "HTTP_PROXY": "http://127.0.0.1:9",
-        "HTTPS_PROXY": "http://127.0.0.1:9",
-        "NO_PROXY": "",
-        "no_proxy": "",
-    }
-    (tmp_path / "home").mkdir()
-
+def run(repo):
     def call(*args: str, command: str = "cairnkit", cwd: Path = repo):
         script = BIN / command
         assert script.is_file(), f"{script} is not installed; run uv sync"
         done = subprocess.run(
             [str(script), *args],
             cwd=cwd,
-            env=env,
             capture_output=True,
             text=True,
             timeout=60,

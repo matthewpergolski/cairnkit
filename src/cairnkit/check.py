@@ -126,7 +126,8 @@ class RecordIndex:
 def record_problems(item: Located, index: RecordIndex) -> list[str]:
     """What is wrong with one record, apart from a secret. `memory repair` can settle these."""
     rec = item.record
-    problems = list(validate_record(rec))
+    problems = [item.mended] if item.mended else []
+    problems += validate_record(rec)
     kind = rec.get("type")
     if kind == "fact" and index.fact_ids[rec.get("id")] > 1:
         problems.append(f"duplicate id {rec.get('id')}")
@@ -151,8 +152,9 @@ def writer_differs(item: Located) -> str | None:
 
 
 def check_records(memory: Memory) -> tuple[list[str], list[str]]:
-    located, bad = read_located(fact_files(memory.dir))
-    errors = [line if ": cannot read: " in line else line + REPAIR for line in bad]
+    located, _ = read_located(fact_files(memory.dir))
+    errors = [line if ": cannot read: " in line else line + REPAIR for line in memory.errors]
+    errors += [end.problem for end in memory.lost_ends]
     config_errors, warnings = config_problems(memory.dir)
     errors += [line + REPAIR for line in config_errors]
     errors += [line + REPAIR for line in secrets_in_config(memory.dir, memory.env)]
@@ -266,7 +268,9 @@ class NoteCatch:
 def _lines_of(path: Path) -> Iterator[tuple[int, str]]:
     """The text of a file by line. A worklist row gives its strings, not its JSON punctuation."""
     try:
-        lines = plainfile.read_text(path, encoding="utf-8").splitlines()
+        # A `.bad` copy is a file that was not UTF-8, so its other text still counts.
+        errors = "replace" if ".bad" in path.suffixes else "strict"
+        lines = plainfile.read_text(path, encoding="utf-8", errors=errors).splitlines()
     except (OSError, UnicodeDecodeError):
         return
     for number, line in enumerate(lines, start=1):
@@ -353,6 +357,18 @@ def false_enforcement(memory: Memory, state: githook.HookState) -> list[str]:
     ]
 
 
+def unsure_enforcement(memory: Memory) -> list[str]:
+    """Notes for active rules that name a test which may come from elsewhere. They fail nothing."""
+    return [
+        f"note: rule {state['id']}: could not confirm {state['enforced_by']}. The test can "
+        "come from a parent class, an import or other code, or the file cannot be parsed. The load "
+        "lists the rule as advisory. If the test is gone, run "
+        f"`memory change {state['id']} --no-enforced-by --reason WHY`."
+        for state in sorted(active_rules(memory), key=lambda s: s.get("learned_at", ""))
+        if enforcement.is_unsure(memory.project, state)
+    ]
+
+
 def advisory_rules(memory: Memory) -> list[str]:
     """Active rules that no check enforces: they are prose only."""
     moment, is_merged = now(), merged_checker(memory.project.root)
@@ -360,7 +376,11 @@ def advisory_rules(memory: Memory) -> list[str]:
     for state in sorted(memory.states.values(), key=lambda s: s.get("learned_at", "")):
         if state.get("kind") != "rule":
             continue
-        if state.get("enforced_by") and not enforcement.is_false(memory.project, state):
+        if (
+            state.get("enforced_by")
+            and not enforcement.is_false(memory.project, state)
+            and not enforcement.is_unsure(memory.project, state)
+        ):
             continue
         if effective_status(state, moment, is_merged)[0] == "active":
             lines.append(clean(f"- [{state['id']}] {state.get('text', '')}"))
@@ -629,6 +649,7 @@ def _read_health(
     health.errors += record_errors
     hooks = githook.hook_state(project)
     health.warnings += warnings + duplicate_rules(memory) + false_enforcement(memory, hooks)
+    health.info += unsure_enforcement(memory)
     health.warnings += board_problems(memory, all_cards)
     catches = note_catches(memory)
     health.note_catches = [catch for catch in catches if not catch.plain]
@@ -676,6 +697,9 @@ def _read_health(
     )
     if repo:
         health.todo.append(repo)
+    changed = refresh.changed_line(project)
+    if changed:
+        health.todo.append(changed)
     note = preset_note(project, memdir)
     if note:
         health.info.append(note)

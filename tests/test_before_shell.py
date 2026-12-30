@@ -200,6 +200,10 @@ def test_a_generated_adapter_gets_the_reason_as_plain_text(repo, mem, agent, rel
         (FIX, 'cat <<"A" >x\nsh report.sh\nA\nsh report.sh', "REPORT_LOCALE=C sh report.sh"),
         (FIX, "cat <<EOF\nsh report.sh", None),
         (FIX, "cat <<< 'x'; sh report.sh", "REPORT_LOCALE=C sh report.sh"),
+        (FIX, "echo $((1<<2)); sh report.sh", "REPORT_LOCALE=C sh report.sh"),
+        (FIX, "((x = 1 << 2)); sh report.sh", "REPORT_LOCALE=C sh report.sh"),
+        (FIX, "echo $((1<<2)); cat <<EOF\nsh report.sh\nEOF", None),
+        (FIX, "echo $(cat <<EOF\nsh report.sh\nEOF\n)", None),
     ],
 )
 def test_the_match_is_the_same_core_behind_a_prefix(text, command, form):
@@ -207,6 +211,7 @@ def test_the_match_is_the_same_core_behind_a_prefix(text, command, form):
     assert [hit.form for hit in found] == ([form] if form else [])
 
 
+@pytest.mark.alone
 def test_the_time_budget_holds_through_code_that_catches_errors():
     """A broad `except Exception` inside a hook step must not eat the end of its time."""
     import contextlib
@@ -536,6 +541,7 @@ def test_stash_in_a_comment_or_a_quoted_argument_takes_nothing(command):
 @pytest.mark.parametrize(
     "command",
     [
+        "echo $((1 << 2)); git stash pop",
         "echo done # don't tidy\ngit stash pop",
         "echo a#b; git stash pop",
         "echo $#; git stash pop",

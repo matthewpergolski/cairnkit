@@ -27,7 +27,7 @@ def fold(records: list[dict]) -> dict[str, dict]:
     for index, rec in enumerate(records):
         kind = rec.get("type")
         if kind == "fact" and rec.get("id") not in facts:
-            state = dict(rec)
+            state = {name: value for name, value in rec.items() if value is not None}
             state["links"] = list(rec.get("links") or [])
             state["scope"] = rec.get("scope") or "long"
             state["status"] = rec.get("status") or "active"
@@ -55,11 +55,11 @@ def fold(records: list[dict]) -> dict[str, dict]:
         if state is None or state["status"] == "purged":
             continue
         for name in ("status", "scope", "superseded_by", "held_by", "enforced_by", "branch_tip"):
-            if name in change:
+            if change.get(name) is not None:
                 state[name] = change[name]
         if "enforced_by" in change and change["enforced_by"] is None:
-            del state["enforced_by"]
-        if "reason" in change and "status" in change:
+            state.pop("enforced_by", None)  # the one null that means something: it clears the check
+        if "reason" in change and change.get("status") is not None:
             state["reason"] = change["reason"]
         state["links"].extend(change.get("add_links") or [])
         gone = change.get("remove_links") or []

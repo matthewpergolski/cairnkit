@@ -123,14 +123,13 @@ def test_with_no_record_claude_is_still_new(tools, repo, mem, allowed):
     assert ours(allowed)
 
 
-def test_a_connected_claude_still_covers_grok_beside_the_permission(tools, repo, allowed, capsys):
+def test_a_connected_claude_still_covers_grok_beside_the_permission(tools, repo, allowed):
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
-    assert ours(allowed) and not (repo / GROK).exists()
-    capsys.readouterr()
     assert main(["hooks", "install", "--agent", "grok"]) == 0
-    assert "Claude Code's hooks here" in capsys.readouterr().out
-    assert not (repo / GROK).exists()
+    assert ours(allowed)
+    [line] = ours(repo / GROK)  # the one hook that Claude Code's file does not have
+    assert "pre-compact" in line
 
 
 def test_a_permission_is_no_stale_hook_beside_our_hooks(tools, repo, allowed):
@@ -269,13 +268,13 @@ def test_grok_works_while_a_claude_file_with_our_hooks_is_broken(tools, repo, ca
     assert main(["init"]) == 0
     path = repo / CLAUDE
     good = path.read_text()
-    assert ours(path) and not (repo / GROK).exists()
+    assert ours(path) and list(json.loads((repo / GROK).read_text())["hooks"]) == ["PostCompact"]
     path.write_text(broken(good))
     capsys.readouterr()
     assert main(["hooks", "install", "--agent", "grok"]) == 0
     out = capsys.readouterr().out
     assert f"{path} is not valid JSON" in out and "`memory hooks install`" in out
-    assert ours(repo / GROK)
+    assert "SessionStart" in json.loads((repo / GROK).read_text())["hooks"]
     path.write_text(good)
     assert main(["hooks", "install"]) == 0
-    assert ours(path) and not (repo / GROK).exists()
+    assert ours(path) and list(json.loads((repo / GROK).read_text())["hooks"]) == ["PostCompact"]

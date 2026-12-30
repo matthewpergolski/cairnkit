@@ -17,7 +17,8 @@ BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(\S.*)$")
 DATED_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\b")
 DATE_IN_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
+FENCE_RE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})(.*)")
+FRONT_RE = re.compile(r"---[ \t]*\r?\n[\w-]+:.*?^---[ \t]*\r?$", re.DOTALL | re.MULTILINE)
 SUPERSEDED_RE = re.compile(r"\(\s*superseded\b[^)]*\)\s*$", re.IGNORECASE)
 HELD_BY_RE = re.compile(r"\(\s*held by\s+`?([^`)]+?)`?\s*(?:[:;,][^)]*)?\)", re.IGNORECASE)
 
@@ -117,7 +118,7 @@ def scan_text(file: str, text: str) -> tuple[list[Candidate], Counts]:
     found: list[Candidate] = []
     counts = Counts()
     heading = ""
-    in_code = False
+    fence = ""  # the mark that opened this code block
     in_front = False
     open_item = False  # the last non-blank line was a bullet or its continuation
     lines = text.splitlines()
@@ -128,7 +129,7 @@ def scan_text(file: str, text: str) -> tuple[list[Candidate], Counts]:
             continue
         counts.lines += 1
         stripped = line.strip()
-        if number == 1 and stripped == "---":
+        if number == 1 and FRONT_RE.match(text):
             in_front = True
             counts.other += 1
             continue
@@ -136,12 +137,15 @@ def scan_text(file: str, text: str) -> tuple[list[Candidate], Counts]:
             counts.other += 1
             in_front = stripped != "---"
             continue
-        if FENCE_RE.match(line):
-            in_code = not in_code
+        mark = FENCE_RE.match(line)
+        if mark and not fence:
+            fence = mark[1]
             counts.code += 1
             open_item = False
             continue
-        if in_code:
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2]:
+                fence = ""
             counts.code += 1
             continue
         match = HEADING_RE.match(line)

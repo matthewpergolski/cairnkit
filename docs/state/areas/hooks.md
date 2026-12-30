@@ -13,6 +13,7 @@ sources:
   - src/cairnkit/hooks_cmd.py
   - src/cairnkit/reads.py
   - src/cairnkit/session.py
+  - src/cairnkit/watched.py
 diagramLinks: {}
 ---
 
@@ -27,3 +28,4 @@ diagramLinks: {}
 | `hooks_cmd` | guards, load, rules, setup, core |
 | `reads` | guards, core |
 | `session` | docs, guards, load, facts, tidy, trust, setup, core |
+| `watched` | trust, core |

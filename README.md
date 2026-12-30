@@ -38,7 +38,20 @@ memory search docker
 It finds a tool by its project folder (`.claude`, `.codex`, `.cursor`, `.grok`,
 `.pi`, `.opencode`), or by its command on `PATH` (`claude`, `codex`, `cursor-agent`,
 `grok`, `pi`, `opencode`). Antigravity uses `agy` on `PATH` or an existing Cairnkit hook. A shared `.agents` folder alone does not select it. Grok Build also runs a project's Claude Code
-hooks, so the tool writes the Grok adapter only when Claude Code is not connected here.
+hooks. So its own file leaves out each hook that it surely runs from Claude Code's file in that
+checkout. The hook for a compaction is in its own file. When a setting of Grok Build or
+Claude Code can turn those hooks off, its own file holds all of them. A session start takes
+nothing out of a hook file. When a hook runs twice, the session names the command that keeps one.
+If you add something to a line that runs our hook, that line stays as you wrote it. In Cursor's
+file, an install writes the line again. When you changed such a line in Claude Code's file,
+Grok uses your line. Its own file leaves out that hook, and the install says so.
+
+The tool never writes a file that git tracks, a file behind a link, or a plugin file of your own.
+The one exception is a `memory-bank` link that git tracks: `memory init` points it at the memory,
+or no agent could connect. It says where the link led, and that git shows the link as changed. Do
+not commit that change.
+Setup then prints `Not connected:` with the name of the app, and a `skip` line says why and
+what to do.
 
 | Agent | Adapter file | Status |
 |---|---|---|
@@ -74,8 +87,9 @@ and OpenCode 1 need prompt text and a later tool result. Grok Build 1.0.116
 can deliver the reminder with the first tool result after startup. If the
 initial load is still waiting at stop, the reminder can ride with that load.
 A new prompt cancels a pending match. The queue holds a fact ID and branch only.
-OpenCode 2 looks up notes on each model request and can repeat the same
-hint. It has no capture, shell guard, owner verification or stop checks.
+OpenCode 2 looks up notes at the first model request, at a new prompt, and when a note,
+a setting, the branch or a `.env` file changed. The other requests use the same text again. A note that
+came with a file read in the session does not come again as a hint. It has no capture, shell guard, owner verification or stop checks.
 The existing owner evidence rules still apply to supported hooks. Antigravity gets session
 startup and Thoughts, with no prompt recall, stop checks or owner confirmation.
 The adapter gives lookup-only guidance. Cairnkit cannot yet identify an
@@ -232,7 +246,8 @@ tags. On the `dev` channel, it takes the newest commit of the `dev` branch. An
 install pinned to `@dev` follows that branch with no choice. A saved `--channel`
 wins over a pin. For a local folder, it takes the current commit. It reads the
 source from the uv receipt. It shows each step and prints the old and the new
-version. After an upgrade, **What changed** shows up to five highlights.
+version. After an upgrade, **What changed** shows up to five highlights. When the update jumps
+over a version, it adds one line for each of the newest three.
 See [the changelog](CHANGELOG.md) for the full notes.
 A failed build leaves the installed tool as it was. When nothing is
 newer, it changes nothing. One exception: the first `memory update` after a
@@ -284,12 +299,15 @@ rm -f .memory-path       # only if you used --path
 ```
 
 `memory hooks uninstall` takes back only what the tool wrote: hooks, rules blocks, the folders that
-this leaves empty, and their `.git/info/exclude` lines. Your own text and files stay. It changes no
-tracked file.
+this leaves empty, and the `.git/info/exclude` lines of files that are gone. Your own text and files
+stay. It changes no tracked file.
 
 These stay, and you can remove them by hand:
 
 - the lines `memory-bank` and `.memory-path` in `.git/info/exclude`;
+- in the same file, the line of each file that is still there, such as a `.cursor/hooks.json` with a
+  hook of yours. Git still hides that file, and a message names the line. To share the file, take
+  out any memory hook in it, then the line;
 - tracked hooks in `.githooks/`, a pointer line in `AGENTS.md`, or a block in a global
   `core.hooksPath` folder, that an older version wrote;
 - the `memory-bank` link in each other worktree. Remove it there too;
@@ -303,7 +321,9 @@ These stay, and you can remove them by hand:
   `agents` names are files in `~/.codex/agents` and `~/.config/opencode/agents`. In Claude Code, run
   `claude plugin uninstall pstack@cursor-plugins`. An update copied text that can be yours to
   `pstack-kept`, beside a `skills` folder;
-- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`.
+- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`. Remove
+  one only when the last line of its `SKILL.md` begins with `<!-- cairnkit scrum`. Another skill
+  with that name is your own. If you changed the text of ours, copy it first.
 
 An MCP client is not a hook, so the steps above leave it connected. If you registered
 `memory mcp` for this project, remove that entry from the settings of each client. Then
@@ -1040,7 +1060,7 @@ exits 1, with the list in its text. A rule counts as shown only once that text w
 **The only deletion is `purge`**, for a secret or private data stored by
 mistake: `memory purge ID --reason secret --yes`. It removes every line for
 that id and writes a tombstone (id, date, reason, no content). The ID is a
-record's id, or the `line-HASH` that `memory check` prints for a damaged line.
+record's id, or the `line-HASH` that `memory check` or a purge prints for a damaged line.
 Purge refuses a fact with a mask that holds true text, until a new fact replaces
 it with `--supersedes` or you give both `--reason secret` and `--yes`.
 
@@ -1529,7 +1549,7 @@ That file is local, and it covers every worktree. Nothing in the repo changes.
 | Grok Build | The native start has no matcher. The shared Claude Code start accepts `new` and `load`. The load waits for a tool result or stop | `Stop`: `{"decision": "block"}` | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `PostCompact` holds the load for the next tool result or stop | `SubagentStart` hook is written, not tested |
 | Pi | `session_start`; the load goes out at `before_agent_start` | `agent_end`: a follow-up that starts a turn, once | `before_agent_start`, `tool_call` for `bash`, and `tool_result` for `bash` and `read` | `session_compact`; the load goes out at the next `before_agent_start` | None |
 | Antigravity CLI | `SessionStart` supplies lookup context | None | `PreInvocation` adds a Thoughts reminder | None | None |
-| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request. `execute.after` for `read` adds a Thoughts reminder | Next request | Session directory must match |
+| OpenCode 2 | On the first model request | None | `context` supplies lookup context on each request, and asks Python again only after a change. `execute.after` for `read` adds a Thoughts reminder | Next request | Session directory must match |
 | OpenCode 1 | `session.created`: a prompt with `noReply` | `session.idle`: a prompt, once | `chat.message` reads the prompt. `tool.execute.before` for `bash`, and `tool.execute.after` for `bash` and `read` | `session.compacted` reloads | None |
 | Generic | `python -P -m cairnkit hook session-start` prints text | `... hook stop` exits 1 with a message on stderr | None | None | None |
 

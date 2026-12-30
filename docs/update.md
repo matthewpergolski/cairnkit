@@ -195,8 +195,8 @@ knows it, in the memory folder (`tool-version.json`) when it writes them.
 
 When the tool is newer than that version, `memory status` and the session
 start show one line: run `memory init --refresh`. They show the same line
-when the local post-merge hook holds a cairnkit block that either lacks
-`# cairnkit:docs-check` or lacks `docs --check`, even when the recorded
+when the local post-merge hook still holds `# cairnkit:docs-check`, the docs
+check that older builds of the same version wrote, even when the recorded
 version matches. The agent runs the refresh. That command rewrites these
 files in place. It replaces the rules block between its markers and never
 adds a second block. It only touches files that already hold memory's text.
@@ -217,9 +217,7 @@ config that is not valid, shows the line. A later session start reads the
 answer in less than 1 ms. A refresh records the new build, so the next compare
 is for a new pair.
 A release that changes these files raises the version in `__init__.py`.
-`pyproject.toml` reads that file. The docs-check stanza does not raise the
-version. Refresh reads `# cairnkit:docs-check` in the hook instead. A test
-checks that `pyproject.toml` reads the version from `__init__.py`, and that
+`pyproject.toml` reads that file. A test checks that, and that
 `docs/FORMAT.md` names that same version.
 
 `memory init --refresh` rewrites a hook that is already there. It writes every event

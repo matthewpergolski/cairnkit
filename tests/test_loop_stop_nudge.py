@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+from cairnkit import loopbreak
 from cairnkit.cli import main
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
@@ -16,11 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_stop_after_three_failures_says_stop_check_and_ask(repo, mem, monkeypatch, capsys):
-    from cairnkit.session import note_failure
-
     memory = Memory.open(find_project(), None)
     for _ in range(3):
-        note_failure(memory, "s1", "pytest -q")
+        loopbreak.observe(memory, "pytest -q", ok=False)
     monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
     capsys.readouterr()
     main(["hook", "stop", "--agent", "generic"])

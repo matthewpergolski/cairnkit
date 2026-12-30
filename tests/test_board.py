@@ -184,6 +184,20 @@ def test_agent_filter_keeps_one_holder(team, capsys):
     assert "in this checkout, branch main" in lead and "helper " not in lead
 
 
+@pytest.mark.parametrize(
+    "words", [("--agent", "lead"), ("--session", "other"), ("--here",)], ids=lambda w: w[0]
+)
+def test_a_filter_that_hides_a_blocked_card_says_so(team, capsys, monkeypatch, words):
+    assert main(["card", "add", "Pick a name"]) == 0
+    short = capsys.readouterr().out.split()[1]
+    assert main(["card", "block", short, "--on", "owner", "--why", "which name"]) == 0
+    monkeypatch.chdir(team["parser"])
+    assert section(board(capsys), "Blocked")[0] == "Blocked (1)"
+    assert section(board(capsys, *words), "Blocked") == [
+        "Blocked: 1 card(s), hidden by the filter. Run `memory board` to see them."
+    ]
+
+
 def test_here_keeps_the_rows_of_this_checkout(team, capsys, monkeypatch):
     assert "helper " not in board(capsys, "--here")
     monkeypatch.chdir(team["parser"])
@@ -201,6 +215,7 @@ def test_a_failed_count_is_unknown_and_keeps_the_ended_helper(team, capsys, monk
     assert '"Build the docs"' in done, "an unknown count is no proof that no work is left"
 
 
+@pytest.mark.alone
 def test_a_hung_git_gives_unknown_lines_and_no_wait(team, capsys, monkeypatch, tmp_path):
     real = git(team["parser"], "--exec-path").strip() + "/git"
     slow = tmp_path / "slowbin"
@@ -258,6 +273,7 @@ def test_a_failed_worktree_list_keeps_the_helpers_as_unknown(team, capsys, monke
         assert row["work_known"] is False and row["commits"] is None and row["files"] is None
 
 
+@pytest.mark.alone
 def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(
     team, capsys, monkeypatch, tmp_path
 ):

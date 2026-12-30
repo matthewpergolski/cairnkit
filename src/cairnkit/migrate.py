@@ -463,7 +463,7 @@ def _references(project: Project, memdir: Path, source_dir: Path) -> tuple[list[
         if text is None:
             continue
         named |= named_old_files(text, is_note)
-        new, _count = rewrite_text(text, exists)
+        new = rewrite_text(text, exists)
         found = judgment_items(rel, new, exists, rewritten)
         lines = text.splitlines()
         for item in found:
@@ -537,6 +537,9 @@ def _write_task(
 ) -> None:
     """Write the agent task, or remove it when nothing is open. The same input writes the same."""
     path = plainfile.inside(memdir, memdir / TASK)
+    note = None if dry_run else plainfile.set_aside(path, clean_path(path))
+    if note:
+        print(note)
     if not items:
         if not dry_run:
             path.unlink(missing_ok=True)
@@ -845,7 +848,7 @@ def run_migrate(
 
     text = _worklist(found, counts, homed)
     if work.is_file():
-        if plainfile.read_text(work, encoding="utf-8") == text:
+        if plainfile.read_text(work, encoding="utf-8", errors="replace") == text:
             print(f"worklist {clean_path(work)} is up to date")
         else:
             print(f"worklist {clean_path(work)} exists and differs. Not overwritten.")

@@ -35,6 +35,7 @@ from cairnkit.paths import (
     current_branch,
     default_branch,
     earlier_names,
+    git_names,
     load_owner_line,
     merged_checker,
     run_git,
@@ -76,12 +77,12 @@ WATCH_RESERVE = 1.0  # the seconds of the load budget that the watch leaves to t
 
 def changed_paths(root: Path, branch: str | None) -> list[str]:
     """The files of the work in progress: uncommitted changes, and the branch's own diff."""
-    uncommitted = run_git(root, "diff", "--name-only", "HEAD", timeout=GIT_TIMEOUT) or ""
-    paths = uncommitted.splitlines()
+    paths = git_names(run_git(root, "diff", "--name-only", "-z", "HEAD", timeout=GIT_TIMEOUT))
     base = default_branch(root)
     if base and branch and base != branch:
-        out = run_git(root, "diff", "--name-only", f"{base}...HEAD", timeout=GIT_TIMEOUT) or ""
-        paths += [line for line in out.splitlines() if line not in paths]
+        args = ("diff", "--name-only", "-z", f"{base}...HEAD")
+        out = git_names(run_git(root, *args, timeout=GIT_TIMEOUT))
+        paths += [path for path in out if path not in paths]
     return paths
 
 
@@ -184,6 +185,15 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     out = [f"# Project memory ({clean_path(memory.dir)})"]
     if memory.errors:
         out.append(f"warning: {len(memory.errors)} bad line(s) skipped; run `memory repair`")
+    if memory.lost_ends:
+        named = [
+            f"{end.line.place} ({', '.join(i or 'id not readable' for i in end.ids)})"
+            for end in memory.lost_ends
+        ]
+        out.append(
+            f"warning: {len(named)} bad line(s) skipped that may have ended a note, so a note "
+            f"below can be out of date: {listed(named)}. `memory check` says what to do."
+        )
     stale = hygiene.hygiene_line(memory)
     if stale:
         out.append(stale)
@@ -216,18 +226,20 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     false_claims = [
         s for s in instructions if owner_ref(s) and enforcement.is_false(memory.project, s)
     ]
-    enforced = [s for s in instructions if owner_ref(s) and s not in false_claims]
+    unsure = [s for s in instructions if owner_ref(s) and enforcement.is_unsure(memory.project, s)]
+    enforced = [s for s in instructions if owner_ref(s) and s not in false_claims + unsure]
     advisory = [s for s in instructions if not owner_ref(s)]
     if enforced:
         out.append("## Enforced rules (a check fails if broken)")
         out += [render(s, with_files=False) for s in enforced]
-    if advisory or false_claims:
+    if advisory or false_claims or unsure:
         out.append("## Advisory rules")
         out += [render(s, with_files=False) for s in advisory]
         out += [
             f"{render({**s, 'enforced_by': None}, with_files=False)} "
-            f"(no check found for {name(s['enforced_by'])})"
-            for s in false_claims
+            f"({said} {name(s['enforced_by'])})"
+            for said, found in (("no check found for", false_claims), ("could not confirm", unsure))
+            for s in found
         ]
     owner_approvals = [s for s in rules if owner_rule(s) and s["id"] in one_time]
     if owner_approvals:

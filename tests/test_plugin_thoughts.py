@@ -129,12 +129,14 @@ def note(number, *files):
     return make_fact(f"f-20260101-{number:04d}", text, kind="decision", files=list(files))
 
 
-def play(repo, mem, monkeypatch, driver, script, facts, thoughts=True, delay=0):
+def play(repo, mem, monkeypatch, driver, script, facts, thoughts=True, delay=0, recall=False):
     """Run the installed plugin. Return each printed value, and the events that started Python."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node needed to run the installed plugins")
-    (mem / "config.toml").write_text(f"thoughts = {str(thoughts).lower()}\n")
+    (mem / "config.toml").write_text(
+        f"thoughts = {str(thoughts).lower()}\nproactive_recall = {str(recall).lower()}\n"
+    )
     write_facts(mem, [*facts, *newer()])
     starts = repo.parent / "starts"
     starts.write_text("")
@@ -179,6 +181,7 @@ say(await Promise.all([read("README.md", false), read("b.md", false)]));
 """
 
 
+@pytest.mark.alone
 @APPS
 def test_reads_made_side_by_side_each_keep_their_reminder(repo, mem, monkeypatch, driver):
     (repo / "b.md").write_text("b\n")
@@ -188,6 +191,7 @@ def test_reads_made_side_by_side_each_keep_their_reminder(repo, mem, monkeypatch
     assert "Stored rule 2." in str(second) and "Stored rule 1." not in str(second)
 
 
+@pytest.mark.alone
 @APPS
 def test_reads_made_side_by_side_share_one_reminder(repo, mem, monkeypatch, driver):
     (repo / "b.md").write_text("b\n")
@@ -254,6 +258,7 @@ def test_a_plugin_finds_the_setting_of_a_memory_in_another_place(repo, mem, monk
     assert reads(thoughts=False) == 0
 
 
+@pytest.mark.alone
 @APPS
 def test_the_app_goes_on_while_a_read_waits(repo, mem, monkeypatch, driver):
     script = """

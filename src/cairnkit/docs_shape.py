@@ -234,7 +234,10 @@ _ROUTE_VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "opti
 _OWNERS = {"NinjaAPI": "ninja", "Router": "ninja", "FastAPI": "fastapi", "APIRouter": "fastapi"}
 _APPS = frozenset({"NinjaAPI", "FastAPI"})
 _DEPENDS = frozenset({"Depends", "Security"})
-_WRITE_CALLS = frozenset({"update", "create", "get_or_create", "update_or_create"})
+_WRITE_CALLS = frozenset(
+    {"update", "create", "get_or_create", "update_or_create"}
+    | {"aupdate", "acreate", "aget_or_create", "aupdate_or_create"}
+)
 _PAIR_CALLS = frozenset({"get_or_create", "update_or_create"})  # these give (row, made)
 _ROW_CALLS = frozenset({"get", "create", "first", "last", "latest", "earliest"})
 _QUERY_CALLS = frozenset(
@@ -375,16 +378,10 @@ def _dotted_parts(expr: ast.expr) -> list[str] | None:
 class _Project:
     """The project's Python modules by import name, to give each name its full dotted path."""
 
-    def __init__(self, modules: list[_Module], inv: ProjectInventory):
+    def __init__(self, modules: list[_Module]):
         self.modules: dict[str, _Module] = {}
         for mod in modules:
             self.modules.setdefault(mod.name, mod)
-        self.names = {
-            py.qualname(item.path, item.root)
-            for item in inv.files
-            if item.language is Language.PYTHON
-        }
-        self.names |= {name.rsplit(".", 1)[0] for name in self.names if "." in name}
 
     def canonical(self, dotted: str) -> str:
         """Follow re-exports to the module that defines the name: `events.models.Event` when
@@ -1483,8 +1480,10 @@ REACH_LIMIT = 400
 _SAVE_VERBS = frozenset(
     {"save", "delete", "create", "update", "bulk_create", "bulk_update", "get_or_create"}
     | {"update_or_create", "select_for_update"}
+    | {"asave", "adelete", "acreate", "aupdate", "abulk_create", "abulk_update"}
+    | {"aget_or_create", "aupdate_or_create"}
 )
-_ROWS_ONLY = frozenset({"save", "delete", "select_for_update"})
+_ROWS_ONLY = frozenset({"save", "delete", "select_for_update", "asave", "adelete"})
 _SEND_NAMES = frozenset({"send", "send_mail", "send_mass_mail", "mail_admins", "mail_managers"})
 
 
@@ -1501,7 +1500,7 @@ class CodeIndex:
 
     def __init__(self, inv: ProjectInventory, shape: Shape):
         self.modules = _modules(inv)
-        self.project = _Project(self.modules, inv)
+        self.project = _Project(self.modules)
         # The Writes of each function and of the functions defined inside it, by each dotted
         # start of the writer's name.
         self.own_writes: dict[str, list[Write]] = {}
@@ -1651,7 +1650,7 @@ def extract(root: Path, inv: ProjectInventory) -> Shape:
     """The shape of the project, from the files the inventory read. A file that cannot be read
     or parsed adds nothing."""
     modules = _modules(inv)
-    project = _Project(modules, inv)
+    project = _Project(modules)
     by_path = {mod.path: mod for mod in modules}
     items: list[Item] = []
 

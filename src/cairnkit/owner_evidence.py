@@ -1115,7 +1115,10 @@ def asks(status: str, sentence: str, fact_id: str, kind: str, path=None, new=Non
         if tail and (_defers(tail) or _bare_no(tail)):
             continue
         typed_path = slots.get("path")
-        same_path = path is None or (typed_path and posixpath.normpath(typed_path) == path)
+        # The REF of a check is no path: `manual:https://example.com/x` keeps its `//`.
+        same_path = path is None or (
+            typed_path and path in (typed_path, posixpath.normpath(typed_path))
+        )
         if same_path and slots.get("new") == new:
             return True
     return False

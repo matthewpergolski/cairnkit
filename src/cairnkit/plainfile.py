@@ -24,6 +24,14 @@ _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _FLAGS = os.O_RDONLY | _NONBLOCK | getattr(os, "O_BINARY", 0)
 _WRITE = os.O_WRONLY | os.O_CREAT | _NONBLOCK | getattr(os, "O_BINARY", 0)
 _NO_LINK = getattr(os, "O_NOFOLLOW", 0)
+# The `errors` for a file that a person also writes. A read takes in each byte that is not UTF-8,
+# and a write puts the same byte back.
+KEEP_BYTES = "surrogateescape"
+
+
+def is_utf8(text: str) -> bool:
+    """False for a text that a read with KEEP_BYTES gave and that holds such a byte."""
+    return not any("\udc80" <= char <= "\udcff" for char in text)
 
 
 def through_link(root: Path | str, path: Path | str) -> bool:
@@ -59,7 +67,7 @@ def inside(root: Path | str, path: Path | str) -> Path:
 
 def files_in(root: Path | str, folder: Path | str, pattern: str = "*") -> list[Path]:
     """The regular files in folder that match pattern, for a prune to remove. A link is no
-    such file. None when the folder is missing or a link stands from root down to it."""
+    such file. Empty when the folder is missing or a link stands from root down to it."""
     if through_link(root, folder) or not Path(folder).is_dir():
         return []
     return [p for p in sorted(Path(folder).glob(pattern)) if p.is_file() and not p.is_symlink()]
@@ -112,6 +120,51 @@ def read_text(
 def open_text(path: Path | str, encoding: str | None = None, errors: str | None = None) -> TextIO:
     """As `Path.open` for reading text."""
     return open(open_fd(path), encoding=encoding, errors=errors)
+
+
+def free_copy(path: Path, data: bytes) -> Path:
+    """Write data to the first free name of `NAME.bad`, `NAME.bad.2` and so on, and return it. The
+    system refuses a name that is taken, so two programs at once never write over a copy. A copy
+    that already holds the same bytes is enough."""
+    number = 1
+    while True:
+        kept = path.with_name(f"{path.name}.bad" + (f".{number}" if number > 1 else ""))
+        number += 1
+        try:
+            fd = os.open(kept, _WRITE | os.O_EXCL | _NO_LINK, 0o600)
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if not kept.is_symlink() and read_bytes(kept) == data:
+                    return kept
+            continue
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        return kept
+
+
+def set_aside(path: Path, shown: str) -> str | None:
+    """Move a file that is not UTF-8 to a free name beside it, and return a line that says so.
+    So a generated file can be written again, and no byte of the damaged one is lost.
+
+    `shown` is how the line names the file."""
+    try:
+        data = read_bytes(path)
+        data.decode("utf-8")
+        return None
+    except OSError:
+        return None
+    except UnicodeDecodeError:
+        pass
+    kept = free_copy(path, data)
+    with contextlib.suppress(FileNotFoundError):  # another program can have moved it
+        if read_bytes(path) == data:
+            path.unlink()
+    return (
+        f"note: {shown} had a byte that is not UTF-8. It is now {kept.name} in the same folder, "
+        "unchanged. Read it if you wrote in it, then delete it."
+    )
 
 
 def open_write_fd(

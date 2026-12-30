@@ -260,11 +260,9 @@ def _skip_file_email_scan(path: str) -> bool:
     return norm == "tests" or norm.startswith("tests/")
 
 
-def owner_noreply_email(owner: str, *, github_id: str | None = None) -> str:
-    """The users.noreply.github.com address for a login (optional numeric id)."""
+def owner_noreply_email(owner: str) -> str:
+    """The users.noreply.github.com address for a login."""
     login = owner.strip()
-    if github_id:
-        return f"{github_id}+{login}@users.noreply.github.com"
     return f"{login}@users.noreply.github.com"
 
 

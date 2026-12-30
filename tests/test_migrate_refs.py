@@ -13,31 +13,30 @@ def has(rel: str) -> bool:
     return rel.rstrip("/") in HAVE
 
 
-def rw(text: str) -> tuple[str, int]:
+def rw(text: str) -> str:
     return rewrite_text(text, has)
 
 
 def test_a_file_path_moves_under_notes():
-    assert rw("See memory-bank/status.md now.") == ("See memory-bank/notes/status.md now.", 1)
+    assert rw("See memory-bank/status.md now.") == "See memory-bank/notes/status.md now."
 
 
 def test_a_nested_path_and_a_folder_move_under_notes():
     text = "`memory-bank/howto/x.md` and the folder memory-bank/howto/ here"
-    new, count = rw(text)
-    assert new == "`memory-bank/notes/howto/x.md` and the folder memory-bank/notes/howto/ here"
-    assert count == 2
+    assert rw(text) == "`memory-bank/notes/howto/x.md` and the folder memory-bank/notes/howto/ here"
 
 
 def test_trailing_punctuation_stays_outside_the_path():
-    assert rw("(memory-bank/status.md).")[0] == "(memory-bank/notes/status.md)."
-    assert rw("see memory-bank/status.md, then memory-bank/brief.md.")[1] == 2
+    assert rw("(memory-bank/status.md).") == "(memory-bank/notes/status.md)."
+    assert rw("see memory-bank/status.md, then memory-bank/brief.md.") == (
+        "see memory-bank/notes/status.md, then memory-bank/notes/brief.md."
+    )
 
 
 def test_paths_in_code_fences_and_inline_code_move_too():
     text = "```sh\ncat memory-bank/decisions.md\n```\n`memory-bank/brief.md`\n"
-    new, count = rw(text)
+    new = rw(text)
     assert "memory-bank/notes/decisions.md" in new and "memory-bank/notes/brief.md" in new
-    assert count == 2
 
 
 def test_new_layout_paths_are_left_alone():
@@ -45,22 +44,22 @@ def test_new_layout_paths_are_left_alone():
         "memory-bank/notes/status.md memory-bank/facts/main.jsonl memory-bank/proposals/x.md "
         "memory-bank/branches/a.md memory-bank/config.toml memory-bank/README.md"
     )
-    assert rw(text) == (text, 0)
+    assert rw(text) == text
 
 
 def test_a_path_with_no_target_is_left_alone():
     text = "memory-bank/gone.md"
-    assert rw(text) == (text, 0)
+    assert rw(text) == text
 
 
 def test_bare_folder_and_other_names_are_left_alone():
     text = "`memory-bank/` is local. See docs/working/memory-bank.md and my-memory-bank/status.md."
-    assert rw(text) == (text, 0)
+    assert rw(text) == text
 
 
 def test_a_second_rewrite_changes_nothing():
-    once, _ = rw("memory-bank/status.md and memory-bank/howto/x.md")
-    assert rw(once) == (once, 0)
+    once = rw("memory-bank/status.md and memory-bank/howto/x.md")
+    assert rw(once) == once
 
 
 def test_checker_line_is_an_item_with_a_suggestion():

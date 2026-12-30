@@ -504,7 +504,7 @@ def patched_parts(pol, ctx):
 def run_load(states, specs, point, pol, ctx, budget, rng):
     if pol.control == "oracle":
         chosen = [s for s in states if s["id"] in point.needed]
-        return {s["id"] for s in chosen}, set(), 0, len(chosen)
+        return {s["id"] for s in chosen}, len(chosen)
     if pol.control in ("random", "oldest"):
         order = list(states)
         if pol.control == "random":
@@ -517,7 +517,7 @@ def run_load(states, specs, point, pol, ctx, budget, rng):
             if used + cost <= budget:
                 shown.add(s["id"])
                 used += cost
-        return shown, set(), 0, len(shown)
+        return shown, len(shown)
     memory = SimpleNamespace(
         project=SimpleNamespace(root=Path("/nonexistent"), is_git=False),
         dir=Path("/nonexistent"),
@@ -525,6 +525,7 @@ def run_load(states, specs, point, pol, ctx, budget, rng):
         secret_notes=list,
         env=None,
         errors=[],
+        lost_ends=[],
         config={"areas": {}},
     )
     with (
@@ -544,14 +545,11 @@ def run_load(states, specs, point, pol, ctx, budget, rng):
     ):
         lines = load.build_output(memory, None, budget)
     text = "\n".join(lines)
-    shown_text, shown_id = set(), set()
+    shown_text = set()
     for s in states:
         if clean(load_text(s)) in text:
             shown_text.add(s["id"])
-        elif s["id"] in text:
-            shown_id.add(s["id"])
-    id_words = sum(words_in(x) for x in lines if x.startswith("- ") and " | " in x)
-    return shown_text, shown_id, id_words, len(shown_text)
+    return shown_text, len(shown_text)
 
 
 def search_hit(states, spec, query):
@@ -617,9 +615,7 @@ def replay(world: World, pol: Policy, p: float, seed: int, budget: int):
             "branch_end": world.branch_end,
             "t": t,
         }
-        shown_text, shown_id, id_words, n_text = run_load(
-            states, world.specs, point, pol, ctx, budget, rng
-        )
+        shown_text, n_text = run_load(states, world.specs, point, pol, ctx, budget, rng)
         total = sum(words_in(load_text(s)) for s in states if s["id"] in shown_text)
         stale = 0
         for s in states:
@@ -633,12 +629,10 @@ def replay(world: World, pol: Policy, p: float, seed: int, budget: int):
             "label": point.label,
             "n_need": len(need),
             "text": sum(1 for i in need if i in shown_text),
-            "id_only": sum(1 for i in need if i in shown_id),
             "alive": sum(1 for i in need if i in live),
             "stale": stale,
             "total": total,
             "n_text": n_text,
-            "id_words": id_words,
             "wrong": wrong,
             "n_states": len(states),
         }
@@ -675,13 +669,12 @@ def summarize(results):
     for (scenario, pname, p), runs in sorted(grouped.items()):
         labels = sorted({r["label"] for _, o in runs for r in o["rows"]})
         for label in ["ALL", *labels]:
-            need, id_only, alive, stale, wrong, facts, search = [], [], [], [], [], [], []
+            need, alive, stale, wrong, facts, search = [], [], [], [], [], []
             for _, o in runs:
                 rs = [r for r in o["rows"] if label == "ALL" or r["label"] == label]
                 n = sum(r["n_need"] for r in rs)
                 if n:
                     need.append(sum(r["text"] for r in rs) / n)
-                    id_only.append(sum(r["id_only"] for r in rs) / n)
                     alive.append(sum(r["alive"] for r in rs) / n)
                 t = sum(r["total"] for r in rs)
                 stale.append(sum(r["stale"] for r in rs) / t if t else 0)
@@ -709,7 +702,6 @@ def summarize(results):
                     "needed_se": se(need),
                     "needed_min": min(need, default=float("nan")),
                     "needed_max": max(need, default=float("nan")),
-                    "id_only": mean(id_only),
                     "alive": mean(alive),
                     "stale": mean(stale),
                     "stale_se": se(stale),

@@ -109,6 +109,19 @@ def test_a_rerun_with_items_left_names_the_task_and_stays_pending(repo, capsys):
     assert task_path(repo).read_text().startswith("# Migration follow-up (pending)")
 
 
+def test_a_rerun_keeps_a_damaged_task_and_says_where(repo, capsys):
+    old_layout(repo)
+    migrate(capsys, "--yes")
+    task = task_path(repo)
+    good = task.read_bytes()
+    task.write_bytes(good + b"My note: caf\xe9\n")
+    again = migrate(capsys, "--yes")
+    assert "is now migrate-followups.md.bad in" in again
+    assert task.read_bytes() == good
+    kept = task.with_name("migrate-followups.md.bad")
+    assert kept.read_bytes() == good + b"My note: caf\xe9\n"
+
+
 def test_a_finished_migration_ends_and_prints_nothing_in_the_load(repo, capsys):
     old_layout(repo)
     migrate(capsys, "--yes")

@@ -24,7 +24,7 @@ import shlex
 from collections.abc import Iterable
 from pathlib import PurePath
 
-from cairnkit.beforeshell import SETTING, _parts
+from cairnkit.beforeshell import RUN_AS, SETTING, _parts
 from cairnkit.owner_evidence import SESSION_ENV
 from cairnkit.skills import AGENT_SHELL_MARKERS, MARKERS
 
@@ -34,12 +34,27 @@ AGENT_ENV = frozenset(
 )
 PROGRAMS = frozenset({"memory", "cairnkit"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
-PLAIN_WRAPPERS = frozenset({"sudo", "exec", "command", "nohup", "time", "nice", "builtin"})
-# Options of `uv run`, `uvx` and `env` that take a value.
-VALUE_OPTIONS = frozenset(
-    {"--with", "--from", "--python", "-p", "--project", "--directory", "--package", "-u", "--unset",
-     "-C", "--chdir", "-S", "--split-string", "--env-file"}
-)  # fmt: skip
+# The options that take a value, in the form of RUN_AS: the short ones, and the long ones.
+_NONE: tuple[str, frozenset[str]] = ("", frozenset())
+PLAIN_WRAPPERS = {
+    **RUN_AS,
+    "nice": ("n", frozenset({"--adjustment"})),
+    "time": ("fo", frozenset({"--format", "--output"})),
+    "exec": ("a", frozenset()),
+    "command": _NONE,
+    "nohup": _NONE,
+    "builtin": _NONE,
+}
+UV_OPTIONS = ("p", frozenset({"--with", "--with-editable", "--with-requirements", "--from",
+                              "--python", "--project", "--directory", "--package", "--group",
+                              "--extra", "--env-file"}))  # fmt: skip
+SHELL_OPTIONS = ("oO", frozenset({"--rcfile", "--init-file"}))
+PYTHON_OPTIONS = ("mcWX", frozenset({"--check-hash-based-pycs"}))
+# `cp -t DIR FILE`: the folder comes first. `rsync -t` keeps times, and has no folder.
+COPY_OPTIONS = ("tSmog", frozenset({"--target-directory", "--suffix", "--mode", "--owner",
+                                    "--group"}))  # fmt: skip
+_PLUS_OPTION = re.compile(r"\+[A-Za-z]+")
+_TAKES_FOLDER = frozenset({"cp", "mv", "install", "ln"})
 _PYTHON = re.compile(r"python[\d.]*")
 _MODULE = re.compile(r"cairnkit(?:\.cli|\.__main__)?")
 _INTERNALS = re.compile(r"\b(?:owner_evidence|note_prompt|note_answer|hookrun)\b")
@@ -52,9 +67,10 @@ _SCRIPT_WRITES = re.compile(
 _REDIRECT = re.compile(r"^(?:\d+|&)?>>?(?P<target>.*)$")
 # A repo seldom holds a `.sessions/` folder, so a bare one is the memory folder's.
 _BARE_SESSIONS = re.compile(r"^(?:\./)?\.sessions/")
-# Programs whose last argument is where they write, and programs that write each file argument.
-_TO_LAST = frozenset({"cp", "mv", "install", "ln", "rsync"})
-_TO_EACH = frozenset({"tee", "touch", "truncate", "rm", "unlink"})
+# Programs whose last argument is where they write, and programs that change each file
+# argument: `mv` takes a file out of its folder too.
+_TO_LAST = frozenset({"cp", "install", "ln", "rsync"})
+_TO_EACH = frozenset({"tee", "touch", "truncate", "rm", "unlink", "mv"})
 REFUSED = (
     "memory: this call did not run. It would {what}. Only the owner at a terminal and the agent "
     "tool's hooks may do that, because it decides what counts as the owner's words. Run `memory` "
@@ -63,11 +79,52 @@ REFUSED = (
 )
 
 
+# An output redirect outside quotes, with the file number or the `&` in front of it.
+_REDIRECT_OR_QUOTED = re.compile(
+    r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?P<redirect>(?:(?<!\S)\d+|&)?(?<!<)>>?)""", re.DOTALL
+)
+
+
 def _words(text: str) -> list[str]:
+    """The words of a step. As in the shell, a redirect starts a word: `a>b` is `a >b`."""
+    text = _REDIRECT_OR_QUOTED.sub(lambda m: f" {m[0]}" if m["redirect"] else m[0], text)
     try:
         return shlex.split(text)
     except ValueError:
         return text.split()
+
+
+def _options(
+    words: list[str], valued: tuple[str, frozenset[str]], leading: bool = True
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Each option with its value ("" for none), and the words that are left.
+
+    `valued` names the options that take a value: `-u X`, `-uX`, `--user X` or `--user=X`. With
+    `leading`, the options end at the first other word, as for a program that runs another one.
+    """
+    short, long = valued
+    words, found, rest = list(words), [], []
+    while words:
+        word = words.pop(0)
+        if word == "--":
+            return found, rest + words
+        if word == "-" or not word.startswith("-"):
+            rest.append(word)
+            if leading:
+                return found, rest + words
+        elif word.startswith("--"):
+            name, joined, value = word.partition("=")
+            if name in long and not joined and words:
+                value = words.pop(0)
+            found.append((name, value))
+        else:
+            for at, letter in enumerate(word[1:], start=2):
+                if letter in short:
+                    value = word[at:] or (words.pop(0) if words else "")
+                    found.append((f"-{letter}", value))
+                    break
+                found.append((f"-{letter}", ""))
+    return found, rest
 
 
 def _unwrapped(words: list[str]) -> tuple[list[str], set[str]]:
@@ -82,25 +139,26 @@ def _unwrapped(words: list[str]) -> tuple[list[str], set[str]]:
         if SETTING.fullmatch(words[0]):
             changed.add(words.pop(0).split("=", 1)[0])
         elif head in PLAIN_WRAPPERS:
-            words.pop(0)
-        elif head == "env":
-            words.pop(0)
-            while words and (words[0].startswith("-") or SETTING.fullmatch(words[0])):
-                word = words.pop(0)
-                if word in ("-i", "--ignore-environment", "-"):
-                    changed.add("*")
-                elif word in ("-u", "--unset") and words:
-                    changed.add(words.pop(0))
-                elif word.startswith("--unset="):
-                    changed.add(word.split("=", 1)[1])
-                elif SETTING.fullmatch(word):
-                    changed.add(word.split("=", 1)[0])
-        elif (head in ("uv", "pipx") and words[1:2] == ["run"]) or head == "uvx":
-            del words[: 1 if head == "uvx" else 2]
-            while words and words[0].startswith("-"):
-                option = words.pop(0)
-                if option in VALUE_OPTIONS and words and "=" not in option:
+            options, rest = _options(words[1:], PLAIN_WRAPPERS[head])
+            if head == "command" and {"-v", "-V"} & {name for name, _ in options}:
+                break  # it looks a program up and runs none
+            words = rest
+            if head == "env":
+                changed |= {value for name, value in options if name in ("-u", "--unset")}
+                split = [value for name, value in options if name in ("-S", "--split-string")]
+                words = [word for value in split for word in _words(value)] + words
+                if words[:1] == ["-"]:
                     words.pop(0)
+                    changed.add("*")
+                if {"-i", "--ignore-environment"} & {name for name, _ in options}:
+                    changed.add("*")
+        elif head in ("uv", "uvx", "pipx"):
+            _, rest = _options(words[1:], UV_OPTIONS)
+            if head != "uvx":
+                if rest[:1] != ["run"]:
+                    break
+                _, rest = _options(rest[1:], UV_OPTIONS)
+            words = rest
         else:
             break
     return words, changed
@@ -113,21 +171,33 @@ def _runs_memory(words: list[str]) -> str | None:
     head = PurePath(words[0]).name
     if head in PROGRAMS:
         return words[1] if len(words) > 1 else ""
-    if _PYTHON.fullmatch(head) and len(words) > 2 and words[1] == "-m":
-        return (words[3] if len(words) > 3 else "") if _MODULE.fullmatch(words[2]) else None
+    if _PYTHON.fullmatch(head):
+        kind, module, args = _python_runs(words)
+        if kind == "-m" and _MODULE.fullmatch(module):
+            return args[0] if args else ""
     return None
+
+
+def _python_runs(words: list[str]) -> tuple[str, str, list[str]]:
+    """("-m", module, its arguments) or ("-c", script, its arguments), or empty for neither."""
+    options, args = _options(words[1:], PYTHON_OPTIONS)
+    kind, value = next((o for o in options if o[0] in ("-m", "-c")), ("", ""))
+    return kind, value, args
 
 
 def _script(words: list[str]) -> tuple[str, str] | None:
     """("shell" or "python", the script) for `bash -c SCRIPT` and `python -c SCRIPT`."""
-    if len(words) < 3 or "-c" not in words[1:-1]:
+    if not words:
         return None
     head = PurePath(words[0]).name
-    script = words[words.index("-c", 1) + 1]
     if head in SHELLS:
-        return "shell", script
+        # `bash +x` switches an option off, so it reads as `-x`.
+        plain = [f"-{w[1:]}" if _PLUS_OPTION.fullmatch(w) else w for w in words[1:]]
+        options, args = _options(plain, SHELL_OPTIONS)
+        return ("shell", args[0]) if ("-c", "") in options and args else None
     if _PYTHON.fullmatch(head):
-        return "python", script
+        kind, script, _ = _python_runs(words)
+        return ("python", script) if kind == "-c" else None
     return None
 
 
@@ -152,8 +222,9 @@ def _memory_paths(memory_dir: str, link: str) -> re.Pattern:
 
 
 def _write_targets(words: list[str]) -> list[str]:
-    """The files a plain shell step writes: redirect targets, the destination of cp/mv/tee and the
-    like, `dd of=`, and the files of `sed -i` or `perl -i`. `2>/dev/null` and `2>&1` write none."""
+    """The files a plain shell step writes: redirect targets, the destination of cp/tee and the
+    like, both ends of `mv`, `dd of=`, and the files of `sed -i` or `perl -i`. `2>/dev/null` and
+    `2>&1` write none."""
     targets: list[str] = []
     rest: list[str] = []
     index = 0
@@ -171,10 +242,13 @@ def _write_targets(words: list[str]) -> list[str]:
     if not rest:
         return targets
     head, args = PurePath(rest[0]).name, [w for w in rest[1:] if not w.startswith("-")]
-    if head in _TO_LAST and args:
-        targets.append(args[-1])
-    elif head in _TO_EACH:
+    options = _options(rest[1:], COPY_OPTIONS, leading=False)[0] if head in _TAKES_FOLDER else []
+    folders = [value for name, value in options if name in ("-t", "--target-directory")]
+    targets += folders
+    if head in _TO_EACH:
         targets += args
+    elif head in _TO_LAST and args and not folders:
+        targets.append(args[-1])
     elif head == "dd":
         targets += [w[3:] for w in rest[1:] if w.startswith("of=")]
     elif head in ("sed", "perl") and any(w.startswith("-i") for w in rest[1:]):
@@ -193,8 +267,7 @@ def refusal(command: str, memory_dirs: Iterable[str], link: str = "memory-bank")
     if "hook" in runs:
         return REFUSED.format(what="run a cairnkit hook by hand")
     marker_change = "*" in changed or bool(changed & AGENT_ENV)
-    in_python = [words for words, _, kind in steps if kind == "python"]
-    scripts = " ".join(words[words.index("-c", 1) + 1] for words in in_python)
+    scripts = " ".join(_python_runs(words)[1] for words, _, kind in steps if kind == "python")
     if any(run is not None for run in runs) and marker_change:
         return REFUSED.format(what="run `memory` with an agent marker changed or removed")
     if "cairnkit" in scripts and (

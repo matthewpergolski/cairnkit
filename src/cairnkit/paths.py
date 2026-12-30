@@ -191,6 +191,11 @@ def run_git(
     return result.stdout.strip()
 
 
+def git_names(listed: str | None) -> list[str]:
+    """The paths in the output of a git command with `-z`. Without it, git quotes `café.py`."""
+    return [name for name in (listed or "").split("\0") if name]
+
+
 def find_project(cwd: Path | None = None) -> Project:
     cwd = Path(cwd or Path.cwd()).absolute()
     cuts = deadline.git_cuts()
@@ -198,14 +203,19 @@ def find_project(cwd: Path | None = None) -> Project:
     if top is None:
         found = _repo_above(cwd) if deadline.git_cuts() > cuts else None
         if found:
-            return Project(
-                root=found[0], main_root=found[0], checkouts=[found[0]], common_dir=found[1]
-            )
+            return _project_from_files(*found)
         root = plain_root(cwd)
         return Project(root=root, main_root=root, checkouts=[root])
     root = Path(top)
-    common = Path(run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") or "")
+    shared = run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     first, bare, listed = _read_worktrees(root)
+    if not shared or first is None:  # no answer in time: the files of git say the same
+        found = _repo_above(root)
+        if found:
+            return _project_from_files(*found)
+    if not shared:
+        return Project(root=root, main_root=root, checkouts=[root])
+    common = Path(shared)
     home = first or root
     if home == common and not bare:
         # A submodule or a separate git dir: git lists its git dir, not its checkout.
@@ -294,6 +304,21 @@ def _repo_above(cwd: Path) -> tuple[Path, Path] | None:
                 shared = "."
             return folder, Path(os.path.normpath(found / shared))
     return None
+
+
+def _project_from_files(root: Path, common: Path) -> Project:
+    """The project of a checkout when git gave no answer.
+
+    A linked worktree belongs to the checkout that holds `.git`, or to a bare repo, which has no
+    index. With the worktree as its own home, the load would look for another memory."""
+    home = main_root = root
+    if Path(os.path.normpath(_git_dir(root) or common)) != common:
+        checkout = common.name == ".git" and (common / "index").is_file()
+        if checkout or not (common / "index").is_file():
+            home = common.parent if common.name == ".git" else common
+        main_root = home if checkout else root
+    known = list(dict.fromkeys((main_root, root)))
+    return Project(root=root, main_root=main_root, checkouts=known, common_dir=common, home=home)
 
 
 def plain_root(cwd: Path) -> Path:
@@ -521,6 +546,12 @@ def _is_recorded(record: Record, folder: Path) -> bool:
     return _has_id(folder, record.id)
 
 
+def _is_away(project: Project, record: Record) -> bool:
+    """True when this repo did not move, but the folder that held its memory is gone too. Such a
+    place can be on a disk that is not connected, and a memory elsewhere can be an old copy."""
+    return record.repo == project_key(project) and not record.place.parent.is_dir()
+
+
 def _same_id_folders(project: Project, record: Record) -> list[Path]:
     """The folders near the project or the old place that hold a memory with the recorded id."""
     parents = dict.fromkeys((project.home.parent, record.place.parent))
@@ -538,6 +569,8 @@ def _recorded_memory(project: Project) -> Path | None:
         return None
     if _is_recorded(record, record.place):
         return record.place
+    if _is_away(project, record):
+        return None
     found = _same_id_folders(project, record)
     expected = {
         record.place.name,
@@ -865,7 +898,7 @@ def _is_ours(project: Project, folder: Path) -> bool:
             return False
     record = _read_record(project)
     if record:
-        return _is_recorded(record, folder)
+        return _is_recorded(record, folder) and not _is_away(project, record)
     if identity and identity.roots:
         ours = root_commits(project)
         if ours & identity.roots:
@@ -880,8 +913,9 @@ def _was_set_up(project: Project) -> bool:
     if project.common_dir is None:
         return False
     try:
-        lines = plainfile.read_text(project.common_dir / "info" / "exclude").splitlines()
-    except (OSError, UnicodeDecodeError):
+        path = project.common_dir / "info" / "exclude"
+        lines = plainfile.read_text(path, errors="replace").splitlines()
+    except OSError:
         return False
     return LINK_NAME in lines
 
@@ -978,6 +1012,8 @@ def lost_note(lost: LostMemory) -> str:
         return f"{earlier_note(lost.found)} If not, run `memory init`."
     # A bare init would hide a memory that this project is known to have.
     parts = [f"This project's memory was at {clean_path(lost.gone)}, and it is not there."]
+    if not lost.gone.parent.is_dir():
+        parts.append("If it is on another disk, connect that disk.")
     if lost.found:
         names = " or ".join(f"`memory init --path {shell_word(folder)}`" for folder in lost.found)
         parts.append(f"Found, and each can be an old copy, so choose the newest: {names}.")
@@ -1344,7 +1380,7 @@ def _changed_lines(diff: str) -> list[str]:
 def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
     """True when one recent commit of the base makes the whole change of the branch."""
     want = _changed_lines(run_git(root, "diff", "--no-ext-diff", "--no-color", fork, tip) or "")
-    files = (run_git(root, "diff", "--name-only", fork, tip) or "").splitlines()
+    files = git_names(run_git(root, "diff", "--name-only", "-z", fork, tip))
     if not want or not files:
         return False
     log = run_git(

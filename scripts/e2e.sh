@@ -7,13 +7,24 @@ memory() {
   if [[ "${1:-}" == init ]]; then set -- "$@" --no-skills; fi
   uv run --project "$here" -q memory "$@"
 }
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# With no template, mktemp on macOS does not read TMPDIR.
+tmp="${TMPDIR:-/tmp}"
+tmp="$(mktemp -d "${tmp%/}/cairnkit-e2e.XXXXXX")"
+passed=
+finish() {
+  if [ -z "$passed" ]; then  # not the exit code: it is 0 here when a signal stops the script
+    echo "e2e: failed. Its folder is $tmp" >&2
+  elif ! rm -rf "$tmp"; then
+    echo "e2e: could not remove $tmp" >&2
+  fi
+}
+trap finish EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # Nothing here may read or write the real home. uv keeps its own cache so that it needs no download.
 UV_CACHE_DIR="$(uv cache dir)"
 export UV_CACHE_DIR HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_CACHE_HOME="$tmp/home/.cache"
-mkdir -p "$HOME"
+export TMPDIR="$tmp/temp"
+mkdir -p "$HOME" "$TMPDIR"
 # This run acts as a person. A rule that an agent adds prints as data, so an agent's markers change the output.
 unset CLAUDECODE CODEX_CI CODEX_SANDBOX CODEX_THREAD_ID CURSOR_AGENT CURSOR_TRACE_ID \
   OPENCODE OPENCODE_SESSION_ID PI_CODING_AGENT GROK_SESSION_ID GROK_HOOK_EVENT GROK_WORKSPACE_ROOT
@@ -191,7 +202,7 @@ git merge -q --no-ff --no-edit feature || fail "merge failed after the memory fo
 echo "push and merge with no memory: ok"
 
 step "personal tidy hooks: a hung interpreter does not stall the push"
-fake=$(mktemp)
+fake="$tmp/hung-python"
 printf '%s\n' '#!/bin/sh' 'exec sleep 60' > "$fake"
 chmod +x "$fake"
 # shellcheck disable=SC2016
@@ -206,7 +217,7 @@ git push -q origin HEAD:main || fail "push failed with a hung interpreter"
 end=$(date +%s)
 elapsed=$((end - start))
 [ "$elapsed" -lt 8 ] || fail "hung interpreter stalled the push for ${elapsed}s"
-rm -f "$fake"
 echo "hung interpreter push bounded: ok"
 
+passed=yes
 echo "e2e: ok"

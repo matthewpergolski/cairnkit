@@ -9,6 +9,17 @@ bash scripts/e2e.sh      # end-to-end run; the last line is "e2e: ok" (CI on Lin
 bash scripts/install-verify-pre-push.sh   # optional: local pre-push runs verify.sh
 ```
 
+`verify.sh` runs the tests side by side, 4 at most (`-n0` runs all of them one at a time). Give a
+test the mark `@pytest.mark.alone` when it measures time, relies on a short wait, sets a real time
+limit or reads the process list. Those tests run one at a time.
+
+The tests use no network and find no agent app. For each program that a test starts,
+`closed_programs` in `tests/conftest.py` sets the environment: a `PATH` without the agent apps, a
+dead proxy, and a Git that reaches only folders. A program can ignore the proxy, as `fetch` in
+Node does, so do not start one that fetches. A test fails when it writes more than 10 MB into its
+made-up home. When all tests pass, `verify.sh` and `e2e.sh` remove their
+folders. After a failure, they keep the folder and print its path.
+
 The optional pre-push hook lives under `.git/hooks/` and keeps a cairnkit
 marked tidy block when one is already there, so the two chain.
 
@@ -137,6 +148,7 @@ src/cairnkit/
   signals.py     events and news that a session hears; what the owner states; stored traps for a commit
   native.py      names new notes in Claude Code's own memory
   loopbreak.py   counts repeated command failures; the nudge
+  watched.py     the files behind a lookup, so OpenCode 2 asks again only after a change
   hookrun.py     memory hook EVENT --agent NAME (output per agent)
   adapters.py    agent hook configs and generated files, one per agent tool
   discover.py    the short rules, the capture guide and the look-up line of the load and --help
@@ -169,6 +181,7 @@ scripts/check_identity.py  merge-time check: neutral author/committer/trailers a
 scripts/pr_body.py         render/check/set PR body (strips agent wrap; gh --body-file)
 scripts/check_pr_body.py    PR body check (Python 3.10+ stdlib): the headings of the form, mermaid, STE, How to test, Review sha (stdlib; copyable)
 scripts/check_review_gate.py  PR Review section: not Pending; Blocker/High must be fixed or rejected
+.github/workflows/ci.yml  tests, e2e, identity and review-gate; a new commit on a pull request stops the older run
 .github/workflows/pr-standards.yml  copyable PR-body CI (pairs with check_pr_body.py)
 .github/pull_request_template.md  the form of a PR description, with a note under each heading
 ```

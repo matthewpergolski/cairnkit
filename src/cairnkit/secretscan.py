@@ -123,6 +123,12 @@ DATA_KEYS = frozenset(
         "unique",
     ]
 )
+# `review_pass_2` counts a round of work. With no number, the name still says "password".
+ORDINARY_PASSES = re.compile(
+    r"analysis|audit|build|check|cleanup|compiler?|edit|final|first|format|gate|lint|optimizer"
+    r"|parser?|proof|qa|refactor|render|review|sanity|second|smoke|third|verification|verify"
+)
+NUMBER_AT_END = re.compile(r"[^A-Za-z0-9]\d+$")
 ORDINARY_CODES = frozenset(
     [
         "exit",
@@ -219,10 +225,10 @@ VALUE = r"""(?="(?P<dq>[^"\n]*)"|'(?P<sq>[^'\n]*)'|`(?P<bq>[^`\s]*)`|(?P<bare>[^
 
 
 def name_parts(name: str) -> list[str]:
-    """`dbPassword2`, `DB_PASSWORD2` and `db-password` all give ["db", "password"]."""
+    """`dbPassword2`, `DB_PASSWORD_2` and `db-password` all give ["db", "password"]."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
-    parts = re.split(r"[^A-Za-z0-9]+", spaced)
-    return [part.lower().rstrip("0123456789") for part in parts if part]
+    parts = [part.rstrip("0123456789") for part in re.split(r"[^A-Za-z0-9]+", spaced)]
+    return [part.lower() for part in parts if part]
 
 
 def label_of(name: str) -> Label:
@@ -233,6 +239,8 @@ def label_of(name: str) -> Label:
     if any(part.endswith(SECRET_ENDINGS) for part in parts):
         return Label.STRONG
     if len(parts) == 1:
+        return Label.NONE
+    if parts[-1] == "pass" and ORDINARY_PASSES.fullmatch(parts[-2]) and NUMBER_AT_END.search(name):
         return Label.NONE
     if parts[-1] in ("pass", "auth", "cookie"):
         return Label.STRONG
@@ -595,7 +603,7 @@ UNSCANNED_FIELDS = frozenset(
 CLUE = re.compile(
     r"-----BEGIN|\b(?:AKIA|ASIA|xox|AIza|eyJ)|\bgh[pousr]_|github_pat_|\b[sr]k[-_]|\bBearer\b|[?&]\w+="
     r"|://|\b(?:whsec_|npm_|gl(?:pat|rt)-|pypi-|hf_|dop_v1_|shp(?:at|ss)_)"
-    r"|(?i:pass|pwd|secret|token|credential|key|auth|cookie)|[A-Z]_CODE\b"
+    r"|(?i:pass|pwd|secret|token|credential|key|auth|cookie)|[_.-]CODE(?![A-Za-z])"
 )
 
 

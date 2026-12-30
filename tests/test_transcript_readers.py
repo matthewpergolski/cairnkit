@@ -485,6 +485,7 @@ def test_the_opencode_reader_sees_rows_still_in_the_wal_file(tmp_path):
     assert prompts[-1] == "A new prompt in the WAL."
 
 
+@pytest.mark.alone
 def test_a_locked_opencode_database_is_busy_at_once(tmp_path):
     copy = db_copy(tmp_path)
     writer = sqlite3.connect(copy, isolation_level=None)
@@ -506,6 +507,7 @@ def test_a_slow_opencode_read_stops_at_its_time_limit(monkeypatch, tmp_path):
     assert opencode(OPENCODE_MAIN, copy).session.unreadable.reason == "busy"
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["", "-wal", "-shm", "-journal"])
 def test_a_pipe_at_an_opencode_database_file_hangs_nothing(tmp_path, name):
     copy = db_copy(tmp_path)
@@ -591,6 +593,7 @@ def test_a_packed_rollout_that_unpacks_too_large_is_refused(monkeypatch):
         assert read("codex", packed()).session.unreadable.reason == "too-large"
 
 
+@pytest.mark.alone
 def test_a_zstd_program_that_hangs_is_stopped(monkeypatch, tmp_path):
     marker = hung_marker()
     program = tmp_path / "zstd"

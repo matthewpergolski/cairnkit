@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.6.0. It also includes the changes under
+language. It describes version 0.6.1. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -135,7 +135,7 @@ stops before the home folder and the file system root.
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
   .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys], "start": true (optional)}]}: each change of a stated fact, or promotion of a private decision record, that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; one row for each promotion of a fact, whatever its path; `start` marks a promotion to the first project ADR of the project, and a no to it holds for the project; a row goes after 14 days, a declined promotion after 365 days (safe to delete: the asks are lost)
   .usage/<writer>.log           lookups for the rank: one line per lookup, a time and a fact id (safe to delete)
-  .auto-tidy-state.json         the state of `auto_tidy = "auto"` (safe to delete)
+  .auto-tidy-state.json         the time of the last tidy, and the window of `auto_tidy = "auto"` (safe to delete)
   .auto-tidy.lock               the lock for a retire
   .landed.json                  {"version": 2, "tips": [...], "facts": {KEY: [commit, date, subject] or null or "unknown"}}: the commit that landed the work of each one-time approval, kept until a main branch moves or the fact changes; "unknown" when git did not answer in time; a bad entry is ignored; written whole (safe to delete)
   .stop-problems.json           hashes of the problems that a stop already named (safe to delete)
@@ -304,7 +304,9 @@ hex characters. A new id must not exist in any fact file.
 - **The current state of a fact** is the fact plus all its changes, applied
   in order of `at`.
 - **The only rewrite** is `memory purge`. It removes the lines of one id and
-  adds a tombstone.
+  adds a tombstone. A line of another fact that only names the id stays.
+- **A damaged line keeps its effect.** When a line that ended a fact can no longer be read in
+  full, its id and status still count. `memory check` names the line.
 
 ### Fact
 
@@ -332,7 +334,7 @@ hex characters. A new id must not exist in any fact file.
 | `branch_tip` | no | The full commit hash of that branch when the fact was written, from a local branch or a remote copy. Absent when no ref had the name. It is the record that the branch existed (section 4). |
 | `links` | no | A list of `{"rel": ..., "id": ...}`. `rel` is `related`, `depends_on`, `caused_by`, `contradicts` or `similar_to`. |
 | `pinned` | no | `true` loads the fact in every session. Use it rarely. |
-| `enforced_by` | no | Rules only. The check that fails when the rule is broken, as `<type>:<value>`: `githook:commit-msg`, `lint:ruff:T201`, `test:tests/test_x.py`, `ci:<job>`. No spaces, at most 120 characters after the colon. A rule without it is advisory. On a rule that an agent wrote, the load does not print it on the owner's rule line, and `enforced_by` does not make it an enforced rule; `memory show` prints it. |
+| `enforced_by` | no | Rules only. The check that fails when the rule is broken, as `<type>:<value>`: `githook:commit-msg`, `lint:ruff:T201`, `test:tests/test_x.py`, `test:tests/test_x.py::test_name`, `ci:<job>`. No spaces, at most 120 characters after the colon. A rule without it is advisory. So is a rule that names one test which is not in the file, or which can only come from elsewhere, such as a parent class in another file. On a rule that an agent wrote, the load does not print it on the owner's rule line, and `enforced_by` does not make it an enforced rule; `memory show` prints it. |
 | `preset_rule` | no | Rules from a preset only. The rule key, for example `dev.tests`. `memory preset add` uses it to add each rule once. |
 | `writer` | yes | The writer name. |
 
@@ -379,7 +381,8 @@ in one append. When the check of one ID refuses, it writes no record.
 
 `memory purge ID --reason secret --yes` writes one tombstone and removes all
 other lines for that id, in every fact file. `ID` must be the id of a record, or the
-`line-HASH` that `memory check` prints for a damaged line. A purge refuses text that looks
+`line-HASH` that `memory check` or a purge prints for a damaged line. When only that line ended
+a fact, the purge puts that end in the place of the line, as a good line. A purge refuses text that looks
 secret as an id or a reason. It refuses a fact with a mask that holds true text, unless a
 live fact supersedes it, or the call gives both `--reason secret` and `--yes`.
 
@@ -401,6 +404,14 @@ holds a type it does not know. The line stays in its file. A reader and `memory 
 counting a line whose bytes match. A new bad line has other bytes. A dev build before this
 wrote the same fields to a fact file with `"type": "repair"`, and a reader still accepts that.
 
+When a damaged line is the only thing that ends a fact, the row names that fact in `ended`, and
+the repair says how to bring it back. A row with no `ended`, from an older tool, does not settle
+such a line.
+
+A repair does not settle a line that may have ended a fact that still loads. The load and
+`memory check` name that line until the fact is ended or replaced. When the line holds no
+readable id, they name it until `memory purge line-HASH --reason WHY --yes` removes it.
+
 | Field | Required | Value |
 |---|---|---|
 | `file` | yes | The name of the fact file that holds the line. |
@@ -408,6 +419,7 @@ wrote the same fields to a fact file with `"type": "repair"`, and a reader still
 | `line` | no | The line number when it was written. |
 | `at` | yes | The time. |
 | `writer` | yes | The writer. |
+| `ended` | no | The ids of the facts that only this line ends. |
 
 ### Example
 
@@ -517,9 +529,17 @@ writes the rules to `CLAUDE.local.md`. An old block in a tracked file stays, wit
 | Old | `<!-- project-memory:start -->` | `<!-- project-memory:end -->` |
 
 The block is the start marker line, the text of `memory instructions`, and
-the end marker line. A new block goes at the end of the file, after one blank
-line. `memory init --refresh` only replaces a block that exists in an
+the end marker line. A new block goes at the end of the file, with no empty line
+before it. `memory init --refresh` only replaces a block that exists in an
 untracked file; it migrates blocks out of tracked shared files.
+
+When the tool added the import, or found an empty file, the line before the end marker says so:
+`<!-- cairnkit:added WORDS -->`. The words are `import` (`@AGENTS.md` and an empty line at the top)
+and `empty-file` (the file was there and empty). A refresh keeps this line. An uninstall takes back
+only what it names, and it changes no other byte. When the last line of the file had no line end,
+the tool adds one and does not record it, so that line end stays. 0.6.0 and older versions wrote no
+such line. What they added or changed outside the block stays after an uninstall: an empty line
+before the block, `@AGENTS.md` and an empty line at the top, and changed line ends.
 
 A reader that looks for hand-written rules in these files skips the block,
 from a line that is a start marker to the line that is its end marker. A start
@@ -620,7 +640,7 @@ prints the commands instead. Each file is added to `.git/info/exclude`.
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | `SessionStart` (matcher `startup\|resume\|clear\|compact\|new\|load`, timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PreToolUse` (matcher `Bash`, timeout 5): `before-shell`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. |
 | Codex | `.codex/hooks.json` | The same shape, with no `PostToolUseFailure`. The start matcher omits the Grok sources `new` and `load`. |
-| Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. |
+| Grok Build | `.grok/hooks/cairnkit.json` | `SessionStart` has no matcher (timeout 10): `session-start`. `Stop` (timeout 30): `stop`. `PostToolUse` and `PostToolUseFailure` (timeout 5): `after-shell`. `PostCompact` (timeout 5): `pre-compact`. `UserPromptSubmit` (timeout 5): `prompt`. `SubagentStart` (timeout 10): `subagent-start`. No `PreToolUse`. It leaves out each hook that this checkout's Claude Code file surely runs for Grok Build. That file has no `PostCompact`. |
 | Cursor | `.cursor/hooks.json` | `version: 1`. `hooks.sessionStart[]` (timeout 10): `session-start`. `hooks.stop[]` (timeout 30, `loop_limit: 1`): `stop`. `hooks.beforeSubmitPrompt[]` (timeout 5): `prompt`. `hooks.postToolUse[]` (matcher `Shell|Write|Delete|Read`) and `hooks.postToolUseFailure[]` (timeout 5): `after-shell`. `hooks.preCompact[]` (timeout 5): `pre-compact`. |
 
 Antigravity CLI uses a named `cairnkit` group in `.agents/hooks.json`.
@@ -644,7 +664,7 @@ changed.
 | Agent | File | Tool events and hook events |
 |---|---|---|
 | Pi | `.pi/extensions/cairnkit.ts` | `session_start` and `session_compact`: `session-start`, held until the next prompt. `before_agent_start`: `prompt`, then returns a hidden message with the held load and the news. `tool_call` for `bash`: `before-shell`, and a reply returns `{ block: true, reason }`. `tool_result` for `bash` and `read`: `after-shell`. `agent_end`: `stop`, sent once as a follow-up that starts a turn. |
-| OpenCode 2 | `.opencode/plugins/cairnkit.js` | The default export registers a `context` hook. It checks the session directory and calls `prompt` with source `opencode-context` for lookup only. An `execute.after` hook for `read` calls `prompt` with source `opencode-read` and adds the reminder to the read's result. |
+| OpenCode 2 | `.opencode/plugins/cairnkit.js` | The default export registers a `context` hook. It checks the session directory and calls `prompt` with source `opencode-context` for lookup only. The reply is JSON: `text`, `asked` (the text with a hint for this prompt), `recall`, `seconds`, `files`, a list of paths with a stamp of each, and `folders`, where a new `.env` file can come: path, stamp and the names that count. The plugin uses `text` again while each file has the same stamp, each folder has the same stamp or the same names, and `seconds` (at most 300) are not over. A payload with no `shown` list gets plain text. An `execute.after` hook for `read` calls `prompt` with source `opencode-read` and adds the reminder to the read's result. |
 | OpenCode 1 | `.opencode/plugins/cairnkit.js` | `session.created` and `session.compacted`: `session-start`, sent with `noReply`. `session.idle`: `stop`, sent once as a prompt. `tool.execute.before` for `bash`: `before-shell`, and a reply is thrown as an error, which stops the call. `tool.execute.after` for `bash`: `after-shell`, sent with `noReply`. `tool.execute.after` for `read`: `after-shell`, added to the read's output. |
 
 ### `tool-version.json`

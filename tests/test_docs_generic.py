@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from cairnkit.cli import main
+from cairnkit.docs_inventory import inventory
 
 NODE = re.compile(r'^\s*(?:subgraph\s+)?([A-Za-z_][A-Za-z0-9_]*)\["((?:[^"]|#quot;)*)"\]')
 EDGE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s+-->\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
@@ -147,6 +148,43 @@ def plant_django(repo: Path) -> None:
         '"""Fill the database with sample items."""\n\nif __name__ == "__main__":\n    print(1)\n',
     )
     write(repo / "tools" / "wipe.py", 'if "__main__" == __name__:\n    print(0)\n')
+
+
+def test_scripts_in_two_packages_with_no_other_code_are_listed(mem: Path, repo: Path):
+    write(repo / "pkg" / "__init__.py", "")
+    write(repo / "pkg" / "m.py", "def one():\n    return 1\n")
+    for name in ("a", "b"):
+        write(repo / "pkg" / name / "__init__.py", 'if __name__ == "__main__":\n    print(1)\n')
+    assert main(["docs"]) == 0
+    system = page(repo, "README.md")
+    assert "`pkg/a/__init__.py`" in system and "`pkg/b/__init__.py`" in system
+
+
+def test_a_urls_module_that_is_included_twice_is_listed_under_each_prefix(repo: Path):
+    write(repo / "site" / "settings.py", 'ROOT_URLCONF = "main_urls"\n')
+    head = "from django.urls import include, path\n\n"
+    write(
+        repo / "site" / "main_urls.py",
+        head + 'urlpatterns = [path("v1/", include("app.urls")), path("v2/", include("app.urls"))]',
+    )
+    write(repo / "site" / "app" / "__init__.py", "")
+    # The last include leads back to the start, so the walk must end.
+    write(
+        repo / "site" / "app" / "urls.py",
+        head + "from . import views\n\n"
+        'urlpatterns = [path("items/", views.items), path("x/", include("main_urls"))]\n',
+    )
+    write(repo / "site" / "app" / "views.py", "def items(request):\n    return None\n")
+    assert sorted(route.path for route in inventory(repo).routes) == ["/v1/items/", "/v2/items/"]
+
+
+def test_an_included_urls_module_is_not_listed_without_its_prefix(repo: Path):
+    head = "from django.urls import include, path\n\n"
+    write(repo / "a" / "__init__.py", "")
+    write(repo / "b" / "__init__.py", "")
+    write(repo / "a" / "urls.py", head + 'urlpatterns = [path("a/", include("b.urls"))]\n')
+    write(repo / "b" / "urls.py", head + 'urlpatterns = [path("items/", print)]\n')
+    assert [route.path for route in inventory(repo).routes] == ["/a/items/"]
 
 
 def test_a_nested_django_backend_gets_a_page_per_app(mem: Path, repo: Path):

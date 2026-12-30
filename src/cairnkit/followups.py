@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import contextlib
 import re
+import sys
+from collections.abc import Callable
 
 from cairnkit import autotidy, deadline, plainfile, presets
 from cairnkit.autotidy import _protected, outranks
@@ -115,7 +117,7 @@ def open_pairs(
         one, two = sorted(key)
         if key not in resolved and not differ_on_purpose(words[one], words[two]):
             older, newer = sorted(
-                (active[one], active[two]), key=lambda s: (s["learned_at"], s["id"])
+                (active[one], active[two]), key=lambda s: (s.get("learned_at", ""), s["id"])
             )
             rows.append((older, newer, score, how))
     # Many shared words, and few that differ. Pair by pair on the labelled set, this puts 11 repeats
@@ -230,8 +232,14 @@ def render(pairs: list[tuple[dict, dict, float, str]], items: list[str]) -> str:
     return "\n".join(lines)
 
 
-def refresh(memory: Memory) -> int:
-    """Publish a complete scan. Return its task count, or zero if the scan was interrupted."""
+def _warn(line: str) -> None:
+    print(line, file=sys.stderr)
+
+
+def refresh(memory: Memory, say: Callable[[str], None] = _warn) -> int:
+    """Publish a complete scan. Return its task count, or zero if the scan was interrupted.
+
+    `say` gets a line when a damaged task file was set aside."""
     with deadline.within(SCAN_SECONDS):
         cuts = deadline.git_cuts()
         active = _active(memory)
@@ -242,6 +250,9 @@ def refresh(memory: Memory) -> int:
         if not deadline.has_time() or deadline.git_cuts() != cuts:
             return 0
     path = plainfile.inside(memory.dir, memory.dir / TASK_PATH)
+    note = plainfile.set_aside(path, f"{memory.where}/{TASK_PATH}")
+    if note:
+        say(note)
     if not pairs and not items:
         path.unlink(missing_ok=True)
         return 0
@@ -256,7 +267,8 @@ def refresh(memory: Memory) -> int:
 def pending_line(memory: Memory) -> str | None:
     """The one line for `memory load`, from the task file's first line."""
     try:
-        with plainfile.open_text(memory.dir / TASK_PATH, encoding="utf-8") as fh:
+        path = memory.dir / TASK_PATH
+        with plainfile.open_text(path, encoding="utf-8", errors="replace") as fh:
             first = fh.readline()
     except OSError:
         return None

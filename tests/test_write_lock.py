@@ -10,6 +10,7 @@ import subprocess
 import sys
 from argparse import Namespace
 
+import pytest
 from conftest import make_fact, read_jsonl, write_facts
 
 from cairnkit import store
@@ -37,6 +38,7 @@ def _active(text):
     return [s for s in states if s["status"] == "active" and s["text"] == text]
 
 
+@pytest.mark.alone
 def test_a_purge_keeps_a_fact_added_during_its_rewrite(mem, repo, monkeypatch, capsys):
     write_facts(mem, [make_fact(TARGET, "Purge this one.")])
     text = "A fact added during the rewrite."
@@ -57,6 +59,7 @@ def test_a_purge_keeps_a_fact_added_during_its_rewrite(mem, repo, monkeypatch, c
     assert text in (mem / "facts" / "main.jsonl").read_text()
 
 
+@pytest.mark.alone
 def test_a_purge_waits_for_a_held_lock_and_reads_the_file_inside_it(mem, repo, capsys):
     write_facts(mem, [make_fact(TARGET, "Purge this one.")])
     with store.locked(mem / "facts" / store.WRITE_LOCK, root=mem):
@@ -134,6 +137,7 @@ def test_an_add_reads_a_repeat_that_landed_after_the_memory_opened(mem, repo, ca
     assert memory.states[TARGET]["status"] == "superseded"
 
 
+@pytest.mark.alone
 def test_a_purge_of_a_line_keeps_a_fact_added_during_its_rewrite(mem, repo, monkeypatch, capsys):
     torn = '{"type":"fact","id":"f-20261101-dead","text":"prod password=hunter2hunter2 more\n'
     (mem / "facts" / "main.jsonl").write_text(torn)

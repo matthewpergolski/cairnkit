@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-29
+
+- Coming from 0.5.1, you also get 0.6.0, such as Thoughts: read its part in the full notes. It is the next section below. The new parts are a recall after an agent reads a file (`thoughts`) or during a task (`proactive_recall`), read-only search over `memory mcp`, and the Antigravity CLI.
+
+### Fixed
+
+- One damaged line or file no longer stops the load, the check or the tidy. A line that cannot be read is skipped and named, and its bytes stay in the file. A damaged task file in `proposals/` is kept as a `.bad` file beside the new one.
+- Setup names an app as connected only when its hooks can run here. For each other app it says why not, and what to do. Claude Code with `disableAllHooks` on no longer counts as connected.
+- Setup, refresh and uninstall leave more of your own files and hook lines alone. A tracked `CLAUDE.md` or `AGENTS.md` does not change, also behind a link, in another worktree or in another repo. A line in the Cursor or Antigravity file that holds a cairnkit hook and a command of yours stays. A message names each one.
+- OpenCode 2 waits for cairnkit at the first model request, not at each one. It asks again after a change, after 5 minutes, and with `proactive_recall` at each new prompt.
+- Grok Build runs each cairnkit hook once in each worktree. A hook comes from the Claude Code file where Grok Build surely runs that file, else from its own file, `.grok/hooks/cairnkit.json`. The hook after a compaction is in its own file. A session start takes no hook out. It says once in each worktree when Grok Build has no hooks or runs them twice, and `memory hooks install --agent grok` settles both. A hook that you changed in the Claude Code file is left out of its own file, so that a session uses one memory.
+- `memory init --refresh` gives Grok Build its hook after a compaction, once, when an older version left it on the Claude Code file. It respects a choice against Grok Build, a session start that you changed, and a file that you remove later. If the refresh did not add the hook, run `memory hooks install`.
+- An uninstall gives your own rules file, such as `CLAUDE.local.md`, its bytes back, also an empty one. Only a last line that had no line end keeps the one that it got. What 0.6.0 or an older version added or changed in that file stays: an empty line before the rules block, `@AGENTS.md` at the top, and changed line ends.
+- `memory update` names each version that it jumps over: the newest three, each with its first change, then how many are older. The version that you have prints this text, so it shows from the next update on.
+- A damaged line that ended, replaced or purged a note still does so. After an update, a note can go because of such a line that an older version skipped. The load and `memory check` name the line, and `memory repair` says how to bring the note back. A line that only may have ended a note is named until you settle it.
+- `memory show line-HASH` and `memory purge line-HASH --reason WHY --yes` work for each damaged line. A purge of one note leaves a damaged line of another note, and gives both commands. A note that only this line ended stays ended.
+- A purge also finishes the clean-up of an earlier purge that was stopped. The fact file keeps its rights, so other users of a shared folder can still read it.
+- `memory repair` settles more damaged lines. It and a purge print or copy no value that looks like a secret. It also keeps a good `commit_msg_guard` setting when another line of `config.toml` is bad.
+- When Git gives no answer in time, cairnkit no longer guesses. A worktree still finds the memory of its own repo, a fact is not said to have lost its commit, and `memory init --refresh` says so and does not count as done.
+- The Git check before a commit waits longer for Git. When it cannot run, it stops the commit, and says why and what to do next. Its command that takes a private path out of a commit works for a name with a space or a quote.
+- When the memory is on a disk that is not connected, a load no longer moves the link to an older copy. It says where the memory was, asks you to connect the disk, and names the copy.
+- When `memory init` or a load points a `memory-bank` link at the memory, a message names the place that the link led to. When Git tracks that link, the message says that Git shows it as changed.
+- A letter in an old encoding (not UTF-8) in your Git hook, exclude file or rules file no longer stops `memory init` or `memory hooks`. The bytes of a Git hook stay as they are. A rules file in UTF-16 and a plugin file with such a letter do not change, and a message names them.
+- A Git hook of yours in another language, such as fish or Python, gets no sh code. If an older version put it there, `memory hooks install` takes it out. A message says how to run both. A hook that starts with `#!/bin/bash -e` now gets the memory part.
+- A Git hook that is a link out of the Git folder, or that you switched off, is now a note in `memory check` and no longer an open job.
+- When setup hides your own hook file, such as `.cursor/hooks.json`, from `git status`, a message says so. An uninstall takes a line out of `.git/info/exclude` only when no such file is there any more, and names each file that Git still hides.
+- A hook file that you have no right to read or write stops only the setup of that app, not of the Git hooks and the other apps.
+- The secret check recognizes more names of a secret.
+- The check before a shell command protects your fact files in more cases, and stops fewer normal commands, such as a copy out of the memory folder.
+- A source such as `file:docs/a.md:12` or `file:docs/a.md#L12` names the file `docs/a.md`. The load and the automatic tidy no longer take that file for gone.
+- A rule with `enforced_by: test:FILE::NAME` counts as enforced only while that test is in the file. When a parent class in another file can hold the test, the load lists the rule as advisory, and `memory check` says that it could not confirm the test.
+- Your yes to a check with `//` in its name, such as a web address, now counts. When memory cannot write a pending ask, it no longer says that it keeps the ask.
+- An edit to a tracked file with a name such as `café.py` counts as work, so the check at a stop sees it.
+- The daily tidy also runs in a session that is open for more than a day with `auto_tidy = "on"` or `"report"`. `AUTO_TIDY = "off"` in capital letters now turns the tidy off, and `memory check` names the right key.
+- A marker of another session that goes away or is damaged during a load no longer costs the `## Live work` part.
+- `memory search` works when a change record has an empty reason, or one that is no text.
+- `memory board` with a filter says how many blocked cards the filter hides, and which command shows them.
+- `memory migrate` finds the points of a note that begins with a `---` line, and the points after a code block that shows another fence.
+- `memory docs` no longer stops when two packages hold only a script in their `__init__.py`. It lists a Django urls module under each of its prefixes, and it sees a save in async code, such as `aupdate`.
+- The line `pstack updated` at the start of a session comes only after a real update. Your own skill with the same name as one of pstack no longer counts as behind. `memory skills install pstack --tool NAME` ends with an error when that app is not on the machine.
+- `memory update` no longer ends with an error only because its temp folder could not be removed. It keeps an encoded character, such as `%23`, in the login part of a Git address.
+
+### Changed
+
+- The uninstall steps in the README say how to tell the Scrum skill of cairnkit from your own skill with that name. `docs/update.md` says when a refresh is due, and `docs/thoughts.md` says when a note can come again.
+- For contributors: `scripts/verify.sh` runs the tests side by side, 4 at most. Tests marked `alone` run after that, one at a time. The tests find no agent app and no network. `scripts/verify.sh` and `scripts/e2e.sh` remove their temp folders after a pass, and keep them after a failure.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

@@ -302,11 +302,6 @@ def _path(memory: Memory, card_id: str) -> Path | None:
     return None
 
 
-def _read_one(memory: Memory, card_id: str) -> dict | None:
-    path = _path(memory, card_id)
-    return _load(path)[0] if path else None
-
-
 def _write(memory: Memory, card: dict, place: Path) -> Path:
     place = plainfile.inside(memory.dir, place)
     place.mkdir(parents=True, exist_ok=True)
@@ -1181,8 +1176,6 @@ def run_done(memory: Memory, args) -> int:
 
 
 def _place(memory: Memory, path: str | None) -> str:
-    from cairnkit.selection import clean_path
-
     if not path:
         return ""
     root = memory.project.root.resolve()

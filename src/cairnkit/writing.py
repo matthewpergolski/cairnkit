@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from cairnkit import deadline, followups, owner_evidence, pending_asks, plainfile
 from cairnkit.autotidy import outranks
-from cairnkit.clock import now, parse_time, stamp
+from cairnkit.clock import now, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
@@ -32,6 +32,7 @@ from cairnkit.schema import MAX_FILES, RELS, file_problem, stated, validate_reco
 from cairnkit.secretscan import (
     ENV_VALUE,
     MASK,
+    find_in_closed_fields,
     find_in_record,
     find_secrets,
     has_real_text,
@@ -1006,9 +1007,6 @@ def keep_fact(memory: Memory, fact_id: str, reason: str | None) -> None:
     append_records(memory.writer_file(change["writer"]), [_validated(change)], root=memory.dir)
 
 
-_ID_IN_LINE = re.compile(r'"id"\s*:\s*"([^"]+)"')
-
-
 def _says_secret(reason: str, yes: bool) -> bool:
     return yes and reason.strip().lower() == "secret"
 
@@ -1049,15 +1047,50 @@ def _write_tombstone(memory: Memory, fact_id: str, reason: str) -> None:
     _refresh_followups(memory)
 
 
+def _whole_end(memory: Memory, end: dict, writer: str) -> dict:
+    """The end of a note that only a damaged line holds, as a record that can be read."""
+    reason = end.get("reason", "")
+    if not reason.strip() or find_secrets(reason, memory.env):
+        reason = "Ended by a damaged line."
+    # With no time at all, the end is the only change of the note. A later one must still win.
+    at = end["at"] or memory.states[end["id"]].get("learned_at") or stamp(now())
+    whole = {**end, "at": at, "reason": reason, "writer": writer}
+    # The line lost a part, such as the id of the newer note, or a part holds a value.
+    if validate_record(whole) or find_in_closed_fields(whole) or find_in_record(whole, memory.env):
+        names = ("type", "id", "at", "writer")
+        whole = {name: whole[name] for name in names} | {"status": "expired", "reason": reason}
+    return whole
+
+
 def _purge_line(memory: Memory, ref: str, reason: str, yes: bool) -> int:
-    line = next((line for line in memory.secret_lines if line.ref == ref), None)
-    if line is None:
+    secret = next((line for line in memory.secret_lines if line.ref == ref), None)
+    lost = next((end for end in memory.lost_ends if end.line.ref == ref), None)
+    damaged = next((line for line in memory.bad_lines if line.sha and line.ref == ref), None)
+    if secret:
+        if not _says_secret(reason, yes):
+            raise Refused(_line_route("this line", ref))
+    elif damaged is None:
+        raise Refused(f"no damaged line is {ref}. `memory check` names each.")
+    elif lost and any(lost.ids):
+        raise Refused(lost.problem)
+    elif not yes and lost:
         raise Refused(
-            f"no line with a value that looks secret is {ref}. `memory check` names each."
+            f"purge removes {ref} for good. It may have ended a note, so end that note first. "
+            "Run again with --yes to purge."
         )
-    if not _says_secret(reason, yes):
-        raise Refused(_line_route("this line", ref))
-    dropped = drop_line(memory.dir, line.sha)
+    elif not yes:
+        raise Refused(
+            f"purge removes {ref} for good, and it can hold text that is in no note. Read it with "
+            f"`memory show {ref}` and write again what is true. Run again with --yes to purge."
+        )
+    sha = ref.removeprefix("line-")
+    # A note that only this line ended must not come back, so the end stays, as a good line.
+    instead = {}
+    for (file, held), ends in memory.still_ends.items():
+        if held == sha:
+            whole = {end["id"]: _whole_end(memory, end, Path(file).stem) for end in ends}
+            instead[file] = list(whole.values())
+    dropped = drop_line(memory.dir, sha, instead)
     _write_tombstone(memory, ref, reason)
     return dropped
 
@@ -1074,7 +1107,7 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
         return _purge_line(memory, fact_id, reason, yes)
     located, bad = scan(fact_files(memory.dir))
     lines = [item.record for item in located if item.record.get("id") == fact_id]
-    torn = [item for item in bad if fact_id in _ID_IN_LINE.findall(item.text)]
+    torn = [item for item in bad if item.id == fact_id]
     if not lines and not torn:
         raise Refused(f"no record with id {clean(fact_id)}")
     holds_text = torn or any(
@@ -1104,12 +1137,29 @@ def purge_fact(memory: Memory, fact_id: str, reason: str, yes: bool) -> int:
     return dropped
 
 
+def purge_leftovers(memory: Memory, fact_id: str) -> list[str]:
+    """What a purge does not touch and that can still hold the text."""
+    notes = []
+    copies = sorted(plainfile.files_in(memory.dir, memory.dir / "proposals", "*.bad*"))
+    if copies:
+        names = ", ".join(f"{memory.where}/proposals/{path.name}" for path in copies)
+        notes.append(
+            f"note: {names}: an old copy of a damaged file. A purge does not change it, and it "
+            "can still hold the text. Read it, then delete it if you do not need it."
+        )
+    named = [i for i in scan(fact_files(memory.dir))[1] if i.sha and fact_id in i.text]
+    for item in named:
+        why = "secret" if find_secrets(item.text, memory.env) else "WHY"
+        notes.append(
+            f"note: {item.place}: a damaged line of another note, or of no readable note, also "
+            f"names {fact_id}. It stays, and it can hold the text. Read it with `memory show "
+            f"{item.ref}`. If you do not need it, run `memory purge {item.ref} --reason {why} "
+            "--yes`."
+        )
+    return notes
+
+
 def fail(message: str, keep_lines: bool = False) -> int:
     lines = message.split("\n") if keep_lines else [message]
     print(f"error: {chr(10).join(map(clean_path, lines))}", file=sys.stderr)
     return 1
-
-
-def check_time_arg(value: str) -> str:
-    parse_time(value)
-    return value

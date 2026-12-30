@@ -4,6 +4,7 @@ import io
 import json
 import time
 
+import pytest
 from conftest import make_fact, write_facts
 
 from cairnkit.cli import main
@@ -146,6 +147,7 @@ def test_session_start_refreshes_the_task(mem, capsys, monkeypatch):
     assert (mem / TASK).is_file() and "Tidy follow-up pending: 1 pairs" in out
 
 
+@pytest.mark.alone
 def test_the_scan_is_fast_for_many_facts(mem):
     from cairnkit.followups import refresh
     from cairnkit.memory import Memory

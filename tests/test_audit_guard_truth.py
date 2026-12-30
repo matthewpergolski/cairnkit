@@ -11,9 +11,9 @@ import subprocess
 import sys
 
 import pytest
-from conftest import git, make_fact, write_facts
+from conftest import add_worktree, git, make_fact, write_facts
 
-from cairnkit import githook, refresh
+from cairnkit import adapters, enforcement, githook, refresh
 from cairnkit.cli import main
 from cairnkit.paths import find_project
 
@@ -223,6 +223,47 @@ def test_an_agent_hook_with_a_gone_python_is_named(repo, mem, capsys):
     assert GONE not in path.read_text()
 
 
+@pytest.mark.parametrize("every", [False, True], ids=["one line", "each line"])
+@pytest.mark.parametrize("name", ["claude", "codex", "grok"])
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_a_gone_python_in_a_line_that_a_person_changed_is_not_for_a_refresh(
+    repo, mem, capsys, name, every, where
+):
+    """A refresh leaves that line, so the text must not ask for one. It ends when the line does."""
+    checkout = add_worktree(repo, "other") if where == "worktree" else repo
+    assert main(["hooks", "install", "--agent", name]) == 0
+    path = checkout / adapters.ADAPTERS[name].rel
+    data = json.loads(path.read_text())
+    for event in list(data["hooks"]) if every else ["Stop"]:
+        for group in data["hooks"][event]:
+            [handler] = group["hooks"]
+            handler["command"] = handler["command"].replace(sys.executable, GONE) + "; echo done"
+    path.write_text(json.dumps(data))
+    text = path.read_text()
+    for command in (["status"], ["init", "--refresh"], ["load"]):
+        capsys.readouterr()
+        assert main(command) == 0
+    out = capsys.readouterr().out
+    assert f"{path} runs {GONE}" in out and sys.executable in out
+    assert "is gone, so they do nothing" not in out and "It rewrites them in place" not in out
+    assert json.loads(path.read_text()) == json.loads(text)
+    path.write_text(text.replace(GONE, sys.executable))  # what the line asks for
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    assert "is gone" not in capsys.readouterr().out
+
+
+def test_an_old_start_in_a_line_that_a_person_changed_is_not_for_a_refresh(repo, mem, capsys):
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    path = repo / ".claude" / "settings.local.json"
+    data = json.loads(path.read_text())
+    [handler] = data["hooks"]["Stop"][0]["hooks"]
+    handler["command"] = handler["command"].replace(" -P ", " ") + "; echo done"
+    path.write_text(json.dumps(data))
+    assert main(["init", "--refresh"]) == 0
+    assert refresh.repo_line(find_project(), None) is None
+
+
 def test_the_python_line_stays_quiet_when_nothing_is_wrong(repo, mem):
     assert main(HOOK) == 0
     assert refresh.gone_pythons(find_project()) == []
@@ -290,6 +331,133 @@ def test_a_test_file_that_is_there_is_enforced(repo, mem, capsys):
     (repo / "tests" / "test_x.py").write_text("")
     _rule(mem, "test:tests/test_x.py")
     assert _load(capsys)[1]
+
+
+PY_TESTS = '''"""A text that names test_in_a_text."""
+import unittest
+from unittest import TestCase
+
+from shared import Base, test_imported
+
+# test_in_a_comment ran here once.
+CASES = ["test_in_a_list"]
+
+
+def test_one(): ...
+
+
+if CASES:
+    async def test_under_an_if(): ...
+
+
+class TestAlone:
+    """test_gone was here."""
+
+    def test_two(self): ...
+
+    class TestInner:
+        def test_three(self): ...
+
+
+class TestChild(TestAlone): ...
+
+
+class TestUnit(TestCase, unittest.TestCase, object): ...
+
+
+class TestAll(Base):
+    def test_two(self): ...
+
+
+class TestOff(TestAlone):
+    test_two = None
+
+
+@add_tests
+class TestMade: ...
+
+
+def helper():
+    def test_in_a_function(): ...
+'''
+JS_TESTS = """import { it } from "vitest";
+// it("skips-this", () => {});
+/* it("old-one") */
+# old-two
+it("keeps-order", () => {}); // see by-the-way
+class CheckAll extends Base {}
+"""
+
+
+@pytest.mark.parametrize(
+    "file, name, there",
+    [
+        ("test_x.py", "test_one", True),
+        ("test_x.py", "test_one[a-b]", True),
+        ("test_x.py", "test_one[a::b]", True),
+        ("test_x.py", "test_under_an_if", True),
+        ("test_x.py", "test_three", False),
+        ("test_x.py", "test_two", True),
+        ("test_x.py", "TestAlone", True),
+        ("test_x.py", "TestAlone::test_two", True),
+        ("test_x.py", "TestAlone::TestInner::test_three", True),
+        ("test_x.py", "TestChild::test_two", True),
+        ("test_x.py", "TestAll::test_two", True),
+        ("test_x.py", "TestAll::test_from_a_parent_class", None),
+        ("test_x.py", "TestMade::test_two", None),
+        ("test_x.py", "TestOff::test_two", None),
+        ("test_x.py", "test_imported", None),
+        ("test_x.py", "test_on", False),
+        ("test_x.py", "test_in_a_comment", False),
+        ("test_x.py", "test_in_a_text", False),
+        ("test_x.py", "test_in_a_list", False),
+        ("test_x.py", "test_in_a_function", False),
+        ("test_x.py", "TestAlone::test_one", False),
+        ("test_x.py", "TestAlone::test_gone", False),
+        ("test_x.py", "TestChild::test_gone", False),
+        ("test_x.py", "TestUnit::test_gone", False),
+        ("test_x.py", "TestGone::test_three", False),
+        ("test_x.py", "test_one::test_two", False),
+        ("test_bad.py", "test_one", None),
+        ("[id]/x.test.ts", "keeps-order", True),
+        ("[id]/x.test.ts", "CheckAll::from-base", None),
+        ("[id]/x.test.ts", "by-the-way", None),
+        ("[id]/x.test.ts", "skips-this", False),
+        ("[id]/x.test.ts", "old-one", False),
+        ("[id]/x.test.ts", "old-two", False),
+        ("[id]/x.test.ts", "gone", False),
+    ],
+)
+def test_a_rule_can_name_one_test_in_a_file(repo, mem, file, name, there):
+    (repo / "tests" / "[id]").mkdir(parents=True)
+    (repo / "tests" / "test_x.py").write_text(PY_TESTS)
+    (repo / "tests" / "test_bad.py").write_text("def test_one(:\n")
+    (repo / "tests" / "[id]" / "x.test.ts").write_text(JS_TESTS)
+    assert enforcement.check_exists(find_project(), f"test:tests/{file}::{name}") is there
+
+
+@pytest.mark.parametrize(
+    "name, there",
+    [("TestAlone::test_two", True), ("TestAlone::test_gone", False), ("TestAll::test_gone", None)],
+)
+def test_only_a_test_that_is_surely_there_makes_a_rule_enforced(repo, mem, capsys, name, there):
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_x.py").write_text(PY_TESTS)
+    ref = f"test:tests/test_x.py::{name}"
+    _rule(mem, ref)
+    out, enforced = _load(capsys)
+    assert enforced is (there is True)
+    assert (f"(no check found for {ref})" in out) is (there is False)
+    assert (f"(could not confirm {ref})" in out) is (there is None)
+    assert main(["check", "--strict"]) == (1 if there is False else 0)
+    assert (f"could not confirm {ref}" in capsys.readouterr().out) is (there is None)
+    assert main(["check", "--advisory"]) == 0
+    assert ("0 advisory rule(s)" in capsys.readouterr().out) is (there is True)
+
+
+def test_a_rule_with_a_test_in_a_lost_file_is_not_enforced(repo, mem, capsys):
+    _rule(mem, "test:tests/gone.py::test_one")
+    assert not _load(capsys)[1]
 
 
 def test_a_lint_tool_that_ci_runs_is_enforced(repo, mem, capsys):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import add_worktree, git, git_that_lists_nothing
 
 from cairnkit import __version__, adapters, githook, instructions, refresh
 from cairnkit.cli import main
@@ -39,6 +40,131 @@ def test_refresh_migrates_tracked_blocks_and_leaves_hand_written_text(repo, caps
     assert claude.read_text() == "@AGENTS.md\n"  # no markers: never appended
     out = capsys.readouterr().out
     assert "remove the rules block" in out and "update the rules block" in out
+
+
+def test_refresh_changes_no_rules_file_that_another_worktree_tracks(repo, capsys):
+    """Each worktree has its own index, so git gets the question there."""
+    assert main(["init"]) == 0
+    other = add_worktree(repo, "feat")
+    (other / "CLAUDE.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(other, "add", "CLAUDE.md")
+    git(other, "commit", "-qm", "rules")
+    capsys.readouterr()
+    for _ in range(2):
+        assert main(["init", "--refresh"]) == 0
+        assert git(other, "status", "--porcelain", "--", "CLAUDE.md") == ""
+        out = capsys.readouterr().out
+        assert f"note: {other / 'CLAUDE.md'} is tracked by git" in out and "by hand" in out
+    assert not (repo / "CLAUDE.local.md").exists()  # this checkout holds no old block
+
+
+def test_refresh_cleans_an_untracked_rules_file_when_only_this_checkout_tracks_it(repo):
+    assert main(["init"]) == 0
+    other = add_worktree(repo, "feat")
+    (other / "AGENTS.md").write_text(f"Mine.\n{OLD_BLOCK}")
+    (repo / "AGENTS.md").write_text("Team text.\n")
+    git(repo, "add", "AGENTS.md")
+    assert main(["init", "--refresh"]) == 0
+    assert (other / "AGENTS.md").read_text() == "Mine.\n"
+
+
+def test_refresh_changes_no_tracked_file_through_a_link(repo, capsys):
+    assert main(["init"]) == 0
+    (repo / "AGENTS.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-qm", "rules")
+    (repo / "CLAUDE.md").symlink_to("AGENTS.md")
+    assert main(["init", "--refresh"]) == 0
+    assert git(repo, "status", "--porcelain", "--", "AGENTS.md") == ""
+    assert "note: tracked CLAUDE.md" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("place", ["another repo", "another worktree", "a repo in a folder"])
+@pytest.mark.parametrize("linked_in", ["this checkout", "a worktree"])
+def test_refresh_changes_no_tracked_file_out_of_the_checkout(repo, capsys, place, linked_in):
+    assert main(["init"]) == 0
+    here = repo if linked_in == "this checkout" else add_worktree(repo, "linked")
+    if place == "another worktree":
+        other = add_worktree(repo, "feat")
+    else:
+        other = (here if place == "a repo in a folder" else repo.parent) / "team"
+        git(repo, "init", "-q", str(other))
+        git(other, "config", "user.name", "Test")
+        git(other, "config", "user.email", "test@example.invalid")
+    (other / "RULES.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(other, "add", "RULES.md")
+    git(other, "commit", "-qm", "rules")
+    (here / "CLAUDE.md").symlink_to(other / "RULES.md")
+    capsys.readouterr()
+    for _ in range(2):
+        assert main(["init", "--refresh"]) == 0
+        assert git(other, "status", "--porcelain", "--", "RULES.md") == ""
+        assert "does not change a tracked file" in " ".join(capsys.readouterr().out.split())
+
+
+def team_repo(repo, text="Team text.\n"):
+    other = repo.parent / "team"
+    git(repo, "init", "-q", str(other))
+    git(other, "config", "user.name", "Test")
+    git(other, "config", "user.email", "test@example.invalid")
+    (other / "RULES.md").write_text(text)
+    git(other, "add", "RULES.md")
+    git(other, "commit", "-qm", "rules")
+    return other
+
+
+@pytest.mark.parametrize(
+    "name", ["CLAUDE.local.md", ".cursor/rules/cairnkit.mdc", ".pi/APPEND_SYSTEM.md"]
+)
+def test_no_rules_block_goes_through_a_link_into_a_file_of_another_repo(repo, capsys, name):
+    assert main(["init"]) == 0
+    other = team_repo(repo)
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).symlink_to(other / "RULES.md")
+    for command in (["instructions", "--write-instructions"], ["init", "--refresh"]):
+        capsys.readouterr()
+        main(command)
+        assert git(other, "status", "--porcelain") == ""
+        if command[0] == "instructions":
+            out = capsys.readouterr().out
+            assert str(other / "RULES.md") in out and "tracked" in out
+
+
+def test_refresh_leaves_a_local_rules_file_that_a_team_tracks_through_a_link(repo, capsys):
+    assert main(["init"]) == 0
+    other = team_repo(repo, f"Team text.\n{OLD_BLOCK}")  # an older version wrote it
+    (repo / "CLAUDE.local.md").symlink_to(other / "RULES.md")
+    for _ in range(2):
+        capsys.readouterr()
+        assert main(["init", "--refresh"]) == 0
+        assert git(other, "status", "--porcelain") == ""
+        assert "CLAUDE.local.md is tracked by git" in capsys.readouterr().out
+    capsys.readouterr()
+    assert main(["hooks", "uninstall"]) == 0
+    assert git(other, "status", "--porcelain") == ""
+    [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("note")]
+    assert str(repo / "CLAUDE.local.md") in line and str(other / "RULES.md") in line
+
+
+def test_a_link_in_other_capital_letters_is_still_the_tracked_file(repo):
+    if not (repo / "readme.MD").exists():
+        pytest.skip("this disk tells capital letters apart")
+    assert main(["init"]) == 0
+    (repo / "AGENTS.md").write_text(f"Team text.\n{OLD_BLOCK}")
+    git(repo, "add", "AGENTS.md")
+    git(repo, "commit", "-qm", "rules")
+    (repo / "CLAUDE.md").symlink_to("agents.md")
+    assert main(["init", "--refresh"]) == 0
+    assert git(repo, "status", "--porcelain", "--", "AGENTS.md") == ""
+
+
+def test_refresh_still_cleans_a_linked_file_that_no_repo_tracks(repo):
+    assert main(["init"]) == 0
+    rules = repo.parent / "RULES.md"
+    rules.write_text(f"Mine.\n{OLD_BLOCK}")
+    (repo / "CLAUDE.md").symlink_to(rules)
+    assert main(["init", "--refresh"]) == 0
+    assert rules.read_text() == "Mine.\n"
 
 
 def test_refresh_leaves_a_broken_block_alone_and_says_so(repo, capsys):
@@ -370,3 +496,22 @@ def test_new_guard_patterns_compare_the_builds_again(repo, monkeypatch, capsys):
     new_process(monkeypatch)
     load_text(capsys)
     assert len(plans) == 2
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.local.md", "AGENTS.md"])
+def test_a_refresh_with_no_answer_from_git_is_not_done(repo, tmp_path, monkeypatch, capsys, name):
+    files_from_another_build(monkeypatch)
+    (repo / name).write_text(OLD_BLOCK)
+    with git_that_lists_nothing(monkeypatch, tmp_path / "bin"):
+        assert "memory init --refresh" in load_text(capsys)
+        assert main(["init", "--refresh"]) == 1
+        out = capsys.readouterr().out
+    assert f"skip {repo / name}: git gave no answer" in out
+    assert not [line for line in out.splitlines() if name in line and "tracked" in line]
+    assert (repo / name).read_text() == OLD_BLOCK
+    assert stamp(repo)["commit"] == OLD_BUILD
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+    assert not (repo / name).exists() or (repo / name).read_text() != OLD_BLOCK

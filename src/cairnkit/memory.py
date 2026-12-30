@@ -25,8 +25,8 @@ from cairnkit.secretscan import (
     mask_record,
 )
 from cairnkit.selection import clean_path, shell_word
-from cairnkit.state import fold
-from cairnkit.store import encode, fact_files, repaired_lines, scan
+from cairnkit.state import effective_status, fold
+from cairnkit.store import BadLine, encode, fact_files, repaired_lines, scan
 
 SHOWN_IDS = 5
 ON_DISK = "Reads mask it, and it stays on disk until purged."
@@ -69,6 +69,41 @@ class SecretLine:
         return f"line-{self.sha}"
 
 
+@dataclass
+class LostEnd:
+    """A damaged line that can have ended a note that still loads. No repair settles it."""
+
+    line: BadLine
+    ids: list[str]  # the notes that still load, and "" for an id that cannot be read
+
+    @property
+    def problem(self) -> str:
+        line, known = self.line, ", ".join(note for note in self.ids if note)
+        if known:
+            return (
+                f"{line.place}: {line.why}. It may have ended {known}, which still loads. If it "
+                f"did, run `memory change {known.replace(',', '')} --status wrong --reason WHY`. "
+                'If the note is still true, write it again: `memory add "TEXT" --supersedes ID`.'
+            )
+        return (
+            f"{line.place}: {line.why}. It may have ended a note, and the id cannot be read. Read "
+            f"the rest with `memory show {line.ref}`. If it ended a note that still loads, run "
+            "`memory change ID --status wrong --reason WHY`. Then remove this line with "
+            f"`memory purge {line.ref} --reason WHY --yes`."
+        )
+
+
+def _is_the_end(end: dict, state: dict | None, purged: set[str]) -> bool:
+    """No other line ended this note, and none brought it back. An id that holds a value names no
+    note, and the ids go to the output and to `repairs.jsonl`."""
+    if state is None or find_secrets(end["id"]):
+        return False
+    if end["type"] == "tombstone":
+        return end["id"] not in purged
+    changes = [change for change in state["history"] if change.get("status") is not None]
+    return bool(changes) and changes[-1] is end
+
+
 def _replace(fact_id: str) -> str:
     return (
         f'write the same words without the value with `memory add "TEXT" --supersedes '
@@ -94,6 +129,10 @@ class Memory:
     # id -> what was found. `states` holds only the masked text, so no reader can print a value.
     masked: dict[str, list[str]] = field(default_factory=dict)
     secret_lines: list[SecretLine] = field(default_factory=list)
+    lost_ends: list[LostEnd] = field(default_factory=list)
+    bad_lines: list[BadLine] = field(default_factory=list)  # the settled ones too
+    # (file name, line hash) of a damaged line -> the ends of notes that only it holds.
+    still_ends: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
     env: EnvValues = field(default_factory=EnvValues)
 
     @classmethod
@@ -114,9 +153,11 @@ class Memory:
     def reload(self) -> None:
         located, bad = scan(fact_files(self.dir))
         done = repaired_lines(self.dir, located)
-        self.records = [item.record for item in located]
-        self.errors = [b.message for b in bad if (b.path.name, b.sha) not in done]
-        self.secret_lines = []
+        # In the order of the files: of two changes in one second, the later line counts.
+        rows = [(item.path, item.line, [item.record]) for item in located]
+        rows += [(item.path, item.line, item.effects) for item in bad]
+        self.records = [rec for *_, recs in sorted(rows, key=lambda r: r[:2]) for rec in recs]
+        self.secret_lines, self.bad_lines = [], bad
         for item in bad:
             found = find_secrets(item.text, self.env)
             if found:
@@ -133,8 +174,14 @@ class Memory:
                 self.secret_lines.append(
                     SecretLine(item.path.name, item.line, item.sha, found, text)
                 )
-        self.states, self.masked = {}, {}
-        for fact_id, state in fold(self.records).items():
+        self.states, self.masked, self.still_ends = {}, {}, {}
+        states = fold(self.records)
+        purged = {i.record["id"] for i in located if i.record["type"] == "tombstone"}
+        for item in bad:
+            ends = [e for e in item.effects if _is_the_end(e, states.get(e["id"]), purged)]
+            if ends:
+                self.still_ends.setdefault((item.path.name, item.sha), []).extend(ends)
+        for fact_id, state in states.items():
             found = find_in_record(state, self.env)
             if found:
                 self.masked[fact_id] = found
@@ -142,6 +189,25 @@ class Memory:
             if find_in_closed_fields(state):
                 state = mask_closed_fields(state)
             self.states[state["id"]] = state
+        active = {i for i, s in self.states.items() if effective_status(s)[0] == "active"}
+        self.lost_ends, self.errors = [], []
+        for item in bad:
+            # What no later command ended or replaced.
+            still_open = [i for i in dict.fromkeys(item.ended) if not i or i in active]
+            if still_open:
+                self.lost_ends.append(LostEnd(item, still_open))
+            elif not self.settled(item, done):
+                ends = dict.fromkeys(self.ended_by(item))
+                self.errors.append(item.message + "".join(f"; it still ends {i}" for i in ends))
+
+    def ended_by(self, item: BadLine) -> list[str]:
+        """The notes that are ended by this damaged line and by nothing else."""
+        return [end["id"] for end in self.still_ends.get((item.path.name, item.sha), [])]
+
+    def settled(self, item: BadLine, done: dict[tuple[str, str], set[str]]) -> bool:
+        """A repair settled this line, and it named each note that the line ends."""
+        told = done.get((item.path.name, item.sha))
+        return told is not None and told.issuperset(self.ended_by(item))
 
     @property
     def where(self) -> str:

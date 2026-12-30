@@ -6,8 +6,10 @@ and a fake `uv` on PATH logs its arguments and writes a fake `memory`.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -386,6 +388,56 @@ def test_update_summarizes_changelog_instead_of_commit_subjects(machine, monkeyp
     assert wrapped[-1].endswith("…")
     assert "Bump to 0.3.0 with notes." not in out
     assert "memory updated:" in out
+
+
+def update_over(machine, monkeypatch, capsys, old, new, versions):
+    """What an update from old to new prints, with a changelog that has these versions."""
+    assert main(["update"]) == 0
+    monkeypatch.setattr(install_source, "current_version", lambda: old)
+    (machine.source / "pyproject.toml").write_text(
+        f'[project]\nname = "cairnkit"\nversion = "{new}"\n', encoding="utf-8"
+    )
+    sections = [
+        f"## [{version}] - 2026-11-03\n\n### Added\n\n- First of {version}. More text.\n"
+        f"- Second of {version}.\n- Third of {version}.\n"
+        for version in versions
+    ]
+    text = "\n".join(["# Changelog\n", "## [Unreleased]\n\n- Not out yet.\n", *sections])
+    (machine.source / "CHANGELOG.md").write_text(text, encoding="utf-8")
+    git(machine.source, "add", "-A")
+    git(machine.source, "commit", "-q", "-m", f"Release {new}")
+    monkeypatch.setenv("FAKE_NEW_VERSION", new)
+    capsys.readouterr()
+    assert main(["update"]) == 0
+    return capsys.readouterr().out
+
+
+def test_an_update_over_a_version_names_what_came_with_it(machine, monkeypatch, capsys):
+    out = update_over(
+        machine, monkeypatch, capsys, "0.5.1", "0.6.1", ["0.6.1", "0.6.0", "0.5.1", "0.5.0"]
+    )
+    for line in ("First", "Second", "Third"):
+        assert f"  · {line} of 0.6.1." in out
+    assert "Also new since 0.5.1\n  · 0.6.0: First of 0.6.0. (+ 2 more)\nFull notes: " in out
+    assert "Second of 0.6.0" not in out
+    assert "of 0.5" not in out and "Not out yet" not in out
+
+
+def test_an_update_over_many_versions_stays_short(machine, monkeypatch, capsys):
+    versions = [f"0.{minor}.0" for minor in range(12, 4, -1)]
+    out = update_over(machine, monkeypatch, capsys, "0.5.0", "0.12.0", versions)
+    tail = out[out.index("Also new since 0.5.0") : out.index("Full notes: ")]
+    assert tail.splitlines()[1:] == [
+        "  · 0.11.0: First of 0.11.0. (+ 2 more)",
+        "  · 0.10.0: First of 0.10.0. (+ 2 more)",
+        "  · 0.9.0: First of 0.9.0. (+ 2 more)",
+        "  + 3 older",
+    ]
+
+
+def test_an_update_to_the_next_version_says_nothing_of_others(machine, monkeypatch, capsys):
+    out = update_over(machine, monkeypatch, capsys, "0.6.0", "0.6.1", ["0.6.1", "0.6.0", "0.5.1"])
+    assert "First of 0.6.1." in out and "Also new since" not in out
 
 
 def test_update_links_to_the_installed_github_revision(machine, monkeypatch, capsys):
@@ -769,6 +821,23 @@ def test_a_server_that_refuses_a_fetch_by_id_falls_back(machine, monkeypatch, ca
     assert machine.record()["commit"] == checked
 
 
+def test_a_temp_folder_that_cannot_go_is_no_failed_update(machine, monkeypatch, capsys):
+    checked = head(machine.source)
+    real, refused = os.rmdir, []
+
+    def rmdir(path, **more):
+        if os.path.basename(path) == "objects":  # as when a program still writes in it
+            refused.append(path)
+            raise OSError(errno.ENOTEMPTY, "Directory not empty", path)
+        return real(path, **more)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "rmdir", rmdir)
+        assert main(["update", "--source", f"git+{machine.source.as_uri()}"]) == 0
+    assert refused and "Directory not empty" not in capsys.readouterr().err
+    assert machine.record()["commit"] == checked
+
+
 def hold_lock(path: Path):
     """A real second process that holds the update lock until it is killed."""
     import subprocess
@@ -853,6 +922,7 @@ def test_only_a_refused_commit_id_counts_as_refused(output, refused):
     assert update.refuses_commit_id(output) is refused
 
 
+@pytest.mark.alone
 def test_the_lock_holder_checks_the_remote_after_it_gets_the_lock(machine, monkeypatch, capsys):
     import threading
     import time
@@ -1044,6 +1114,21 @@ def _pin(source):
             "https://user:p?ss@github.com/example/cairnkit.git",
             "v0.3.0",
         ),
+        (
+            "git+https://user:p%23ss@github.com/example/cairnkit.git",
+            "https://user:p%23ss@github.com/example/cairnkit.git",
+            None,
+        ),
+        (
+            "git+https://user:p%3Fss@github.com/example/cairnkit.git@v0.3.0",
+            "https://user:p%3Fss@github.com/example/cairnkit.git",
+            "v0.3.0",
+        ),
+        (
+            "git+https://user:p%23?ss@github.com/example/cairnkit.git?rev=v0.3.0",
+            "https://user:p%23?ss@github.com/example/cairnkit.git",
+            "v0.3.0",
+        ),
         (f"git+{CLEAN}#egg=cairnkit", CLEAN, None),
         (f"git+{CLEAN}#subdirectory=src", CLEAN, None),
         (f"git+{CLEAN}?rev=v0.3.0&subdirectory=src", CLEAN, "v0.3.0"),
@@ -1057,9 +1142,7 @@ def test_pin_forms_share_one_clean_remote(raw, clean, pin):
     assert install_source._split_vcs(source.spec) == (source.spec, None)
     assert _pin(source) == pin
     # A label holds no user name or password.
-    shown = clean
-    for secret in ("user:token@", "user:p?ss@", "user:p#ss@"):
-        shown = shown.replace(secret, "***@")
+    shown = re.sub(r"//user:[^@]+@", "//***@", clean)
     assert "user" not in source.label
     if pin:
         assert source.label == f"{shown} @ {pin} (git)"

@@ -10,6 +10,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from cairnkit.schema import validate_record
 from cairnkit.store import fact_files, read_records
 
@@ -115,6 +117,7 @@ def test_load_beats_random_fill_and_never_loads_a_superseded_fact():
     assert all_rows["cairnkit"]["gold@load"] == 1.0  # no limit loads every active fact
 
 
+@pytest.mark.alone
 def test_the_whole_report_runs_in_a_few_seconds():
     start = time.monotonic()
     HARNESS.report(FIXTURE, PROBES, 0, [300, 600, 1200])

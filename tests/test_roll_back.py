@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from conftest import git
 
+from cairnkit.adapters import ADAPTERS, holds_ours
+
 HERE = Path(__file__).parent.parent
 ADD = ["--area", "general", "--basis", "seen", "--source", "session:2026-11-01"]
 BAD_TEXT = '{"type":"fact","id":"f-20261001-dead","text":"A true fact that a crash cu'
@@ -22,7 +24,9 @@ def old_src(tmp_path_factory) -> Path:
     """The code of the tag, from `git archive`, and run from there."""
     known = subprocess.run(["git", "tag", "-l", "v0.3.1"], cwd=HERE, capture_output=True, text=True)
     if "v0.3.1" not in known.stdout:
-        pytest.skip("this clone has no tag v0.3.1")
+        # In CI a skip would hide that nothing tests the way back.
+        stop = pytest.fail if os.environ.get("CI") else pytest.skip
+        stop("this clone has no tag v0.3.1")
     folder = tmp_path_factory.mktemp("v031")
     tar = folder / "v031.tar"
     subprocess.run(["git", "archive", "-o", str(tar), "v0.3.1", "src"], cwd=HERE, check=True)
@@ -102,8 +106,13 @@ class Tools:
 @pytest.fixture
 def tools(repo, old_src, monkeypatch) -> Tools:
     new = Tools(repo, old_src)
+    # The folder of an app connects it, so the old code also reads the hook file of each app.
+    apps = [name for name in ADAPTERS if name != "antigravity"]  # it has no folder in a repo
+    for name in apps:
+        (repo / f".{name}").mkdir()
     assert new.new("init", "--no-default-rules").returncode == 0
     assert new.new("hooks", "install").returncode == 0
+    assert all(holds_ours(repo / ADAPTERS[name].rel) for name in apps)
     monkeypatch.setenv("MEMORY_WRITER", "main")
     return new
 

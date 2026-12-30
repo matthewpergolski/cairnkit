@@ -348,7 +348,6 @@ def diagram(text: str) -> Diagram:
 @dataclass(frozen=True)
 class StoryPage:
     front: dict[str, object]
-    body: str
     mermaid: tuple[str, ...]
     cards: tuple[str | None, ...]  # the card that each Mermaid block names, or None
     headings: tuple[str, ...]
@@ -500,7 +499,6 @@ def read_page(text: str) -> StoryPage:
     )
     return StoryPage(
         front,
-        body,
         tuple(mermaid),
         tuple(cards),
         tuple(headings),
