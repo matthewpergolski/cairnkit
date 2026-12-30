@@ -125,7 +125,8 @@ stops before the home folder and the file system root.
   docs/view.html                built by `memory docs --open` (safe to delete)
   docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
   docs/<other>                  not the tool's: an old note there is a stray file for `memory migrate`
-  board/.locks/<id>.lock, board/.new.lock   the lock of one card, and of a new card
+  board/.locks/<id>.lock        the lock of one card
+  board/.new.lock               the lock of new cards in 0.6.1 and older; not used any more (safe to delete)
   board/.card-*.tmp, board/done/.card-*.tmp   a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)
   tool-version.json             the tool version that last wrote the repo files (section 6)
@@ -212,11 +213,11 @@ A write takes the lock of the card (`board/.locks/<id>.lock`) for at most 0.5 se
 card, writes a temp file in the folder of the card and renames it over the card. When the new
 state is `done` or `dropped`, it then renames the file into `board/done/`, still under the lock;
 a move back to an open state renames it back. So one file holds each card at all times. A new
-card takes `board/.new.lock` only to list the file names of `board/` and `board/done/` and to
-write the card, with no read of a card. When the wait ends, nothing is written: `memory card`
-says so and exits 1. A hook waits once more when its time budget has room for that wait, and
-then goes on without that card. One file for each card, so two helpers that write at the same
-time never write the same file.
+card takes an id that no file name in `board/` and `board/done/` holds, with no read of a card,
+and only the lock of that id, so new cards do not wait for each other. When the wait ends,
+nothing is written: `memory card` says so and exits 1. A hook waits once more when its time
+budget has room for that wait, and then goes on without that card. One file for each card, so
+two helpers that write at the same time never write the same file.
 
 The hooks, the load, the stop and the check that a hook runs read only `board/*.json`, so their
 cost does not grow with the done cards. `memory board` reads the files in `board/done/` newest

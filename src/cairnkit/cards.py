@@ -348,18 +348,15 @@ def _prune(memory: Memory, place: Path, names: list[str]) -> None:
 
 
 @contextlib.contextmanager
-def _lock(memory: Memory, path: Path, card: str) -> Iterator[None]:
+def _card_lock(memory: Memory, card_id: str) -> Iterator[None]:
     from cairnkit.store import LockBusy
 
+    path = folder(memory) / LOCKS / f"{card_id}.lock"
     try:
         with deadline.within(LOCK_WAIT), locked(path, root=memory.dir):
             yield
     except LockBusy as exc:
-        raise CardBusy(BUSY.format(card=card, wait=LOCK_WAIT)) from exc
-
-
-def _card_lock(memory: Memory, card_id: str):
-    return _lock(memory, folder(memory) / LOCKS / f"{card_id}.lock", short(card_id))
+        raise CardBusy(BUSY.format(card=short(card_id), wait=LOCK_WAIT)) from exc
 
 
 def text(memory: Memory, value: str, words: int) -> str:
@@ -418,50 +415,50 @@ def create(
     extra: dict | None = None,
 ) -> dict:
     """Write a new card. Its hex digits differ from those of each other card, by the file names
-    alone, so the lock of new cards is held only for a list of two folders and one write.
+    alone. It takes only the lock of its own id, so no new card waits for another one.
     `cards` are the open cards that the caller read, for the rank. `extra` adds fields that only
     its writer reads, such as `docs`. A key of a card's own field in `extra` raises ValueError."""
     if extra and extra.keys() & CORE_KEYS:
         raise ValueError(f"extra holds a card field: {', '.join(sorted(extra.keys() & CORE_KEYS))}")
     rank = _next_rank(read_all(memory) if cards is None else cards, state)
-    with _lock(memory, folder(memory) / ".new.lock", "new"):
-        names = _names(folder(memory))
-        closed = _names(done_folder(memory))
-        used = {
-            suffix(name[:-5])
-            for name in [*names, *closed]
-            if name.startswith("c-") and name.endswith(".json")
-        }
-        hexes = next(
-            (
-                found
-                for found in (secrets.token_hex(SUFFIX_BYTES) for _ in range(1000))
-                if found not in used
-            ),
-            None,
-        )
-        if hexes is None:
-            raise CardBusy("no free card id is left. Nothing was written.")
-        moment = stamp(now())
-        card = {
-            "id": f"c-{now():%Y%m%d}-{hexes}",
-            "title": text(memory, title, TITLE_WORDS),
-            "state": state,
-            "rank": rank,
-            "blocked_on": None,
-            "agent": agent,
-            "checkout": checkout,
-            "branch": branch,
-            "base": base,
-            "facts": list(facts or []),
-            "done_by": None,
-            "source": source,
-            "created_at": moment,
-            "updated_at": moment,
-            "history": [{"at": moment, "state": state, "by": by, "why": why}],
-            **(extra or {}),
-        }
-        _file_away(memory, card, _write(memory, card, folder(memory)))
+    names = _names(folder(memory))
+    closed = _names(done_folder(memory))
+    used = {
+        suffix(name[:-5])
+        for name in [*names, *closed]
+        if name.startswith("c-") and name.endswith(".json")
+    }
+    at = now()
+    moment = stamp(at)
+    card = {
+        "id": "",
+        "title": text(memory, title, TITLE_WORDS),
+        "state": state,
+        "rank": rank,
+        "blocked_on": None,
+        "agent": agent,
+        "checkout": checkout,
+        "branch": branch,
+        "base": base,
+        "facts": list(facts or []),
+        "done_by": None,
+        "source": source,
+        "created_at": moment,
+        "updated_at": moment,
+        "history": [{"at": moment, "state": state, "by": by, "why": why}],
+        **(extra or {}),
+    }
+    for hexes in (secrets.token_hex(SUFFIX_BYTES) for _ in range(1000)):
+        if hexes in used:
+            continue
+        card["id"] = f"c-{at:%Y%m%d}-{hexes}"
+        with _card_lock(memory, card["id"]):
+            # Another agent can have taken this id after the list of the names.
+            if _path(memory, card["id"]) is None:
+                _file_away(memory, card, _write(memory, card, folder(memory)))
+                break
+    else:
+        raise CardBusy("no free card id is left. Nothing was written.")
     _prune(memory, folder(memory), names)
     _prune(memory, done_folder(memory), closed)
     return card

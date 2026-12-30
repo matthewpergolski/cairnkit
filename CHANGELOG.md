@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
+
 ## [0.6.1] - 2026-12-29
 
 - Coming from 0.5.1, you also get 0.6.0, such as Thoughts: read its part in the full notes. It is the next section below. The new parts are a recall after an agent reads a file (`thoughts`) or during a task (`proactive_recall`), read-only search over `memory mcp`, and the Antigravity CLI.
