@@ -137,7 +137,7 @@ def replace_text(out):
 def test_each_text_that_the_agent_copies_holds_a_recommendation_with_a_reason(asked):
     old, new, _, out = asked
     keep, replace = exact_texts(out)
-    assert keep == f"I recommend keeping {old}, because REASON. Shall I keep {old}?"
+    assert keep == f"I recommend keeping it, because REASON. Shall I keep {old}?"
     assert replace.endswith(f"I recommend replacing it, because REASON. Replace {old} with {new}?")
     assert "your short reason for REASON" in out
 
@@ -208,7 +208,6 @@ def test_two_notes_of_a_person_get_a_question_each(mem, capsys):
     new = added(out)
     for old in told:
         assert out.count(f"Replace {old} with {new}?") == 1
-        assert f"To replace {old}, end with" in out
     assert out.count("Shall I keep ID?") == 1, "one text to keep a note is enough for all"
 
 

@@ -700,14 +700,14 @@ def _ask_person(memory: Memory, olds: list[dict], new: dict) -> str:
     keep = ids[0] if len(ids) == 1 else "ID"
     advice = "I recommend replacing it, because REASON"
     asks = [
-        f"To replace {old['id']}, end with this exact text: "
+        "To replace it, end with this exact text: "
         f'"{owner_evidence.owner_ask(memory, [old], "superseded", advice, new=new["id"])}"'
         for old in olds
     ]
     return " ".join([
         f"A person stated {owner_evidence.join_ids(ids)}. If {new['id']} changes it, first save "
         "any part that still holds, then ask, with your short reason for REASON. "
-        f'To keep {keep}, end with "I recommend keeping {keep}, because REASON. '
+        f'To keep it, end with "I recommend keeping it, because REASON. '
         f'Shall I keep {keep}?"',
         *asks,
     ])  # fmt: skip
