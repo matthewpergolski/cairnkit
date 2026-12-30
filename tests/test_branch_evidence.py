@@ -60,6 +60,12 @@ def test_add_records_the_tip_of_the_branch_and_the_record_passes_the_check(mem, 
     assert main(["check", "--strict"]) == 0
 
 
+def test_add_records_the_tip_of_a_remote_copy_with_no_commit_of_its_own(mem, repo, capsys):
+    git(repo, "update-ref", "refs/remotes/origin/far", "HEAD")
+    fact, _ = _add(capsys, "--until-merged", "far")
+    assert _memory().fact(fact)["branch_tip"] == git(repo, "rev-parse", "HEAD").strip()
+
+
 def test_a_typo_stays_open_and_each_command_says_so(mem, repo, capsys):
     fact, out = _add(capsys, "--short", "--until-merged", "feat/typo")
     state = _memory().fact(fact)

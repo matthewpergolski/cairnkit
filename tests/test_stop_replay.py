@@ -191,11 +191,12 @@ def save_a_story(repo, mem):
     assert main(["docs", "save", "address", "--subject", "party-reply-to"]) == 0
 
 
-# What a stop says does not depend on the agent. Only the form of the hooks does, and
-# test_each_agent_... replays that for each agent. So each other replay takes one agent.
+# Each agent has its own form of a stop, so test_each_agent_... and test_a_lost_file_named_...
+# run for all of them. Each other replay takes one agent. The mixed one needs an agent that hears a
+# failed command: Codex reads that from its session log, and there is none here.
 @pytest.mark.parametrize(
     ("session", "turns", "writes"),
-    [("codex", MIXED, False), ("grok", PLAIN, True)],
+    [("claude", MIXED, False), ("grok", PLAIN, True)],
     ids=["mixed-never-writes", "plain-writes"],
     indirect=["session"],
 )
@@ -372,7 +373,7 @@ def test_a_lost_file_is_an_event_only_when_the_owner_did_not_ask_about_it(sessio
     assert asked_again == list(NOT_ASKED)
 
 
-@pytest.mark.parametrize("session", ["claude"], indirect=True)
+@pytest.mark.parametrize("session", AGENTS, indirect=True)
 def test_a_lost_file_named_in_a_correction_is_the_correction_alone(session):
     session.begin()
     said = session.turn(1, "you deleted scratch.txt", ["rm -f scratch.txt"], [])
