@@ -1,8 +1,10 @@
-"""After an install and an uninstall, a rules file of the person has the same bytes as before."""
+"""After an install and an uninstall, a rules file of the person has the same bytes as before.
+
+One exception: a last line with no line end keeps the one that the tool gave it."""
 
 import pytest
 
-from cairnkit import instructions
+from cairnkit import instructions, rules_target
 from cairnkit.cli import main
 from cairnkit.instructions import END, START
 
@@ -23,6 +25,11 @@ OWN = {
 own_files = pytest.mark.parametrize("own", OWN.values(), ids=OWN)
 
 
+def ended(own):
+    """The text with a line end after its last line. Nobody can tell later who wrote that one."""
+    return own if not own or own.endswith(b"\n") else own + b"\n"
+
+
 def write_rules():
     assert main(["instructions", "--write-instructions"]) == 0
 
@@ -40,9 +47,9 @@ def test_an_uninstall_gives_an_own_rules_file_its_bytes_back(repo, mem, own, sha
     write_rules()
     assert START in path.read_text(errors="replace")
     uninstall()
-    assert path.read_bytes() == own
+    assert path.read_bytes() == ended(own)
     uninstall()  # a second time finds nothing to do
-    assert path.read_bytes() == own
+    assert path.read_bytes() == ended(own)
 
 
 @own_files
@@ -61,7 +68,7 @@ def test_a_second_write_and_a_refresh_do_not_lose_what_the_tool_added(
     assert main(["init", "--refresh"]) == 0
     assert "A newer line." in path.read_text(errors="replace")
     uninstall()
-    assert path.read_bytes() == own
+    assert path.read_bytes() == ended(own)
 
 
 @own_files
@@ -71,19 +78,31 @@ def test_a_line_that_the_person_adds_below_the_block_stays(repo, mem, own):
     write_rules()
     path.write_bytes(path.read_bytes() + b"\nLater.\n\n")
     uninstall()
-    # A line end between the two texts of the person stays, or they would become one line.
-    joint = b"\n" if own and not own.endswith(b"\n") else b""
-    assert path.read_bytes() == own + joint + b"\nLater.\n\n"
+    assert path.read_bytes() == ended(own) + b"\nLater.\n\n"
 
 
-def test_an_empty_line_that_the_person_adds_above_the_block_stays(repo, mem):
+@own_files
+@pytest.mark.parametrize("typed", [b"Typed later.\n", b"\n"], ids=["a line", "an empty line"])
+def test_a_line_that_the_person_types_above_the_block_stays(repo, mem, own, typed):
     path = repo / LOCAL
-    path.write_bytes(b"# Mine")
+    path.write_bytes(own)
     write_rules()
-    text = path.read_bytes()
-    path.write_bytes(text.replace(START.encode(), b"\n" + START.encode()))
+    path.write_bytes(path.read_bytes().replace(START.encode(), typed + START.encode()))
     uninstall()
-    assert path.read_bytes() == b"# Mine\n\n"
+    assert path.read_bytes() == ended(own) + typed
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["# Mine\n\nThe last line.", f"# Mine\n{START}\nhalf", f"{END}\n# Mine\n{START}\n"],
+    ids=["no block", "half a block", "turned markers"],
+)
+def test_the_import_changes_no_text_when_the_block_is_not_whole(tmp_path, text):
+    """Another program can take the block out between the two writes of one command."""
+    path = tmp_path / LOCAL
+    path.write_text(text)
+    rules_target.add_import(path)
+    assert path.read_text() == f"@AGENTS.md\n\n{text}"
 
 
 def test_an_editor_that_changes_the_line_ends_does_not_leave_a_part_of_the_block(repo, mem):
