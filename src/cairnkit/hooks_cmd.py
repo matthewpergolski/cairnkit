@@ -39,6 +39,7 @@ from cairnkit.paths import (
     run_git,
 )
 from cairnkit.selection import clean_path, shell_word
+from cairnkit.skills import is_behind
 
 SEEN_FILE = ".agents-seen.json"
 FILE_TOLD = "-file-told"  # after the name of an app: the person heard that its file needs a fix
@@ -46,6 +47,7 @@ GROK_TOLD = "grok-hooks-told"  # alone: 0.6.0 told it for the project. Now a che
 GROK_TWICE = "grok-twice-told"  # and a checkout: the person heard that hooks run twice there
 GROK_PASSED = "grok-not-chosen"  # a choice: Grok was on the machine and was not connected
 GROK_COVERED = "grok-covered"  # as "grok". Only 0.6.0 wrote it, for a Grok on Claude's file
+GROK_FILE_SINCE = "0.6.1"  # an older version wrote no file for Grok beside Claude's
 
 
 def guard_patterns(project: Project, flag: str | None) -> githook.GuardPatterns:
@@ -263,6 +265,30 @@ def connect(project: Project, name: str, targets: list[Path], dry_run: bool) -> 
         rel = adapters.ADAPTERS[name].rel
         targets = [c for c in targets if not adapters.runs_ours(c / rel)]
     return adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=targets)
+
+
+def add_grok_compaction(
+    project: Project, memdir: Path, steps: list[str], dry_run: bool
+) -> list[str]:
+    """For a refresh: the hook after a compaction for a Grok on Claude's file.
+
+    An older version wrote no file there, so a missing one says nothing about the person. Once this
+    version has written the files, a missing one is a choice, and it stays away."""
+    seen = set(_seen(memdir) or [])
+    version = refresh.read_stamp(memdir).get("version")
+    if (
+        (version and not is_behind(version, GROK_FILE_SINCE))
+        or GROK_PASSED in seen
+        or not {"grok", GROK_COVERED} & seen
+        or "grok" not in adapters.detect(project)
+    ):
+        return []
+    planned = _claude_plan(steps, project.checkouts, dry_run)
+    targets = [c for c in project.checkouts if adapters.lacks_only_compaction(c, planned)]
+    try:
+        return adapters.apply(project, "grok", True, dry_run, targets, planned) if targets else []
+    except adapters.BadConfig as exc:  # a file of the person must not stop the refresh
+        return [f"skip grok: {exc}"]
 
 
 def _seen(memdir: Path) -> list[str] | None:

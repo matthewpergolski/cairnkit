@@ -390,6 +390,56 @@ def test_update_summarizes_changelog_instead_of_commit_subjects(machine, monkeyp
     assert "memory updated:" in out
 
 
+def update_over(machine, monkeypatch, capsys, old, new, versions):
+    """What an update from old to new prints, with a changelog that has these versions."""
+    assert main(["update"]) == 0
+    monkeypatch.setattr(install_source, "current_version", lambda: old)
+    (machine.source / "pyproject.toml").write_text(
+        f'[project]\nname = "cairnkit"\nversion = "{new}"\n', encoding="utf-8"
+    )
+    sections = [
+        f"## [{version}] - 2026-11-03\n\n### Added\n\n- First of {version}. More text.\n"
+        f"- Second of {version}.\n- Third of {version}.\n"
+        for version in versions
+    ]
+    text = "\n".join(["# Changelog\n", "## [Unreleased]\n\n- Not out yet.\n", *sections])
+    (machine.source / "CHANGELOG.md").write_text(text, encoding="utf-8")
+    git(machine.source, "add", "-A")
+    git(machine.source, "commit", "-q", "-m", f"Release {new}")
+    monkeypatch.setenv("FAKE_NEW_VERSION", new)
+    capsys.readouterr()
+    assert main(["update"]) == 0
+    return capsys.readouterr().out
+
+
+def test_an_update_over_a_version_names_what_came_with_it(machine, monkeypatch, capsys):
+    out = update_over(
+        machine, monkeypatch, capsys, "0.5.1", "0.6.1", ["0.6.1", "0.6.0", "0.5.1", "0.5.0"]
+    )
+    for line in ("First", "Second", "Third"):
+        assert f"  · {line} of 0.6.1." in out
+    assert "Also new since 0.5.1\n  · 0.6.0: First of 0.6.0. (+ 2 more)\nFull notes: " in out
+    assert "Second of 0.6.0" not in out
+    assert "of 0.5" not in out and "Not out yet" not in out
+
+
+def test_an_update_over_many_versions_stays_short(machine, monkeypatch, capsys):
+    versions = [f"0.{minor}.0" for minor in range(12, 4, -1)]
+    out = update_over(machine, monkeypatch, capsys, "0.5.0", "0.12.0", versions)
+    tail = out[out.index("Also new since 0.5.0") : out.index("Full notes: ")]
+    assert tail.splitlines()[1:] == [
+        "  · 0.11.0: First of 0.11.0. (+ 2 more)",
+        "  · 0.10.0: First of 0.10.0. (+ 2 more)",
+        "  · 0.9.0: First of 0.9.0. (+ 2 more)",
+        "  + 3 older",
+    ]
+
+
+def test_an_update_to_the_next_version_says_nothing_of_others(machine, monkeypatch, capsys):
+    out = update_over(machine, monkeypatch, capsys, "0.6.0", "0.6.1", ["0.6.1", "0.6.0", "0.5.1"])
+    assert "First of 0.6.1." in out and "Also new since" not in out
+
+
 def test_update_links_to_the_installed_github_revision(machine, monkeypatch, capsys):
     url = "https://github.com/example/cairnkit"
     (machine.source / "CHANGELOG.md").write_text(

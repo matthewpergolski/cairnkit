@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.6.0. It also includes the changes under
+language. It describes version 0.6.1. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -529,9 +529,17 @@ writes the rules to `CLAUDE.local.md`. An old block in a tracked file stays, wit
 | Old | `<!-- project-memory:start -->` | `<!-- project-memory:end -->` |
 
 The block is the start marker line, the text of `memory instructions`, and
-the end marker line. A new block goes at the end of the file, after one blank
-line. `memory init --refresh` only replaces a block that exists in an
+the end marker line. A new block goes at the end of the file, with no empty line
+before it. `memory init --refresh` only replaces a block that exists in an
 untracked file; it migrates blocks out of tracked shared files.
+
+When the tool added the import, or found an empty file, the line before the end marker says so:
+`<!-- cairnkit:added WORDS -->`. The words are `import` (`@AGENTS.md` and an empty line at the top)
+and `empty-file` (the file was there and empty). A refresh keeps this line. An uninstall takes back
+only what it names, and it changes no other byte. When the last line of the file had no line end,
+the tool adds one and does not record it, so that line end stays. 0.6.0 and older versions wrote no
+such line. What they added or changed outside the block stays after an uninstall: an empty line
+before the block, `@AGENTS.md` and an empty line at the top, and changed line ends.
 
 A reader that looks for hand-written rules in these files skips the block,
 from a line that is a start marker to the line that is its end marker. A start

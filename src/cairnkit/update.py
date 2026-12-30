@@ -45,6 +45,7 @@ LOCK_WAIT = 300.0  # seconds to wait for another update
 LOCK_POLL = 0.2
 AFTER = "Each repo catches up when it is next used. Its session start says what to run."
 HIGHLIGHTS = 5
+SKIPPED = 3  # versions between the old and the new one, with one line each
 
 
 def _run(argv: list[str], timeout: float = 900, cwd: Path | None = None) -> tuple[int, str]:
@@ -209,12 +210,14 @@ def _checked_update(
         new = _verify(bar, source, found)
         _keep_channel(want)
         notes = src.release_notes(folder / "CHANGELOG.md", old, new)
+        skipped = src.skipped_notes(folder / "CHANGELOG.md", old, new)
         src.write_record(source, found.commit, new, found.release)
         src.save_check(source, new, found.commit, found, False)
     arrow = "→" if bar.live else "->"
     short = f" ({found.commit[:7]})" if found.commit else ""
     bar.finish(f"memory updated: {old} {arrow} {new}{short}.")
-    bar.drip(_highlights(notes, source, commit, found.commit))
+    also = _skipped_lines(old, skipped)
+    bar.drip(_highlights(notes, source, commit, found.commit, also))
     bar.say(AFTER)
     if source.kind == "git" and "--channel" not in _run([src.entrypoint(), "update", "--help"])[1]:
         bar.say(
@@ -475,8 +478,42 @@ def _note_entries(notes: list[str]) -> list[str]:
     return [" ".join(item) for item in items] or prose
 
 
+def _brief(entry: str) -> str:
+    """The first sentence of a changelog entry, as plain text."""
+    text = "".join(c for c in entry if c.isprintable() or c.isspace())
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    # Keep inline commands together through shortening and wrapping.
+    text = re.sub(r"`([^`]+)`", lambda m: m[1].replace(" ", "\0"), text)
+    text = text.replace("**", "")
+    return re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
+
+
+def _bullet(text: str, end: str = "") -> list[str]:
+    brief = textwrap.shorten(text, width=96, placeholder="…") + end
+    wrapped = textwrap.wrap(brief, width=76, initial_indent="  · ", subsequent_indent="    ")
+    return [line.replace("\0", " ") for line in wrapped]
+
+
+def _skipped_lines(old: str | None, skipped: list[tuple[str, list[str]]]) -> list[str]:
+    """One line for each version that this update jumped over, for the newest ones."""
+    told = [(version, entries) for version, notes in skipped if (entries := _note_entries(notes))]
+    if not told:
+        return []
+    lines = [f"Also new since {old}"]
+    for version, entries in told[:SKIPPED]:
+        more = f" (+\0{len(entries) - 1}\0more)" if len(entries) > 1 else ""
+        lines += _bullet(f"{version}: {_brief(entries[0])}", more)
+    if len(told) > SKIPPED:
+        lines.append(f"  + {len(told) - SKIPPED} older")
+    return lines
+
+
 def _highlights(
-    notes: list[str], source: src.Source, old: str | None, new: str | None
+    notes: list[str],
+    source: src.Source,
+    old: str | None,
+    new: str | None,
+    also: list[str],
 ) -> list[str]:
     highlights = _note_entries(notes)
     entries = highlights or src.change_lines(source, old, new)
@@ -484,20 +521,13 @@ def _highlights(
         return entries
     lines = ["What changed"]
     for entry in entries[:HIGHLIGHTS]:
-        text = "".join(c for c in entry if c.isprintable() or c.isspace())
-        if highlights:
-            text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-            # Keep inline commands together through shortening and wrapping.
-            text = re.sub(r"`([^`]+)`", lambda m: m[1].replace(" ", "\0"), text)
-            text = text.replace("**", "")
-            text = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
-        brief = textwrap.shorten(text, width=96, placeholder="…")
-        wrapped = textwrap.wrap(brief, width=76, initial_indent="  · ", subsequent_indent="    ")
-        lines.extend(line.replace("\0", " ") for line in wrapped)
+        plain = "".join(c for c in entry if c.isprintable() or c.isspace())
+        lines += _bullet(_brief(entry) if highlights else plain)
     if len(entries) > HIGHLIGHTS:
         extra = f"{len(entries) - HIGHLIGHTS} more" if highlights else "earlier commits"
         lines.append(f"  + {extra}")
     if highlights:
+        lines += also
         path = "CHANGELOG.md"
         if source.kind == "folder":
             path = str(Path(source.spec) / path)

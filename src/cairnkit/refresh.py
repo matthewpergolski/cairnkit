@@ -359,7 +359,7 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
 
     With `dry_run`, it only reads. Raises adapters.BadConfig.
     """
-    from cairnkit.hooks_cmd import guard_patterns
+    from cairnkit.hooks_cmd import add_grok_compaction, guard_patterns
 
     steps: list[str] = []
     broken: list[Path] = []
@@ -393,6 +393,7 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
     steps += rules_target.loop_steps(project.checkouts)
     for name, holders in _agents(project, linked=True).items():
         steps += adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=holders)
+    steps += add_grok_compaction(project, memdir, steps, dry_run)
     patterns = guard_patterns(project, flag)
     bodies = {
         "pre-commit": githook.pre_commit_body(),
