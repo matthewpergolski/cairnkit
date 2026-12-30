@@ -835,6 +835,19 @@ def release_notes(text_or_path: str | Path, old: str | None, new: str | None) ->
     return lines
 
 
+def skipped_notes(path: Path, old: str | None, new: str | None) -> list[tuple[str, list[str]]]:
+    """The versions between old and new that the changelog has, newest first, with their lines."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    found = map(_CHANGELOG_HEADING.match, text.splitlines())
+    names = [_plain_version(heading[1]) for heading in found if heading]
+    old, new = _plain_version(old or ""), _plain_version(new or "")
+    between = [name for name in names if is_behind(old, name) and is_behind(name, new)]
+    return [(name, release_notes(text, None, name)) for name in between]
+
+
 # --- the cached check for the session start -------------------------------------------
 
 

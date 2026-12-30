@@ -431,7 +431,7 @@ def test_an_update_over_many_versions_stays_short(machine, monkeypatch, capsys):
         "  · 0.11.0: First of 0.11.0. (+ 2 more)",
         "  · 0.10.0: First of 0.10.0. (+ 2 more)",
         "  · 0.9.0: First of 0.9.0. (+ 2 more)",
-        "  + 3 older versions",
+        "  + 3 older",
     ]
 
 
