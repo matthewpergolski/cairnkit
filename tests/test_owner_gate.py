@@ -399,7 +399,8 @@ def test_the_replace_ask_of_add_shows_a_long_fact_in_full(mem, capsys, monkeypat
     a = added(capsys.readouterr().out)
     _, out = as_agent(monkeypatch, capsys, "add", words, "--supersedes", a)
     new = added(out)
-    assert f"The new fact {new} says: {words}. Replace {a} with {new}?" in out
+    assert f"The new fact {new} says: {words}. I recommend replacing it" in out
+    assert f"Replace {a} with {new}?" in out
     assert "…" not in out
 
 
@@ -409,7 +410,8 @@ def test_the_replace_ask_of_add_shows_a_long_rule_in_full(mem, capsys, monkeypat
                       "--supersedes", a)  # fmt: skip
     new = added(out)
     assert status(mem, a) == "active", out
-    assert f"The new rule {new} says: {LONG_RULE}. Replace {a} with {new}?" in out
+    assert f"The new rule {new} says: {LONG_RULE}. I recommend replacing it" in out
+    assert f"Replace {a} with {new}?" in out
     assert "…" not in out
 
 
