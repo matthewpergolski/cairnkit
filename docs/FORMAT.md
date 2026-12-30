@@ -529,9 +529,16 @@ writes the rules to `CLAUDE.local.md`. An old block in a tracked file stays, wit
 | Old | `<!-- project-memory:start -->` | `<!-- project-memory:end -->` |
 
 The block is the start marker line, the text of `memory instructions`, and
-the end marker line. A new block goes at the end of the file, after one blank
-line. `memory init --refresh` only replaces a block that exists in an
+the end marker line. A new block goes at the end of the file, with no empty line
+before it. `memory init --refresh` only replaces a block that exists in an
 untracked file; it migrates blocks out of tracked shared files.
+
+When the tool added something outside the block, or found an empty file, the line before the end
+marker says so: `<!-- cairnkit:added WORDS -->`. The words are `line-end` (the last line of the
+file had no line end), `import` (`@AGENTS.md` and an empty line at the top) and `empty-file` (the
+file was there and empty). A refresh keeps this line. An uninstall takes back only what it names,
+and it changes no other byte. 0.6.0 and older versions put an empty line before the block and
+wrote no such line, so that empty line stays.
 
 A reader that looks for hand-written rules in these files skips the block,
 from a line that is a start marker to the line that is its end marker. A start
