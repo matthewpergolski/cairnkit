@@ -1268,6 +1268,13 @@ def _for_checkout(name: str, checkout: Path, claude_next: Collection[Path] = ())
     return adapter
 
 
+def lacks_only_compaction(checkout: Path, claude_next: Collection[Path] = ()) -> bool:
+    """True when Grok Build surely runs each hook of ours here but the one after a compaction."""
+    grok = ADAPTERS["grok"]
+    wanted = _for_checkout("grok", checkout, claude_next).wanted(None)
+    return not runs_ours(checkout / grok.rel) and {*wanted} == {"PostCompact"}
+
+
 def _grok_notes(checkout: Path, adapter: Adapter) -> list[str]:
     """What the person must hear about Grok's own file, beside the steps."""
     path = checkout / adapter.rel

@@ -165,10 +165,12 @@ files for Cursor, Pi and OpenCode do not report a file read.
 1. Run `memory init --refresh` in the project. It rewrites the files in place, in each checkout.
 2. Start a new agent session.
 
-Two apps can have no file at all, and `--refresh` does not add one:
+Two apps can have no file at all:
 
 - **Grok Build**. An older version could remove `.grok/hooks/cairnkit.json`, or write none beside
-  the Claude Code file. To add it, run `memory hooks install --agent grok`. Where Grok Build surely
-  runs the Claude Code hooks, the file holds only the hook for a compaction.
-- **Antigravity CLI**. Release 0.5.1 and older releases wrote no file for it. To add it, run
+  the Claude Code file. Where Grok Build surely runs the Claude Code hooks, the file holds only the
+  hook for a compaction, and the first refresh after an update from 0.6.0 or older adds it. In
+  each other case, run `memory hooks install --agent grok`.
+- **Antigravity CLI**. Release 0.5.1 and older releases wrote no file for it, and `--refresh`
+  does not add one. To add it, run
   `memory hooks install --agent antigravity`.
