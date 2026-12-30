@@ -238,11 +238,12 @@ def _added(path: Path) -> list[str]:
 
 
 def with_import(old: str) -> str:
-    """The text with the import at the top. The block says that the tool added it."""
+    """The text with the import at the top. A whole block says that the tool added it."""
     from cairnkit import rules_target
 
-    renewed = _renewed(old, markers.find(old, PAIRS)[1], [IMPORTED])
-    return f"{rules_target.IMPORT}\n\n{renewed}"
+    found, marks = markers.find(old, PAIRS)
+    text = _renewed(old, marks, [IMPORTED]) if found == "ok" else old
+    return f"{rules_target.IMPORT}\n\n{text}"
 
 
 def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
