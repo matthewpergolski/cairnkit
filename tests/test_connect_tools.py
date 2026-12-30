@@ -1408,12 +1408,19 @@ def test_a_refresh_after_an_older_version_gives_grok_the_compaction_hook(
     assert GROK_FILE not in refreshed(capsys)  # settled
 
 
-def test_a_refresh_does_not_bring_back_a_grok_file_that_the_person_removed(tools, repo, capsys):
+def test_a_refresh_does_not_bring_back_a_grok_file_that_the_person_removed(
+    tools, repo, capsys, monkeypatch
+):
+    monkeypatch.setattr(refresh, "__version__", "0.6.1")
     tools[:] = ["claude", "grok"]
     assert main(["init"]) == 0
-    left_by(repo, "0.6.1", "claude", "grok")
+    left_by(repo, "0.6.0", "claude", "grok-covered")
     refreshed(capsys)
-    assert hook_files(repo) == [CLAUDE_FILE]
+    assert own(repo) == ONLY_COMPACTION  # the one time after the update
+    (repo / GROK_FILE).unlink()
+    for _ in range(2):
+        assert GROK_FILE not in refreshed(capsys)
+        assert hook_files(repo) == [CLAUDE_FILE]
 
 
 @pytest.mark.parametrize(
