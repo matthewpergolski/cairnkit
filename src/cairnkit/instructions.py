@@ -20,7 +20,6 @@ END = "<!-- cairnkit:end -->"
 PAIRS = ((START, END), ("<!-- project-memory:start -->", "<!-- project-memory:end -->"))
 # The last line of a block names what the tool added outside it, so that an uninstall takes back
 # that and nothing of the person. With nothing added there is no such line.
-LINE_END = "line-end"  # the person's last line had none, so the tool ended it
 IMPORTED = "import"  # `@AGENTS.md` and an empty line at the top
 EMPTY = "empty-file"  # nothing added: the file was there and empty, so it stays
 _ADDED = re.compile(r"<!-- cairnkit:added ([a-z -]+) -->\r?\n(?=<!-- cairnkit:end -->)")
@@ -158,16 +157,9 @@ def _renewed(old: str, marks: tuple[str, str], more: Collection[str] = ()) -> st
 
 
 def _without(old: str, marks: tuple[str, str]) -> str:
-    """The text without the block and what the tool added. An empty line stays when nobody can
-    tell who wrote it, such as one before a block of 0.6.0."""
+    """The text without the block and what its last line names. All else stays, because nobody can
+    tell who wrote it: an empty line before a block of 0.6.0, or the end of the last line."""
     before, added, after = _around(old, marks)
-    if (
-        LINE_END in added
-        and not after
-        and before.endswith("\n")
-        and not before.endswith(("\n\n", "\r\n"))
-    ):
-        before = before[:-1]
     left = before + after
     return _IMPORT_LINES.sub("", left) if IMPORTED in added else left
 
@@ -209,10 +201,8 @@ def _write_block(path: Path, *, prefix: str = "") -> str:
             return "unchanged"
         write_exact(path, updated)
         return "updated"
-    if old and not old.endswith("\n"):
-        write_exact(path, f"{old}\n{block([LINE_END])}")
-    else:
-        write_exact(path, old + block(() if old else [EMPTY]))
+    end = "\n" if old and not old.endswith("\n") else ""
+    write_exact(path, old + end + block(() if old else [EMPTY]))
     return "appended"
 
 
