@@ -8,7 +8,6 @@ import io
 import json
 import os
 import re
-import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -31,6 +30,8 @@ WRITE_LOCK = ".write.lock"
 # A write still waits this long after git used the whole budget: the fact comes first.
 WRITE_LOCK_FLOOR = 1.0
 REPAIRS = "repairs.jsonl"
+# The two names that a purge gave its copy: `mkstemp` up to 0.6.0, and `plainfile.write_bytes`.
+PURGE_COPY = re.compile(r"\.purge-[a-z0-9_]{8}|\.cairnkit-[0-9a-f]{16}\.tmp")
 
 
 class LockBusy(Exception):
@@ -537,6 +538,11 @@ def _drop_lines(
     memdir: Path, is_gone: Callable[[bytes], bool], instead: dict[str, list[dict]] | None = None
 ) -> int:
     with write_lock(memdir):
+        # The copy that a stopped purge left can hold a text that is purged now. Only a purge makes
+        # such a file, and only under this lock.
+        for left in plainfile.files_in(memdir, memdir / "facts", ".*"):
+            if PURGE_COPY.fullmatch(left.name):
+                left.unlink()
         return sum(
             _rewrite(plainfile.inside(memdir, path), is_gone, (instead or {}).get(path.name, []))
             for path in fact_files(memdir)
@@ -551,10 +557,5 @@ def _rewrite(path: Path, is_gone: Callable[[bytes], bool], instead: list[dict]) 
     whole = "".join(encode(record) + "\n" for record in instead).encode("utf-8")
     last = max(gone)
     kept = [whole if at == last else raw for at, raw in enumerate(lines) if at not in gone - {last}]
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".purge-")
-    with os.fdopen(fd, "wb") as fh:
-        fh.writelines(kept)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    plainfile.write_bytes(path, b"".join(kept), follow=False)
     return len(gone)

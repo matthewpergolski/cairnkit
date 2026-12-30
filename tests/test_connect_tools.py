@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import add_worktree, git
 
-from cairnkit import adapters, hooks_cmd
+from cairnkit import adapters, hooks_cmd, refresh
 from cairnkit.cli import main
 from cairnkit.paths import find_project, resolve_memory_dir
 
@@ -1366,6 +1366,108 @@ def test_a_session_after_0_6_0_changes_no_file_and_an_install_adds_the_compactio
     assert GROK_LINE not in out and TWICE_LINE not in out
     assert main(["hooks", "install"]) == 0
     assert grok_runs(repo) == sorted(ALL)
+
+
+def left_by(repo, version, *seen):
+    """Claude's hooks and no file for Grok, as a release up to 0.6.0 left them."""
+    for checkout in (repo, *(repo / ".worktrees").glob("*")):
+        (checkout / GROK_FILE).unlink(missing_ok=True)
+    record(repo, *seen)
+    path = repo.parent / "proj.memory" / refresh.STAMP
+    path.write_text(json.dumps({**json.loads(path.read_text()), "version": version}))
+
+
+def refreshed(capsys, *more):
+    capsys.readouterr()
+    assert main(["init", "--refresh", *more]) == 0
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("version", "seen"),
+    [
+        ("0.6.0", ("claude", "grok-covered")),  # a plain install of 0.6.0
+        ("0.6.0", ("claude", "grok")),  # `memory hooks install --agent grok` of 0.6.0
+        ("0.5.1", ("claude", "grok")),
+    ],
+)
+def test_a_refresh_after_an_older_version_gives_grok_the_compaction_hook(
+    tools, repo, capsys, version, seen
+):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    other = second_checkout(repo, "claude")
+    left_by(repo, version, *seen)
+    out = refreshed(capsys, "--dry-run")
+    assert f"would write {repo / GROK_FILE}" in out and own(repo) == set()
+    out = refreshed(capsys)
+    assert f"write {repo / GROK_FILE}" in out
+    assert own(repo) == own(other) == ONLY_COMPACTION
+    assert grok_runs(repo) == grok_runs(other) == sorted(ALL)
+    assert git(repo, "status", "--short") == ""
+    assert GROK_FILE not in refreshed(capsys)  # settled
+
+
+def test_a_refresh_does_not_bring_back_a_grok_file_that_the_person_removed(
+    tools, repo, capsys, monkeypatch
+):
+    monkeypatch.setattr(refresh, "__version__", "0.6.1")
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    left_by(repo, "0.6.0", "claude", "grok-covered")
+    refreshed(capsys)
+    assert own(repo) == ONLY_COMPACTION  # the one time after the update
+    (repo / GROK_FILE).unlink()
+    for _ in range(2):
+        assert GROK_FILE not in refreshed(capsys)
+        assert hook_files(repo) == [CLAUDE_FILE]
+
+
+@pytest.mark.parametrize(
+    ("found", "seen"),
+    [
+        (["claude", "grok"], ("claude", "grok-not-chosen")),  # a choice against Grok
+        (["claude"], ("claude", "grok-covered")),  # Grok is no longer on the machine
+        (["claude", "grok"], ("claude",)),  # new since: the next session connects it
+    ],
+)
+def test_a_refresh_writes_no_grok_file_that_nobody_wants(tools, repo, capsys, found, seen):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    left_by(repo, "0.6.0", *seen)
+    tools[:] = found
+    refreshed(capsys)
+    assert hook_files(repo) == [CLAUDE_FILE]
+
+
+def test_a_refresh_respects_a_session_start_that_the_person_changed(tools, repo, capsys):
+    """That line can load another memory, so the compaction must not load ours."""
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    add_to_line(repo / CLAUDE_FILE, "SessionStart", lambda line: f"cd /elsewhere && {line}")
+    left_by(repo, "0.6.0", "claude", "grok-covered")
+    refreshed(capsys)
+    assert own(repo) == set()
+
+
+def test_a_refresh_leaves_grok_alone_where_claudes_hooks_may_be_off(
+    tools, repo, grok_home, capsys, monkeypatch
+):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    left_by(repo, "0.6.0", "claude", "grok-covered")
+    off_in_config(repo, grok_home, monkeypatch)
+    refreshed(capsys)
+    assert own(repo) == set()
+
+
+def test_a_grok_file_that_is_no_json_does_not_stop_the_refresh(tools, repo, capsys):
+    tools[:] = ["claude", "grok"]
+    assert main(["init"]) == 0
+    left_by(repo, "0.6.0", "claude", "grok-covered")
+    (repo / GROK_FILE).write_text("{bad")
+    assert f"skip grok: {repo / GROK_FILE}" in refreshed(capsys)
+    assert (repo / GROK_FILE).read_text() == "{bad"
 
 
 def test_nothing_comes_back_for_grok_after_an_uninstall(tools, repo, capsys):

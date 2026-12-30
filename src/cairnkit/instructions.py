@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import re
+from collections.abc import Collection
 from pathlib import Path
 
 from cairnkit import markers, plainfile
@@ -16,6 +18,12 @@ START = "<!-- cairnkit:start -->"
 END = "<!-- cairnkit:end -->"
 # The markers before the rename. A block found with them is replaced by a new one.
 PAIRS = ((START, END), ("<!-- project-memory:start -->", "<!-- project-memory:end -->"))
+# The last line of a block names what the tool added outside it, so that an uninstall takes back
+# that and nothing of the person. With nothing added there is no such line.
+IMPORTED = "import"  # `@AGENTS.md` and an empty line at the top
+EMPTY = "empty-file"  # nothing added: the file was there and empty, so it stays
+_ADDED = re.compile(r"<!-- cairnkit:added ([a-z -]+) -->\r?\n(?=<!-- cairnkit:end -->)")
+_IMPORT_LINES = re.compile(r"\A@AGENTS\.md\r?\n\r?\n")
 
 TEXT = """\
 ## Project memory
@@ -115,21 +123,50 @@ def text() -> str:
     )
 
 
-def block() -> str:
-    return f"{START}\n{text()}{END}\n"
+def block(added: Collection[str] = ()) -> str:
+    note = f"<!-- cairnkit:added {' '.join(added)} -->\n" if added else ""
+    return f"{START}\n{text()}{note}{END}\n"
 
 
-def _read(path: Path) -> str:
-    return plainfile.read_text(path, encoding="utf-8", errors=plainfile.KEEP_BYTES)
+def read_exact(path: Path) -> str:
+    """Each byte, also a CR, because the text of the person must not change."""
+    return plainfile.read_bytes(path).decode("utf-8", plainfile.KEEP_BYTES)
 
 
-def _write(path: Path, text: str) -> None:
-    plainfile.write_text(path, text, encoding="utf-8", errors=plainfile.KEEP_BYTES)
+def write_exact(path: Path, text: str) -> None:
+    plainfile.write_bytes(path, text.encode("utf-8", plainfile.KEEP_BYTES))
+
+
+def _lf(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
+def _around(old: str, marks: tuple[str, str]) -> tuple[str, list[str], str]:
+    """The text before the block, what the tool added outside it, and the text after it."""
+    start, end = old.find(marks[0]), old.find(marks[1]) + len(marks[1])
+    added = _ADDED.search(old, start, end)
+    after = re.sub(r"\A\r?\n", "", old[end:])  # the line end of the block itself
+    return old[:start], added[1].split() if added else [], after
+
+
+def _renewed(old: str, marks: tuple[str, str], more: Collection[str] = ()) -> str:
+    """The text with the current rules in its block. The same text when only line ends differ."""
+    before, added, after = _around(old, marks)
+    new = before + block([*added, *(x for x in more if x not in added)]) + after
+    return old if _lf(new) == _lf(old) else new
+
+
+def _without(old: str, marks: tuple[str, str]) -> str:
+    """The text without the block and what its last line names. All else stays, because nobody can
+    tell who wrote it: an empty line before a block of 0.6.0, or the end of the last line."""
+    before, added, after = _around(old, marks)
+    left = before + after
+    return _IMPORT_LINES.sub("", left) if IMPORTED in added else left
 
 
 def other_encoding(text: str) -> bool:
     """True for UTF-16 and the like: UTF-8 rules beside such text make both unreadable. `text` is
-    from `_read`, so the mark of UTF-16 at its start is two kept bytes."""
+    from `read_exact`, so the mark of UTF-16 at its start is two kept bytes."""
     return "\0" in text or text.startswith(("\udcff\udcfe", "\udcfe\udcff"))
 
 
@@ -148,33 +185,31 @@ def write_block(path: Path, *, prefix: str = "") -> str:
 
 
 def _write_block(path: Path, *, prefix: str = "") -> str:
-    new = block()
     if not path.exists():
         path.resolve().parent.mkdir(parents=True, exist_ok=True)  # a dangling link: its target
-        plainfile.write_text(path, prefix + new, encoding="utf-8")
+        write_exact(path, prefix + block())
         return "created"
-    old = _read(path)
+    old = read_exact(path)
     if other_encoding(old):
         return "other encoding"
-    found, (start_mark, end_mark) = markers.find(old, PAIRS)
+    found, marks = markers.find(old, PAIRS)
     if found == "broken":
         return "broken"
-    start, end = old.find(start_mark), old.find(end_mark)
     if found == "ok":
-        updated = old[:start] + new + old[end + len(end_mark) :].removeprefix("\n")
+        updated = _renewed(old, marks)
         if updated == old:
             return "unchanged"
-        _write(path, updated)
+        write_exact(path, updated)
         return "updated"
-    sep = "" if old.endswith("\n\n") else ("\n" if old.endswith("\n") else "\n\n")
-    _write(path, old + sep + new)
+    end = "\n" if old and not old.endswith("\n") else ""
+    write_exact(path, old + end + block(() if old else [EMPTY]))
     return "appended"
 
 
 def remove_block(path: Path, dry_run: bool = False) -> str:
     """Remove the one marked block. Hand-written text outside it stays.
 
-    Return missing, broken, unchanged or removed.
+    Return missing, broken, other encoding or removed.
     """
     with changing(path):
         return _remove_block(path, dry_run)
@@ -182,19 +217,33 @@ def remove_block(path: Path, dry_run: bool = False) -> str:
 
 def _remove_block(path: Path, dry_run: bool = False) -> str:
     try:
-        old = _read(path)
+        old = read_exact(path)
     except OSError:
         return "missing"
-    found, (start_mark, end_mark) = markers.find(old, PAIRS)
+    found, marks = markers.find(old, PAIRS)
     if found != "ok" or other_encoding(old):
         return "other encoding" if found == "ok" else found
-    start, end = old.find(start_mark), old.find(end_mark)
-    updated = old[:start] + old[end + len(end_mark) :].removeprefix("\n")
-    if updated == old:
-        return "unchanged"
     if not dry_run:
-        _write(path, updated)
+        write_exact(path, _without(old, marks))
     return "removed"
+
+
+def _added(path: Path) -> list[str]:
+    try:
+        old = read_exact(path)
+    except OSError:
+        return []
+    found, marks = markers.find(old, PAIRS)
+    return _around(old, marks)[1] if found == "ok" else []
+
+
+def with_import(old: str) -> str:
+    """The text with the import at the top. A whole block says that the tool added it."""
+    from cairnkit import rules_target
+
+    found, marks = markers.find(old, PAIRS)
+    text = _renewed(old, marks, [IMPORTED]) if found == "ok" else old
+    return f"{rules_target.IMPORT}\n\n{text}"
 
 
 def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
@@ -203,11 +252,13 @@ def take_back_block(path: Path, checkout: Path, dry_run: bool = False) -> str:
     from cairnkit.ignore import remove_file
 
     with changing(path):
+        was_there = EMPTY in _added(path)
         result = remove_block(path, dry_run)
-        if result != "removed" or dry_run:
+        if result != "removed" or dry_run or was_there:
             return result
-        left = _read(path).strip()
-        if left in ("", rules_target.IMPORT, *(t.prefix.strip() for t in harness_local.TARGETS)):
+        # Before 0.6.1, the block did not say that the import is the tool's.
+        ours = ("", f"{rules_target.IMPORT}\n\n", *(t.prefix for t in harness_local.TARGETS))
+        if _lf(read_exact(path)) in ours:
             remove_file(path, checkout)
     return result
 
@@ -224,30 +275,29 @@ def replace_block(path: Path, dry_run: bool = False) -> str:
 
 def _replace_block(path: Path, dry_run: bool = False) -> str:
     try:
-        old = _read(path)
+        old = read_exact(path)
     except OSError:
         return "missing"
-    found, (start_mark, end_mark) = markers.find(old, PAIRS)
+    found, marks = markers.find(old, PAIRS)
     if found != "ok" or other_encoding(old):
         return "other encoding" if found == "ok" else found
-    start, end = old.find(start_mark), old.find(end_mark)
-    updated = old[:start] + block() + old[end + len(end_mark) :].removeprefix("\n")
+    updated = _renewed(old, marks)
     if updated == old:
         return "unchanged"
     if not dry_run:
-        _write(path, updated)
+        write_exact(path, updated)
     return "updated"
 
 
 def planned(path: Path) -> str:
     if not path.exists():
         return "create"
-    old = _read(path)
+    old = read_exact(path)
     if other_encoding(old):
         return "other encoding"
-    found, _ = markers.find(old, PAIRS)
+    found, marks = markers.find(old, PAIRS)
     if found == "ok":
-        return "unchanged" if block() in old else "update"
+        return "unchanged" if _renewed(old, marks) == old else "update"
     return "broken" if found == "broken" else "append"
 
 
@@ -260,13 +310,13 @@ def migrate_shared_blocks(
     Return (step messages, broken paths).
     """
     from cairnkit import rules_target
-    from cairnkit.ignore import is_tracked, tracked_where_it_is
+    from cairnkit.ignore import NO_ANSWER, git_tracks, tracked_where_it_is
 
     steps: list[str] = []
     broken: list[Path] = []
     current = f" {rules_target.LOCAL} holds the current rules."
     with contextlib.suppress(OSError):
-        if other_encoding(_read(project.root / rules_target.LOCAL)):
+        if other_encoding(read_exact(project.root / rules_target.LOCAL)):
             current = ""  # no command writes the rules there
     for checkout in checkouts if checkouts is not None else [project.root]:
         for name in rules_target.SHARED:
@@ -276,7 +326,11 @@ def migrate_shared_blocks(
             if not rules_target.holds_block(path):
                 continue
             linked = path.is_symlink() and tracked_where_it_is(path)
-            if linked or is_tracked(project, name, checkout):
+            here = git_tracks(project, name, checkout)
+            if None in (linked, here) and True not in (linked, here):
+                steps.append(f"skip {path}: {NO_ANSWER}. It stays as it is.")
+                continue
+            if linked or here:
                 shown = f"{name} (a link to {path.resolve()})" if linked else name
                 steps.append(
                     f"note: tracked {shown} holds an old cairnkit block. The tool does not "
@@ -313,7 +367,7 @@ def _tracked_link(project, rel: str) -> str | None:
 def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> int:
     """Write the block to an untracked local file. Never write a tracked rules file."""
     from cairnkit import harness_local, rules_target
-    from cairnkit.ignore import exclude, is_tracked
+    from cairnkit.ignore import NO_ANSWER, exclude, is_tracked, tracked_where_it_is
 
     said = "would " if dry_run else ""
     root = project.root
@@ -365,10 +419,14 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
             "Pick an untracked file with --instructions-file."
         )
         return 1
-    real = rules_target.link_target(root, rel)
-    if real not in (None, rel) and is_tracked(project, real):
+    tracked = plainfile.through_link(root, target) and tracked_where_it_is(target)
+    if tracked is None:
+        print(f"error: {clean_path(target)}: {NO_ANSWER}. Nothing was written. Run it again.")
+        return 1
+    if tracked:
         print(
-            f"error: {clean_path(rel)} is a link to {clean_path(real)}, which is tracked by git. "
+            f"error: {clean_path(rel)} is a link to {clean_path(target.resolve())}, which is "
+            "tracked by git. "
             "Nothing was written. Remove the link, or pick another untracked file."
         )
         return 1
@@ -401,25 +459,25 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
                     f"skipped the {harness.harness} local copy"
                 )
                 continue
-            real_h = rules_target.link_target(root, harness.rel)
-            if real_h not in (None, harness.rel) and is_tracked(project, real_h):
+            tracked = plainfile.through_link(root, path) and tracked_where_it_is(path)
+            if tracked is None:
+                print(f"note: skipped the {harness.harness} local copy: {NO_ANSWER}")
+                continue
+            if tracked:
                 print(
-                    f"note: {harness.rel} links to tracked {clean_path(real_h)}; "
+                    f"note: {harness.rel} links to tracked {clean_path(path.resolve())}; "
                     f"skipped the {harness.harness} local copy"
                 )
                 continue
             if planned(path) == "other encoding":
                 print(f"note: skipped the {harness.harness} copy. {other_encoding_message(path)}")
                 continue
-            if dry_run:
-                action = planned(path)
-                print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
-            else:
-                action = write_block(path, prefix=harness.prefix if not path.exists() else "")
-                if action == "broken":
-                    print(markers.broken_message(path, "memory instructions --write-instructions"))
-                    return 1
-                print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
+            prefix = "" if path.exists() else harness.prefix
+            action = planned(path) if dry_run else write_block(path, prefix=prefix)
+            if action == "broken":
+                print(markers.broken_message(path, "memory instructions --write-instructions"))
+                return 1
+            print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
             written.append(harness.rel)
     if not dry_run:
         from cairnkit.refresh import record

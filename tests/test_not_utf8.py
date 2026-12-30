@@ -116,8 +116,9 @@ def test_a_changed_plugin_file_stays_and_the_other_hooks_go(repo, mem, capsys, a
         capsys.readouterr()
         assert main(command) == 0
         out = capsys.readouterr().out
-        [line] = [x for x in out.splitlines() if str(path) in x]
-        assert line.startswith("skip") and "not UTF-8" in line and "still run" in line
+        [line, *more] = [x for x in out.splitlines() if str(path) in x]
+        assert ["still hides" in x for x in more] == [True] * ("uninstall" in command)
+        assert line.startswith("skip") and "not UTF-8" in line and "may still run" in line
         assert "Not connected" not in out  # the hooks in the file still run
         assert path.read_bytes() == before
     assert not (repo / ".git" / "hooks" / "pre-commit").exists()

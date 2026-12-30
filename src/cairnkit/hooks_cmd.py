@@ -21,7 +21,13 @@ from cairnkit import (
     rules,
     rules_target,
 )
-from cairnkit.ignore import drop_lines, is_tracked
+from cairnkit.ignore import (
+    NO_ANSWER,
+    drop_lines,
+    exclude_file,
+    git_tracks,
+    tracked_where_it_is,
+)
 from cairnkit.init import can_link, ensure_all_linked, is_linked
 from cairnkit.memory import Memory, MemoryMissing
 from cairnkit.paths import (
@@ -33,6 +39,7 @@ from cairnkit.paths import (
     run_git,
 )
 from cairnkit.selection import clean_path, shell_word
+from cairnkit.skills import is_behind
 
 SEEN_FILE = ".agents-seen.json"
 FILE_TOLD = "-file-told"  # after the name of an app: the person heard that its file needs a fix
@@ -40,6 +47,7 @@ GROK_TOLD = "grok-hooks-told"  # alone: 0.6.0 told it for the project. Now a che
 GROK_TWICE = "grok-twice-told"  # and a checkout: the person heard that hooks run twice there
 GROK_PASSED = "grok-not-chosen"  # a choice: Grok was on the machine and was not connected
 GROK_COVERED = "grok-covered"  # as "grok". Only 0.6.0 wrote it, for a Grok on Claude's file
+GROK_FILE_SINCE = "0.6.1"  # an older version wrote no file for Grok beside Claude's
 
 
 def guard_patterns(project: Project, flag: str | None) -> githook.GuardPatterns:
@@ -163,6 +171,7 @@ def _reach(name: str, targets: list[Path], steps: list[str], dry_run: bool) -> i
         or (name == "grok" and "SessionStart" in adapters.from_claude(checkout))
         or (dry_run and f"write {checkout / rel}" in steps)
         for checkout in targets
+        if name != "claude" or not adapters.claude_off_by(checkout)
     )
 
 
@@ -256,6 +265,30 @@ def connect(project: Project, name: str, targets: list[Path], dry_run: bool) -> 
         rel = adapters.ADAPTERS[name].rel
         targets = [c for c in targets if not adapters.runs_ours(c / rel)]
     return adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=targets)
+
+
+def add_grok_compaction(
+    project: Project, memdir: Path, steps: list[str], dry_run: bool
+) -> list[str]:
+    """For a refresh: the hook after a compaction for a Grok on Claude's file.
+
+    An older version wrote no file there, so a missing one says nothing about the person. Once this
+    version has written the files, a missing one is a choice, and it stays away."""
+    seen = set(_seen(memdir) or [])
+    version = refresh.read_stamp(memdir).get("version")
+    if (
+        (version and not is_behind(version, GROK_FILE_SINCE))
+        or GROK_PASSED in seen
+        or not {"grok", GROK_COVERED} & seen
+        or "grok" not in adapters.detect(project)
+    ):
+        return []
+    planned = _claude_plan(steps, project.checkouts, dry_run)
+    targets = [c for c in project.checkouts if adapters.lacks_only_compaction(c, planned)]
+    try:
+        return adapters.apply(project, "grok", True, dry_run, targets, planned) if targets else []
+    except adapters.BadConfig as exc:  # a file of the person must not stop the refresh
+        return [f"skip grok: {exc}"]
 
 
 def _seen(memdir: Path) -> list[str] | None:
@@ -466,6 +499,9 @@ def run_install(
             steps += adapters.apply(
                 project, "grok", True, dry_run, both, _claude_plan(steps, targets, dry_run)
             )
+    if "claude" in names:
+        off = [path for path in map(adapters.claude_off_by, targets) if path]
+        steps += [adapters.CLAUDE_OFF.format(path=path) for path in dict.fromkeys(off)]
     asked = [name for name in names if name != "generic"]
     reach = {name: _reach(name, targets, steps, dry_run) for name in asked}
     missing = [name for name in asked if not reach[name]]
@@ -540,28 +576,84 @@ def _take_back_blocks(project: Project, dry_run: bool) -> list[str]:
     """The rules blocks that `--write-instructions` wrote. A tracked file never changes."""
     memdir, _ = resolve_memory_dir(project)
     steps = []
-    for checkout in project.checkouts:
-        for path in refresh.block_paths(project, memdir):
-            if not path.is_relative_to(checkout):
+    for path in refresh.block_paths(project, memdir):
+        # A worktree can lie in another one. The inner one says whether git tracks the file.
+        around = [c for c in project.checkouts if path.is_relative_to(c)]
+        if not around:
+            continue
+        checkout = max(around, key=lambda c: len(c.parts))
+        where = str(path)
+        tracked = git_tracks(project, path.relative_to(checkout).as_posix(), checkout)
+        if tracked is False and plainfile.through_link(checkout, path):
+            tracked = tracked_where_it_is(path)
+            where += f" leads to {os.path.realpath(path)}, which"
+        if tracked is not False:
+            if not rules_target.holds_block(path):
                 continue
-            if is_tracked(project, path.relative_to(checkout).as_posix(), checkout):
-                continue
-            result = instructions.take_back_block(path, checkout, dry_run)
-            if result == "removed":
-                steps.append(f"remove the rules block from {path}")
-            elif result == "broken":
-                steps.append(f"skip {markers.broken_message(path, 'memory hooks uninstall')}")
-            elif result == "other encoding":
-                steps.append(f"skip {instructions.other_encoding_message(path)}")
+            steps.append(
+                f"note: {where} is tracked by git and holds a cairnkit block. The tool does not "
+                "change a tracked file. To remove the block, take it out by hand."
+                if tracked
+                else f"skip {path}: {NO_ANSWER}. It stays as it is."
+            )
+            continue
+        result = instructions.take_back_block(path, checkout, dry_run)
+        if result == "removed":
+            steps.append(f"remove the rules block from {path}")
+        elif result == "broken":
+            steps.append(f"skip {markers.broken_message(path, 'memory hooks uninstall')}")
+        elif result == "other encoding":
+            steps.append(f"skip {instructions.other_encoding_message(path)}")
     return steps
 
 
+STILL_HIDDEN = (
+    "note {path}: git still hides this file, because line {number} of {exclude} is `{line}`. To "
+    "share the file, {first}take that line out."
+)
+
+
+def _gone(path: Path) -> bool:
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:  # a folder with no read right can still hold it
+        return False
+    return False
+
+
+def _hidden_by(checkout: Path, rel: str) -> tuple[str, str] | None:
+    """The number and the text of the line in git's exclude file that hides this file."""
+    said = run_git(checkout, "check-ignore", "-v", "--", rel) or ""
+    found = re.match(r"(.*?):(\d+):(.*)\t", said)
+    if not found or found[3].startswith("!"):
+        return None
+    return (found[2], found[3]) if found[1].strip('"').endswith("info/exclude") else None
+
+
 def _take_back_exclude(project: Project) -> list[str]:
-    """The exclude lines of files that are now gone. The link stays, so its lines stay."""
+    """The exclude lines of files that are now gone. The link stays, so its lines stay.
+
+    The line of a file that is still there stays too, whoever wrote it, and a note names it. A
+    private file that git shows by mistake is worse than a line too many."""
     rels = [*(adapter.rel for adapter in adapters.ADAPTERS.values()), *refresh.BLOCK_FILES]
-    return drop_lines(
-        project, [r for r in rels if not any(os.path.lexists(c / r) for c in project.checkouts)]
-    )
+    there = [(c, rel) for rel in rels for c in project.checkouts if not _gone(c / rel)]
+    kept = {rel for _, rel in there}
+    steps = drop_lines(project, [rel for rel in rels if rel not in kept])
+    for checkout, rel in there:
+        if line := _hidden_by(checkout, rel):
+            first = adapters.may_hold_hook(checkout / rel)
+            steps.append(
+                STILL_HIDDEN.format(
+                    path=checkout / rel,
+                    number=line[0],
+                    line=line[1],
+                    exclude=exclude_file(project),
+                    first="first take each memory hook out of it, then " if first else "",
+                )
+            )
+    return steps
 
 
 def run_uninstall(project: Project, dry_run: bool) -> int:

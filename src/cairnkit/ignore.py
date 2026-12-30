@@ -6,7 +6,14 @@ import os
 from pathlib import Path
 
 from cairnkit import plainfile
-from cairnkit.paths import Project, enclosing_trees, holds_project, run_git, tree_env
+from cairnkit.paths import (
+    Project,
+    disk_spelling,
+    enclosing_trees,
+    holds_project,
+    run_git,
+    tree_env,
+)
 from cairnkit.selection import clean_path, shell_word
 from cairnkit.store import changing
 
@@ -73,20 +80,31 @@ def remove_file(path: Path, checkout: Path) -> None:
         folder.rmdir()
 
 
+NO_ANSWER = "git gave no answer, so nobody can tell whether it tracks this file"
+
+
 def is_tracked(project: Project, rel: str, checkout: Path | None = None) -> bool:
-    """True when git tracks rel in checkout (default: the discovery root)."""
+    """True when git tracks rel in checkout, or cannot say: never risk a write to a tracked file."""
+    return git_tracks(project, rel, checkout) is not False
+
+
+def git_tracks(project: Project, rel: str, checkout: Path | None = None) -> bool | None:
+    """Whether git tracks rel in checkout (default: the discovery root). None when it cannot say."""
     if not project.is_git:
         return False
     listed = run_git(checkout or project.root, "ls-files", "--", rel)
-    return listed is None or bool(listed)  # git cannot say: never risk a write to a tracked file
+    return None if listed is None else bool(listed)
 
 
-def tracked_where_it_is(path: Path) -> bool:
-    """True when a repo tracks the file that path leads to. A link can leave the checkout."""
+def tracked_where_it_is(path: Path) -> bool | None:
+    """Whether a repo tracks the file that path leads to. A link can leave the checkout. None when
+    git cannot say, so leave the file as it is."""
     real = Path(os.path.realpath(path))
-    listed = run_git(real.parent, "ls-files", "--", real.name, env=tree_env())
+    folder = next(parent for parent in real.parents if parent.is_dir())
+    name = disk_spelling(folder, real.relative_to(folder).as_posix())
+    listed = run_git(folder, "ls-files", "--", name, env=tree_env())
     if listed is None:  # no repo there, or git cannot say
-        return any(os.path.lexists(folder / ".git") for folder in real.parents)
+        return None if any(os.path.lexists(p / ".git") for p in real.parents) else False
     return bool(listed)
 
 

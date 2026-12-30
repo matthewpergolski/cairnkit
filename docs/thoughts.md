@@ -8,8 +8,8 @@ Thoughts is off by default. You turn it on for each project.
 
 ## Turn it on
 
-Thoughts comes with the first release after 0.5.1. Run `memory update`, then
-`memory --version`. If it still says 0.5.1, that release is not out yet.
+Thoughts comes with release 0.6.0. `memory --version` shows the version that you
+have, and `memory update` gets the newest one.
 
 You need a project where you ran `memory init`.
 
@@ -70,7 +70,9 @@ Possible context for the file you read (no approval):
 --- end of stored notes ---
 ```
 
-Ask the agent to read the file again. The same note does not come a second time.
+Ask the agent to read the file again. The same note does not come a second time. There is one
+exception: when the agent read several files at the same time, the note can come once more after
+a change to the file. Its heading is then `These stored facts match the files you changed:`.
 If another note names the file, that note can come.
 
 The order matters. In a small project, every note fits in the text that the agent
@@ -122,6 +124,7 @@ Thoughts says nothing when it is not sure. These cases are normal:
 
 Some apps have more limits:
 
+- **Claude Code** gets a note only for its Read tool, not for a read with a shell command.
 - **Codex** reads files with shell commands. Thoughts knows `cat`, `cat -n`, `head`, `tail`
   and `sed -n` with a line range, also joined with `&&`, `;` or a new line. It stays quiet
   for a read in a pipe, for `rg`, for a command with `cd` or a loop, and for a file over 2 MB.
@@ -162,10 +165,12 @@ files for Cursor, Pi and OpenCode do not report a file read.
 1. Run `memory init --refresh` in the project. It rewrites the files in place, in each checkout.
 2. Start a new agent session.
 
-Two apps can have no file at all, and `--refresh` does not add one:
+Two apps can have no file at all:
 
 - **Grok Build**. An older version could remove `.grok/hooks/cairnkit.json`, or write none beside
-  the Claude Code file. To add it, run `memory hooks install --agent grok`. Where Grok Build surely
-  runs the Claude Code hooks, the file holds only the hook for a compaction.
-- **Antigravity CLI**. Release 0.5.1 and older releases wrote no file for it. To add it, run
+  the Claude Code file. Where Grok Build surely runs the Claude Code hooks, the file holds only the
+  hook for a compaction, and the first refresh after an update from 0.6.0 or older adds it. In
+  each other case, run `memory hooks install --agent grok`.
+- **Antigravity CLI**. Release 0.5.1 and older releases wrote no file for it, and `--refresh`
+  does not add one. To add it, run
   `memory hooks install --agent antigravity`.

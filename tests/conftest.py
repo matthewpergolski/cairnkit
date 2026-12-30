@@ -282,6 +282,18 @@ def repo(tmp_path: Path, monkeypatch) -> Path:
     return root
 
 
+@contextlib.contextmanager
+def git_that_lists_nothing(monkeypatch, folder):
+    """In this block, git cannot say which files it tracks, as when it is too slow."""
+    real, own = shutil.which("git"), folder / "git"
+    folder.mkdir(exist_ok=True)
+    own.write_text(f'#!/bin/sh\ncase " $* " in *" ls-files "*) exit 1;; esac\nexec "{real}" "$@"\n')
+    own.chmod(0o755)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+        yield
+
+
 def add_worktree(repo: Path, branch: str) -> Path:
     path = repo / ".worktrees" / branch
     git(repo, "worktree", "add", "-q", "-b", branch, str(path))

@@ -18,7 +18,7 @@ from pathlib import Path
 from cairnkit import __version__, adapters, githook, instructions, markers, plainfile, rules_target
 from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
-from cairnkit.ignore import exclude
+from cairnkit.ignore import NO_ANSWER, exclude, tracked_where_it_is
 from cairnkit.paths import Project, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
 from cairnkit.skills import cache_dir, is_behind
@@ -359,7 +359,7 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
 
     With `dry_run`, it only reads. Raises adapters.BadConfig.
     """
-    from cairnkit.hooks_cmd import guard_patterns
+    from cairnkit.hooks_cmd import add_grok_compaction, guard_patterns
 
     steps: list[str] = []
     broken: list[Path] = []
@@ -374,8 +374,17 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
     for path in block_paths(project, memdir):
         if path.name in shared_names:
             continue  # migrated above; never refresh a tracked shared file in place
-        result = instructions.replace_block(path, dry_run)
-        if result == "updated":
+        result = instructions.replace_block(path, dry_run=True)
+        tracked = tracked_where_it_is(path) if result == "updated" else False
+        if tracked is None:
+            steps.append(f"skip {path}: {NO_ANSWER}. It stays as it is.")
+        elif tracked:
+            steps.append(
+                f"note: {path} is tracked by git and holds an old cairnkit block. The tool does "
+                "not change a tracked file."
+            )
+        elif result == "updated":
+            instructions.replace_block(path, dry_run)
             steps.append(f"update the rules block in {path}")
         elif result == "broken":
             broken.append(path)
@@ -384,6 +393,7 @@ def _plan(project: Project, flag: str | None, memdir: Path, dry_run: bool):
     steps += rules_target.loop_steps(project.checkouts)
     for name, holders in _agents(project, linked=True).items():
         steps += adapters.apply(project, name, install=True, dry_run=dry_run, checkouts=holders)
+    steps += add_grok_compaction(project, memdir, steps, dry_run)
     patterns = guard_patterns(project, flag)
     bodies = {
         "pre-commit": githook.pre_commit_body(),
@@ -408,6 +418,11 @@ def _is_plain(step: str) -> bool:
     return step.startswith(("skip", "note"))
 
 
+def _unanswered(steps: list[str]) -> bool:
+    """True when git did not answer about a file, so an old block can be there still."""
+    return any(NO_ANSWER in step for step in steps)
+
+
 def _writes_other_files(
     project: Project, flag: str | None, memdir: Path, recorded: str, running: str
 ) -> bool:
@@ -430,6 +445,8 @@ def _writes_other_files(
             _compared[key] = data["differs"]
             return data["differs"]
     steps, _ = _plan(project, flag, memdir, dry_run=True)
+    if _unanswered(steps):
+        raise RuntimeError(NO_ANSWER)
     differs = _compared[key] = not all(map(_is_plain, steps))
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -460,7 +477,9 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(own)
     for path in broken:
         print(markers.broken_message(path, COMMAND))
-    if broken:
+    if _unanswered(steps):
+        print(f"This is not done. Run `{COMMAND}` again when git answers.")
+    if broken or _unanswered(steps):
         return 1
     if not dry_run:
         record(project, flag)

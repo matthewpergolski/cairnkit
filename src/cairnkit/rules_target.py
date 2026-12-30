@@ -17,7 +17,7 @@ from pathlib import Path
 
 from cairnkit import markers, plainfile
 from cairnkit.harness_local import TARGETS as HARNESS_TARGETS
-from cairnkit.instructions import PAIRS
+from cairnkit.instructions import PAIRS, read_exact, with_import, write_exact
 from cairnkit.store import changing
 
 LOCAL = "CLAUDE.local.md"
@@ -49,14 +49,6 @@ def loops(root: Path, extra: str | None = None) -> list[str]:
     """The rules files (and the chosen --instructions-file) that are symlink loops."""
     names = (*LOOKED_AT, *([extra] if extra else []))
     return [n for n in dict.fromkeys(names) if is_loop(root / n)]
-
-
-def link_target(root: Path, rel: str) -> str | None:
-    """Where rel really is, as a path relative to root, or None when it is outside root."""
-    try:
-        return (root / rel).resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
 
 
 def holds_block(path: Path) -> bool:
@@ -97,11 +89,9 @@ def loop_steps(roots: list[Path]) -> list[str]:
 
 
 def add_import(path: Path) -> None:
-    """Put the import and a blank line at the top, before any text that is already there."""
+    """Put the import and an empty line at the top, before any text that is already there."""
     with changing(path):
-        keep = {"encoding": "utf-8", "errors": plainfile.KEEP_BYTES}
-        old = plainfile.read_text(path, **keep)
-        plainfile.write_text(path, f"{IMPORT}\n\n{old}", **keep)
+        write_exact(path, with_import(read_exact(path)))
 
 
 def present(root: Path) -> list[str]:

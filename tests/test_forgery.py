@@ -193,3 +193,19 @@ def test_reading_cairnkit_or_the_memory_folder_is_not_refused(command):
 )
 def test_a_write_into_the_memory_folder_is_refused(command):
     assert refusal(command, [MEMDIR]) is not None
+
+
+@pytest.mark.parametrize(
+    ("command", "stopped"),
+    [
+        ("mv memory-bank/facts/main.jsonl /tmp/", True),
+        ("mv -t /tmp memory-bank/facts/main.jsonl", True),
+        ("mv --target-directory=memory-bank/facts a.jsonl", True),
+        ("cd memory-bank && mv facts old", True),
+        ("cp memory-bank/facts/main.jsonl /tmp/", False),
+        ("mv app.memory app.memory.old", False),
+        ("mv facts/a.md docs/facts/a.md", False),
+    ],
+)
+def test_a_fact_file_does_not_move_out_of_the_memory(command, stopped):
+    assert (refusal(command, [MEMDIR]) is not None) is stopped

@@ -546,6 +546,12 @@ def _is_recorded(record: Record, folder: Path) -> bool:
     return _has_id(folder, record.id)
 
 
+def _is_away(project: Project, record: Record) -> bool:
+    """True when this repo did not move, but the folder that held its memory is gone too. Such a
+    place can be on a disk that is not connected, and a memory elsewhere can be an old copy."""
+    return record.repo == project_key(project) and not record.place.parent.is_dir()
+
+
 def _same_id_folders(project: Project, record: Record) -> list[Path]:
     """The folders near the project or the old place that hold a memory with the recorded id."""
     parents = dict.fromkeys((project.home.parent, record.place.parent))
@@ -563,6 +569,8 @@ def _recorded_memory(project: Project) -> Path | None:
         return None
     if _is_recorded(record, record.place):
         return record.place
+    if _is_away(project, record):
+        return None
     found = _same_id_folders(project, record)
     expected = {
         record.place.name,
@@ -890,7 +898,7 @@ def _is_ours(project: Project, folder: Path) -> bool:
             return False
     record = _read_record(project)
     if record:
-        return _is_recorded(record, folder)
+        return _is_recorded(record, folder) and not _is_away(project, record)
     if identity and identity.roots:
         ours = root_commits(project)
         if ours & identity.roots:
@@ -1004,6 +1012,8 @@ def lost_note(lost: LostMemory) -> str:
         return f"{earlier_note(lost.found)} If not, run `memory init`."
     # A bare init would hide a memory that this project is known to have.
     parts = [f"This project's memory was at {clean_path(lost.gone)}, and it is not there."]
+    if not lost.gone.parent.is_dir():
+        parts.append("If it is on another disk, connect that disk.")
     if lost.found:
         names = " or ".join(f"`memory init --path {shell_word(folder)}`" for folder in lost.found)
         parts.append(f"Found, and each can be an old copy, so choose the newest: {names}.")

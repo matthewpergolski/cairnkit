@@ -1,5 +1,7 @@
 """The candidate scan: deterministic lines from prose notes, with counts in and out."""
 
+import pytest
+
 from cairnkit.candidates import kind_for, scan_text
 
 NOTE = """\
@@ -97,3 +99,16 @@ def test_tier_marks_decisions_and_traps_likely_and_the_rest_maybe():
     spec, _ = scan_text("specs/a.md", "## Behavior\n- one\n")
     assert [decisions[0].tier, brief[0].tier, trap[0].tier] == ["likely"] * 3
     assert spec[0].tier == "maybe"
+
+
+@pytest.mark.parametrize("rule", ["", "---\n"])
+def test_a_rule_line_at_the_top_is_no_front_matter(rule):
+    found, _ = scan_text("a.md", f"---\n# Notes\n- the first point\n{rule}- the second point\n")
+    assert [c.text for c in found] == ["the first point", "the second point"]
+
+
+@pytest.mark.parametrize("inner", ["```", "~~~ text", "~~~~ x", "```x```"])
+def test_only_its_own_mark_closes_a_code_block(inner):
+    text = f"~~~~\n{inner}\n- in the block\n~~~~\n- a real point\n"
+    found, _ = scan_text("a.md", text)
+    assert [c.text for c in found] == ["a real point"]

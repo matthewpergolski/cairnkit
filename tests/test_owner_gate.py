@@ -1499,3 +1499,12 @@ def test_a_stop_with_pending_asks_does_not_block(mem, capsys, monkeypatch, agent
 def test_a_stop_with_pending_asks_still_blocks_for_a_statement(mem, capsys, monkeypatch, agent):
     fid, out = stop_after_a_refusal(mem, capsys, monkeypatch, agent, STATEMENT)
     assert '"decision": "block"' in out and f"End {fid}?" not in out, out
+
+
+def test_a_change_that_could_not_be_kept_is_not_called_kept(mem, capsys, monkeypatch):
+    def full(*_args):
+        raise OSError("no space")
+
+    fid = added(owner_add(capsys, UV_RULE))
+    monkeypatch.setattr(pending_asks, "_change", full)
+    assert "keeps this ask" not in refused_end(capsys, monkeypatch, fid)

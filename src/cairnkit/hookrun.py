@@ -72,6 +72,7 @@ from cairnkit.selection import (
     clean,
     pick,
     render,
+    shell_word,
 )
 from cairnkit.session import (
     BOTH_CHANGED,
@@ -892,7 +893,8 @@ def pre_commit(project: Project, flag: str | None) -> int:
     if bad:
         print(
             "memory: commit refused. These paths are private memory and must not be "
-            f"committed: {', '.join(bad)}\nUnstage them: git reset -q -- {' '.join(bad)}",
+            f"committed: {', '.join(bad)}\nUnstage them: git reset -q -- "
+            f"{' '.join(map(shell_word, bad))}",
             file=sys.stderr,
         )
         return 1

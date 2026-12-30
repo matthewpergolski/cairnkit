@@ -35,7 +35,9 @@ from cairnkit.paths import (
     recorded_repo,
     resolve_memory_dir,
     root_commits,
+    run_git,
     source_words,
+    tree_env,
     unproven_memories,
     unproven_note,
     write_identity,
@@ -213,15 +215,15 @@ def ensure_linked(
     except OSError:
         return None
     repaired = link.is_symlink()
+    before = f" (it led to {os.readlink(link)})" if repaired else ""
     try:
         if repaired:
             link.unlink()
         link.symlink_to(target, target_is_directory=True)
     except OSError:
         return None
-    return (
-        f"memory: {'relinked' if repaired else 'linked'} {clean_path(link)} -> {clean_path(target)}"
-    )
+    done = "relinked" if repaired else "linked"
+    return f"memory: {done} {clean_path(link)} -> {clean_path(target + before)}"
 
 
 def ensure_all_linked(project: Project, flag: str | None = None) -> list[str]:
@@ -284,6 +286,24 @@ def _own_memory_note(project: Project, memdir: Path, source: str) -> tuple[Path,
         f"{clean_path(memdir)} belongs to another project, so this project now has its own memory "
         f"at {clean_path(own)}. What was added here before this stays in {clean_path(memdir)}. "
         f"To use it here again: `memory init --path {shell_word(memdir)}`.",
+    )
+
+
+def _links_in_git(checkouts: list[Path]) -> str:
+    """What git shows of the links. A link that git tracks changes when it leads to the memory."""
+    changed = []
+    for checkout in checkouts:
+        link = checkout / LINK_NAME
+        if pointer_tracked(link) is False:
+            continue
+        listed = run_git(checkout, "ls-files", "-m", "--", LINK_NAME, env=tree_env())
+        if listed is None:
+            return "git gave no answer, so look at `git status`"
+        changed += [str(clean_path(link))] if listed else []
+    if not changed:
+        return "nothing in git changes"
+    return (
+        f"git shows {', '.join(changed)} as changed, because it tracks the link: do not commit it"
     )
 
 
@@ -392,6 +412,10 @@ def run_init(
         target = os.path.relpath(memdir, checkout)
         if action == "ok":
             continue
+        if action == "relink":
+            stays = "That folder stays as it is." if link.exists() else "Nothing is there."
+            led, old = "leads" if dry_run else "led", clean_path(os.path.realpath(link))
+            say(f"note: {clean_path(link)} {led} to {old}. {stays}")
         steps.append(f"{action} link {link} -> {target}")
         if dry_run:
             continue
@@ -415,9 +439,8 @@ def run_init(
         say(line)
     if not dry_run:
         state = "ready" if steps else "already set up"
-        say(
-            f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; nothing in git changes)."
-        )
+        shown = _links_in_git([checkout for checkout, _, _ in plans])
+        say(f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; {shown}).")
     older_note = f"note: {unproven_note(older, start=False)}" if older else None
     for note in (left_note, older_note, beside_line(project, memdir), owner_line(project, memdir)):
         if note:

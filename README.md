@@ -47,6 +47,9 @@ file, an install writes the line again. When you changed such a line in Claude C
 Grok uses your line. Its own file leaves out that hook, and the install says so.
 
 The tool never writes a file that git tracks, a file behind a link, or a plugin file of your own.
+The one exception is a `memory-bank` link that git tracks: `memory init` points it at the memory,
+or no agent could connect. It says where the link led, and that git shows the link as changed. Do
+not commit that change.
 Setup then prints `Not connected:` with the name of the app, and a `skip` line says why and
 what to do.
 
@@ -243,7 +246,8 @@ tags. On the `dev` channel, it takes the newest commit of the `dev` branch. An
 install pinned to `@dev` follows that branch with no choice. A saved `--channel`
 wins over a pin. For a local folder, it takes the current commit. It reads the
 source from the uv receipt. It shows each step and prints the old and the new
-version. After an upgrade, **What changed** shows up to five highlights.
+version. After an upgrade, **What changed** shows up to five highlights. When the update jumps
+over a version, it adds one line for each of the newest three.
 See [the changelog](CHANGELOG.md) for the full notes.
 A failed build leaves the installed tool as it was. When nothing is
 newer, it changes nothing. One exception: the first `memory update` after a
@@ -295,12 +299,15 @@ rm -f .memory-path       # only if you used --path
 ```
 
 `memory hooks uninstall` takes back only what the tool wrote: hooks, rules blocks, the folders that
-this leaves empty, and their `.git/info/exclude` lines. Your own text and files stay. It changes no
-tracked file.
+this leaves empty, and the `.git/info/exclude` lines of files that are gone. Your own text and files
+stay. It changes no tracked file.
 
 These stay, and you can remove them by hand:
 
 - the lines `memory-bank` and `.memory-path` in `.git/info/exclude`;
+- in the same file, the line of each file that is still there, such as a `.cursor/hooks.json` with a
+  hook of yours. Git still hides that file, and a message names the line. To share the file, take
+  out any memory hook in it, then the line;
 - tracked hooks in `.githooks/`, a pointer line in `AGENTS.md`, or a block in a global
   `core.hooksPath` folder, that an older version wrote;
 - the `memory-bank` link in each other worktree. Remove it there too;
@@ -314,7 +321,9 @@ These stay, and you can remove them by hand:
   `agents` names are files in `~/.codex/agents` and `~/.config/opencode/agents`. In Claude Code, run
   `claude plugin uninstall pstack@cursor-plugins`. An update copied text that can be yours to
   `pstack-kept`, beside a `skills` folder;
-- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`.
+- the Scrum skill: the folder `scrum` in those `skills` folders and in `~/.claude/skills`. Remove
+  one only when the last line of its `SKILL.md` begins with `<!-- cairnkit scrum`. Another skill
+  with that name is your own. If you changed the text of ours, copy it first.
 
 An MCP client is not a hook, so the steps above leave it connected. If you registered
 `memory mcp` for this project, remove that entry from the settings of each client. Then

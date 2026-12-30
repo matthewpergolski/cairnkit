@@ -19,6 +19,7 @@ BAD = [
     "auto_tidy = 5\n",
     'auto_tidyy = "off"\n',
     'autotidy = "off"\n',
+    'AUTO_TIDY = "off"\n',
     b'auto_tidy = "off"\n# caf\xe9\n',
 ]
 

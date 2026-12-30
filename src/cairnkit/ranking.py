@@ -133,7 +133,7 @@ def fact_text(state: dict) -> str:
             state.get("area", ""),
             " ".join(state.get("tags", [])),
             " ".join(map(str, state.get("files") or [])),
-            " ".join(c.get("reason", "") for c in state["history"]),
+            " ".join(str(c.get("reason") or "") for c in state["history"]),
         ]
     )
 

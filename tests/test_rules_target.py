@@ -215,12 +215,25 @@ def test_local_mode_refuses_a_link_to_a_tracked_file(repo, capsys, target):
     assert code == 1 and (repo / target).read_text() == HAND
 
 
+@pytest.mark.parametrize("rel", ["CLAUDE.local.md", ".cursor/rules/cairnkit.mdc"])
+def test_a_dry_run_stops_at_a_broken_block_as_the_real_run_does(repo, capsys, rel):
+    assert main(["init", "--write-instructions"]) == 0
+    (repo / rel).write_text(f"{START}\nThe end marker is lost.\n")
+    dry = run(["init", "--dry-run", "--write-instructions"], capsys)
+    real = run(["instructions", "--write-instructions"], capsys)
+    assert (dry[0], real[0]) == (1, 1)
+    assert "by hand" in dry[1] and "would broken" not in dry[1]
+
+
 def test_local_mode_follows_a_link_to_an_untracked_file(repo):
     (repo / "mine.md").write_text("# Mine\n")
     (repo / "CLAUDE.local.md").symlink_to("mine.md")
+    (repo / ".pi").mkdir()
+    (repo / ".pi" / "APPEND_SYSTEM.md").symlink_to(repo / "new" / "pi.md")  # not there yet
     assert main(["init", "--write-instructions"]) == 0
     assert START in (repo / "mine.md").read_text()
     assert (repo / "CLAUDE.local.md").is_symlink()
+    assert START in (repo / "new" / "pi.md").read_text()
 
 
 @pytest.mark.parametrize("name", ["CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"])

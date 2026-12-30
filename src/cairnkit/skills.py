@@ -728,7 +728,7 @@ def _install_claude(row: Row, yes: bool) -> bool:
         print("error: use a Claude Code home outside the project")
         return False
     steps = _claude_steps(row)
-    verb = "install" if row.installed is None else "update"
+    verb, done = ("install", "installed") if row.installed is None else ("update", "updated")
     print(f"{row.label}: {verb} pstack (user scope)")
     for argv in steps:
         print(f"  {' '.join(argv)}")
@@ -737,7 +737,7 @@ def _install_claude(row: Row, yes: bool) -> bool:
     if _which("claude") is None:
         print(
             f"error: {row.label}: the `claude` command is not on PATH, so pstack cannot be "
-            f"{verb}ed. Put `claude` on PATH, then run: {COMMAND} --tool claude"
+            f"{done}. Put `claude` on PATH, then run: {COMMAND} --tool claude"
         )
         return False
     for argv in steps:
@@ -745,7 +745,7 @@ def _install_claude(row: Row, yes: bool) -> bool:
         if code:
             print(f"error: {row.label}: `{' '.join(argv)}` failed: {out[-400:] or code}")
             return False
-    print(f"{row.label}: pstack {verb}d. Restart Claude Code to load it.")
+    print(f"{row.label}: pstack {done}. Restart Claude Code to load it.")
     return True
 
 

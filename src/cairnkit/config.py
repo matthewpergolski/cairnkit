@@ -107,7 +107,9 @@ def _read_data(data: dict) -> tuple[dict, list[str], list[str], bool]:
     elif "areas" in data:
         errors.append("areas must be a table")
     for key in sorted(set(data) - KNOWN_KEYS - OLD_KEYS):
-        if "auto_tidy" not in data and difflib.get_close_matches(key, ["auto_tidy"], cutoff=0.7):
+        if "auto_tidy" not in data and difflib.get_close_matches(
+            key.lower(), ["auto_tidy"], cutoff=0.7
+        ):
             errors.append(f"{key} is not a setting; did you mean auto_tidy? {OFF_NOTE}")
             off = True
         elif "docs_stories" not in data and _near_stories(key):
