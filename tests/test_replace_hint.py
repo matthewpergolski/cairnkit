@@ -124,30 +124,41 @@ def end_it(capsys, monkeypatch, old, new):
     return agent_change(capsys, monkeypatch, old, *argv)[0]
 
 
+def exact_texts(out):
+    """The texts that the agent copies: the one to keep the note, then the one to replace it."""
+    starts = 'end with "', 'end with this exact text: "'
+    return [out.split(start)[1].split('"')[0] for start in starts]
+
+
 def replace_text(out):
-    return out.split('end your message with this exact text: "')[1].split('"')[0]
+    return exact_texts(out)[1].replace("REASON", "both cannot be true")
 
 
-def test_each_question_shows_the_new_note_in_full_after_a_recommendation(asked):
+def test_each_text_that_the_agent_copies_holds_a_recommendation_with_a_reason(asked):
+    old, new, _, out = asked
+    keep, replace = exact_texts(out)
+    assert keep == f"I recommend keeping {old}, because REASON. Shall I keep {old}?"
+    assert replace.endswith(f"I recommend replacing it, because REASON. Replace {old} with {new}?")
+    assert "your short reason for REASON" in out
+
+
+def test_each_question_shows_the_new_note_in_full(asked):
     old, new, words, out = asked
     assert out.count(f"Replace {old} with {new}?") == 1, "one question is enough for one note"
     text = replace_text(out)
     assert f"The new fact {new} says: {words.rstrip('.')}." in text
     assert text.endswith(f"Replace {old} with {new}?")
-    advice = "say what you recommend (replace it, keep it, or first save the part that still holds)"
-    assert out.index(advice) < out.index(text)
 
 
-def test_advice_to_keep_has_a_question_of_its_own(asked):
-    old, _, _, out = asked
-    keep = f'If you recommend to keep {old}, end with "Shall I keep {old}?"'
-    assert out.index(keep) < out.index(replace_text(out))
+def test_a_part_that_still_holds_is_saved_before_the_question(asked):
+    out = asked[-1]
+    assert out.index("first save any part that still holds") < out.index("I recommend")
 
 
 def test_a_note_of_a_person_ends_only_after_a_yes(asked, capsys, monkeypatch):
     old, new, _, out = asked
     assert end_it(capsys, monkeypatch, old, new) == 1
-    agent_says(f"I recommend to replace it, because both cannot be true.\n{replace_text(out)}")
+    agent_says(replace_text(out))
     assert end_it(capsys, monkeypatch, old, new) == 1, "a question is no answer"
     assert status(old) == "active"
     prompt(capsys, monkeypatch, "yes")
@@ -156,15 +167,15 @@ def test_a_note_of_a_person_ends_only_after_a_yes(asked, capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("reply", ["yes", "ok"])
-@pytest.mark.parametrize("question", ["Shall I keep {old}?", "1. Shall I keep {old}?"])
+@pytest.mark.parametrize("start", ["", "1. "])
 def test_a_yes_to_keep_a_note_keeps_it_and_closes_the_waiting_question(
-    asked, mem, capsys, monkeypatch, question, reply
+    asked, mem, capsys, monkeypatch, start, reply
 ):
-    old, new, _, _ = asked
+    old, new, _, out = asked
     assert end_it(capsys, monkeypatch, old, new) == 1
     assert [row["state"] for row in pending(mem)] == ["open"]
-    keep = question.format(old=old)
-    agent_says(f"I recommend to keep the old note, because it names the server.\n\n{keep}")
+    keep = exact_texts(out)[0].replace("REASON", "it names the server")
+    agent_says(f"The release script is ready.\n\n{start}{keep}")
     assert WAITS not in prompt(capsys, monkeypatch, reply)
     assert [row["state"] for row in pending(mem)] == ["declined"]
     assert WAITS not in prompt(capsys, monkeypatch, "What is next?")
@@ -182,7 +193,7 @@ def test_a_yes_to_keep_another_note_leaves_the_question_open(asked, mem, capsys,
 
 def test_a_no_to_replace_a_note_ends_nothing(asked, capsys, monkeypatch):
     old, new, _, out = asked
-    agent_says(f"I recommend to replace it, because it is old.\n{replace_text(out)}")
+    agent_says(replace_text(out))
     prompt(capsys, monkeypatch, "no")
     assert end_it(capsys, monkeypatch, old, new) == 1
     assert status(old) == "active"
@@ -197,8 +208,8 @@ def test_two_notes_of_a_person_get_a_question_each(mem, capsys):
     new = added(out)
     for old in told:
         assert out.count(f"Replace {old} with {new}?") == 1
-        assert f"Shall I keep {old}?" in out
-    assert out.count("say what you recommend") == 1
+        assert f"To replace {old}, end with" in out
+    assert out.count("Shall I keep ID?") == 1, "one text to keep a note is enough for all"
 
 
 def test_the_hint_asks_no_yes_for_a_note_that_no_person_stated(notes, capsys):

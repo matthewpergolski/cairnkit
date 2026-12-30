@@ -173,7 +173,7 @@ def test_a_yes_to_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch, tmp_
     code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
                          "--area", "x", "--supersedes", a)  # fmt: skip
     new = added(out)
-    ask = out.split('end your message with this exact text: "')[1].split('" After')[0]
+    ask = out.split('end with this exact text: "')[1].split('" After')[0]
     path = session_with_proposal(tmp_path, ask)
     prompt(capsys, monkeypatch, "yes", transcript_path=path)
     code, out = agent_change(
