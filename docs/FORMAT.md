@@ -533,12 +533,13 @@ the end marker line. A new block goes at the end of the file, with no empty line
 before it. `memory init --refresh` only replaces a block that exists in an
 untracked file; it migrates blocks out of tracked shared files.
 
-When the tool added something outside the block, or found an empty file, the line before the end
-marker says so: `<!-- cairnkit:added WORDS -->`. The words are `line-end` (the last line of the
-file had no line end), `import` (`@AGENTS.md` and an empty line at the top) and `empty-file` (the
-file was there and empty). A refresh keeps this line. An uninstall takes back only what it names,
-and it changes no other byte. 0.6.0 and older versions put an empty line before the block and
-wrote no such line, so that empty line stays.
+When the tool added the import, or found an empty file, the line before the end marker says so:
+`<!-- cairnkit:added WORDS -->`. The words are `import` (`@AGENTS.md` and an empty line at the top)
+and `empty-file` (the file was there and empty). A refresh keeps this line. An uninstall takes back
+only what it names, and it changes no other byte. When the last line of the file had no line end,
+the tool adds one and does not record it, so that line end stays. 0.6.0 and older versions wrote no
+such line. What they added or changed outside the block stays after an uninstall: an empty line
+before the block, `@AGENTS.md` and an empty line at the top, and changed line ends.
 
 A reader that looks for hand-written rules in these files skips the block,
 from a line that is a start marker to the line that is its end marker. A start

@@ -127,7 +127,9 @@ These commands write the rules block:
     prints a note. A later local write adds the line to an older file that
     lacks it. `memory init --refresh` and later writes keep it, and never add
     it twice. The tool does not add it when `CLAUDE.local.md` is `AGENTS.md`
-    itself. An uninstall takes out an import that the tool added.
+    itself. An uninstall takes out an import that 0.6.1 or a later version
+    added. What 0.6.0 or an older version added or changed in your own file
+    stays: an empty line before the block, `@AGENTS.md`, and changed line ends.
   - Any cairnkit block already in tracked `CLAUDE.md` or `AGENTS.md` is moved
     out into `CLAUDE.local.md`. Hand-written text outside the markers stays. This
     edit of a tracked file is a [known gap](goals.md#where-it-falls-short-today).

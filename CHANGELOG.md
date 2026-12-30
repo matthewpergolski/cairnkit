@@ -70,9 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When setup hides your own hook file, such as `.cursor/hooks.json`, from `git status`, a message says so.
 - An uninstall no longer changes a tracked `AGENTS.md` or `CLAUDE.md` in a worktree that lies inside the project folder. It names each tracked file that still holds a cairnkit block.
 - An uninstall takes a line out of `.git/info/exclude` only when no such file is there any more. So Git shows no private file by mistake. For each file that Git still hides, a message names the line, and says what to take out before you share the file.
-- An uninstall gives your own rules file, such as `CLAUDE.local.md`, its bytes back: no empty line, no `@AGENTS.md` and no changed Windows line ends stay behind, and an own empty file stays. An empty line that 0.6.0 or an older version put before the rules block stays, because nobody can tell it from one of yours.
+- An uninstall gives your own rules file, such as `CLAUDE.local.md`, its bytes back: no empty line, no `@AGENTS.md` and no changed Windows line ends stay behind, and an own empty file stays. One exception: a last line that had no line end keeps the one that it got. What 0.6.0 or an older version added or changed in that file stays too: an empty line before the rules block, `@AGENTS.md` at the top, and changed line ends. Nobody can tell it from your own text.
 - `memory update` names each version that it jumps over, with its first change and the number of the others: the newest three, then how many are older. The version that you have prints this text, so it shows from the next update on.
-- `memory init --refresh` gives Grok Build its hook after a compaction when an older version left it on the Claude Code file. It does so once, so a file that you remove later stays away. It respects a choice against Grok Build and a session start that you changed.
+- `memory init --refresh` gives Grok Build its hook after a compaction when an older version left it on the Claude Code file. It does so once, so a file that you remove later stays away. It respects a choice against Grok Build and a session start that you changed. If the refresh did not add the hook, run `memory hooks install`.
 
 ## [0.6.0] - 2026-12-28
 
