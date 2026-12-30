@@ -366,20 +366,18 @@ def test_a_held_card_lock_skips_the_card_and_keeps_the_hook_in_time(repo, mem, h
     short = added(capsys, "Build the API")
     card_id = one(mem, short)["id"]
     (mem / "board" / ".locks").mkdir(exist_ok=True)
-    with (
-        (mem / "board" / ".new.lock").open("ab") as new,
-        (mem / "board" / ".locks" / f"{card_id}.lock").open("ab") as held,
-    ):
-        fcntl.flock(new, fcntl.LOCK_EX)
+    with (mem / "board" / ".locks" / f"{card_id}.lock").open("ab") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         begun = time.monotonic()
         hooks.call(repo, "toolu_1", description=f"[{short}] Build the API")
-        hooks.call(repo, "toolu_2", description="a call whose new card waits")
+        hooks.call(repo, "toolu_2", description="A call with a new card")
         assert time.monotonic() - begun < 2 * hookrun.HELPER_BUDGET
         assert "is being changed by another agent" in card(capsys, "start", short, code=1)
     calls = {record.call for record in helpers._read(Memory.open(find_project(repo)))}
     assert calls == {"toolu_1", "toolu_2"}, "the helper records do not wait on a card"
-    assert len(stored(mem)) == 1 and one(mem, short)["state"] == "next"
+    assert one(mem, short)["state"] == "next"
+    titles = {data["title"] for data in stored(mem)}
+    assert titles == {"Build the API", "A call with a new card"}, "a new card waits on no other"
 
 
 # Two writers.
@@ -436,6 +434,65 @@ def test_two_writers_on_two_cards_and_on_one_card_lose_no_move(repo, mem, capsys
     ids = [data["id"] for data in stored(mem)]
     assert len(ids) == 22 and len({cards.suffix(card_id) for card_id in ids}) == 22
     assert not list((mem / "board").glob(".card-*.tmp")), "each write replaced its temp file"
+
+
+# Another agent stops in the middle of its new card, until it reads a line.
+SLOW_CREATE = """
+import os, sys
+from cairnkit import cards
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
+
+memory = Memory.open(find_project())
+real = os.replace
+
+def replace(*args, **kwargs):
+    print("writing", flush=True)
+    sys.stdin.readline()
+    real(*args, **kwargs)
+
+os.replace = replace
+cards.create(memory, "Slow", "next", by="slow")
+"""
+
+
+def test_a_new_card_does_not_wait_for_the_new_card_of_another_agent(repo, mem, hooks, capsys):
+    slow = subprocess.Popen(
+        [sys.executable, "-c", SLOW_CREATE],
+        cwd=repo,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert slow.stdout.readline() == "writing\n"
+        hooks.call(repo, "toolu_1", description="From a hook")
+        card(capsys, "add", "From a shell")
+        assert {data["title"] for data in stored(mem)} == {"From a hook", "From a shell"}
+    finally:
+        slow.communicate("go\n", timeout=60)
+    assert slow.returncode == 0
+    assert {data["title"] for data in stored(mem)} == {"From a hook", "From a shell", "Slow"}
+
+
+def test_a_new_card_never_replaces_a_card_that_took_its_id_meanwhile(repo, mem, monkeypatch):
+    memory = Memory.open(find_project(repo))
+    digits = iter(["aaaaaa", "bbbbbb"])
+
+    def token_hex(size):
+        found = next(digits)
+        if found == "aaaaaa":  # another agent draws the same digits, and is first
+            with monkeypatch.context() as patch:
+                patch.setattr("secrets.token_hex", lambda size: "aaaaaa")
+                cards.create(memory, "First", "next", by="other")
+        return found
+
+    monkeypatch.setattr("secrets.token_hex", token_hex)
+    cards.create(memory, "Second", "next", by="test")
+    assert {cards.suffix(data["id"]): data["title"] for data in stored(mem)} == {
+        "aaaaaa": "First",
+        "bbbbbb": "Second",
+    }
 
 
 # The size of `## Board` and its place in a cut.
