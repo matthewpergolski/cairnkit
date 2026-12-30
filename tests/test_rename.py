@@ -56,7 +56,7 @@ def test_write_instructions_migrates_an_old_marker_block_out_of_tracked(repo):
     assert "\nbottom\n" in text
     assert "Old text." not in text
     local = (repo / "CLAUDE.local.md").read_text()
-    assert local.count(instructions.START) == 1 and instructions.block() in local
+    assert local.count(instructions.START) == 1 and instructions.text() in local
 
 
 def test_refresh_migrates_an_old_marker_block_out_of_tracked(repo):

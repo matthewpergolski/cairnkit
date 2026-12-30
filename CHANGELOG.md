@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.1] - 2026-12-29
 
+- Coming from 0.5.1, you also get 0.6.0, such as Thoughts: read its part in the full notes. It is the next section below. The new parts are a recall after an agent reads a file (`thoughts`) or during a task (`proactive_recall`), read-only search over `memory mcp`, and the Antigravity CLI.
+
 ### Fixed
 
 - One damaged line or file no longer stops the load, the check or the tidy. A line that cannot be read is skipped and named, and its bytes stay in the file. A damaged task file in `proposals/` is kept as a `.bad` file beside the new one.
@@ -16,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Setup, refresh and uninstall leave more of your own files and hook lines alone. A tracked `CLAUDE.md` or `AGENTS.md` does not change, also behind a link, in another worktree or in another repo. A line in the Cursor or Antigravity file that holds a cairnkit hook and a command of yours stays. A message names each one.
 - OpenCode 2 waits for cairnkit at the first model request, not at each one. It asks again after a change, after 5 minutes, and with `proactive_recall` at each new prompt.
 - Grok Build runs each cairnkit hook once in each worktree. A hook comes from the Claude Code file where Grok Build surely runs that file, else from its own file, `.grok/hooks/cairnkit.json`. The hook after a compaction is in its own file. A session start takes no hook out. It says once in each worktree when Grok Build has no hooks or runs them twice, and `memory hooks install --agent grok` settles both. A hook that you changed in the Claude Code file is left out of its own file, so that a session uses one memory.
+- `memory init --refresh` gives Grok Build its hook after a compaction, once, when an older version left it on the Claude Code file. It respects a choice against Grok Build, a session start that you changed, and a file that you remove later. If the refresh did not add the hook, run `memory hooks install`.
+- An uninstall gives your own rules file, such as `CLAUDE.local.md`, its bytes back, also an empty one. Only a last line that had no line end keeps the one that it got. What 0.6.0 or an older version added or changed in that file stays: an empty line before the rules block, `@AGENTS.md` at the top, and changed line ends.
+- `memory update` names each version that it jumps over: the newest three, each with its first change, then how many are older. The version that you have prints this text, so it shows from the next update on.
 - A damaged line that ended, replaced or purged a note still does so. After an update, a note can go because of such a line that an older version skipped. The load and `memory check` name the line, and `memory repair` says how to bring the note back. A line that only may have ended a note is named until you settle it.
 - `memory show line-HASH` and `memory purge line-HASH --reason WHY --yes` work for each damaged line. A purge of one note leaves a damaged line of another note, and gives both commands. A note that only this line ended stays ended.
 - A purge also finishes the clean-up of an earlier purge that was stopped. The fact file keeps its rights, so other users of a shared folder can still read it.

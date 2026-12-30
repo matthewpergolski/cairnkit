@@ -246,7 +246,8 @@ tags. On the `dev` channel, it takes the newest commit of the `dev` branch. An
 install pinned to `@dev` follows that branch with no choice. A saved `--channel`
 wins over a pin. For a local folder, it takes the current commit. It reads the
 source from the uv receipt. It shows each step and prints the old and the new
-version. After an upgrade, **What changed** shows up to five highlights.
+version. After an upgrade, **What changed** shows up to five highlights. When the update jumps
+over a version, it adds one line for each of the newest three.
 See [the changelog](CHANGELOG.md) for the full notes.
 A failed build leaves the installed tool as it was. When nothing is
 newer, it changes nothing. One exception: the first `memory update` after a

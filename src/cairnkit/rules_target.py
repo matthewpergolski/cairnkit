@@ -17,7 +17,7 @@ from pathlib import Path
 
 from cairnkit import markers, plainfile
 from cairnkit.harness_local import TARGETS as HARNESS_TARGETS
-from cairnkit.instructions import PAIRS
+from cairnkit.instructions import PAIRS, read_exact, with_import, write_exact
 from cairnkit.store import changing
 
 LOCAL = "CLAUDE.local.md"
@@ -89,11 +89,9 @@ def loop_steps(roots: list[Path]) -> list[str]:
 
 
 def add_import(path: Path) -> None:
-    """Put the import and a blank line at the top, before any text that is already there."""
+    """Put the import and an empty line at the top, before any text that is already there."""
     with changing(path):
-        keep = {"encoding": "utf-8", "errors": plainfile.KEEP_BYTES}
-        old = plainfile.read_text(path, **keep)
-        plainfile.write_text(path, f"{IMPORT}\n\n{old}", **keep)
+        write_exact(path, with_import(read_exact(path)))
 
 
 def present(root: Path) -> list[str]:
