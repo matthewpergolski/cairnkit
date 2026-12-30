@@ -687,26 +687,27 @@ def _pending_replace(memory: Memory, args, kept: dict, fact: dict) -> str:
     return f". {note}" if note else ""
 
 
-def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
-    return owner_evidence.owner_ask(memory, [old], "superseded", "", new=new["id"])
-
-
 def _ask_person(memory: Memory, olds: list[dict], new: dict) -> str:
     """How an agent asks before NEW replaces a fact that a person stated: one form for each place.
 
     A yes makes the words of NEW bind, so the question shows them in full. Advice to keep the old
-    fact has a question of its own, because a yes to that advice must not replace the fact.
+    fact has a question of its own, because a yes to that advice must not replace the fact. The
+    recommendation stands in the texts, because an agent can copy a text and skip the advice
+    beside it.
     """
-    ids = owner_evidence.join_ids([old["id"] for old in olds])
+    ids = [old["id"] for old in olds]
+    keep = ids[0] if len(ids) == 1 else "ID"
+    advice = "I recommend replacing it, because REASON"
     asks = [
-        f'If you recommend to keep {old["id"]}, end with "Shall I keep {old["id"]}?" Else end your '
-        f'message with this exact text: "{_replace_ask(memory, old, new)}"'
+        f"To replace {old['id']}, end with this exact text: "
+        f'"{owner_evidence.owner_ask(memory, [old], "superseded", advice, new=new["id"])}"'
         for old in olds
     ]
     return " ".join([
-        f"A person stated {ids}. If {new['id']} changes it, ask before it ends: say what you "
-        "recommend (replace it, keep it, or first save the part that still holds) and why in one "
-        "short sentence.",
+        f"A person stated {owner_evidence.join_ids(ids)}. If {new['id']} changes it, first save "
+        "any part that still holds, then ask, with your short reason for REASON. "
+        f'To keep {keep}, end with "I recommend keeping {keep}, because REASON. '
+        f'Shall I keep {keep}?"',
         *asks,
     ])  # fmt: skip
 
