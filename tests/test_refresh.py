@@ -773,7 +773,7 @@ def test_hook_folder_timeout_inside_comparison(repo, monkeypatch, capsys, comman
     assert "comparison is incomplete" in capsys.readouterr().out
 
 
-def editable_build(repo, monkeypatch, *, timeout=True):
+def editable_build(repo, monkeypatch, *, timeout="first"):
     from cairnkit import install_source
 
     with monkeypatch.context() as setup:
@@ -790,7 +790,7 @@ def editable_build(repo, monkeypatch, *, timeout=True):
             calls.append(args)
             if not timeout:
                 return subprocess.CompletedProcess(args, 1, "")
-            if len(calls) == 1:
+            if timeout == "always" or len(calls) == 1:
                 raise subprocess.TimeoutExpired(args, 3)
         return run(args, *rest, **kwargs)
 
@@ -810,14 +810,25 @@ def test_editable_build_timeout_leaves_the_stamp_for_retry(repo, monkeypatch):
 
 @pytest.mark.parametrize("command", ["check", "status"])
 def test_editable_build_timeout_reports_incomplete(repo, monkeypatch, capsys, command):
-    editable_build(repo, monkeypatch)
+    editable_build(repo, monkeypatch, timeout="always")
     capsys.readouterr()
     main([command])
     assert "comparison is incomplete" in capsys.readouterr().out
 
 
+def test_status_reports_a_finished_comparison_after_a_build_retry(repo, monkeypatch, capsys):
+    calls = editable_build(repo, monkeypatch)
+    remove_start_hook(repo)
+    capsys.readouterr()
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert len(calls) == 2
+    assert "memory init --refresh" in out
+    assert "comparison is incomplete" not in out
+
+
 def test_editable_build_without_a_commit_is_checked_once(repo, monkeypatch):
-    calls = editable_build(repo, monkeypatch, timeout=False)
+    calls = editable_build(repo, monkeypatch, timeout=None)
     assert refresh.build_commit() is None
     assert refresh.build_commit() is None
     assert len(calls) == 1
