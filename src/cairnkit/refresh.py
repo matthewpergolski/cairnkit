@@ -472,6 +472,7 @@ def _writes_other_files(
 
 
 def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
+    cuts = git_cuts()
     memdir = _memdir(project, flag)
     if memdir is None:
         print("error: there is no memory here. Run `memory init` first.", file=sys.stderr)
@@ -492,9 +493,10 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(own)
     for path in broken:
         print(markers.broken_message(path, COMMAND))
-    if _unanswered(steps):
+    if git_cuts() != cuts or _unanswered(steps):
         print(f"This is not done. Run `{COMMAND}` again when git answers.")
-    if broken or _unanswered(steps):
+        return 1
+    if broken:
         return 1
     if not dry_run:
         record(project, flag)

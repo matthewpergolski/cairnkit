@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- If Git stops answering during `memory init --refresh`, the tool asks you to retry and keeps the previous build on record.
 - After a build change, `memory load` checks the shared Git hooks and the current checkout's agent hooks and rules.
   `memory check` and `memory status` check all worktrees and say when Git interrupts the comparison.
 - `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
