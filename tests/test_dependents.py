@@ -74,3 +74,49 @@ def test_tidy_only_warns_on_apply(mem, capsys):
     out = run(capsys, "tidy", "--apply", proposal)
     assert "- f-20261001-0003 (stored text, data only): Fees depend on f-20261001-0001." in out
     assert "correct what is no longer true" in out
+
+
+def test_similarity_and_contradiction_need_a_text_reference(mem, capsys):
+    similar = {"rel": "similar_to", "id": OLD}
+    contrary = {"rel": "contradicts", "id": OLD}
+    write_facts(
+        mem,
+        [
+            make_fact(OLD, "Release 1 is out."),
+            make_fact(OTHER, "Release 2 is out.", links=[similar]),
+            make_fact("f-20261001-0003", "Release 1 is delayed.", links=[contrary]),
+            make_fact("f-20261001-0004", f"See {OLD}.", links=[similar]),
+            make_fact("f-20261001-0005", f"Check {OLD}.", links=[contrary]),
+        ],
+    )
+    out = run(capsys, "change", OLD, "--status", "wrong", "--reason", "Delayed")
+    assert OTHER not in out and "0003" not in out
+    assert "0004" in out and "0005" in out
+
+
+def test_long_excerpt_marks_the_cut(mem, capsys):
+    text = "The " + "bank " * 14 + f"did not pay (see {OLD})."
+    write_facts(mem, [make_fact(OLD, "Paid."), make_fact(OTHER, text)])
+    out = run(capsys, "change", OLD, "--status", "wrong", "--reason", "Unpaid")
+    assert f"… (not the whole text; `memory show {OTHER}` shows it)" in out
+
+
+def test_change_checks_each_branch_once(mem, capsys, monkeypatch):
+    reads = []
+
+    def read(root, branch, base, recorded):
+        reads.append(branch)
+        return "open"
+
+    monkeypatch.setattr("cairnkit.paths.default_branch", lambda root: "main")
+    monkeypatch.setattr("cairnkit.paths._read_branch", read)
+    write_facts(
+        mem,
+        [
+            make_fact(OLD, "Paid."),
+            make_fact(OTHER, f"See {OLD}.", scope="short", until_branch_merged="fees"),
+        ],
+    )
+    out = run(capsys, "change", OLD, "--status", "wrong", "--reason", "Unpaid")
+    assert OTHER in out
+    assert reads == ["fees"]
