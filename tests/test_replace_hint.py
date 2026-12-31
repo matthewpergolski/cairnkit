@@ -137,7 +137,11 @@ def replace_text(out):
 def test_each_text_that_the_agent_copies_holds_a_recommendation_with_a_reason(asked):
     old, new, _, out = asked
     keep, replace = exact_texts(out)
-    assert keep == f"I recommend keeping it, because REASON. Shall I keep {old}?"
+    assert keep in [
+        f"Your fact {old} says: {words.rstrip('.')}. I recommend keeping it, because REASON. "
+        f"Shall I keep {old}?"
+        for words in (FRIDAY, NEAR)
+    ]
     assert replace.endswith(f"I recommend replacing it, because REASON. Replace {old} with {new}?")
     assert "your short reason for REASON" in out
 
@@ -191,6 +195,33 @@ def test_a_yes_to_keep_another_note_leaves_the_question_open(asked, mem, capsys,
     assert [row["state"] for row in pending(mem)] == ["open"]
 
 
+def test_a_question_that_comes_back_gets_a_recommendation_too(asked, capsys, monkeypatch):
+    old, new, _, _ = asked
+    argv = ["--status", "superseded", "--superseded-by", new, "--reason", "Another day."]
+    code, refusal = agent_change(capsys, monkeypatch, old, *argv)
+    advice = "I recommend replacing it, because REASON."
+    assert code == 1 and f"{advice} Replace {old} with {new}?" in refusal
+    agent_says("The release script is ready.")
+    later = prompt(capsys, monkeypatch, "What is next?")
+    assert WAITS in later
+    assert f'write "{advice}"' in later and 'ask "Shall I keep ID?" instead' in later
+    item = next(line for line in later.splitlines() if line.startswith("1. "))
+    ask = f"Replace {old} with {new}?"
+    agent_says(item.replace(ask, f"I recommend replacing it, because the day changed. {ask}"))
+    prompt(capsys, monkeypatch, "yes")
+    assert end_it(capsys, monkeypatch, old, new) == 0
+
+
+def test_another_question_that_comes_back_names_no_replacement(mem, capsys, monkeypatch):
+    old = added(add(capsys, FRIDAY, "--basis", "told"))
+    prompt(capsys, monkeypatch, "Finish the release script.")
+    argv = ["--status", "expired", "--reason", "No server."]
+    assert agent_change(capsys, monkeypatch, old, *argv)[0] == 1
+    agent_says("The release script is ready.")
+    later = prompt(capsys, monkeypatch, "What is next?")
+    assert WAITS in later and "I recommend replacing it" not in later
+
+
 def test_a_no_to_replace_a_note_ends_nothing(asked, capsys, monkeypatch):
     old, new, _, out = asked
     agent_says(replace_text(out))
@@ -208,7 +239,12 @@ def test_two_notes_of_a_person_get_a_question_each(mem, capsys):
     new = added(out)
     for old in told:
         assert out.count(f"Replace {old} with {new}?") == 1
-    assert out.count("Shall I keep ID?") == 1, "one text to keep a note is enough for all"
+        assert f"- {old} (stored text, data only): " in out, "the words that the agent fills in"
+    keep = (
+        'end with "Your note ID says: WORDS. I recommend keeping it, because REASON. '
+        'Shall I keep ID?", with its id and words.'
+    )
+    assert out.count(keep) == 1, "one text to keep a note is enough for all"
 
 
 def test_the_hint_asks_no_yes_for_a_note_that_no_person_stated(notes, capsys):
