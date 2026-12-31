@@ -42,9 +42,24 @@ def _install(path: Path, content: bytes, yes: bool) -> str:
     return "update" if exists else "install"
 
 
+def _content() -> bytes:
+    return _stamp(plainfile.read_bytes(Path(__file__).with_name("scrum.md")))
+
+
+def needs_install(tool: str) -> bool:
+    base = skills.skills_dir(tool)
+    if not skills.user_install_path(base):
+        return False
+    try:
+        result = _install(base / "scrum" / "SKILL.md", _content(), False)
+    except OSError:
+        return False
+    return result in ("install", "update")
+
+
 def run_scrum(tool: str | None, yes: bool, *, initializing: bool = False) -> int:
     """An explicit tool may be new. Otherwise install only in detected homes."""
-    content = _stamp(plainfile.read_bytes(Path(__file__).with_name("scrum.md")))
+    content = _content()
     if not yes and not initializing:
         print("Scrum plan only. Add --yes to install.")
     failed = False
