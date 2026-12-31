@@ -1523,15 +1523,20 @@ project has Git worktrees, use the steps below.
 2. Move the project folder and its `.memory` folder to names that no file or folder has.
 3. Only with Git worktrees: in the project folder, run `git worktree repair PATH...`. Name each
    worktree that is inside the project. When none is inside, leave `PATH...` out.
-4. In the project folder, run `memory init`. With a `.memory-path`, use `memory init --path FOLDER`.
+4. In the project folder, run `memory init`. Use `memory init --path FOLDER`, with the new memory
+   folder, in three cases: the project has no Git, it has a `.memory-path`, or `memory init` stops
+   for a choice.
 5. Only with Git worktrees: now run `memory init` in each one, not before step 4.
 6. In each folder, run `memory load`. The first line must name the new memory folder.
 
-Move the memory folder beside the project or beside its old place, under its recorded name or the
-project's name, and the next load finds it by its id and relinks. With another name, or with
-more than one folder that has its id, the tool adopts none, because a copy can be an old
-backup. The load names each folder, and `memory init --path FOLDER` picks one. For a move
-farther away, the load names the old place and asks for `memory init --path NEW_PLACE`.
+A Git project with a recorded id can also find a moved memory by itself. A load searches only when
+the `.memory-path`, the link and the recorded place lead to no memory. The search takes the folder
+with the recorded id beside the project or beside its old place, under its recorded name or the
+project's name, and relinks. With another name, or when more than one folder near has that id, the
+search adopts none, because a copy can be an old backup. The load names each folder, and
+`memory init --path FOLDER` picks one. A project without Git has no recorded id, so there you
+always pick the folder. For a move farther away, the load names the old place and asks for
+`memory init --path NEW_PLACE`.
 
 `memory init` never refuses because of a neighbor. It makes this project's own memory. A
 folder `<name>.memory` with no folder `<name>` is named only when `<name>` is a name that this

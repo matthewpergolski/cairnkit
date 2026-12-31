@@ -1099,7 +1099,13 @@ def lost_note(lost: LostMemory) -> str:
     if lost.worktree:
         parts.append("The README of cairnkit has the steps under `After a rename or a move`.")
     elif names:
-        parts.append(f"Choose one, and run its command in the folder {clean_path(lost.root)}.")
+        inexact = [folder for folder in lost.found if clean_path(folder) != str(folder)]
+        root = clean_path(lost.root)
+        if len(inexact) < len(lost.found):
+            parts.append(f"Choose one, and run its command in the folder {root}.")
+        if inexact:
+            parts.append("A name without a command is not shown exactly. To choose that one, run")
+            parts.append(f"`memory init` in the folder {root}, with `--path` and the exact folder.")
         parts.append("An agent asks the person first.")
     else:
         parts.append("If you moved it, run `memory init --path NEW_PLACE`. To start a new memory")

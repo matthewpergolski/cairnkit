@@ -344,6 +344,21 @@ def test_a_name_that_cannot_be_shown_gets_no_command(repo, stored, tmp_path, cap
     assert commands(run(capsys, "load")[1]) == [str(quoted)]
 
 
+def test_a_name_that_cannot_be_shown_asks_for_the_exact_folder(repo, stored, tmp_path, capsys):
+    odd = stored.rename(tmp_path / "first\npart.memory")
+    out = run(capsys, "load")[1]
+    assert "run its command" not in out
+    exact = f"run `memory init` in the folder {repo}, with `--path` and the exact folder."
+    assert exact in out
+    backup = tmp_path / "backup.memory"
+    shutil.copytree(odd, backup)
+    out = run(capsys, "load")[1]
+    assert commands(out) == [str(backup)]
+    assert "run its command" in out and exact in out
+    assert init(capsys, "--path", str(odd))[0] == 0
+    assert FACT in run(capsys, "load")[1]
+
+
 def test_a_renamed_plain_folder_names_its_memory(tmp_path, monkeypatch, capsys):
     plain = tmp_path / "plain"
     plain.mkdir()

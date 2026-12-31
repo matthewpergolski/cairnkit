@@ -19,14 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Setup and the session rules show the full Python command when `memory` is missing from `PATH`. Outside Windows, they also check for a different program. Only `memory init` checks for a missing uv tool receipt.
 - A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
 
-- When the project of a Git worktree moved, a load in the worktree that does not find its memory says so. It names the folders near that list the worktree and the memories that it finds near. `memory init` there waits until `git worktree repair` ran.
+- When the project of a Git worktree moved to a folder near, and the repo there still lists the worktree, a load in the worktree that does not find its memory says so. It names the folders near that list the worktree and the memories that it finds near. In this case, `memory init` without `--path` waits until `git worktree repair` ran.
 - When a memory is not at its place, the message names the memories that it finds near the project, with the owner and the number of notes. It also looks one level inside an expected folder. It offers a new memory only when it finds none.
 - A project does not use the memory of another worktree when its id is not the recorded one.
 - When the first commits show that `<name>.memory-old` holds the memory of another project, `memory init` and `memory migrate` say so and do not migrate it.
 
 ### Changed
 
-- A project takes a memory that is not at its recorded place only when no other folder near has the same id. With a copy beside it, you choose.
+- When a project searches for its memory by the recorded id, it takes one only when no other folder near has that id. With a copy beside it, you choose.
 - The README has the steps after a rename or a move.
 - The capture guide at session end asks for the ID of any note the new note builds on.
 - `memory check` now explains how to write a setting description when it looks like an assigned secret in a note.
