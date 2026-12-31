@@ -96,3 +96,38 @@ def test_load_names_the_time_limit_when_git_had_no_time_to_run(mem, capsys):
     assert "time limit" in out and "which branches merged" in out
     assert "git did not answer" not in out
     assert "Run `memory load` again" not in out
+
+
+def test_session_start_checks_each_branch_once_for_tidy_and_load(repo, mem, monkeypatch, capsys):
+    from cairnkit.hookrun import session_start
+    from cairnkit.paths import find_project
+
+    git(repo, "switch", "-qc", "topic")
+    git(repo, "commit", "--allow-empty", "-qm", "work")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "--ff-only", "topic")
+    (mem / "config.toml").write_text('auto_tidy = "report"\n')
+    short = {"scope": "short", "until_branch_merged": "topic"}
+    note = make_fact("f-20261001-0001", "The work is ready.", **short)
+    rule = make_fact("f-20261001-0002", "Keep this temporary rule.", kind="rule", **short)
+    write_facts(mem, [note, rule, make_fact("f-20261001-0003", "A lasting fact.")])
+    calls = git_calls(monkeypatch)
+    assert session_start(find_project(repo), None, "claude", {}) == 0
+    out = capsys.readouterr().out
+    assert f"auto-tidy would retire 1: {note['id']}" in out
+    assert "A lasting fact." in out and rule["text"] not in out
+    assert calls.count(["git", "rev-parse", "refs/heads/topic"]) == 1
+
+
+def test_next_step_rechecks_a_branch_after_a_cut(repo):
+    from cairnkit import deadline
+    from cairnkit.paths import DONE, OPEN, branch_reader, shared_branches
+
+    git(repo, "switch", "-qc", "topic")
+    git(repo, "commit", "--allow-empty", "-qm", "work")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "--ff-only", "topic")
+    with shared_branches():
+        with deadline.within(0):
+            assert branch_reader(repo)("topic") == OPEN
+        assert branch_reader(repo)("topic") == DONE
