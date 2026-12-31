@@ -257,8 +257,9 @@ def test_init_announces_user_skills_before_install(repo, tmp_path, monkeypatch, 
         assert word in notices[0]
 
 
+@pytest.mark.parametrize("event", ["session-start", "subagent-start", "lost"])
 def test_init_and_start_give_a_command_only_when_memory_is_missing(
-    repo, tmp_path, capsys, monkeypatch
+    repo, tmp_path, capsys, monkeypatch, event
 ):
     import io
     import shlex
@@ -269,11 +270,20 @@ def test_init_and_start_give_a_command_only_when_memory_is_missing(
     (bin_dir / "git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(bin_dir))
     command = f"{shlex.quote(sys.executable)} -P -m cairnkit"
+    if event == "lost":
+        (repo / "memory-bank").symlink_to(tmp_path / "gone")
+    else:
+        init(capsys, "--no-hooks")
     for count in (1, 0):
-        setup = init(capsys, "--no-hooks")
+        if event == "session-start":
+            assert init(capsys, "--no-hooks").count(command) == count
         monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
-        assert main(["hook", "session-start", "--agent", "generic"]) == 0
+        hook = "session-start" if event == "lost" else event
+        assert main(["hook", hook, "--agent", "claude"]) == 0
         start = capsys.readouterr().out
-        assert setup.count(command) == start.count(command) == count
+        if event != "session-start":
+            start = json.loads(start)["hookSpecificOutput"]["additionalContext"]
+        assert ("memory init --path" if event == "lost" else "Look up:") in start
+        assert start.count(command) == count
         if count:
             (bin_dir / "memory").symlink_to(sys.executable)
