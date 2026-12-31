@@ -14,6 +14,8 @@ cairnkit --version
 This installs `cairnkit` and `memory`. They are the same program. This README uses `memory`.
 
 If the shell does not find the command, run `uv tool update-shell` and open a new terminal.
+If `memory` is missing from `PATH`, setup and the session rules show a command
+that uses the full path to Python. Use it in place of `memory` with the same arguments.
 
 ## Quick start
 
@@ -144,8 +146,11 @@ and restart the client.
 - `memory init` is the one setup step. It makes the memory folder `../demo.memory`
   and the link `memory-bank`, and it adds the link to `.git/info/exclude`, so git
   ignores it. It connects the agent tools that it finds and adds personal git
-  hooks. It sets up Scrum and pstack in the user folders of detected tools.
-  Use `--no-skills` to skip this step. It prints a short result. `--verbose` prints each step.
+  hooks. If it finds no agent tool, both `memory init --dry-run` and `memory init`
+  say so and show how to connect an agent by hand.
+  Both show where setup will put Scrum and pstack before it writes skills.
+  These user folders serve all projects. Use `--no-skills` to skip this step.
+  `memory init` prints a short result. `--verbose` prints each step.
 - `memory add` writes one fact. It prints the new fact id.
 - `memory load` prints what an agent sees at session start.
 - `memory search` finds facts by words or by a question. You do not need quotes
