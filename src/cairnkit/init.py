@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cairnkit import plainfile
 from cairnkit.ignore import exclude, is_tracked, keep_out_of_git
+from cairnkit.migrate_refs import OLD_SUFFIX
 from cairnkit.paths import (
     COPY,
     ENV_DIR,
@@ -20,6 +21,7 @@ from cairnkit.paths import (
     Identity,
     Project,
     beside_line,
+    counted,
     default_memory_dir,
     holds_memory,
     inside_git_folder,
@@ -40,6 +42,7 @@ from cairnkit.paths import (
     tree_env,
     unproven_memories,
     unproven_note,
+    whose_copy,
     write_identity,
 )
 from cairnkit.presets import NONE, apply
@@ -442,7 +445,13 @@ def run_init(
         shown = _links_in_git([checkout for checkout, _, _ in plans])
         say(f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; {shown}).")
     older_note = f"note: {unproven_note(older, start=False)}" if older else None
-    for note in (left_note, older_note, beside_line(project, memdir), owner_line(project, memdir)):
+    copy = project.main_root.parent / f"{project.main_root.name}{OLD_SUFFIX}"
+    whose = whose_copy(project, copy)
+    copy_note = (
+        f"note: {counted(copy)} belongs to {whose}, and it is not used here." if whose else ""
+    )
+    notes = (left_note, older_note, copy_note)
+    for note in (*notes, beside_line(project, memdir), owner_line(project, memdir)):
         if note:
             say(clean_path(note))
     return 0

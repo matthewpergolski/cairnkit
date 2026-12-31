@@ -60,7 +60,15 @@ from cairnkit.migrate_refs import (
     stray_files,
     stub_text,
 )
-from cairnkit.paths import LINK_NAME, Project, inside_git_folder, resolve_memory_dir, run_git
+from cairnkit.paths import (
+    LINK_NAME,
+    Project,
+    counted,
+    inside_git_folder,
+    resolve_memory_dir,
+    run_git,
+    whose_copy,
+)
 from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import find_secrets
 from cairnkit.selection import clean, clean_path, shell_word
@@ -620,7 +628,10 @@ def needs_migration(project: Project) -> bool:
         return True
     holder = root.parent / f"{root.name}{OLD_SUFFIX}"
     return (
-        holder.is_dir() and not (root / LINK_NAME / CANDIDATES).is_file() and _has_content(holder)
+        holder.is_dir()
+        and not (root / LINK_NAME / CANDIDATES).is_file()
+        and _has_content(holder)
+        and whose_copy(project, holder) is None
     )
 
 
@@ -680,6 +691,8 @@ def run_migrate(
 
     real = _has_content(src)
     resume = not real and _has_content(holder)
+    if resume and (whose := whose_copy(project, holder)):
+        return _fail(f"{counted(holder)} belongs to {whose}. There is nothing to migrate")
     if initializing:
         if resume:
             return _fail(

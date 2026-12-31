@@ -14,6 +14,7 @@ The old notes were files in `memory-bank/`. They now live in
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -21,8 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from cairnkit import plainfile
-from cairnkit.paths import LINK_NAME
-from cairnkit.selection import clean
+from cairnkit.paths import LINK_NAME, counted, holds_memory
+from cairnkit.selection import clean, shell_word
 
 # Names in the new layout. A path that starts with one of these is not an old path.
 OLD_SUFFIX = ".memory-old"
@@ -252,13 +253,36 @@ def stray_line(rels: list[str]) -> str | None:
     )
 
 
+def inner_memories(memdir: Path) -> list[Path]:
+    """Whole memories one level inside this one. A move into a folder that exists makes one."""
+    return sorted(f for f in memdir.glob("*.memory") if not f.is_symlink() and holds_memory(f))
+
+
+def inner_lines(memdir: Path) -> list[str]:
+    """One line for each such memory, with the command that takes it out and uses it."""
+    lines = []
+    for inner in inner_memories(memdir):
+        place, move = memdir.parent / inner.name, ""
+        if os.path.lexists(place):
+            place = inner
+        else:
+            move = f"mv {shell_word(inner)} {shell_word(place)} && "
+        lines.append(
+            f"note: {counted(inner)} is a memory inside this one, and no load reads it. If this "
+            f"project needs its notes: `{move}memory init --path {shell_word(place)}`."
+        )
+    return lines
+
+
 def outside_layout(memdir: Path) -> list[Path]:
     """Regular files in the memory folder outside the new layout. Tool state starts with a dot."""
     found: list[Path] = []
+    whole = inner_memories(memdir)
     for child in memdir.iterdir() if memdir.is_dir() else []:
         # A link is no file of this memory, and a walk into one would leave the folder.
-        if not child.name.startswith(".") and not is_new_layout(child.name):
-            found += child.rglob("*") if child.is_dir() and not child.is_symlink() else [child]
+        if child.name.startswith(".") or is_new_layout(child.name) or child in whole:
+            continue
+        found += child.rglob("*") if child.is_dir() and not child.is_symlink() else [child]
     return sorted(
         p
         for p in found
