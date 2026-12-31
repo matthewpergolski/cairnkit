@@ -191,7 +191,7 @@ not include cards. Each card is one file, one JSON object: `board/<id>.json` whi
 
 | Field | Values |
 |---|---|
-| `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. A new card takes six hex digits that no card in `board/` and `board/done/` has, so the short id `c-xxxxxx` names one card. Very rarely, two cards made at the same moment on two dates (at midnight, or in two time zones) share them; then `memory card` asks for more of the id. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
+| `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. A new card takes six hex digits that no card in `board/` and `board/done/` has, so the short id `c-xxxxxx` names one card. Very rarely, two cards made at the same moment on two dates (at midnight, or in two time zones) share them; then the short id takes the open card first, with no question, and `memory card` asks for more of the id when both are open. The full id always names one card. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
 | `title` | At most 12 words and 200 characters, masked and made one line. |
 | `state` | `backlog`, `next`, `doing`, `blocked`, `done`, `dropped`. Only `memory card`, the helper call and the moves of the tool (below) change it. |
 | `rank` | A whole number: the order in `next` and `backlog`. `memory card next ID` gives the card the lowest rank in `next`. |
