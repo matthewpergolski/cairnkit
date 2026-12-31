@@ -61,6 +61,7 @@ from cairnkit.paths import (
     lost_note,
     resolve_memory_dir,
     run_git,
+    shared_branches,
     unverified_pointers,
 )
 from cairnkit.reads import validated_read
@@ -556,6 +557,7 @@ def _lookup_reply(project: Project, flag: str | None, payload: dict) -> str:
     return json.dumps(reply | ({"asked": _lookup_text(facts, hint)} if hint else {}))
 
 
+@shared_branches()
 def session_start(project: Project, flag: str | None, agent: str, payload: dict) -> int:
     with contextlib.suppress(Exception):  # before all else: an old command stops each commit
         githook.heal_wiring(project)

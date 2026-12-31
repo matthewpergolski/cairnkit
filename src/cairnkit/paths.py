@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -1258,7 +1259,33 @@ _SAME_CHANGE_CHECKS = 30
 _SAME_CHANGE_FILES = 100
 
 
+_readers: ContextVar[dict | None] = ContextVar("branch_readers", default=None)
+
+
+@contextlib.contextmanager
+def shared_branches() -> Iterator[None]:
+    if _readers.get() is not None:
+        yield
+        return
+    token = _readers.set({})
+    try:
+        yield
+    finally:
+        _readers.reset(token)
+
+
 def branch_reader(root: Path):
+    readers = _readers.get()
+    # A cut during optional session work must not supply an incomplete answer to the load.
+    key = root, deadline.git_cuts()
+    if readers is None:
+        return _branch_reader(root)
+    if key not in readers:
+        readers[key] = _branch_reader(root)
+    return readers[key]
+
+
+def _branch_reader(root: Path):
     """Return a cached function: (branch, recorded tip) to OPEN, DONE or UNKNOWN.
 
     A false end is worse than a stale note, so each read needs evidence.
