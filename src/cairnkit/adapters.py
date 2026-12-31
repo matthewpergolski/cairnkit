@@ -82,12 +82,22 @@ EXPERIMENTAL = {"antigravity": "Antigravity CLI", "opencode": "OpenCode 1"}
 CODEX_TRUST = "Codex: approve the hooks once with /hooks, because Codex asks for trust itself."
 
 
-def hook_command(event: str, agent: str) -> str:
-    """The command a hook runs. It uses this Python, so PATH does not matter.
+def memory_command() -> str:
+    """Use this Python, so PATH does not matter.
 
     `-P` keeps the session folder off the import path, so a file there cannot stand in for the tool.
     """
-    return f"{shlex.quote(sys.executable)} -P -m cairnkit hook {event} --agent {agent}"
+    return f"{shlex.quote(sys.executable)} -P -m cairnkit"
+
+
+def command_hint() -> str:
+    if shutil.which("memory"):
+        return ""
+    return f"`memory` is not on PATH. Use `{memory_command()}` in its place."
+
+
+def hook_command(event: str, agent: str) -> str:
+    return f"{memory_command()} hook {event} --agent {agent}"
 
 
 class BadConfig(Exception):

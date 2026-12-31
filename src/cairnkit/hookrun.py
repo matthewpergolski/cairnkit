@@ -463,10 +463,13 @@ def _session_text(
     reserve: int = 0,
 ) -> str:
     # Two line ends before the rules, and the one that print adds.
-    room = HOOK_TEXT_LIMIT - reserve - len(RULES_SHORT) - 3
+    rules = RULES_SHORT
+    if hint := adapters.command_hint():
+        rules += "\n" + hint
+    room = HOOK_TEXT_LIMIT - reserve - len(rules) - 3
     own = session if same_process else None
     options = {"update_notice": update_notice, "session": session, "own_helpers_of": own}
-    return fitted_load(project, flag, 600, room, **options) + "\n\n" + RULES_SHORT
+    return fitted_load(project, flag, 600, room, **options) + "\n\n" + rules
 
 
 def _read_note(line: str) -> str:
