@@ -294,9 +294,8 @@ def test_init_and_start_give_a_command_unless_path_has_this_installed_tool(
             receipt.write_text("[tool]\n")
         elif case == "gone":
             installed.unlink()
-        count = int(case != "installed")
         if event == "session-start":
-            assert init(capsys, "--no-hooks").count(command) == count
+            assert init(capsys, "--no-hooks").count(command) == int(case != "installed")
         monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
         hook = "session-start" if event == "lost" else event
         assert main(["hook", hook, "--agent", "claude"]) == 0
@@ -304,4 +303,12 @@ def test_init_and_start_give_a_command_unless_path_has_this_installed_tool(
         if event != "session-start":
             start = json.loads(start)["hookSpecificOutput"]["additionalContext"]
         assert ("memory init --path" if event == "lost" else "Look up:") in start
-        assert start.count(command) == count
+        assert start.count(command) == int(case not in ("temporary", "installed"))
+
+
+def test_windows_only_needs_the_hint_for_a_missing_command(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    for found in (None, "memory.exe"):
+        monkeypatch.setattr(adapters.shutil, "which", lambda name, result=found: result)
+        assert bool(adapters.command_hint()) == (found is None)
+        assert bool(adapters.command_hint(setup=True)) == (found is None)

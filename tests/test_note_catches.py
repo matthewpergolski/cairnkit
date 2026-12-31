@@ -175,9 +175,8 @@ def test_the_advice_never_says_to_delete_a_line(repo, mem, capsys):
     (mem / "notes" / "brief.md").write_text(f"{REAL_LINE}\n")
     old_file(old_copy(repo) / "other.md", "CRON_SECRET=q1w2e3r4t5y6\n")
     _, out = run(capsys, "check")
-    assert out.count("may be a false catch") == 2
-    assert out.count("`--strict` still fails") == 2
-    assert "the line can stay" not in out
+    advice = "If it is a false catch, the line can stay, but `--strict` still fails."
+    assert out.count(advice) == 2
     assert out.count("change it where it is used, then replace the value") == 2
     assert "emove" not in out
 
@@ -187,7 +186,8 @@ def test_migrate_does_not_say_to_delete_a_line(repo, capsys):
     (repo / "memory-bank" / "brief.md").write_text(f"- {REAL_LINE}\n")
     code, out = run(capsys, "migrate", "--yes", "--preset", "none")
     assert code == 0 and TOKEN not in out
-    assert "brief.md:1" in out and "may be a false catch" in out and "Remove these lines" not in out
+    assert "brief.md:1" in out and "If it is a false catch" in out
+    assert "Remove these lines" not in out
 
 
 def test_each_read_of_a_note_masks_a_token_that_punctuation_follows(mem, capsys):
@@ -232,7 +232,7 @@ def test_stop_names_a_secret_that_this_session_wrote_once(mem, capsys, monkeypat
     out = hook(capsys, monkeypatch, "stop")[1]
     assert blocked(out)
     reason = json.loads(out)["reason"]
-    assert "notes/new.md:1" in reason and "may be a false catch" in reason
+    assert "notes/new.md:1" in reason and "If it is a false catch" in reason
     assert "notes/brief.md" not in reason and "q1w2e3r4t5y6" not in reason
     assert not blocked(hook(capsys, monkeypatch, "stop")[1])
 

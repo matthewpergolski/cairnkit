@@ -28,7 +28,7 @@ MOMENTS = (
     "promise or a limit",
     "review finding",
     "purpose and next step",
-    "failure and its fix",
+    "and a failure and its fix",
     "If a note builds on another, include the earlier note's ID.",
     "the reason",
     "the files",

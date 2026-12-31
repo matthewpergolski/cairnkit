@@ -83,6 +83,13 @@ def test_card_list_shows_the_default_board_with_helpers(team, capsys):
     assert capsys.readouterr().out == expected
 
 
+def test_card_list_uses_the_requested_memory(mem, capsys, monkeypatch):
+    monkeypatch.setenv("MEMORY_DIR", str(mem.parent / "missing"))
+    expected = board(capsys, "--path", str(mem))
+    assert main(["card", "list", "--path", str(mem)]) == 0
+    assert capsys.readouterr().out == expected
+
+
 def section(text, heading):
     """The lines of one group, from its heading to the next blank line."""
     lines = text.splitlines()
