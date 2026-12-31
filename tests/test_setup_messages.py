@@ -221,3 +221,69 @@ def test_an_uninstall_names_our_hooks_in_a_tracked_file(found, repo, capsys):
     out = capsys.readouterr().out
     assert f"skip {path}" in out and "may still run" in out
     assert adapters.holds_ours(path)
+
+
+def test_empty_project_previews_the_same_agent_steps_as_init(found, capsys):
+    found[:] = ["generic"]
+    preview = init(capsys, "--dry-run")
+    actual = init(capsys)
+    for out in (preview, actual):
+        assert "No agent tool found here." in out
+        assert "Agents: generic" not in out and "Generic agent setup" not in out
+        assert "memory hooks install --agent generic" in out
+
+
+def test_init_announces_user_skills_before_install(repo, tmp_path, monkeypatch, capsys):
+    from cairnkit import scrum
+
+    home = tmp_path / "tool"
+    home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    notices = []
+    install = scrum.run_scrum
+
+    def check_notice(tool, *args, **kwargs):
+        if tool == "codex":
+            notices.append(line(capsys.readouterr().out, "Codex: "))
+        return install(tool, *args, **kwargs)
+
+    monkeypatch.setattr(scrum, "run_scrum", check_notice)
+    for args in (["--dry-run"], [], ["--no-skills"]):
+        capsys.readouterr()
+        assert main(["init", "--no-hooks", *args]) == 0
+        assert "--no-skills" not in capsys.readouterr().out
+    assert len(notices) == 2 and notices[0] == notices[1]
+    for word in ("Scrum", "pstack", str(home / "skills"), "all projects", "--no-skills"):
+        assert word in notices[0]
+
+
+@pytest.mark.parametrize("event", ["session-start", "subagent-start", "lost"])
+def test_init_and_start_give_a_command_only_when_memory_is_missing(
+    repo, tmp_path, capsys, monkeypatch, event
+):
+    import io
+    import shlex
+    import shutil
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    command = f"{shlex.quote(sys.executable)} -P -m cairnkit"
+    if event == "lost":
+        (repo / "memory-bank").symlink_to(tmp_path / "gone")
+    else:
+        init(capsys, "--no-hooks")
+    for count in (1, 0):
+        if event == "session-start":
+            assert init(capsys, "--no-hooks").count(command) == count
+        monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+        hook = "session-start" if event == "lost" else event
+        assert main(["hook", hook, "--agent", "claude"]) == 0
+        start = capsys.readouterr().out
+        if event != "session-start":
+            start = json.loads(start)["hookSpecificOutput"]["additionalContext"]
+        assert ("memory init --path" if event == "lost" else "Look up:") in start
+        assert start.count(command) == count
+        if count:
+            (bin_dir / "memory").symlink_to(sys.executable)

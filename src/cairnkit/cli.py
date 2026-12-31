@@ -572,7 +572,7 @@ def _open(project, args):
 
 def run(args) -> int:
     # Imported here, not at the top: building the parser (--help, --version) needs none of this.
-    from cairnkit import autotidy, followups, hooks_cmd
+    from cairnkit import adapters, autotidy, followups, hooks_cmd
     from cairnkit import presets as presets_module
     from cairnkit import skills as skills_module
     from cairnkit.autotidy import run_auto
@@ -707,6 +707,7 @@ def run(args) -> int:
                 None,
                 args.path,
                 quiet=not args.verbose and not args.dry_run,
+                initializing=True,
             )
         if code == 0 and args.write_instructions:
             code = write_instructions(
@@ -715,6 +716,8 @@ def run(args) -> int:
         if code == 0 and not args.no_skills:
             memdir, _ = resolve_memory_dir(project, args.path)
             skills_module.setup_on_init(memdir, args.dry_run)
+        if code == 0 and not args.dry_run and (hint := adapters.command_hint()):
+            print(hint)
         return code
     if args.command == "status":
         return run_status(project, args.path)

@@ -13,10 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When no agent tool is present, `memory init --dry-run` now says so just as `memory init` does.
+- When `memory` is missing from `PATH`, setup and the session rules show a command that uses the full path to Python.
 - A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
 
 ### Changed
 
+- `memory init` and its preview name the user folders shared by all projects before skill setup. Use `--no-skills` to skip it.
 - When a new note tells of a change (now, moved, no longer), `memory add` names up to 3 older notes in total, the closest ones of all areas, not only of the same one. It says when to end an old note and when to keep it. This hint ends nothing. An explicit `--supersedes` or an exact repeat can end a note. For a note that a person stated, the agent asks that person, with a recommendation and its reason. The question to replace the note shows the whole text of the new note, and its summary when that differs from the text. Of the old note it shows at most 120 characters or the summary, and it says when that is not the whole text. The question to keep a note shows that note in the same way. The note ends only after a yes. `Shall I keep ID?` is the question when it advises to keep the note, and a yes to it closes a waiting Replace question. A Replace question that comes back later gets a recommendation too.
 
 ## [0.6.1] - 2026-12-29
