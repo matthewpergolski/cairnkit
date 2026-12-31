@@ -728,7 +728,11 @@ def replace_hint(memory: Memory, fact: dict, found: list[dict]) -> str:
     """The text for the agent. It is read after about one save in three, so it stays short."""
     new = fact["id"]
     lines = [f"check: does {new} make one of these older notes untrue?"]
-    lines += [f"- {old['id']} ({DATA_LABEL}): {clean(load_text(old))}" for old in found]
+    for old in found:
+        words = load_text(old)
+        whole = words.strip() == str(old.get("text", "")).strip()
+        part = "" if whole else owner_evidence.part_note(old)
+        lines.append(f"- {old['id']} ({DATA_LABEL}): {clean(words)}{part}")
     lines.append(
         f"End an older note only if {new} replaces it, not if {new} only adds something. If only "
         "a part of it is untrue, first save what still holds with `memory add`. To end it, run: "

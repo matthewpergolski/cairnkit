@@ -1511,10 +1511,33 @@ def join_ids(ids: list[str]) -> str:
     return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
 
 
+def _ask_words(memory: Memory, text) -> str:
+    """Stored words for an ask: masked, on one line, with no double quote."""
+    return clean(mask(str(text or ""), memory.env)).replace('"', "'").rstrip(" .!?")
+
+
+def part_note(state: dict) -> str:
+    """What an ask adds when it does not show the whole text of a fact."""
+    return f" (not the whole text; `memory show {state['id']}` shows it)"
+
+
 def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
-    """A fact's words as an ask shows them: masked, on one line, cut, with no double quote."""
-    text = clean(mask(load_text(state), memory.env)).replace('"', "'").rstrip(" .!?")
-    return text if len(text) <= width else text[: width - 1].rstrip() + "…"
+    """A fact's words as an ask shows them: the whole text when it fits in `width`. Else its
+    summary, or the start of the text, and a note that this is only a part."""
+    text = _ask_words(memory, state.get("text"))
+    if len(text) <= width:
+        return text
+    part = _ask_words(memory, load_text(state))
+    if len(part) > width:
+        part = part[: width - 1].rstrip() + "…"
+    return part + part_note(state)
+
+
+def _own_summary(memory: Memory, state: dict) -> str:
+    """The summary of a fact, or "" when its text already holds those words. A load shows the
+    summary in place of the text, so an ask names a summary that says something else."""
+    summary, text = (_ask_words(memory, words) for words in (load_text(state), state.get("text")))
+    return "" if summary.lower() in text.lower() else summary
 
 
 def says(memory: Memory, state: dict) -> str:
@@ -1530,14 +1553,16 @@ REPLACE_ADVICE = "I recommend replacing it, because REASON"
 def owner_ask(
     memory: Memory, states: list[dict], status: str, reason: str, path=None, new=None
 ) -> str:
-    """What the agent says to the owner (U1): each fact's own words, the new fact's words in full
-    for a Replace, the reason, then the exact question as the last sentence, so the owner never
-    has to look up an id."""
+    """What the agent says to the owner (U1): each fact's own words, for a Replace the whole text
+    of the new fact and its summary, the reason, then the exact question as the last sentence, so
+    the owner never has to look up an id."""
     said = [says(memory, state) for state in states]
     other = memory.fact(new) if status == "superseded" and new else None
     if other:
         words = shown(memory, other, NEW_SHOWN_CHARS)
         said.append(f"The new {other.get('kind', 'fact')} {new} says: {words}.")
+        if summary := _own_summary(memory, other):
+            said.append(f"Its summary says: {summary}.")
     if reason.rstrip(". "):
         said.append(f"{reason.rstrip('. ')}.")
     ids = join_ids([state["id"] for state in states])
