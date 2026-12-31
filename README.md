@@ -940,6 +940,8 @@ names up to 3 checkouts, with up to 5 changed files and the short note of the br
   that description, `## Board` names the card with no title, so the title is said once, in the
   list that a cut drops last. A card that the helper joined by its id keeps its title there.
 
+`memory card list` shows the same board as `memory board` without options.
+
 **Board.** When a card (`memory card`) is open, the load adds `## Board` after `## Live work`:
 the blocked cards, the doing cards (this session's first), the first 2 cards of next, and one line
 with the count of the backlog and of the cards it left out. It has at most 6 lines and about 120

@@ -243,7 +243,8 @@ flowchart TB
 | `memory mcp` | serve read-only project memory over MCP on stdio |
 | `memory load` | print the facts for this session |
 | `memory board` | show what the agent and its helpers work on, what waits and what is left |
-| `memory card` | add a card to the board, or move one |
+| `memory card` | list the board, add a card or move one |
+| `memory card list` | show the default board |
 | `memory card add` | write a new card (default: in next) |
 | `memory card start` | doing now, held by you and this checkout |
 | `memory card next` | first in next, and free |
