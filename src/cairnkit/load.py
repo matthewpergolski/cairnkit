@@ -298,12 +298,12 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     cut = memory.project.is_git and deadline.git_cuts() > cuts
     held = len(other_short) if cut and not branch else 0
     if cut:
+        why = "the load reached its time limit" if deadline.left() <= 0 else "git did not answer"
         unread = "the branch, the changed files" if not branch else "the changed files"
         out.insert(
             1,
-            f"warning: this load is partial: git did not answer, so it could not read {unread} "
-            f"and which branches merged. {held} fact(s) held back. Run `memory load` again when "
-            "git answers.",
+            f"warning: this load is partial: {why}. Checks may be incomplete for {unread}, "
+            f"which branches merged and work in other checkouts. {held} fact(s) held back.",
         )
     hidden = len(bare) + held + len(held_rules)
     hidden += len(short) + len(long) - len(short_shown) - len(long_shown)

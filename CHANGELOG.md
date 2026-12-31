@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
+
 ## [0.6.2] - 2026-12-31
 
 ### Changed
