@@ -17,7 +17,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from cairnkit import __version__, adapters, githook, instructions, markers, plainfile, rules_target
+from cairnkit import (
+    __version__,
+    adapters,
+    githook,
+    install_source,
+    instructions,
+    markers,
+    plainfile,
+    rules_target,
+)
 from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
 from cairnkit.deadline import git_cuts
@@ -54,10 +63,8 @@ def tool_version() -> str:
 
 def build_commit() -> str | None:
     """The commit of the running build. Two dev builds can share one version number."""
-    from cairnkit.install_source import running_commit
-
     try:
-        return running_commit()
+        return install_source.running_commit()
     except Exception:
         return None
 
@@ -93,13 +100,16 @@ def record(project: Project, flag: str | None, block_file: str | None = None) ->
     """Record this tool version as the one that wrote the repo files. Never raises."""
     with contextlib.suppress(Exception):
         memdir = _memdir(project, flag)
-        if memdir is None:
-            return
+        if memdir is not None:
+            _write_stamp(memdir, build_commit(), block_file)
+
+
+def _write_stamp(memdir: Path, commit: str | None, block_file: str | None = None) -> None:
+    with contextlib.suppress(Exception):
         old = read_stamp(memdir)
         blocks = set(old.get("blocks") or [])
         if block_file:
             blocks.add(block_file)
-        commit = build_commit()
         same = old.get("version") == tool_version() and old.get("commit") == commit
         if same and old.get("blocks") == sorted(blocks):
             return  # nothing new: a second run changes nothing
@@ -276,15 +286,14 @@ RETRY_REFRESH = f"This is not done. Run `{COMMAND}` again when git answers."
 
 
 def repo_line(
-    project: Project, flag: str | None, compare: Compare = False, *, cuts: int | None = None
+    project: Project, flag: str | None, compare: Compare = False, *, hook_cut: bool = False
 ) -> str | None:
     """One line when repo files are older than this tool. Never raises.
 
     With `compare`, files from another build of this version count when this build would write
     them differently. Loads compare the current checkout and shared Git hooks.
     """
-    if cuts is None:
-        cuts = git_cuts()
+    cuts = git_cuts()
     try:
         memdir = _memdir(project, flag)
         if memdir is None:
@@ -308,16 +317,21 @@ def repo_line(
         stale_hook = _hook_text_is_old(project) or any(map(_OPEN_LAUNCH.search, texts))
         running = None
         fix = f"Run `{COMMAND}` now. It rewrites them in place."
-        if compare is True and (project.discovery_cut or git_cuts() != cuts):
+        if compare is True and (project.discovery_cut or hook_cut or git_cuts() != cuts):
             return INCOMPLETE
         if version:
             current = not is_behind(version, tool_version()) and not stale_hook
             if compare and current and version == tool_version() and recorded:
+                before = install_source.build_cuts
                 running = build_commit()
+                if install_source.build_cuts != before:
+                    return INCOMPLETE if compare is True else None
             if current and not (running and recorded != running):
                 return None
             if current:
-                if compare == "local" and (project.discovery_cut == "root" or git_cuts() != cuts):
+                if compare == "local" and (
+                    project.discovery_cut == "root" or hook_cut or git_cuts() != cuts
+                ):
                     return None
                 try:
                     if not _writes_other_files(project, flag, memdir, recorded, running, compare):
@@ -337,7 +351,7 @@ def repo_line(
             f"{_origin(version, recorded, running or build_commit())}. {fix}"
         )
     except Exception:
-        return None
+        return INCOMPLETE if compare is True and git_cuts() != cuts else None
 
 
 def _ensure_local_block(project: Project, dry_run: bool) -> list[str]:
@@ -466,7 +480,7 @@ def _writes_other_files(
         project = replace(project, checkouts=[project.root])
     cuts = git_cuts()
     steps, _ = _plan(project, flag, memdir, dry_run=True)
-    if git_cuts() != cuts or _unanswered(steps):
+    if (project.is_git and git_cuts() != cuts) or _unanswered(steps):
         raise RuntimeError(NO_ANSWER)
     differs = _compared[key] = not all(map(_is_plain, steps))
     with contextlib.suppress(OSError):
@@ -502,13 +516,16 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(own)
     for path in broken:
         print(markers.broken_message(path, COMMAND))
-    if git_cuts() != cuts or _unanswered(steps):
+    before = install_source.build_cuts
+    commit = None if dry_run else build_commit()
+    cut = project.is_git and git_cuts() != cuts
+    if cut or _unanswered(steps) or install_source.build_cuts != before:
         print(RETRY_REFRESH)
         return 1
     if broken:
         return 1
     if not dry_run:
-        record(project, flag)
+        _write_stamp(memdir, commit)
     if not steps:
         print("The repo files are current. Nothing to do.")
     return 0

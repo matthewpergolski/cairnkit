@@ -631,7 +631,6 @@ def board_problems(memory: Memory, all_cards: bool = False) -> list[str]:
 def _read_health(
     project: Project, flag: str | None, compare: refresh.Compare, all_cards: bool = False
 ) -> Health:
-    cuts = git_cuts()
     memdir, source = resolve_memory_dir(project, flag)
     health = Health(memdir, source, linked=ensure_all_linked(project, flag))
     health.warnings += _bad_path_file(project)
@@ -658,7 +657,9 @@ def _read_health(
     memory = health.memory = Memory.open(project, flag)
     record_errors, warnings = check_records(memory)
     health.errors += record_errors
+    cuts = git_cuts()
     hooks = githook.hook_state(project)
+    hook_cut = git_cuts() != cuts
     health.warnings += warnings + duplicate_rules(memory) + false_enforcement(memory, hooks)
     health.info += unsure_enforcement(memory)
     health.warnings += board_problems(memory, all_cards)
@@ -704,7 +705,7 @@ def _read_health(
     repo = (
         refresh.gone_python_line(project)
         if hooks.fixable
-        else refresh.repo_line(project, flag, compare, cuts=cuts)
+        else refresh.repo_line(project, flag, compare, hook_cut=hook_cut)
     )
     if repo:
         health.todo.append(repo)

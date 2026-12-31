@@ -159,14 +159,21 @@ def git_env() -> dict[str, str]:
     return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
 
 
-def git(args: list[str], timeout: float = 3.0) -> str | None:
+# An editable build can be unknown while Git in the user's project still answers.
+build_cuts = 0
+
+
+def git(args: list[str], timeout: float = 3.0, *, build: bool = False) -> str | None:
     """Stdout of a git command, or None when it fails.
 
     Empty stdout on exit 0 stays ``""``. A failed command is ``None``.
     """
+    global build_cuts
     refuse_pinned_args(args)
     room = deadline.left()
     if room <= 0 or deadline.git_stuck():
+        if build:
+            build_cuts += 1
         return None
     try:
         done = subprocess.run(
@@ -179,7 +186,9 @@ def git(args: list[str], timeout: float = 3.0) -> str | None:
             env=git_env(),
         )
     except subprocess.TimeoutExpired:
-        if timeout <= room:
+        if build:
+            build_cuts += 1
+        elif timeout <= room:
             deadline.note_git_timeout()
         return None
     except OSError:
@@ -413,7 +422,11 @@ def built_from() -> tuple[Source, str | None] | None:
     if isinstance(folder, dict) and folder.get("editable"):
         path = unquote(urlparse(url).path)
         if path not in _CHECKOUT_HEADS:
-            _CHECKOUT_HEADS[path] = git(["-C", path, "rev-parse", "HEAD"])
+            before = build_cuts
+            head = git(["-C", path, "rev-parse", "HEAD"], build=True)
+            if build_cuts != before:
+                return parse(path, editable=True), None
+            _CHECKOUT_HEADS[path] = head
         return parse(path, editable=True), _CHECKOUT_HEADS[path]
     return None
 
@@ -465,8 +478,9 @@ def _channel_name(source: Source | None) -> str | None:
 
 
 def _running() -> tuple[Source | None, str | None]:
+    before = build_cuts
     source, commit = installed(None)
-    if commit is None:
+    if commit is None and build_cuts == before:
         built = built_from()
         if built and _same_place(built[0], source):
             commit = built[1]

@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- If Git stops answering during worktree discovery or refresh, `memory init --refresh` asks you to retry and keeps the previous build on record.
+- If worktree discovery, hook checks or the build lookup time out, `memory init --refresh` keeps the previous build on record.
+- Plain folders can refresh without Git. A slow Git history search no longer hides a refresh notice.
 - After a build change, `memory load` checks the shared Git hooks and the current checkout's agent hooks and rules.
   `memory check` and `memory status` report an incomplete search or comparison across worktrees.
 - `memory load` spends less time checking notes from other branches and says when it reaches its time limit.

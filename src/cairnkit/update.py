@@ -545,9 +545,11 @@ def _say_changes(bar: Progress, source, old: str | None, new: str | None) -> Non
 
 def run_status(project, flag: str | None) -> int:
     """The version, the source, and one line for each update that is due."""
+    from cairnkit import refresh
     from cairnkit.check import read_health
     from cairnkit.docs_cmd import status_line as docs_status_line
 
+    before = src.build_cuts
     source, _ = src.installed(None)
     build = src.running_build()
     print(f"memory {src.current_version()}{src.ref_tag(build.commit)}")
@@ -560,6 +562,8 @@ def run_status(project, flag: str | None) -> int:
     for line in src.pending_change_lines():
         print(src.without_userinfo(line))
     health = read_health(project, flag, compare=True)
+    if src.build_cuts != before and refresh.INCOMPLETE not in health.todo:
+        health.todo.append(refresh.INCOMPLETE)
     for line in [
         *health.linked,
         health.answer(),

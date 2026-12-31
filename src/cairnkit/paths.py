@@ -201,7 +201,7 @@ def git_names(listed: str | None) -> list[str]:
 def find_project(cwd: Path | None = None) -> Project:
     cuts = deadline.git_cuts()
     project = _discover(Path(cwd or Path.cwd()).absolute(), cuts)
-    if deadline.git_cuts() != cuts and not project.discovery_cut:
+    if project.is_git and deadline.git_cuts() != cuts and not project.discovery_cut:
         project.discovery_cut = "root"
     return project
 

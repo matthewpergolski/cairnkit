@@ -219,11 +219,14 @@ shared Git hooks if Git cannot list the other worktrees in time. If the root
 lookup or local comparison times out, the load saves no answer and tries
 again next time. An invalid hook configuration still gives a warning.
 
-`memory check` and `memory status` need the full worktree list. If the search
-or comparison times out, they save no answer and ask you to retry.
-If Git stops answering during discovery or refresh, `memory init --refresh`
-exits with code 1 and keeps the previous build on record. Run it again when
-Git answers. Files already updated stay in place.
+`memory check` and `memory status` need the full worktree list. They report
+an incomplete comparison if discovery, the hook or build lookup, or the
+comparison times out. A slow history search does not hide a refresh notice.
+
+If Git times out during discovery or refresh, including the commit lookup
+for an editable install, `memory init --refresh` exits with code 1. It keeps
+the previous build on record. Run it again when Git answers. Files already
+updated stay in place. A plain folder needs no Git repository.
 
 A release that changes these files raises the version in `__init__.py`.
 `pyproject.toml` reads that file. A test checks that, and that

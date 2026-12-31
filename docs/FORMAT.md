@@ -1003,8 +1003,9 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   If Git cannot list all worktrees in time, a load can still compare the
   current checkout and shared Git hooks. If the root lookup or the local
   comparison times out, the load skips the refresh notice and saves no answer.
-  `memory check` and `memory status` need the full list. If discovery or
-  comparison times out, they save no answer and ask you to retry.
+  `memory check` and `memory status` need the full list. They ask you to retry
+  if discovery, the hook or build lookup, or the comparison times out.
+  A timeout in the separate history search does not affect this comparison.
   Other comparison errors show the line and save no answer.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
