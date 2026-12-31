@@ -29,6 +29,7 @@ MOMENTS = (
     "review finding",
     "purpose and next step",
     "failure and its fix",
+    "If a note builds on another, include the earlier note's ID.",
     "the reason",
     "the files",
     # About 9 of 33 facts in a real run restated git, such as "Branch X holds one commit".
@@ -349,7 +350,9 @@ def test_the_rules_block_holds_the_guide_and_says_what_a_check_line_may_allow():
 def test_memory_instructions_prints_the_guide(mem, capsys):
     capsys.readouterr()
     assert main(["instructions"]) == 0
-    assert CAPTURE_GUIDE in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert CAPTURE_GUIDE in out
+    assert out.count("If a note builds on another") == 1
 
 
 def test_memory_add_needs_only_the_text(mem, capsys):
