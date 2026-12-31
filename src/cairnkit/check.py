@@ -259,7 +259,8 @@ class NoteCatch:
         if self.names == ["assigned secret"] and self.places[0].startswith("notes/"):
             advice = (
                 "If it is a secret, change it where it was issued and remove it from this note. "
-                "If it is only text, put the name alone on one line and the sentence on the next."
+                "If it only describes a setting, put the name alone on one line and the "
+                "sentence on the next."
             )
         else:
             advice = (
