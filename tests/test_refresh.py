@@ -515,3 +515,74 @@ def test_a_refresh_with_no_answer_from_git_is_not_done(repo, tmp_path, monkeypat
     assert main(["init", "--refresh"]) == 0
     assert stamp(repo)["commit"] == NEW_BUILD
     assert not (repo / name).exists() or (repo / name).read_text() != OLD_BLOCK
+
+
+def remove_start_hook(checkout):
+    path = checkout / adapters.ADAPTERS["claude"].rel
+    data = json.loads(path.read_text())
+    del data["hooks"]["SessionStart"]
+    path.write_text(json.dumps(data))
+
+
+def test_load_compares_hooks_only_in_its_checkout(repo, monkeypatch, capsys):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    seen = []
+    tracked = adapters.is_tracked
+
+    def count(project, rel, checkout=None):
+        seen.append(checkout)
+        return tracked(project, rel, checkout)
+
+    monkeypatch.setattr(adapters, "is_tracked", count)
+    text = load_text(capsys)
+    assert repo in seen and other not in seen
+    assert "memory init --refresh" not in text
+
+
+def test_load_warns_only_in_the_checkout_with_old_hooks(repo, monkeypatch, capsys):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    main(["check"])
+    assert "memory init --refresh" in capsys.readouterr().out
+    assert "memory init --refresh" not in load_text(capsys)
+    monkeypatch.chdir(other)
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+
+
+def test_check_compares_all_hooks_after_a_cached_load(repo, monkeypatch, capsys):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    assert "memory init --refresh" not in load_text(capsys)
+    remove_start_hook(other)
+    new_process(monkeypatch)
+    main(["check"])
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("other_change", [False, True])
+def test_load_retries_a_cut_hook_comparison(repo, monkeypatch, capsys, other_change):
+    from cairnkit import deadline, ignore
+
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    if other_change:
+        new_hook_text(monkeypatch)
+    run_git = ignore.run_git
+    plans = counted_plans(monkeypatch)
+
+    def cut(checkout, *args, **kwargs):
+        if args == ("ls-files", "--", adapters.ADAPTERS["claude"].rel):
+            deadline.note_git_cut()
+            return None
+        return run_git(checkout, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ignore, "run_git", cut)
+        assert "memory init --refresh" not in load_text(capsys)
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+    assert len(plans) == 2
