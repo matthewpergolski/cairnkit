@@ -1056,6 +1056,10 @@ So is an active rule fact that `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`
 already says in the same words. So is a line with a secret shape in `notes/`, `branches/`, the `.memory-old` copy or `proposals/`,
 and a fact that holds a plain word from a `.env` file. One distinct line is one warning, at the note,
 and the warning names its copies. In these files, one plain word under a label or from a `.env` file
-is a `note:` line, with no exit code. A worklist row is read by its strings, not its JSON. `--strict` makes each warning an error. A value in git history or in
+is a `note:` line, with no exit code. A worklist row is read by its strings, not its JSON.
+`--strict` makes each warning an error. If a note in `notes/` triggers only the `assigned secret`
+warning, change any real secret where it was issued and remove it from the note. If the line
+only describes a setting, put the name alone on one line and the sentence on the next.
+A value in git history or in
 Claude Code's own memory is a note and sets no exit code, because this tool does not change
 either one.

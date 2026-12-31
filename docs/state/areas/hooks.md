@@ -21,7 +21,7 @@ diagramLinks: {}
 
 | Module | Imports from other areas |
 |---|---|
-| `adapters` | core |
+| `adapters` | setup, core |
 | `githook` | load, core |
 | `helpers` | load, trust, core |
 | `hookrun` | docs, guards, load, facts, tidy, board, rules, trust, setup, core |

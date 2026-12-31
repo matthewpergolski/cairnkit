@@ -14,8 +14,11 @@ cairnkit --version
 This installs `cairnkit` and `memory`. They are the same program. This README uses `memory`.
 
 If the shell does not find the command, run `uv tool update-shell` and open a new terminal.
-If `memory` is missing from `PATH`, setup and the session rules show a command
-that uses the full path to Python. Use it in place of `memory` with the same arguments.
+Setup and the session rules show the full Python command if `memory` is missing from
+`PATH`. Use it in place of `memory` with the same arguments. Outside Windows, they
+also show it if `memory` points to a different program. Only `memory init` checks
+for a uv tool receipt and shows the command if it is missing, as with `uv run`.
+On Windows, only a missing command triggers the hint.
 
 ## Quick start
 
@@ -940,6 +943,9 @@ names up to 3 checkouts, with up to 5 changed files and the short note of the br
   that description, `## Board` names the card with no title, so the title is said once, in the
   list that a cut drops last. A card that the helper joined by its id keeps its title there.
 
+`memory card list` shows the default board. Both `memory card list` and `memory board`
+accept `--path DIR` to select the memory folder.
+
 **Board.** When a card (`memory card`) is open, the load adds `## Board` after `## Live work`:
 the blocked cards, the doing cards (this session's first), the first 2 cards of next, and one line
 with the count of the backlog and of the cards it left out. It has at most 6 lines and about 120
@@ -1641,7 +1647,8 @@ no fact followed:
   limit, a preference, a reason or a review. Each new statement blocks once, also after an answer of
   "nothing". The detector is in `signals.py`.
 
-The block gives the test, the moments and the `memory add` line, in 87 words. It says that a
+The block gives the test, the moments and the `memory add` line, in 86 words.
+If a note builds on another, the guide asks for the earlier note’s ID. It says that a
 commit, a branch or the diff is no fact, because git holds them. `memory instructions` holds the
 same guide. The memory folder is outside the work, so an edit of a note there does not block. When a
 check blocks, it names the notes under `notes/` and `branches/` that changed since the last check
@@ -1722,6 +1729,9 @@ worktree raises it.
 
 **One answer.** `memory status`, `memory check` and `memory load` print the same answer line, and
 stop blocks on what `--strict` fails, except a line in a note that this session did not write. A healthy load prints no answer, so it spends no words.
+If a note, story, old copy or proposal triggers a secret warning, `--strict` fails even
+for a false alarm. In that case the line can stay. A plain word reported only as a
+note does not fail the check.
 `memory check: ok` means that nothing is open. Work outside the facts prints as `to do`. The answer
 line counts it. Each item follows on its own `to do:` line, which names the item and the command
 that ends it. `memory check` and the session start count the same items. A to-do exits 0, also with
