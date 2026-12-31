@@ -563,26 +563,51 @@ def test_check_compares_all_hooks_after_a_cached_load(repo, monkeypatch, capsys)
     assert "memory init --refresh" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("other_change", [False, True])
-def test_load_retries_a_cut_hook_comparison(repo, monkeypatch, capsys, other_change):
+def cut_tracking_check(monkeypatch, rel):
     from cairnkit import deadline, ignore
 
-    files_from_another_build(monkeypatch)
-    remove_start_hook(repo)
-    if other_change:
-        new_hook_text(monkeypatch)
     run_git = ignore.run_git
-    plans = counted_plans(monkeypatch)
 
     def cut(checkout, *args, **kwargs):
-        if args == ("ls-files", "--", adapters.ADAPTERS["claude"].rel):
+        if args == ("ls-files", "--", rel):
             deadline.note_git_cut()
             return None
         return run_git(checkout, *args, **kwargs)
 
+    monkeypatch.setattr(ignore, "run_git", cut)
+
+
+@pytest.mark.parametrize("other_change", [False, True])
+def test_load_retries_a_cut_hook_comparison(repo, monkeypatch, capsys, other_change):
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    if other_change:
+        new_hook_text(monkeypatch)
+    plans = counted_plans(monkeypatch)
     with monkeypatch.context() as patch:
-        patch.setattr(ignore, "run_git", cut)
+        cut_tracking_check(patch, adapters.ADAPTERS["claude"].rel)
         assert "memory init --refresh" not in load_text(capsys)
     new_process(monkeypatch)
     assert "memory init --refresh" in load_text(capsys)
     assert len(plans) == 2
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+@pytest.mark.parametrize("rel", [adapters.ADAPTERS["claude"].rel, "CLAUDE.local.md"])
+def test_full_comparison_reports_a_cut(repo, monkeypatch, capsys, command, rel):
+    files_from_another_build(monkeypatch)
+    if rel == "CLAUDE.local.md":
+        (repo / rel).write_text(OLD_BLOCK)
+    else:
+        remove_start_hook(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut_tracking_check(patch, rel)
+        main([command])
+    out = capsys.readouterr().out
+    assert "memory check: ok" not in out
+    assert out.count("Git did not answer in time") == 1
+    assert "comparison is incomplete" in out and "Run this command again" in out
+    new_process(monkeypatch)
+    main([command])
+    assert "memory init --refresh" in capsys.readouterr().out
