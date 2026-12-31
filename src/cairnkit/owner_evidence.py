@@ -1517,17 +1517,23 @@ def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
     return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
+def says(memory: Memory, state: dict) -> str:
+    """The first sentence of an ask: whose fact it is, its id and its words."""
+    whose = "Your" if person_said(state) else "The"
+    return f"{whose} {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
+
+
+# The agent writes its reason for REASON, before the question that replaces a fact.
+REPLACE_ADVICE = "I recommend replacing it, because REASON"
+
+
 def owner_ask(
     memory: Memory, states: list[dict], status: str, reason: str, path=None, new=None
 ) -> str:
     """What the agent says to the owner (U1): each fact's own words, the new fact's words in full
     for a Replace, the reason, then the exact question as the last sentence, so the owner never
     has to look up an id."""
-    said = [
-        f"{'Your' if person_said(state) else 'The'} {state.get('kind', 'fact')} {state['id']} "
-        f"says: {shown(memory, state)}."
-        for state in states
-    ]
+    said = [says(memory, state) for state in states]
     other = memory.fact(new) if status == "superseded" and new else None
     if other:
         words = shown(memory, other, NEW_SHOWN_CHARS)
@@ -1700,7 +1706,8 @@ def gate(
     verdict = names_ids(memory, ids, status, path=path, new=named)
     if verdict.bound:
         return Gate(tuple(told), verdict)
-    ask = owner_ask(memory, told, status, "REASON", path=path, new=new)
+    reason = REPLACE_ADVICE if status == "superseded" else "REASON"
+    ask = owner_ask(memory, told, status, reason, path=path, new=new)
     typed = typed_form(status, ids, path=path, new=new)
     refusal = (
         f"{why}, so an agent may {ACTIONS[status].verb} only on the "

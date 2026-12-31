@@ -59,6 +59,10 @@ SHOW = (
     "as one item of the numbered list that ends your reply, with your own asks if you have any, "
     "and show the owner each one:"
 )
+RECOMMEND = (
+    f'Before each "Replace", write "{owner_evidence.REPLACE_ADVICE}." with your short reason. If '
+    'you recommend keeping the fact, ask "Shall I keep ID?" instead.'
+)
 RUN = "memory: the owner approved {n} pending change(s). Run each now:"
 
 
@@ -357,5 +361,6 @@ def at_prompt(
         items = [
             f"{n}. {line(memory, row)}{_typed_hint(row, reader)}" for n, row in enumerate(shown, 1)
         ]
-        lines.append("\n".join([SHOW.format(n=len(shown)), *items]))
+        advice = [RECOMMEND] if any(row["status"] == "superseded" for row in shown) else []
+        lines.append("\n".join([SHOW.format(n=len(shown)), *items, *advice]))
     return lines

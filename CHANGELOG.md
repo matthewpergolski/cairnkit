@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- When a new note tells of a change (now, moved, no longer), `memory add` names the 3 closest older notes in every area, not only in the same one. It says when to end an old note and when to keep it. It ends nothing. For a note that a person stated, the agent asks that person: the question shows both notes and a recommendation with its reason. The note ends only after a yes. `Shall I keep ID?` is the question when it advises to keep the note, and a yes to it closes a waiting Replace question.
+- When a new note tells of a change (now, moved, no longer), `memory add` names the 3 closest older notes in every area, not only in the same one. It says when to end an old note and when to keep it. It ends nothing. For a note that a person stated, the agent asks that person, with a recommendation and its reason. The question to replace the note shows both notes. The question to keep it shows that note. The note ends only after a yes. `Shall I keep ID?` is the question when it advises to keep the note, and a yes to it closes a waiting Replace question. A Replace question that comes back later gets a recommendation too.
 
 ## [0.6.1] - 2026-12-29
 
