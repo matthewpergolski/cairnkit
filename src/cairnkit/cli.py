@@ -707,6 +707,7 @@ def run(args) -> int:
                 None,
                 args.path,
                 quiet=not args.verbose and not args.dry_run,
+                initializing=True,
             )
         if code == 0 and args.write_instructions:
             code = write_instructions(
