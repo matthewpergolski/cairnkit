@@ -1000,7 +1000,7 @@ nothing, and a yes to the agent's recommendations ends no fact. A promotion need
 "replace ID" when the new fact is the owner's own words; `memory change` and `tidy --apply` need
 "replace ID with NEW". The owner's words that confirm the new fact alone end no rule: they prove the
 new text, not which old rule ends. Each Replace question shows the new fact's whole text, and its
-summary when that says something else. When it shows only a part of the old fact, it says so.
+summary when that differs from the text. When it shows only a part of the old fact, it says so.
 Otherwise `memory add --supersedes` writes the new fact beside the old one, linked, leaves the old
 one active, and prints the Replace question. After the yes, the new fact binds: when it is data, the
 change writes a told copy of it with the approval as `owner_words`, and the copy replaces both, so

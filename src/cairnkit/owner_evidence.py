@@ -1534,10 +1534,14 @@ def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
 
 
 def _own_summary(memory: Memory, state: dict) -> str:
-    """The summary of a fact, or "" when its text already holds those words. A load shows the
-    summary in place of the text, so an ask names a summary that says something else."""
-    summary, text = (_ask_words(memory, words) for words in (load_text(state), state.get("text")))
-    return "" if summary.lower() in text.lower() else summary
+    """The summary of a fact, or "" when it is the whole text, apart from capitals, spaces and the
+    last full stop. A load shows the summary in place of the text, and a part of a text can say
+    the opposite of the text, so an ask names each other summary."""
+    summary, text = (
+        " ".join(str(words).split()).lower().removesuffix(".").rstrip()
+        for words in (load_text(state), state.get("text", ""))
+    )
+    return "" if summary == text else _ask_words(memory, load_text(state))
 
 
 def says(memory: Memory, state: dict) -> str:
