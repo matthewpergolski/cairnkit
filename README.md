@@ -14,8 +14,9 @@ cairnkit --version
 This installs `cairnkit` and `memory`. They are the same program. This README uses `memory`.
 
 If the shell does not find the command, run `uv tool update-shell` and open a new terminal.
-If `memory` is missing from `PATH`, setup and the session rules show a command
-that uses the full path to Python. Use it in place of `memory` with the same arguments.
+Setup and the session rules show the full Python command if `memory` is missing from
+`PATH` or points elsewhere. They also show it without a uv tool receipt, as with
+`uv run`. Use it in place of `memory` with the same arguments.
 
 ## Quick start
 

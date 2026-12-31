@@ -91,9 +91,17 @@ def memory_command() -> str:
 
 
 def command_hint() -> str:
-    if shutil.which("memory"):
-        return ""
-    return f"`memory` is not on PATH. Use `{memory_command()}` in its place."
+    found = shutil.which("memory")
+    if not found:
+        return f"`memory` is not on PATH. Use `{memory_command()}` in its place."
+
+    from cairnkit import install_source
+
+    tool = install_source.tool_env()
+    with contextlib.suppress(OSError):
+        if (tool / install_source.RECEIPT).is_file() and (tool / "bin" / "memory").samefile(found):
+            return ""
+    return f"`memory` on PATH may be temporary or another tool. Use `{memory_command()}` instead."
 
 
 def hook_command(event: str, agent: str) -> str:
