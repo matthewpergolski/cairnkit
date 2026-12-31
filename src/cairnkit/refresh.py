@@ -271,12 +271,20 @@ def changed_line(project: Project) -> str | None:
     )
 
 
-def repo_line(project: Project, flag: str | None, compare: Compare = False) -> str | None:
+INCOMPLETE = "Git did not answer in time. The comparison is incomplete. Run this command again."
+RETRY_REFRESH = f"This is not done. Run `{COMMAND}` again when git answers."
+
+
+def repo_line(
+    project: Project, flag: str | None, compare: Compare = False, *, cuts: int | None = None
+) -> str | None:
     """One line when repo files are older than this tool. Never raises.
 
     With `compare`, files from another build of this version count when this build would write
     them differently. Loads compare the current checkout and shared Git hooks.
     """
+    if cuts is None:
+        cuts = git_cuts()
     try:
         memdir = _memdir(project, flag)
         if memdir is None:
@@ -300,6 +308,8 @@ def repo_line(project: Project, flag: str | None, compare: Compare = False) -> s
         stale_hook = _hook_text_is_old(project) or any(map(_OPEN_LAUNCH.search, texts))
         running = None
         fix = f"Run `{COMMAND}` now. It rewrites them in place."
+        if compare is True and (project.discovery_cut or git_cuts() != cuts):
+            return INCOMPLETE
         if version:
             current = not is_behind(version, tool_version()) and not stale_hook
             if compare and current and version == tool_version() and recorded:
@@ -307,18 +317,14 @@ def repo_line(project: Project, flag: str | None, compare: Compare = False) -> s
             if current and not (running and recorded != running):
                 return None
             if current:
-                cuts = git_cuts()
+                if compare == "local" and (project.discovery_cut == "root" or git_cuts() != cuts):
+                    return None
                 try:
                     if not _writes_other_files(project, flag, memdir, recorded, running, compare):
                         return None
                 except Exception:
                     if git_cuts() != cuts:
-                        if compare == "local":
-                            return None
-                        return (
-                            "Git did not answer in time. The comparison is incomplete. "
-                            "Run this command again."
-                        )
+                        return INCOMPLETE if compare is True else None
                     # A refresh fails for the same reason, so the line must not ask for one.
                     fix = (
                         f"The tool could not compare the files. `{COMMAND} --dry-run` shows why. "
@@ -472,6 +478,9 @@ def _writes_other_files(
 
 
 def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
+    if project.discovery_cut:
+        print(RETRY_REFRESH)
+        return 1
     cuts = git_cuts()
     memdir = _memdir(project, flag)
     if memdir is None:
@@ -494,7 +503,7 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
     for path in broken:
         print(markers.broken_message(path, COMMAND))
     if git_cuts() != cuts or _unanswered(steps):
-        print(f"This is not done. Run `{COMMAND}` again when git answers.")
+        print(RETRY_REFRESH)
         return 1
     if broken:
         return 1

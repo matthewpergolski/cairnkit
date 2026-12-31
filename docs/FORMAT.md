@@ -1000,9 +1000,11 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   compare with another build of the same version (`key`: the repo, the memory
   folder, the recorded commit, the running commit, the guard patterns and
   the scope of the comparison; `differs`). A different key compares again.
-  If Git does not answer in time, the tool saves no answer. A load skips the
-  refresh notice. `memory check` and `memory status` report an incomplete
-  comparison and ask you to run the command again.
+  If Git cannot list all worktrees in time, a load can still compare the
+  current checkout and shared Git hooks. If the root lookup or the local
+  comparison times out, the load skips the refresh notice and saves no answer.
+  `memory check` and `memory status` need the full list. If discovery or
+  comparison times out, they save no answer and ask you to retry.
   Other comparison errors show the line and save no answer.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.

@@ -26,6 +26,7 @@ from cairnkit import (
 )
 from cairnkit.clock import now
 from cairnkit.config import config_problems, secrets_in_config
+from cairnkit.deadline import git_cuts
 from cairnkit.ignore import keep_out_of_git
 from cairnkit.init import ensure_all_linked
 from cairnkit.memory import Memory, MemoryMissing, MemoryTracked, listed
@@ -630,6 +631,7 @@ def board_problems(memory: Memory, all_cards: bool = False) -> list[str]:
 def _read_health(
     project: Project, flag: str | None, compare: refresh.Compare, all_cards: bool = False
 ) -> Health:
+    cuts = git_cuts()
     memdir, source = resolve_memory_dir(project, flag)
     health = Health(memdir, source, linked=ensure_all_linked(project, flag))
     health.warnings += _bad_path_file(project)
@@ -702,7 +704,7 @@ def _read_health(
     repo = (
         refresh.gone_python_line(project)
         if hooks.fixable
-        else refresh.repo_line(project, flag, compare)
+        else refresh.repo_line(project, flag, compare, cuts=cuts)
     )
     if repo:
         health.todo.append(repo)

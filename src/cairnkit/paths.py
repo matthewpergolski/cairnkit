@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from cairnkit import deadline, plainfile
 from cairnkit.selection import clean_path, shell_word
@@ -48,6 +48,7 @@ class Project:
     common_dir: Path | None = None
     home: Path | None = None
     bare: bool = False
+    discovery_cut: Literal["root", "worktrees"] | None = None
 
     def __post_init__(self) -> None:
         self.home = self.home or self.main_root
@@ -198,8 +199,14 @@ def git_names(listed: str | None) -> list[str]:
 
 
 def find_project(cwd: Path | None = None) -> Project:
-    cwd = Path(cwd or Path.cwd()).absolute()
     cuts = deadline.git_cuts()
+    project = _discover(Path(cwd or Path.cwd()).absolute(), cuts)
+    if deadline.git_cuts() != cuts and not project.discovery_cut:
+        project.discovery_cut = "root"
+    return project
+
+
+def _discover(cwd: Path, cuts: int) -> Project:
     top = run_git(cwd, "rev-parse", "--show-toplevel")
     if top is None:
         found = _repo_above(cwd) if deadline.git_cuts() > cuts else None
@@ -213,7 +220,10 @@ def find_project(cwd: Path | None = None) -> Project:
     if not shared or first is None:  # no answer in time: the files of git say the same
         found = _repo_above(root)
         if found:
-            return _project_from_files(*found)
+            project = _project_from_files(*found)
+            if shared and deadline.git_cuts() != cuts:
+                project.discovery_cut = "worktrees"
+            return project
     if not shared:
         return Project(root=root, main_root=root, checkouts=[root])
     common = Path(shared)

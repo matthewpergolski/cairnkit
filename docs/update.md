@@ -214,10 +214,16 @@ The stop hook skips this comparison.
 
 The tool keeps the last answer for each checkout in
 `~/.cache/cairnkit/build-compare/`. It compares again if the scope, either
-build or the guard patterns change. If Git does not answer in time, the tool
-saves no answer. A load skips the refresh notice and tries again next time.
-`memory check` and `memory status` say the comparison is incomplete and ask
-you to run the command again. An invalid hook configuration still gives a warning.
+build or the guard patterns change. A load can still compare local files and
+shared Git hooks if Git cannot list the other worktrees in time. If the root
+lookup or local comparison times out, the load saves no answer and tries
+again next time. An invalid hook configuration still gives a warning.
+
+`memory check` and `memory status` need the full worktree list. If the search
+or comparison times out, they save no answer and ask you to retry.
+If Git stops answering during discovery or refresh, `memory init --refresh`
+exits with code 1 and keeps the previous build on record. Run it again when
+Git answers. Files already updated stay in place.
 
 A release that changes these files raises the version in `__init__.py`.
 `pyproject.toml` reads that file. A test checks that, and that
