@@ -257,7 +257,7 @@ class NoteCatch:
         same = f" The same line is in {', '.join(self.places[1:])}." if self.places[1:] else ""
         return (
             f"{self.places[0]}: looks like a secret ({', '.join(self.names)}). This may be a false "
-            "catch, and then the line can stay. If the value is real, change it where it is used, "
+            "catch, but `--strict` still fails. If the value is real, change it where it is used, "
             f"then replace the value in this file.{same}"
         )
 

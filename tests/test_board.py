@@ -83,7 +83,6 @@ def test_card_list_shows_the_default_board_with_helpers(team, capsys):
     assert capsys.readouterr().out == expected
 
 
-
 def section(text, heading):
     """The lines of one group, from its heading to the next blank line."""
     lines = text.splitlines()

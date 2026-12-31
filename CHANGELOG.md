@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A secret warning now says that `--strict` fails even for a false alarm.
 - When no agent tool is present, `memory init --dry-run` now says so just as `memory init` does.
 - Setup and the session rules show the full Python command when `memory` is missing from `PATH`, points elsewhere or has no uv tool receipt.
 - A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
