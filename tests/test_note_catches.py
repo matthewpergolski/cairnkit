@@ -130,9 +130,42 @@ def test_a_value_with_a_mark_in_a_note_fails_strict(mem, capsys, line):
     assert code == 1 and "notes/brief.md:1" in out
 
 
+def test_strict_explains_how_to_write_a_setting_description(mem, capsys):
+    note = mem / "notes" / "brief.md"
+    name = "`SESSION_SECRET`"
+    sentence = '"Ask the site owner for the invite code, then try again."'
+    note.write_text(f"{name}: {sentence}\n")
+    code, out = run(capsys, "check", "--strict")
+    assert code == 1 and "notes/brief.md:1" in out and "assigned secret" in out
+    assert "change it where it was issued and remove it from this note" in out
+    assert "put the name alone on one line and the sentence on the next" in out
+    assert "invite" not in out
+
+    note.write_text(f"{name}\n{sentence}\n")
+    code, out = run(capsys, "check", "--strict")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("separator", [": ", "="])
+def test_strict_still_flags_a_four_word_password(mem, capsys, separator):
+    phrase = "amber birds fly south"
+    (mem / "notes" / "brief.txt").write_text(f'`SESSION_SECRET`{separator}"{phrase}"\n')
+    code, out = run(capsys, "check", "--strict")
+    assert code == 1 and "assigned secret" in out and "amber" not in out
+
+
 def worklist_row(text: str) -> str:
     row = {"type": "candidate", "file": "notes/brief.md", "line": 2, "heading": "", "text": text}
     return json.dumps(row) + "\n"
+
+
+def test_other_warnings_keep_the_original_advice(mem, capsys):
+    (mem / "notes" / "brief.md").write_text(f'API_SECRET="amber birds" {REAL_LINE}\n')
+    (mem / "proposals").mkdir(exist_ok=True)
+    (mem / "proposals" / "items.jsonl").write_text(worklist_row('DB_PASSWORD="green hills"'))
+    code, out = run(capsys, "check", "--strict")
+    assert code == 1 and out.count("may be a false catch") == 2
+    assert "put the name alone" not in out
 
 
 def test_one_line_in_three_places_is_one_problem_at_the_note(repo, mem, capsys):
