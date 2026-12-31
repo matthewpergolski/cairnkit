@@ -19,6 +19,7 @@ from conftest import (
     write_hung_interpreter,
 )
 
+from cairnkit import githook
 from cairnkit.cli import main
 
 
@@ -440,10 +441,21 @@ def test_no_timeout_no_perl_path_fast_push_still_works(repo, mem, capsys, tmp_pa
     (repo / "no-perl-fast.txt").write_text("x\n")
     git(repo, "add", "no-perl-fast.txt")
     git_quiet(repo, "commit", "-q", "-m", "no-perl fast")
-    result, elapsed = push_with_path(repo, str(bin_dir))
+    result, _ = push_with_path(repo, str(bin_dir))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "" and result.stderr == ""
-    assert elapsed < 1.0, f"unbounded fallback stalled for {elapsed:.2f}s"
+    # On a slow machine the start of Python alone takes most of a second. So compare the fallback
+    # with the same program and no shell around it.
+    body = githook.quiet_body("pre-push")
+    assert body in (repo / ".git" / "hooks" / "pre-push").read_text()
+    program = [sys.executable, "-P", "-m", "cairnkit", "hook", "pre-push"]
+    env, took = {**os.environ, "PATH": str(bin_dir)}, []
+    for argv in (program, ["/bin/sh", "-c", body]):
+        began = time.monotonic()
+        subprocess.run(argv, cwd=repo, env=env, capture_output=True, check=True)
+        took.append(time.monotonic() - began)
+    wait = took[1] - took[0]
+    assert wait < 0.5, f"unbounded fallback stalled for {wait:.2f}s"
 
 
 def test_git_events_exit_0_when_the_store_is_locked(repo, mem, capsys):
