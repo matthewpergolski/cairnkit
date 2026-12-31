@@ -7,35 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `memory card list` shows the default board and accepts `--path DIR`.
-- When a note ends, `memory change`, `memory add --supersedes` and `memory tidy --apply` list up to three active notes that name its ID or link to it with `depends_on`, `caused_by` or `related`.
-
-### Fixed
-
-- Except for setting advice in notes, secret warnings explain that a false alarm can stay in the file, but `--strict` still fails.
-- When no agent tool is present, `memory init --dry-run` now says so just as `memory init` does.
-- Setup and the session rules show the full Python command when `memory` is missing from `PATH`. Outside Windows, they also check for a different program. Only `memory init` checks for a missing uv tool receipt.
-- A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
-
-- When the project of a Git worktree moved to a folder near, and the repo there still lists the worktree, a load in the worktree that does not find its memory says so. It names the folders near that list the worktree and the memories that it finds near. In this case, `memory init` without `--path` waits until `git worktree repair` ran.
-- When a memory is not at its place, the message names the memories that it finds near the project, with the owner and the number of notes. It also looks one level inside an expected folder. It offers a new memory only when it finds none.
-- A project does not use the memory of another worktree when its id is not the recorded one.
-- When the first commits show that `<name>.memory-old` holds the memory of another project, `memory init` and `memory migrate` say so and do not migrate it.
+## [0.6.2] - 2026-12-31
 
 ### Changed
 
-- When a project searches for its memory by the recorded id, it takes one only when no other folder near has that id. With a copy beside it, you choose.
-- The README has the steps after a rename or a move.
-- The capture guide at session end asks for the ID of any note the new note builds on.
-- `memory check` now explains how to write a setting description when it looks like an assigned secret in a note.
-- `memory init` and its preview name the user folders shared by all projects before skill setup. Use `--no-skills` to skip it.
-- When a new note tells of a change (now, moved, no longer), `memory add` names up to 3 older notes in total, the closest ones of all areas, not only of the same one. It says when to end an old note and when to keep it. This hint ends nothing. An explicit `--supersedes` or an exact repeat can end a note. For a note that a person stated, the agent asks that person, with a recommendation and its reason. The question to replace the note shows the whole text of the new note, and its summary when that differs from the text. Of the old note it shows at most 120 characters or the summary, and it says when that is not the whole text. The question to keep a note shows that note in the same way. The note ends only after a yes. `Shall I keep ID?` is the question when it advises to keep the note, and a yes to it closes a waiting Replace question. A Replace question that comes back later gets a recommendation too.
+- After a rename or move, `memory load` helps you find your notes if the old path fails.
+  It lists nearby memories with their owners and note counts. It offers a fresh start only if it finds none.
+  See "After a rename or a move" in the README.
+- When a change points to older notes, the agent asks before replacing one you stated.
+  `memory add` suggests up to three matches across all areas. The hint ends no note.
+  If only part of a note changes, the agent gets a reminder to save what still holds.
+  The agent recommends keeping or replacing your note and explains why.
+  You see the full replacement and any distinct summary. The question flags an excerpt of the old note.
+  A yes to "Shall I keep ID?" closes the replacement question and keeps the note.
+- When a note ends, you can see which active notes may depend on it.
+  `memory change`, `memory add --supersedes` and `memory tidy --apply` show up to three that cite its ID
+  or link to it with `depends_on`, `caused_by` or `related`.
+  At session end, the guide asks for the ID of any note the new one builds on.
+- Setup and session messages show the full Python command when `memory` is missing from `PATH`.
+  Outside Windows, they also check for a different program. Only `memory init` checks for a missing uv tool receipt.
+- `memory check` explains what to do when a secret warning is a false alarm.
+  The line can stay, but `--strict` still fails. For a setting in a note, put its name and description on separate lines.
+- `memory init` and its preview name the shared user folders before installing skills.
+  Use `--no-skills` to skip that step. The preview now also tells you when it finds no agent tool.
+- For contributors, `scripts/verify.sh` reports the slowest tests and test files.
+
+### Fixed
+
+- When a search by recorded ID finds several nearby copies, you choose one with `memory init --path FOLDER`.
+  The search checks one level inside an expected folder. It no longer picks a copy for you.
+  A link in another worktree with the wrong memory ID no longer selects that memory.
+- If a nearby repository still lists a disconnected worktree, `memory load` names it when the notes are missing.
+  Run `git worktree repair` before `memory init` without `--path`.
+- `memory init` and `memory migrate` skip a `<name>.memory-old` folder that Git history ties to another project.
+- Agents can create cards with different IDs at the same time without waiting for each other.
+
+### Added
+
+- `memory card list` shows the default board. Use `--path DIR` to select a memory folder.
 
 ## [0.6.1] - 2026-12-29
-
-- Coming from 0.5.1, you also get 0.6.0, such as Thoughts: read its part in the full notes. It is the next section below. The new parts are a recall after an agent reads a file (`thoughts`) or during a task (`proactive_recall`), read-only search over `memory mcp`, and the Antigravity CLI.
 
 ### Fixed
 
@@ -79,6 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The uninstall steps in the README say how to tell the Scrum skill of cairnkit from your own skill with that name. `docs/update.md` says when a refresh is due, and `docs/thoughts.md` says when a note can come again.
 - For contributors: `scripts/verify.sh` runs the tests side by side, 4 at most. Tests marked `alone` run after that, one at a time. The tests find no agent app and no network. `scripts/verify.sh` and `scripts/e2e.sh` remove their temp folders after a pass, and keep them after a failure.
+
+If you update from 0.5.1, you also get the changes in 0.6.0 below.
+These include Thoughts, proactive recall, read-only search with `memory mcp` and the Antigravity CLI.
 
 ## [0.6.0] - 2026-12-28
 
