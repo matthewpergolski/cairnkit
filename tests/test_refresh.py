@@ -611,3 +611,18 @@ def test_full_comparison_reports_a_cut(repo, monkeypatch, capsys, command, rel):
     new_process(monkeypatch)
     main([command])
     assert "memory init --refresh" in capsys.readouterr().out
+
+
+def test_refresh_keeps_the_old_build_after_a_cut_agent_hook_check(repo, monkeypatch, capsys):
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    before = stamp(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut_tracking_check(patch, adapters.ADAPTERS["claude"].rel)
+        assert main(["init", "--refresh"]) == 1
+    assert "This is not done. Run `memory init --refresh` again" in capsys.readouterr().out
+    assert stamp(repo) == before
+    assert "memory init --refresh" in load_text(capsys)
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
