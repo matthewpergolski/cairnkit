@@ -628,7 +628,7 @@ def board_problems(memory: Memory, all_cards: bool = False) -> list[str]:
 
 
 def _read_health(
-    project: Project, flag: str | None, compare: bool, all_cards: bool = False
+    project: Project, flag: str | None, compare: refresh.Compare, all_cards: bool = False
 ) -> Health:
     memdir, source = resolve_memory_dir(project, flag)
     health = Health(memdir, source, linked=ensure_all_linked(project, flag))
@@ -716,7 +716,10 @@ def _read_health(
 
 
 def read_health(
-    project: Project, flag: str | None = None, compare: bool = False, all_cards: bool = False
+    project: Project,
+    flag: str | None = None,
+    compare: refresh.Compare = False,
+    all_cards: bool = False,
 ) -> Health:
     """Compute the answer once. A command never fails on the way to saying what is wrong.
 

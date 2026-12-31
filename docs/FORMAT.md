@@ -690,10 +690,10 @@ dev builds can have one version number, so the refresh line names both builds:
 When `version` is lower than the running tool, the session start prints one
 line that asks for `memory init --refresh`. For the same `version`, when
 `commit` and the running build's commit are both known and differ, the session
-start and `memory status` print it only when the running build would write the
-repo files differently. They read the files to find out and write no repo
-file. The user cache keeps the answer for this repo and these two commits, so
-the compare runs once for each pair. The stop hook does not make this compare. The same line appears when the
+start and `memory load` compare hooks and rules in the current checkout.
+`memory check` and `memory status` compare all checkouts. They print the line
+only when the running build would change a file in that scope. The comparison
+writes no repo file. The stop hook skips it. The same line appears when the
 local `post-merge` hook still holds `# cairnkit:docs-check`, the docs check
 that older builds of the same version wrote. A release that changes a block
 or hook raises the version.
@@ -997,9 +997,10 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   the notice to once per version pair. It holds no user name or password.
 - `build-compare/<16 hex of the repo path>.json`: the last answer of the
   compare with another build of the same version (`key`: the repo, the memory
-  folder, the recorded commit, the running commit and the guard patterns;
-  `differs`). A different key compares again. A compare that fails shows the
-  line and keeps no answer.
+  folder, the recorded commit, the running commit, the guard patterns and
+  the scope of the comparison; `differs`). A different key compares again.
+  An interrupted Git check gives no refresh notice and saves no answer.
+  Other comparison errors show the line and save no answer.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
 - `wheels/update.lock`: the lock that one update holds from the check to the

@@ -13,11 +13,14 @@ import json
 import os
 import re
 import sys
+from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 from cairnkit import __version__, adapters, githook, instructions, markers, plainfile, rules_target
 from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
+from cairnkit.deadline import git_cuts
 from cairnkit.ignore import NO_ANSWER, exclude, tracked_where_it_is
 from cairnkit.paths import Project, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
@@ -40,6 +43,7 @@ _OPEN_LAUNCH = re.compile(
 # 0.3.1 builds on the dev channel wrote this line into post-merge. It printed on each merge.
 OLD_DOCS_CHECK_MARK = "# cairnkit:docs-check"
 COMPARED = "build-compare"
+Compare = bool | Literal["local"]
 # The compare answers of this process. A load runs read_health once for each pass.
 _compared: dict[tuple, bool] = {}
 
@@ -267,11 +271,11 @@ def changed_line(project: Project) -> str | None:
     )
 
 
-def repo_line(project: Project, flag: str | None, compare: bool = False) -> str | None:
+def repo_line(project: Project, flag: str | None, compare: Compare = False) -> str | None:
     """One line when repo files are older than this tool. Never raises.
 
     With `compare`, files from another build of this version count when this build would write
-    them differently. The compare reads each file, so only the session start asks for it.
+    them differently. Loads compare only the current checkout.
     """
     try:
         memdir = _memdir(project, flag)
@@ -303,10 +307,13 @@ def repo_line(project: Project, flag: str | None, compare: bool = False) -> str 
             if current and not (running and recorded != running):
                 return None
             if current:
+                cuts = git_cuts()
                 try:
-                    if not _writes_other_files(project, flag, memdir, recorded, running):
+                    if not _writes_other_files(project, flag, memdir, recorded, running, compare):
                         return None
                 except Exception:
+                    if git_cuts() != cuts:
+                        return None
                     # A refresh fails for the same reason, so the line must not ask for one.
                     fix = (
                         f"The tool could not compare the files. `{COMMAND} --dry-run` shows why. "
@@ -424,7 +431,7 @@ def _unanswered(steps: list[str]) -> bool:
 
 
 def _writes_other_files(
-    project: Project, flag: str | None, memdir: Path, recorded: str, running: str
+    project: Project, flag: str | None, memdir: Path, recorded: str, running: str, compare: Compare
 ) -> bool:
     """True when this build would rewrite a repo file. It writes no repo file. Raises when the
     compare fails, and keeps no answer then.
@@ -435,7 +442,7 @@ def _writes_other_files(
     """
     config = load_config(memdir)
     patterns = json.dumps([config["guard_patterns"], config["guard_identity_patterns"]])
-    key = (str(project.root), str(memdir), recorded, running, patterns)
+    key = (str(project.root), str(memdir), recorded, running, patterns, compare)
     if key in _compared:
         return _compared[key]
     path = cache_dir() / COMPARED / f"{hashlib.sha1(key[0].encode()).hexdigest()[:16]}.json"
@@ -444,8 +451,11 @@ def _writes_other_files(
         if data.get("key") == list(key) and isinstance(data.get("differs"), bool):
             _compared[key] = data["differs"]
             return data["differs"]
+    if compare == "local":
+        project = replace(project, checkouts=[project.root])
+    cuts = git_cuts()
     steps, _ = _plan(project, flag, memdir, dry_run=True)
-    if _unanswered(steps):
+    if git_cuts() != cuts or _unanswered(steps):
         raise RuntimeError(NO_ANSWER)
     differs = _compared[key] = not all(map(_is_plain, steps))
     with contextlib.suppress(OSError):

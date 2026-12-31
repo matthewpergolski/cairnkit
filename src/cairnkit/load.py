@@ -421,7 +421,7 @@ def _run_load(
     from cairnkit import board, live
 
     try:
-        health = read_health(project, flag, compare=True)
+        health = read_health(project, flag, compare="local")
         if health.missing:
             print(health.answer())
             return 0
