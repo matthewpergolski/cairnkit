@@ -1004,9 +1004,21 @@ def setup_on_init(memdir: Path, dry_run: bool) -> None:
         for row in rows():
             if not row.found and not _which(BINARIES[row.tool]):
                 continue
+            need_pstack = pstack and row.state(None, catalog_count()) != "current"
+            target = clean_path(skills_dir(row.tool))
+            plan = f"Scrum in {target}"
+            if need_pstack:
+                if row.tool == "claude":
+                    plan += f" and pstack in {clean_path(tool_home(row.tool) / 'plugins')}"
+                else:
+                    plan = f"Scrum and pstack in {target}"
+            print(
+                f"{row.label}: set up {plan} for all projects. Use --no-skills to skip this.",
+                flush=True,
+            )
             if run_scrum(row.tool, not dry_run, initializing=True):
                 failed = True
-            if not pstack or row.state(None, catalog_count()) == "current":
+            if not need_pstack:
                 continue
             if row.tool == "claude":
                 ok = _install_claude(row, not dry_run)
