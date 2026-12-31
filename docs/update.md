@@ -206,16 +206,19 @@ commit, as `memory --version` does: "come from memory 0.3.1 @6b4bdf0; this is
 
 The line compares version numbers, and it also reads that post-merge block.
 When the record and the running tool both know their commit and the builds
-differ, the session start and `memory load` compare hooks and rules in the
-current checkout. `memory check` and `memory status` compare all checkouts.
+differ, the session start and `memory load` compare agent hooks and rules in
+the current checkout. `memory check` and `memory status` compare those files
+in all checkouts. All four also check the shared Git hooks.
 They ask for a refresh only if the build would change a file they checked.
 The stop hook skips this comparison.
 
 The tool keeps the last answer for each checkout in
 `~/.cache/cairnkit/build-compare/`. It compares again if the scope, either
-build or the guard patterns change. If a Git check gets cut short, the tool
-skips the notice and saves no answer. The next load tries again. An invalid
-hook configuration still gives a warning.
+build or the guard patterns change. If Git does not answer in time, the tool
+saves no answer. A load skips the refresh notice and tries again next time.
+`memory check` and `memory status` say the comparison is incomplete and ask
+you to run the command again. An invalid hook configuration still gives a warning.
+
 A release that changes these files raises the version in `__init__.py`.
 `pyproject.toml` reads that file. A test checks that, and that
 `docs/FORMAT.md` names that same version.

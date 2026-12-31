@@ -690,8 +690,9 @@ dev builds can have one version number, so the refresh line names both builds:
 When `version` is lower than the running tool, the session start prints one
 line that asks for `memory init --refresh`. For the same `version`, when
 `commit` and the running build's commit are both known and differ, the session
-start and `memory load` compare hooks and rules in the current checkout.
-`memory check` and `memory status` compare all checkouts. They print the line
+start and `memory load` compare the current checkout's agent hooks and rules.
+`memory check` and `memory status` compare those files in all checkouts.
+Both comparisons include the shared Git hooks. The tool asks for a refresh
 only when the running build would change a file in that scope. The comparison
 writes no repo file. The stop hook skips it. The same line appears when the
 local `post-merge` hook still holds `# cairnkit:docs-check`, the docs check
@@ -999,7 +1000,9 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   compare with another build of the same version (`key`: the repo, the memory
   folder, the recorded commit, the running commit, the guard patterns and
   the scope of the comparison; `differs`). A different key compares again.
-  An interrupted Git check gives no refresh notice and saves no answer.
+  If Git does not answer in time, the tool saves no answer. A load skips the
+  refresh notice. `memory check` and `memory status` report an incomplete
+  comparison and ask you to run the command again.
   Other comparison errors show the line and save no answer.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.

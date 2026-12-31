@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- After a build change, `memory load` compares hooks and rules only in the current checkout and retries interrupted checks on the next load.
+- After a build change, `memory load` checks the shared Git hooks and the current checkout's agent hooks and rules.
+  `memory check` and `memory status` check all worktrees and say when Git interrupts the comparison.
 - `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
 
 ## [0.6.2] - 2026-12-31

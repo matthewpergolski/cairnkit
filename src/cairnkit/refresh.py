@@ -275,7 +275,7 @@ def repo_line(project: Project, flag: str | None, compare: Compare = False) -> s
     """One line when repo files are older than this tool. Never raises.
 
     With `compare`, files from another build of this version count when this build would write
-    them differently. Loads compare only the current checkout.
+    them differently. Loads compare the current checkout and shared Git hooks.
     """
     try:
         memdir = _memdir(project, flag)
@@ -313,7 +313,12 @@ def repo_line(project: Project, flag: str | None, compare: Compare = False) -> s
                         return None
                 except Exception:
                     if git_cuts() != cuts:
-                        return None
+                        if compare == "local":
+                            return None
+                        return (
+                            "Git did not answer in time. The comparison is incomplete. "
+                            "Run this command again."
+                        )
                     # A refresh fails for the same reason, so the line must not ask for one.
                     fix = (
                         f"The tool could not compare the files. `{COMMAND} --dry-run` shows why. "
