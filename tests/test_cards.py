@@ -438,7 +438,7 @@ def test_two_writers_on_two_cards_and_on_one_card_lose_no_move(repo, mem, capsys
 
 # Another agent stops in the middle of its new card, until it reads a line.
 SLOW_CREATE = """
-import os, sys
+import os, secrets, sys
 from cairnkit import cards
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
@@ -452,11 +452,14 @@ def replace(*args, **kwargs):
     real(*args, **kwargs)
 
 os.replace = replace
+secrets.token_hex = lambda size: "aaaaaa"
 cards.create(memory, "Slow", "next", by="slow")
 """
 
 
-def test_a_new_card_does_not_wait_for_the_new_card_of_another_agent(repo, mem, hooks, capsys):
+@contextlib.contextmanager
+def slow_create(repo):
+    """The block runs while another agent stands still in the write of the card "Slow"."""
     slow = subprocess.Popen(
         [sys.executable, "-c", SLOW_CREATE],
         cwd=repo,
@@ -466,13 +469,28 @@ def test_a_new_card_does_not_wait_for_the_new_card_of_another_agent(repo, mem, h
     )
     try:
         assert slow.stdout.readline() == "writing\n"
-        hooks.call(repo, "toolu_1", description="From a hook")
-        card(capsys, "add", "From a shell")
-        assert {data["title"] for data in stored(mem)} == {"From a hook", "From a shell"}
+        yield
     finally:
         slow.communicate("go\n", timeout=60)
     assert slow.returncode == 0
+
+
+def test_a_new_card_does_not_wait_for_the_new_card_of_another_agent(repo, mem, hooks, capsys):
+    with slow_create(repo):
+        hooks.call(repo, "toolu_1", description="From a hook")
+        card(capsys, "add", "From a shell")
+        assert {data["title"] for data in stored(mem)} == {"From a hook", "From a shell"}
     assert {data["title"] for data in stored(mem)} == {"From a hook", "From a shell", "Slow"}
+
+
+def test_two_new_cards_with_one_id_at_the_same_moment_lose_no_card(repo, mem, monkeypatch):
+    memory = Memory.open(find_project(repo))
+    made = {"Slow"}
+    monkeypatch.setattr("secrets.token_hex", lambda size: "aaaaaa")
+    with slow_create(repo), contextlib.suppress(cards.CardBusy):
+        cards.create(memory, "Second", "next", by="test")
+        made.add("Second")
+    assert {data["title"] for data in stored(mem)} == made, "a card is made and kept, or refused"
 
 
 def test_a_new_card_never_replaces_a_card_that_took_its_id_meanwhile(repo, mem, monkeypatch):

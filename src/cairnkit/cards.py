@@ -414,8 +414,9 @@ def create(
     cards: list[dict] | None = None,
     extra: dict | None = None,
 ) -> dict:
-    """Write a new card. Its hex digits differ from those of each other card, by the file names
-    alone. It takes only the lock of its own id, so no new card waits for another one.
+    """Write a new card. It takes hex digits that no card has, by the file names alone, and only
+    the lock of its id, so it waits only for a card with the same id. Two cards made at the same
+    moment on two dates can still share their digits.
     `cards` are the open cards that the caller read, for the rank. `extra` adds fields that only
     its writer reads, such as `docs`. A key of a card's own field in `extra` raises ValueError."""
     if extra and extra.keys() & CORE_KEYS:
