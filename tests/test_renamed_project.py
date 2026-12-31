@@ -154,14 +154,33 @@ def test_a_worktree_names_an_old_copy_and_whose_it_is(
 
 
 @pytest.mark.parametrize("worktree", ["beside"], indirect=True)
-def test_a_worktree_offers_no_new_memory_when_nothing_is_near(
-    repo, stored, worktree, capsys, monkeypatch
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "no link"])
+def test_a_worktree_with_no_project_near_can_be_set_up(
+    repo, stored, worktree, linked, tmp_path, capsys, monkeypatch
 ):
     shutil.rmtree(repo)
-    shutil.rmtree(stored)
+    (worktree / "memory-bank").unlink()
+    far = stored.rename(tmp_path / "kept")
+    if linked:
+        (worktree / "memory-bank").symlink_to(far)
+    else:
+        far.rename(tmp_path / "x").joinpath(".identity").unlink()
     monkeypatch.chdir(worktree)
-    assert "Git lists it in: no folder near." in stops(capsys)
-    assert init(capsys, "--path", f"{worktree}.memory")[0] == 0  # on purpose it still works
+    assert init(capsys)[0] == 0
+    assert (FACT in run(capsys, "load")[1]) == linked
+    assert (tmp_path / "side.memory").exists() != linked
+
+
+@pytest.mark.parametrize("worktree", ["beside"], indirect=True)
+def test_a_worktree_that_git_pruned_loads_through_its_link(
+    repo, stored, worktree, capsys, monkeypatch
+):
+    away = worktree.rename(repo.parent / "away")
+    git(repo, "worktree", "prune")
+    away.rename(worktree)
+    monkeypatch.chdir(worktree)
+    assert FACT in run(capsys, "load")[1]
+    assert init(capsys)[0] == 0
 
 
 @pytest.mark.parametrize("worktree", ["beside"], indirect=True)
@@ -206,7 +225,7 @@ def test_the_project_does_not_take_the_memory_of_a_worktree(
     monkeypatch.chdir(new)
     out = stops(capsys, memory, other)
     assert entry(memory, repo, 1) in out and entry(other, worktree, 0) in out
-    assert f"run its command in the folder {new}." in out
+    assert f"run its command in the folder {new}. An agent asks the person first." in out
     assert not (new / "memory-bank").exists()
     assert init(capsys, "--path", str(memory))[0] == 0
     for folder in (worktree, new):
@@ -338,30 +357,63 @@ def test_a_renamed_plain_folder_names_its_memory(tmp_path, monkeypatch, capsys):
     assert FACT in run(capsys, "load")[1]
 
 
+@pytest.mark.parametrize("then", ["renamed", "link lost"])
+def test_a_copied_project_keeps_the_memory_that_init_gave_it(
+    repo, stored, then, capsys, monkeypatch
+):
+    before = (stored / "facts" / "main.jsonl").read_bytes()
+    twin = repo.parent / "twin"
+    shutil.copytree(repo, twin, symlinks=True)
+    monkeypatch.chdir(twin)
+    assert init(capsys)[0] == 0
+    assert main(["add", NEWER]) == 0
+    memory = twin.parent / "twin.memory"
+    if then == "renamed":
+        twin, memory = rename(twin, memory, "twin2")
+        monkeypatch.chdir(twin)
+    else:
+        (twin / "memory-bank").unlink()
+    assert main(["add", "A third note of the copy"]) == 0
+    out = run(capsys, "load")[1]
+    assert NEWER in out and "A third note" in out and FACT not in out
+    assert (twin / "memory-bank").resolve() == memory.resolve()
+    assert (stored / "facts" / "main.jsonl").read_bytes() == before
+
+
 # --- the folder `<name>.memory-old` -------------------------------------------------
 
 
-@pytest.mark.parametrize("commits", [True, False], ids=["commits", "no commit"])
 def test_a_new_project_under_an_old_name_hears_whose_the_old_copy_is(
-    repo, stored, commits, capsys, monkeypatch
+    repo, stored, capsys, monkeypatch
 ):
     old_copy = repo.parent / "proj.memory-old"
     shutil.copytree(stored, old_copy)
     rename(repo, stored)
-    if commits:
-        new_repo(repo)
-    else:
-        repo.mkdir()
-        git(repo, "init", "-q", "-b", "main")
+    new_repo(repo)
     monkeypatch.chdir(repo)
     code, out = init(capsys)
     assert code == 0, out
-    said = "is a memory of another project" if commits else "It is not clear whose memory this is"
-    assert said in out and str(old_copy) in out and "memory migrate" not in out
-    assert commands(out) == ([] if commits else [str(old_copy)])
+    said = f"{old_copy} (owner: {repo}; notes written: 1) is a memory of another project."
+    assert said in out and "memory migrate" not in out and commands(out) == []
     assert FACT not in run(capsys, "load")[1]
     code, out = run(capsys, "migrate", "--yes")
     assert code == 1 and said in out and not (stored / "notes" / "README.md").exists()
+
+
+@pytest.mark.parametrize("kind", ["no commit", "no git"])
+def test_setup_stops_when_nothing_shows_whose_the_old_copy_is(tmp_path, kind, monkeypatch, capsys):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    assert init(capsys)[0] == 0
+    assert main(["add", FACT]) == 0
+    (tmp_path / "plain.memory").rename(tmp_path / "plain.memory-old")
+    (folder / "memory-bank").unlink()
+    if kind == "no commit":
+        git(folder, "init", "-q", "-b", "main")
+    code, out = init(capsys)
+    assert code == 1 and "run `memory migrate --yes`" in out
+    assert not (tmp_path / "plain.memory").exists()
 
 
 @pytest.mark.parametrize("record", [True, False], ids=["record", "no record"])
