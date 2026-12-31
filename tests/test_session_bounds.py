@@ -41,8 +41,13 @@ def test_bold_marks_are_no_part_of_a_name(session):
 
 
 def test_a_full_list_of_names_keeps_the_newest(session):
-    for n in range(NAMED_LIMIT + 5):
-        session.hook("prompt", prompt=f"Check file{n:04d}.py now.")
+    names = [f"file{n:04d}.py" for n in range(NAMED_LIMIT + 5)]
+    # Each prompt runs git, so one prompt brings all names but the one that fills the list.
+    session.hook("prompt", prompt=f"Check {' '.join(names[: NAMED_LIMIT - 1])} now.")
+    session.hook("prompt", prompt=f"Check {names[NAMED_LIMIT - 1]} now.")
+    assert state()["named"] == names[:NAMED_LIMIT]
+    for name in names[NAMED_LIMIT:]:
+        session.hook("prompt", prompt=f"Check {name} now.")
     named = state()["named"]
     assert len(named) == NAMED_LIMIT
     assert f"file{NAMED_LIMIT + 4:04d}.py" in named
