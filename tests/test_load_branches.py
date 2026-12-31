@@ -85,3 +85,14 @@ def test_health_and_load_share_one_answer_until_the_next_command(repo, mem, monk
     git(repo, "merge", "--ff-only", "policy")
     assert main(["load"]) == 0
     assert rule["text"] not in capsys.readouterr().out
+
+
+def test_load_names_the_time_limit_when_git_had_no_time_to_run(mem, capsys):
+    from cairnkit import deadline
+
+    with deadline.within(0):
+        assert main(["load"]) == 0
+    out = capsys.readouterr().out
+    assert "time limit" in out and "which branches merged" in out
+    assert "git did not answer" not in out
+    assert "Run `memory load` again" not in out
