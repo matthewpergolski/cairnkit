@@ -64,3 +64,24 @@ def test_live_branch_costs_one_check_but_deleted_branch_uses_each_tip(repo, monk
     read = branch_reader(repo)
     assert read("topic", landed) == DONE
     assert read("topic", open_tip) == UNKNOWN
+
+
+def test_health_and_load_share_one_answer_until_the_next_command(repo, mem, monkeypatch, capsys):
+    git(repo, "switch", "-qc", "policy")
+    git(repo, "commit", "--allow-empty", "-qm", "work")
+    git(repo, "switch", "-q", "main")
+    rule = make_fact(
+        "f-20261001-0001",
+        "Use a small patch.",
+        kind="rule",
+        scope="short",
+        until_branch_merged="policy",
+    )
+    write_facts(mem, [rule])
+    calls = git_calls(monkeypatch)
+    assert main(["load"]) == 0
+    assert rule["text"] in capsys.readouterr().out
+    assert calls.count(["git", "rev-parse", "refs/heads/policy"]) == 1
+    git(repo, "merge", "--ff-only", "policy")
+    assert main(["load"]) == 0
+    assert rule["text"] not in capsys.readouterr().out
