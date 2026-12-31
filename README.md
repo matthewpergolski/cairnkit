@@ -1626,7 +1626,8 @@ no fact followed:
   limit, a preference, a reason or a review. Each new statement blocks once, also after an answer of
   "nothing". The detector is in `signals.py`.
 
-The block gives the test, the moments and the `memory add` line, in 87 words. It says that a
+The block gives the test, the moments and the `memory add` line, in 86 words.
+If a note builds on another, the guide asks for the earlier note’s ID. It says that a
 commit, a branch or the diff is no fact, because git holds them. `memory instructions` holds the
 same guide. The memory folder is outside the work, so an edit of a note there does not block. When a
 check blocks, it names the notes under `notes/` and `branches/` that changed since the last check
