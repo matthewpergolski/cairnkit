@@ -104,7 +104,7 @@ def test_long_excerpt_marks_the_cut(mem, capsys):
 def test_change_checks_each_branch_once(mem, capsys, monkeypatch):
     reads = []
 
-    def read(root, branch, base, recorded):
+    def read(root, branch, base):
         reads.append(branch)
         return "open"
 

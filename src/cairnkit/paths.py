@@ -1274,14 +1274,18 @@ def branch_reader(root: Path):
     did not land. A renamed branch reads as its new name.
     """
     base = functools.cache(lambda: default_branch(root))
-    cache: dict[tuple[str, str | None], str] = {}
 
+    @functools.cache
+    def current(branch: str) -> str:
+        default = base()
+        return _read_branch(root, branch, default) if default and branch != default else OPEN
+
+    @functools.cache
     def read(branch: str, tip: str | None = None) -> str:
-        key = (branch, tip)
-        if key not in cache:
-            can_end = base() and branch != base()
-            cache[key] = _read_branch(root, branch, base(), tip) if can_end else OPEN
-        return cache[key]
+        status = current(branch)
+        if status == UNKNOWN and tip and _recorded_landed(root, tip, _bases(root, branch, base())):
+            return DONE
+        return status
 
     return read
 
@@ -1368,7 +1372,7 @@ def _bases(root: Path, branch: str, default: str) -> list[str]:
     return sorted(by_commit.values())
 
 
-def _read_branch(root: Path, branch: str, base: str, recorded: str | None) -> str:
+def _read_branch(root: Path, branch: str, base: str) -> str:
     refs = _branch_refs(root)
     if refs is None:
         return OPEN
@@ -1383,7 +1387,7 @@ def _read_branch(root: Path, branch: str, base: str, recorded: str | None) -> st
         if renamed == "":
             if len(seen) > 1:
                 return DONE
-            return DONE if _recorded_landed(root, recorded, _bases(root, branch, base)) else UNKNOWN
+            return UNKNOWN
         if renamed is None or renamed in seen:
             return OPEN
         seen.add(renamed)
