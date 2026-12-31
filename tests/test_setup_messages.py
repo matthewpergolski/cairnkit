@@ -258,7 +258,7 @@ def test_init_announces_user_skills_before_install(repo, tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("event", ["session-start", "subagent-start", "lost"])
-def test_init_and_start_give_a_command_only_when_memory_is_missing(
+def test_init_and_start_give_a_command_unless_path_has_this_installed_tool(
     repo, tmp_path, capsys, monkeypatch, event
 ):
     import io
@@ -274,7 +274,27 @@ def test_init_and_start_give_a_command_only_when_memory_is_missing(
         (repo / "memory-bank").symlink_to(tmp_path / "gone")
     else:
         init(capsys, "--no-hooks")
-    for count in (1, 0):
+    tool = tmp_path / "tool"
+    installed = tool / "bin" / "memory"
+    installed.parent.mkdir(parents=True)
+    installed.write_text("#!/bin/sh\nexit 1\n")
+    installed.chmod(0o755)
+    monkeypatch.setattr(sys, "prefix", str(tool))
+    memory = bin_dir / "memory"
+    receipt = tool / "uv-receipt.toml"
+    for case in ("missing", "other", "temporary", "installed", "gone"):
+        if case == "other":
+            receipt.write_text("[tool]\n")
+            memory.symlink_to(sys.executable)
+        elif case == "temporary":
+            receipt.unlink()
+            memory.unlink()
+            memory.symlink_to(installed)
+        elif case == "installed":
+            receipt.write_text("[tool]\n")
+        elif case == "gone":
+            installed.unlink()
+        count = int(case != "installed")
         if event == "session-start":
             assert init(capsys, "--no-hooks").count(command) == count
         monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
@@ -285,5 +305,3 @@ def test_init_and_start_give_a_command_only_when_memory_is_missing(
             start = json.loads(start)["hookSpecificOutput"]["additionalContext"]
         assert ("memory init --path" if event == "lost" else "Look up:") in start
         assert start.count(command) == count
-        if count:
-            (bin_dir / "memory").symlink_to(sys.executable)
