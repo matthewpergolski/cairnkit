@@ -90,16 +90,20 @@ def memory_command() -> str:
     return f"{shlex.quote(sys.executable)} -P -m cairnkit"
 
 
-def command_hint() -> str:
+def command_hint(*, setup: bool = False) -> str:
     found = shutil.which("memory")
     if not found:
         return f"`memory` is not on PATH. Use `{memory_command()}` in its place."
+    if sys.platform == "win32":
+        return ""
 
     from cairnkit import install_source
 
     tool = install_source.tool_env()
     with contextlib.suppress(OSError):
-        if (tool / install_source.RECEIPT).is_file() and (tool / "bin" / "memory").samefile(found):
+        if (tool / "bin" / "memory").samefile(found) and (
+            not setup or (tool / install_source.RECEIPT).is_file()
+        ):
             return ""
     return f"`memory` on PATH may be temporary or another tool. Use `{memory_command()}` instead."
 

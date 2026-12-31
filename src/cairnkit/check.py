@@ -256,9 +256,10 @@ class NoteCatch:
     def problem(self) -> str:
         same = f" The same line is in {', '.join(self.places[1:])}." if self.places[1:] else ""
         return (
-            f"{self.places[0]}: looks like a secret ({', '.join(self.names)}). This may be a false "
-            "catch, but `--strict` still fails. If the value is real, change it where it is used, "
-            f"then replace the value in this file.{same}"
+            f"{self.places[0]}: looks like a secret ({', '.join(self.names)}). "
+            "If it is a false catch, the line can stay, but `--strict` still fails. "
+            "If the value is real, change it where it is used, then replace the value "
+            f"in this file.{same}"
         )
 
     def written_since(self, moment: float) -> bool:

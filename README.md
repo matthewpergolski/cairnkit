@@ -15,8 +15,10 @@ This installs `cairnkit` and `memory`. They are the same program. This README us
 
 If the shell does not find the command, run `uv tool update-shell` and open a new terminal.
 Setup and the session rules show the full Python command if `memory` is missing from
-`PATH` or points elsewhere. They also show it without a uv tool receipt, as with
-`uv run`. Use it in place of `memory` with the same arguments.
+`PATH`. Use it in place of `memory` with the same arguments. Outside Windows, they
+also show it if `memory` points to a different program. Only `memory init` checks
+for a uv tool receipt and shows the command if it is missing, as with `uv run`.
+On Windows, only a missing command triggers the hint.
 
 ## Quick start
 
@@ -941,7 +943,8 @@ names up to 3 checkouts, with up to 5 changed files and the short note of the br
   that description, `## Board` names the card with no title, so the title is said once, in the
   list that a cut drops last. A card that the helper joined by its id keeps its title there.
 
-`memory card list` shows the same board as `memory board` without options.
+`memory card list` shows the default board. Both `memory card list` and `memory board`
+accept `--path DIR` to select the memory folder.
 
 **Board.** When a card (`memory card`) is open, the load adds `## Board` after `## Live work`:
 the blocked cards, the doing cards (this session's first), the first 2 cards of next, and one line
@@ -1712,7 +1715,8 @@ worktree raises it.
 **One answer.** `memory status`, `memory check` and `memory load` print the same answer line, and
 stop blocks on what `--strict` fails, except a line in a note that this session did not write. A healthy load prints no answer, so it spends no words.
 If a note, story, old copy or proposal triggers a secret warning, `--strict` fails even
-for a false alarm. A plain word reported only as a note does not fail the check.
+for a false alarm. In that case the line can stay. A plain word reported only as a
+note does not fail the check.
 `memory check: ok` means that nothing is open. Work outside the facts prints as `to do`. The answer
 line counts it. Each item follows on its own `to do:` line, which names the item and the command
 that ends it. `memory check` and the session start count the same items. A to-do exits 0, also with

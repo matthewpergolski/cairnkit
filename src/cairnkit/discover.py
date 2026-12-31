@@ -16,7 +16,7 @@ ADD_LINE = (
 CAPTURE_GUIDE = (
     "Ask: what would the next agent get wrong if this session ended now? Record each owner "
     "decision or approval, a promise or a limit, each review finding, work underway (purpose "
-    "and next step), or a failure and its fix. Include the reason and the files. A commit, "
+    "and next step), and a failure and its fix. Include the reason and the files. A commit, "
     "a branch or the diff is no fact. If a note builds on another, include the earlier "
     f"note's ID.\n{ADD_LINE}"
 )

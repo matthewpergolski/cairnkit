@@ -9,14 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `memory card list` shows the same board as `memory board` without options.
+- `memory card list` shows the default board and accepts `--path DIR`.
 - When a note ends, `memory change`, `memory add --supersedes` and `memory tidy --apply` list up to three active notes that name its ID or link to it with `depends_on`, `caused_by` or `related`.
 
 ### Fixed
 
-- A secret warning now says that `--strict` fails even for a false alarm.
+- A secret warning says that a false alarm can stay in the file, but `--strict` still fails.
 - When no agent tool is present, `memory init --dry-run` now says so just as `memory init` does.
-- Setup and the session rules show the full Python command when `memory` is missing from `PATH`, points elsewhere or has no uv tool receipt.
+- Setup and the session rules show the full Python command when `memory` is missing from `PATH`. Outside Windows, they also check for a different program. Only `memory init` checks for a missing uv tool receipt.
 - A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
 
 ### Changed
