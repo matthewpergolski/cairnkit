@@ -130,9 +130,42 @@ def test_a_value_with_a_mark_in_a_note_fails_strict(mem, capsys, line):
     assert code == 1 and "notes/brief.md:1" in out
 
 
+def test_strict_explains_how_to_write_a_setting_description(mem, capsys):
+    note = mem / "notes" / "brief.md"
+    name = "`SESSION_SECRET`"
+    sentence = '"Ask the site owner for the invite code, then try again."'
+    note.write_text(f"{name}: {sentence}\n")
+    code, out = run(capsys, "check", "--strict")
+    assert code == 1 and "notes/brief.md:1" in out and "assigned secret" in out
+    assert "change it where it was issued and remove it from this note" in out
+    assert "put the name alone on one line and the sentence on the next" in out
+    assert "invite" not in out
+
+    note.write_text(f"{name}\n{sentence}\n")
+    code, out = run(capsys, "check", "--strict")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("separator", [": ", "="])
+def test_strict_still_flags_a_four_word_password(mem, capsys, separator):
+    phrase = "amber birds fly south"
+    (mem / "notes" / "brief.txt").write_text(f'`SESSION_SECRET`{separator}"{phrase}"\n')
+    code, out = run(capsys, "check", "--strict")
+    assert code == 1 and "assigned secret" in out and "amber" not in out
+
+
 def worklist_row(text: str) -> str:
     row = {"type": "candidate", "file": "notes/brief.md", "line": 2, "heading": "", "text": text}
     return json.dumps(row) + "\n"
+
+
+def test_other_warnings_keep_the_original_advice(mem, capsys):
+    (mem / "notes" / "brief.md").write_text(f'API_SECRET="amber birds" {REAL_LINE}\n')
+    (mem / "proposals").mkdir(exist_ok=True)
+    (mem / "proposals" / "items.jsonl").write_text(worklist_row('DB_PASSWORD="green hills"'))
+    code, out = run(capsys, "check", "--strict")
+    assert code == 1 and out.count("If it is a false catch") == 2
+    assert "put the name alone" not in out
 
 
 def test_one_line_in_three_places_is_one_problem_at_the_note(repo, mem, capsys):
@@ -225,14 +258,21 @@ def test_a_session_from_before_this_version_does_not_block(mem, capsys, monkeypa
     assert not blocked(hook(capsys, monkeypatch, "stop")[1])
 
 
-def test_stop_names_a_secret_that_this_session_wrote_once(mem, capsys, monkeypatch):
+@pytest.mark.parametrize(
+    ("line", "advice"),
+    [
+        ("CRON_SECRET=q1w2e3r4t5y6", "put the name alone"),
+        ("New link `/?k=q1w2e3r4t5y6`.", "If it is a false catch"),
+    ],
+)
+def test_stop_names_a_secret_that_this_session_wrote_once(mem, capsys, monkeypatch, line, advice):
     old_file(mem / "notes" / "brief.md", f"{REAL_LINE}\n")
     hook(capsys, monkeypatch, "session-start")
-    (mem / "notes" / "new.md").write_text("CRON_SECRET=q1w2e3r4t5y6\n")
+    (mem / "notes" / "new.md").write_text(f"{line}\n")
     out = hook(capsys, monkeypatch, "stop")[1]
     assert blocked(out)
     reason = json.loads(out)["reason"]
-    assert "notes/new.md:1" in reason and "If it is a false catch" in reason
+    assert "notes/new.md:1" in reason and advice in reason
     assert "notes/brief.md" not in reason and "q1w2e3r4t5y6" not in reason
     assert not blocked(hook(capsys, monkeypatch, "stop")[1])
 

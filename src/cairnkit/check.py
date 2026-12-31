@@ -254,13 +254,21 @@ class NoteCatch:
 
     @property
     def problem(self) -> str:
+        heading = f"{self.places[0]}: looks like a secret ({', '.join(self.names)})."
         same = f" The same line is in {', '.join(self.places[1:])}." if self.places[1:] else ""
-        return (
-            f"{self.places[0]}: looks like a secret ({', '.join(self.names)}). "
-            "If it is a false catch, the line can stay, but `--strict` still fails. "
-            "If the value is real, change it where it is used, then replace the value "
-            f"in this file.{same}"
-        )
+        if self.names == ["assigned secret"] and self.places[0].startswith("notes/"):
+            advice = (
+                "If it is a secret, change it where it was issued and remove it from this note. "
+                "If it only describes a setting, put the name alone on one line and the "
+                "sentence on the next."
+            )
+        else:
+            advice = (
+                "If it is a false catch, the line can stay, but `--strict` still fails. "
+                "If the value is real, change it where it is used, then replace the value "
+                "in this file."
+            )
+        return f"{heading} {advice}{same}"
 
     def written_since(self, moment: float) -> bool:
         return any(path.stat().st_mtime >= moment for path in self.paths if path.exists())
