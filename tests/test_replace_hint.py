@@ -187,8 +187,21 @@ def test_a_question_shows_the_whole_new_note_and_its_summary(mem, capsys, monkey
 
 
 @pytest.mark.parametrize("way", WAYS)
-def test_a_summary_that_repeats_the_new_note_is_not_shown(mem, capsys, monkeypatch, way):
-    summary = WAYS[way][1][:40].upper()
+@pytest.mark.parametrize("summary", ["Deploys are allowed", "The build server"])
+def test_a_question_shows_a_summary_whose_words_stand_in_the_text(
+    mem, capsys, monkeypatch, way, summary
+):
+    """A part of a text can say the opposite of the text, and a load prints only the summary."""
+    extra = " No deploys are allowed on weekends."
+    old, new, words, out = ask_with(capsys, monkeypatch, way, extra=extra, summary=summary)
+    for text in (replace_text(out), later_question(capsys, monkeypatch, old, new)):
+        assert f"The new fact {new} says: {words}. Its summary says: {summary}. " in text
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_summary_that_is_the_whole_new_note_is_not_shown(mem, capsys, monkeypatch, way):
+    """Capitals, spaces and the last full stop make no other summary."""
+    summary = WAYS[way][1].upper().replace(" ", "  ").rstrip(".")
     old, new, words, out = ask_with(capsys, monkeypatch, way, summary=summary)
     for text in (replace_text(out), later_question(capsys, monkeypatch, old, new)):
         assert f"The new fact {new} says: {words}. " in text
