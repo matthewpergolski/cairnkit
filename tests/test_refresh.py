@@ -705,14 +705,18 @@ def test_check_reports_a_cut_during_hook_discovery(repo, monkeypatch, capsys):
     assert "memory init --refresh" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("rules", [False, True])
 @pytest.mark.parametrize("command", ["load", "check", "refresh"])
-def test_plain_folder_without_git_can_refresh(tmp_path, monkeypatch, capsys, command):
+def test_plain_folder_without_git_can_refresh(tmp_path, monkeypatch, capsys, command, rules):
     folder = tmp_path / "plain"
     folder.mkdir()
     monkeypatch.chdir(folder)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     files_from_another_build(monkeypatch)
-    remove_start_hook(folder)
+    if rules:
+        new_rules_text(monkeypatch)
+    else:
+        remove_start_hook(folder)
     capsys.readouterr()
     if command == "refresh":
         assert main(["init", "--refresh"]) == 0
