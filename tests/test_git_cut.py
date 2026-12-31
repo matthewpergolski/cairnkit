@@ -79,6 +79,7 @@ def test_a_hung_git_keeps_the_notes_of_the_known_branch_and_says_it_was_cut(
     assert "(branch main)" not in done.stdout
     cut = [line for line in done.stdout.splitlines() if "git did not answer" in line]
     assert len(cut) == 1
+    assert "Run `memory load` again" in cut[0]
     assert "0 fact(s) held back" in cut[0]
 
 
