@@ -1515,9 +1515,10 @@ project has Git worktrees, use the steps below.
 
 1. Close all agent sessions of the project.
 2. Move the project folder and its `.memory` folder to names that no file or folder has.
-3. In the project folder, run `git worktree repair PATH...`. Name each worktree that is inside it.
+3. Only with Git worktrees: in the project folder, run `git worktree repair PATH...`. Name each
+   worktree that is inside the project. When none is inside, leave `PATH...` out.
 4. In the project folder, run `memory init`. With a `.memory-path`, use `memory init --path FOLDER`.
-5. Only then, run `memory init` in each worktree.
+5. Only with Git worktrees: now run `memory init` in each one, not before step 4.
 6. In each folder, run `memory load`. The first line must name the new memory folder.
 
 Move the memory folder beside the project or beside its old place, under its recorded name or the
@@ -1551,8 +1552,8 @@ A copied repo hears once which memory it uses and the command that keeps those f
 of its own. The first repo keeps its memory. `memory init` in a copy whose first repo is still
 there starts an empty memory on purpose.
 
-A `<name>.memory-old` that holds the memory of another project is not migrated. `memory init` says
-so. When it is not clear whose memory it is, `memory init` says that too, and you choose.
+When the first commits show that `<name>.memory-old` holds the memory of another project,
+`memory init` says so and does not migrate it.
 
 A memory that lands inside a work tree (an older memory, a `--path`, or no
 writable folder outside) gets a line in that repo's `.git/info/exclude`. Git must then

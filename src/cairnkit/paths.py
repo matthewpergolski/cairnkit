@@ -433,7 +433,7 @@ def _is_stray(project: Project, linked: Path) -> bool:
     record = _read_record(project)
     if record is None:
         moved = moved_worktree(project)
-        return bool(moved and (moved.repo / moved.record).parent.exists())
+        return bool(moved and moved.now and (moved.repo / moved.record).parent.exists())
     stays = record.repo in (None, project_key(project))
     if stays and (project.main_root / LINK_NAME).resolve() == linked:
         return False
@@ -570,7 +570,7 @@ def _is_away(project: Project, record: Record) -> bool:
 
 
 def _candidates(project: Project, moved: MovedWorktree | None = None) -> list[Path]:
-    """Each memory near the project that can be its own: at an expected place, one level inside
+    """The memories near the project that can be its own: at an expected place, one level inside
     one (a move into a folder that exists puts it there), and each copy. It chooses none."""
     record = _read_record(project)
     known = [record] if record else []
@@ -1038,8 +1038,11 @@ def lost_memory(project: Project) -> LostMemory | None:
     `unproven` is a memory under this project's own name that can be another project's.
     """
     record, moved = _read_record(project), moved_worktree(project)
-    gone = _dangling_target(project) or (record.place if record else moved and moved.repo)
-    found = _candidates(project, moved) if gone else _earlier_memories(project)
+    gone = _dangling_target(project) or (record.place if record else None)
+    found = _candidates(project, moved) if gone or moved else _earlier_memories(project)
+    if moved and not (moved.now or found):
+        moved = None  # nothing near can be its project, so it is a folder like any other
+    gone = gone or (moved.repo if moved else None)
     default, unproven = _default_place(project)
     if gone is None and not found and not unproven:
         return None
@@ -1097,6 +1100,7 @@ def lost_note(lost: LostMemory) -> str:
         parts.append("The README of cairnkit has the steps under `After a rename or a move`.")
     elif names:
         parts.append(f"Choose one, and run its command in the folder {clean_path(lost.root)}.")
+        parts.append("An agent asks the person first.")
     else:
         parts.append("If you moved it, run `memory init --path NEW_PLACE`. To start a new memory")
         parts.append(f"instead: `memory init --path {shell_word(lost.default)}`.")
@@ -1104,15 +1108,15 @@ def lost_note(lost: LostMemory) -> str:
 
 
 def old_copy_note(project: Project, folder: Path) -> str | None:
-    """Whose memory an old copy holds. None for this project's own, and for a folder of prose."""
+    """One sentence when an old copy is surely the memory of another project, else None."""
     identity, record = read_identity(folder), _read_record(project)
     if identity is None or (record and record.id == identity.id):
         return None
-    if (ours := root_commits(project)) & identity.roots:
+    ours = root_commits(project)
+    other_history = ours and identity.roots and not ours & identity.roots
+    if owner_state(project, folder)[0] != ANOTHER and not other_history:
         return None
-    if (ours and identity.roots) or owner_state(project, folder)[0] == ANOTHER:
-        return f"{described(folder, command=False)} is a memory of another project."
-    return f"It is not clear whose memory this is, and only you can say it: {described(folder)}."
+    return f"{described(folder, command=False)} is a memory of another project."
 
 
 def _dangling_target(project: Project) -> Path | None:

@@ -23,7 +23,8 @@ The memory folder is the first of these:
 4. the folder that a `memory-bank` link resolves to, when it holds `facts/`. The link of the
    main checkout goes first. A link to a memory whose id is not the one in point 5 does not count
    when only another worktree has it, or when the repo moved since that file was written. In a
-   worktree that its repo does not list, a link does not count while a repo is at the old place;
+   worktree that its repo does not list, a link does not count while a repo is at the old place
+   and another folder near lists the worktree;
 5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, where a
    memory with no id counts too, or
    directly in the parent of the home or of the recorded path, when its name is the recorded name

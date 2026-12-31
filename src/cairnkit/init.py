@@ -339,8 +339,8 @@ def run_init(
     memdir, source = resolve_memory_dir(project, path_flag)
     memdir, source, left_note = _own_memory_note(project, memdir, source)
     older = unproven_memories(project) if source == "default" and not left_note else []
-    unknown = source not in ("flag", ENV_DIR) and moved_worktree(project)
-    if (unknown or not holds_memory(memdir)) and not moved and not left_note:
+    away = None if source in ("flag", ENV_DIR) else moved_worktree(project)
+    if ((away and away.now) or not holds_memory(memdir)) and not moved and not left_note:
         lost = None if source in ("flag", ENV_DIR) else lost_memory(project)
         refusal = _empty_path_refusal(project, memdir) if source in ("flag", ENV_DIR) else None
         if lost and lost.gone:
@@ -433,8 +433,10 @@ def run_init(
 
     if not dry_run:
         found, found_by = resolve_memory_dir(project)
-        # The lines above can make older notes at the default place look like this project's own.
-        remember(project, memdir if found_by == "default" else found, found_by, chosen=True)
+        # The lines above can make older notes at the default place look like this project's own,
+        # and a copied repo still has the record of the first one.
+        own = memdir if left_note or found_by == "default" else found
+        remember(project, own, found_by, chosen=True)
 
     if verbose or dry_run:
         for step in steps:
