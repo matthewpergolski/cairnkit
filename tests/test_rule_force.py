@@ -96,7 +96,7 @@ def test_an_agents_own_rule_does_not_replace_a_persons_rule(mem, agent, capsys, 
     assert "not superseded" in now
     ask = (
         f"Your rule {fid} says: Never rebase shared branches. The new rule {new} says: Force "
-        f"push is fine now. Replace {fid} with {new}?"
+        f"push is fine now. I recommend replacing it, because REASON. Replace {fid} with {new}?"
     )
     assert f'"{ask}"' in now
     first = load(capsys)

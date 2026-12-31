@@ -12,6 +12,7 @@ import sys
 import tempfile
 import uuid
 import zlib
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,23 @@ def pytest_addoption(parser):
         metavar="K/N",
         help="run only shard K of N, so slow CI runners can split the suite",
     )
+
+
+def pytest_terminal_summary(terminalreporter):
+    options = terminalreporter.config.option
+    if options.durations is None:
+        return
+    totals = Counter()
+    for reports in terminalreporter.stats.values():
+        for report in reports:
+            if hasattr(report, "when") and hasattr(report, "duration"):
+                totals[report.nodeid.partition("::")[0]] += report.duration
+    if totals:
+        part = f" (-m {options.markexpr})" if options.markexpr else ""
+        terminalreporter.write_sep("=", f"slowest test files{part}")
+        terminalreporter.write_line("Parallel test times can add up to more than elapsed time.")
+        for path, seconds in totals.most_common(25):
+            terminalreporter.write_line(f"{seconds:8.2f}s {path}")
 
 
 def pytest_collection_modifyitems(config, items):

@@ -189,6 +189,12 @@ The coding fixture has 13 pairs where a newer fact makes an older one stale.
 The fixture is hand-written, so the real rate of false pairs is not known. For this reason the
 overlap only prompts the agent. It never ends a fact.
 
+Agents often give the old and the new fact different areas, and other words. So a new fact that
+tells of a change (now, moved, no longer) does not use this test. It names up to 3 older facts in
+total, the closest ones of all areas, where a rare word weighs more. The agent reads them and
+decides. For a fact that a person stated, it asks that person with a recommendation. The fact ends
+only after a yes to "Replace ID with NEW?".
+
 ## Results: near repeats
 
 `benchmarks/near_repeat_eval.py` runs a labelled set of 80 pairs. It holds 40 real sentence pairs

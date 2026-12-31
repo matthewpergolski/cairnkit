@@ -800,8 +800,26 @@ def test_init_sets_up_all_found_tools_once(world, repo, capsys):
     assert (world.home / ".codex/agents/poteto-agent.toml").is_file()
     assert (skills.tool_home("opencode") / "agents/poteto-agent.md").is_file()
     world.claude()
-    assert run(capsys, "init")[0] == 0
+    code, out = run(capsys, "init")
+    assert code == 0 and "--no-skills" not in out
     assert world.clones == 1
+
+
+def test_init_announces_only_missing_skills_and_keeps_personal_ones(world, repo, capsys):
+    world.dirs(".codex/skills/scrum", ".codex/skills/tdd")
+    base = skills.skills_dir("codex")
+    for name in ("scrum", "tdd"):
+        (base / name / "SKILL.md").write_text("mine")
+    code, out = run(capsys, "init")
+    assert code == 0 and "kept custom skill" in out
+    [notice] = [line for line in out.splitlines() if "--no-skills" in line]
+    assert "pstack" in notice and "Scrum" not in notice
+    for args in (["--dry-run"], []):
+        code, out = run(capsys, "init", *args)
+        assert code == 0 and "--no-skills" not in out and "pstack" not in out
+    assert world.clones == 1
+    for name in ("scrum", "tdd"):
+        assert (base / name / "SKILL.md").read_text() == "mine"
 
 
 def test_init_retries_after_offline_without_losing_scrum(world, repo, capsys, monkeypatch):

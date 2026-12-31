@@ -188,6 +188,10 @@ def _claude_plan(steps: list[str], targets: list[Path], dry_run: bool) -> list[P
     return [c for c in targets if dry_run and f"write {c / rel}" in steps]
 
 
+NO_AGENT = "No agent tool found here."
+GENERIC_HINT = "For any other agent, run: memory hooks install --agent generic"
+
+
 def _print_missing(missing: list[str]) -> None:
     if missing:
         print(f"Not connected: {', '.join(missing)}. The `skip` lines say why and what to do.")
@@ -206,7 +210,7 @@ def _print_summary(
     if shown:
         print(f"Agents connected: {', '.join(shown)}.")
     elif not missing:
-        print("No agent tool found here.")
+        print(NO_AGENT)
     _print_missing(missing)
     hook_skips = tuple(f"skip {hook}" for hook in githook.ALL_HOOKS)
     if project.is_git and git_hook and not any(s.startswith(hook_skips) for s in steps):
@@ -221,7 +225,7 @@ def _print_summary(
     if "antigravity" in names:
         print(adapters.ANTIGRAVITY_TRUST)
     if "generic" in names:
-        print("For any other agent, run: memory hooks install --agent generic")
+        print(GENERIC_HINT)
 
 
 def _connected(project: Project, name: str) -> bool:
@@ -432,6 +436,7 @@ def run_install(
     flag: str | None = None,
     quiet: bool = False,
     this_checkout: bool = False,
+    initializing: bool = False,
 ) -> int:
     if inside_git_folder(Path.cwd()):
         print(GIT_FOLDER_REFUSAL.format(cwd=Path.cwd()), file=sys.stderr)
@@ -554,6 +559,10 @@ def run_install(
     for step in steps:
         plain = step.startswith(("skip", "note"))
         print(("would " if dry_run and not plain else "") + clean_path(step))
+    if initializing and names == ["generic"]:
+        print(NO_AGENT)
+        print(GENERIC_HINT)
+        return code
     if names:
         print(f"Agents: {', '.join(shown or names)}")
     _print_missing(missing)

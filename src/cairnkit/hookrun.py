@@ -454,6 +454,11 @@ def fitted_load(project: Project, flag: str | None, budget: int, room: int, **op
             budget = max(LEAST_BUDGET, min(budget * 9 // 10, int(budget * room / len(text) * 0.95)))
 
 
+def _command_suffix() -> str:
+    hint = adapters.command_hint()
+    return "\n" + hint if hint else ""
+
+
 def _session_text(
     project: Project,
     flag: str | None,
@@ -463,10 +468,11 @@ def _session_text(
     reserve: int = 0,
 ) -> str:
     # Two line ends before the rules, and the one that print adds.
-    room = HOOK_TEXT_LIMIT - reserve - len(RULES_SHORT) - 3
+    rules = RULES_SHORT + _command_suffix()
+    room = HOOK_TEXT_LIMIT - reserve - len(rules) - 3
     own = session if same_process else None
     options = {"update_notice": update_notice, "session": session, "own_helpers_of": own}
-    return fitted_load(project, flag, 600, room, **options) + "\n\n" + RULES_SHORT
+    return fitted_load(project, flag, 600, room, **options) + "\n\n" + rules
 
 
 def _read_note(line: str) -> str:
@@ -561,7 +567,7 @@ def session_start(project: Project, flag: str | None, agent: str, payload: dict)
             _make_memory_if_connected(project, lost)
             if not has_memory(project, flag) and lost:
                 event = {"hook_event_name": "SessionStart", **payload}
-                _context(agent, event, f"memory: not loaded: {lost_note(lost)}")
+                _context(agent, event, f"memory: not loaded: {lost_note(lost)}{_command_suffix()}")
                 return 0
         if not has_memory(project, flag):
             if agent == "antigravity":
@@ -1103,7 +1109,8 @@ def subagent_start(project: Project, flag: str | None, payload: dict) -> int:
     with contextlib.suppress(Exception):  # after the record, which names the call of the card
         cards.on_start(Memory.open(project, flag), payload)
     # The JSON around the text and its escapes count too, so the room has a margin.
-    room = HOOK_TEXT_LIMIT - 1_000
+    suffix = _command_suffix()
+    room = HOOK_TEXT_LIMIT - 1_000 - len(suffix)
     helper = str(payload.get("agent_id") or "") or None
     text = fitted_load(
         project,
@@ -1114,7 +1121,7 @@ def subagent_start(project: Project, flag: str | None, payload: dict) -> int:
         hide_helpers_of=key,
         board_helper=helper,
     )
-    event = {"hookEventName": "SubagentStart", "additionalContext": text}
+    event = {"hookEventName": "SubagentStart", "additionalContext": text + suffix}
     print(json.dumps({"hookSpecificOutput": event}))
     return 0
 

@@ -226,15 +226,15 @@ def test_add_names_a_fact_that_may_now_be_stale_and_ends_nothing(mem, capsys):
     old = capsys.readouterr().out.strip().split()[-1]
     assert main(["add", "The deploy pool now holds 40 workers per region.", *add]) == 0
     out = capsys.readouterr().out
-    assert f"check: {old}" in out
+    assert "check:" in out and f"- {old} (stored text" in out
     assert Memory.open(find_project(), None).states[old]["status"] == "active"
 
 
-def test_add_in_the_default_area_names_no_conflict(mem, capsys):
+def test_add_in_the_default_area_names_no_conflict_without_a_word_of_change(mem, capsys):
     add = ["--basis", "seen", "--source", "session:1"]
     assert main(["add", "The deploy pool holds 10 workers per host.", *add]) == 0
     capsys.readouterr()
-    assert main(["add", "The deploy pool now holds 40 workers per region.", *add]) == 0
+    assert main(["add", "The deploy pool holds 40 workers per region.", *add]) == 0
     assert "check:" not in capsys.readouterr().out
 
 

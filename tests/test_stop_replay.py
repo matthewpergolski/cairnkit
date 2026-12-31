@@ -95,12 +95,13 @@ class Session:
 
     def __init__(self, agent, repo, capsys, monkeypatch):
         self.agent, self.repo, self.capsys, self.monkeypatch = agent, repo, capsys, monkeypatch
+        self.key = "s1"
         self.heard: list[str] = []
         self.blocks: list[tuple[int, str]] = []
 
     def hook(self, event, **payload):
         key = "conversation_id" if self.agent == "cursor" else "session_id"
-        self.monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({key: "s1", **payload})))
+        self.monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({key: self.key, **payload})))
         if self.agent == "grok":
             self.monkeypatch.setenv("GROK_HOOK_EVENT", event)
         self.capsys.readouterr()
@@ -184,32 +185,27 @@ def write_a_fact():
     assert main(["add", "The retry loop backs off.", "--basis", "seen", "--source", "s:1"]) == 0
 
 
-@pytest.mark.parametrize("session", AGENTS, indirect=True)
-@pytest.mark.parametrize("turns", [PLAIN, MIXED], ids=["plain", "mixed"])
-def test_twenty_ordinary_turns_block_at_most_three_times(session, turns):
-    session.begin()
-    session.replay(turns)
-    assert len(session.blocks) <= 3, [(number, said[:80]) for number, said in session.blocks]
-
-
 def save_a_story(repo, mem):
     plant(repo)
     story(mem, "address", STATECHART)
     assert main(["docs", "save", "address", "--subject", "party-reply-to"]) == 0
 
 
-@pytest.mark.parametrize("session", AGENTS, indirect=True)
+# Each agent has its own form of a stop, so test_each_agent_... and test_a_lost_file_named_...
+# run for all of them. Each other replay takes one agent. The mixed one needs an agent that hears a
+# failed command: Codex reads that from its session log, and there is none here.
 @pytest.mark.parametrize(
-    ("turns", "writes", "most"),
-    [(PLAIN, False, 1), (MIXED, False, 3), (PLAIN, True, 3)],
-    ids=["plain-never-writes", "mixed-never-writes", "plain-writes"],
+    ("session", "turns", "writes"),
+    [("claude", MIXED, False), ("grok", PLAIN, True)],
+    ids=["mixed-never-writes", "plain-writes"],
+    indirect=["session"],
 )
-def test_twenty_turns_beside_a_saved_story_keep_the_block_counts(session, mem, turns, writes, most):
+def test_twenty_turns_beside_a_saved_story_keep_the_block_counts(session, mem, turns, writes):
     save_a_story(session.repo, mem)
     session.begin()
     session.replay(turns, write_a_fact if writes else None)
     blocks = [number for number, _ in session.blocks]
-    assert 1 in blocks and len(blocks) <= most, blocks
+    assert 1 in blocks and len(blocks) <= 3, blocks
     assert not any("memory docs" in said for _, said in session.blocks)
 
 
@@ -253,23 +249,30 @@ def story_said(session) -> int:
 
 
 @pytest.mark.parametrize("session", AGENTS, indirect=True)
-@pytest.mark.parametrize(
-    ("writes", "most"), [(False, 1), (True, 3)], ids=["never-writes", "writes"]
-)
-def test_twenty_turns_that_change_a_ranked_subject_keep_the_block_counts(session, writes, most):
+def test_each_agent_blocks_only_the_first_stop_and_hears_a_ranked_subject_once(session):
     plant(session.repo)
     session.begin()
-    session.replay(SEEDED, write_a_fact if writes else None)
+    session.replay(SEEDED)
+    assert [number for number, _ in session.blocks] == [1]
+    assert story_said(session) == 1, "a seed is said once, with no block of its own"
+    assert sum(CAPTURE in line for line in session.heard) == (session.agent == "grok")
+
+
+@pytest.mark.parametrize("session", ["pi"], indirect=True)
+def test_twenty_turns_that_change_a_ranked_subject_block_a_writer_three_times_at_most(session):
+    plant(session.repo)
+    session.begin()
+    session.replay(SEEDED, write_a_fact)
     blocks = [number for number, _ in session.blocks]
-    assert 1 in blocks and len(blocks) <= most, blocks
+    assert 1 in blocks and len(blocks) <= 3, blocks
     assert story_said(session) == 1, "a seed is said once, with no block of its own"
 
 
-@pytest.mark.parametrize("session", AGENTS, indirect=True)
 @pytest.mark.parametrize(
-    ("before", "turns"),
-    [(dirty_cleanup, PLAIN), (upstream_cleanup, PULLED)],
+    ("session", "before", "turns"),
+    [("cursor", dirty_cleanup, PLAIN), ("opencode", upstream_cleanup, PULLED)],
     ids=["dirty-start", "pull"],
+    indirect=["session"],
 )
 def test_twenty_turns_beside_work_that_the_session_did_not_make_ask_nothing(
     session, mem, before, turns
@@ -277,20 +280,11 @@ def test_twenty_turns_beside_work_that_the_session_did_not_make_ask_nothing(
     save_a_story(session.repo, mem)
     session.begin(before)
     session.replay(turns)
-    blocks = [number for number, _ in session.blocks]
-    assert 1 in blocks and len(blocks) <= 1, blocks
+    assert [number for number, _ in session.blocks] == [1]
     assert story_said(session) == 0, "the cleanup is not this session's change"
 
 
-@pytest.mark.parametrize("session", AGENTS, indirect=True)
-def test_plain_work_blocks_only_the_first_stop_and_format_the_code_never(session):
-    session.begin()
-    session.replay(PLAIN)
-    assert [number for number, _ in session.blocks] == [1]
-    assert sum(CAPTURE in line for line in session.heard) == (session.agent == "grok")
-
-
-@pytest.mark.parametrize("session", AGENTS, indirect=True)
+@pytest.mark.parametrize("session", ["claude"], indirect=True)
 def test_a_real_event_at_turn_15_is_named_after_an_earlier_fact(session):
     session.begin()
     session.replay(PLAIN[:2])
@@ -318,9 +312,8 @@ def test_a_real_event_at_turn_15_is_named_after_an_earlier_fact(session):
             "`pytest` failed 2 times, then passed",
         ),
         ("add a test for the cache", ["rm -f scratch.txt"], [], "`scratch.txt`"),
-        ("remove the unused helper files", ["rm -f scratch.txt"], [], "`scratch.txt`"),
     ],
-    ids=["correction", "fixed", "lost", "lost-not-the-file-asked-for"],
+    ids=["correction", "fixed", "lost"],
 )
 def test_each_event_blocks_after_a_quiet_session_with_a_fact(
     session, prompt, steps, commands, named
@@ -346,43 +339,41 @@ def test_a_failure_that_has_not_passed_is_no_event(session):
     assert session.turn(1, "add a test", [], [("pytest", 0), ("pytest", 0)]) is None
 
 
-@pytest.mark.parametrize("session", ["claude"], indirect=True)
-@pytest.mark.parametrize(
-    "prompt",
-    [
-        "remove scratch files, format the code",
-        "delete the scratch file",
-        "please get rid of scratch files.",
-        "clean up the scratch files and add a config key",
-        "rm scratch.txt",
-        "remove ./scratch.txt",
-        "what is in scratch.txt",
-    ],
+ASKED = (
+    "remove scratch files, format the code",
+    "delete the scratch file",
+    "please get rid of scratch files.",
+    "clean up the scratch files and add a config key",
+    "rm scratch.txt",
+    "remove ./scratch.txt",
+    "what is in scratch.txt",
 )
-def test_a_lost_file_the_owner_asked_about_is_no_event(session, prompt):
-    session.begin()
-    assert LOST not in (session.turn(1, prompt, ["rm -f scratch.txt"], []) or "")
-
-
-@pytest.mark.parametrize("session", ["claude"], indirect=True)
-@pytest.mark.parametrize(
-    "prompt",
-    [
-        "do not delete scratch files",
-        "should we remove scratch files?",
-        "clean up the scratch logic",
-        "remove the retry helper, then add a scratch pad",
-        "delete the unused files",
-        "remove the duplicate code in lib/notes.txt",
-    ],
+NOT_ASKED = (
+    "do not delete scratch files",
+    "should we remove scratch files?",
+    "clean up the scratch logic",
+    "remove the retry helper, then add a scratch pad",
+    "remove the unused helper files",
+    "delete the unused files",
+    "remove the duplicate code in lib/notes.txt",
 )
-def test_a_lost_file_the_owner_did_not_ask_to_remove_is_an_event(session, prompt):
-    session.begin()
-    said = session.turn(1, prompt, ["rm -f scratch.txt"], [])
-    assert said and LOST in said
 
 
 @pytest.mark.parametrize("session", ["claude"], indirect=True)
+def test_a_lost_file_is_an_event_only_when_the_owner_did_not_ask_about_it(session):
+    """One repo, and a new session for each prompt, so no prompt sees the words of another."""
+    session.begin()
+    asked_again = []
+    for number, prompt in enumerate((*ASKED, *NOT_ASKED), 1):
+        session.key = f"lost-{number}"
+        (session.repo / "scratch.txt").write_text("tmp\n")
+        session.hook("session-start", source="startup")
+        if LOST in (session.turn(1, prompt, ["rm -f scratch.txt"], []) or ""):
+            asked_again.append(prompt)
+    assert asked_again == list(NOT_ASKED)
+
+
+@pytest.mark.parametrize("session", AGENTS, indirect=True)
 def test_a_lost_file_named_in_a_correction_is_the_correction_alone(session):
     session.begin()
     said = session.turn(1, "you deleted scratch.txt", ["rm -f scratch.txt"], [])

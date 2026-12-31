@@ -1502,31 +1502,71 @@ def keeps(sentence: str, fact_id: str, status: str) -> bool:
     return fact_id in re.findall(ID, sentence.lower()) and bool(_keys(sentence) & _KEEPS)
 
 
+def asks_to_keep(sentence: str, fact_id: str) -> bool:
+    """The agent's question whose yes keeps the fact: "Shall I keep ID?"."""
+    return _flat(sentence).lower().rstrip("?").removeprefix("shall i ") == f"keep {fact_id}"
+
+
 def join_ids(ids: list[str]) -> str:
     return ids[0] if len(ids) == 1 else f"{', '.join(ids[:-1])} and {ids[-1]}"
 
 
+def _ask_words(memory: Memory, text) -> str:
+    """Stored words for an ask: masked, on one line, with no double quote."""
+    return clean(mask(str(text or ""), memory.env)).replace('"', "'").rstrip(" .!?")
+
+
+def part_note(state: dict) -> str:
+    """What an ask adds when it does not show the whole text of a fact."""
+    return f" (not the whole text; `memory show {state['id']}` shows it)"
+
+
 def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
-    """A fact's words as an ask shows them: masked, on one line, cut, with no double quote."""
-    text = clean(mask(load_text(state), memory.env)).replace('"', "'").rstrip(" .!?")
-    return text if len(text) <= width else text[: width - 1].rstrip() + "…"
+    """A fact's words as an ask shows them: the whole text when it fits in `width`. Else its
+    summary, or the start of the text, and a note that this is only a part."""
+    text = _ask_words(memory, state.get("text"))
+    if len(text) <= width:
+        return text
+    part = _ask_words(memory, load_text(state))
+    if len(part) > width:
+        part = part[: width - 1].rstrip() + "…"
+    return part + part_note(state)
+
+
+def _own_summary(memory: Memory, state: dict) -> str:
+    """The summary of a fact, or "" when it is the whole text, apart from capitals, spaces and the
+    last full stop. A load shows the summary in place of the text, and a part of a text can say
+    the opposite of the text, so an ask names each other summary."""
+    summary, text = (
+        " ".join(str(words).split()).lower().removesuffix(".").rstrip()
+        for words in (load_text(state), state.get("text", ""))
+    )
+    return "" if summary == text else _ask_words(memory, load_text(state))
+
+
+def says(memory: Memory, state: dict) -> str:
+    """The first sentence of an ask: whose fact it is, its id and its words."""
+    whose = "Your" if person_said(state) else "The"
+    return f"{whose} {state.get('kind', 'fact')} {state['id']} says: {shown(memory, state)}."
+
+
+# The agent writes its reason for REASON, before the question that replaces a fact.
+REPLACE_ADVICE = "I recommend replacing it, because REASON"
 
 
 def owner_ask(
     memory: Memory, states: list[dict], status: str, reason: str, path=None, new=None
 ) -> str:
-    """What the agent says to the owner (U1): each fact's own words, the new fact's words in full
-    for a Replace, the reason, then the exact question as the last sentence, so the owner never
-    has to look up an id."""
-    said = [
-        f"{'Your' if person_said(state) else 'The'} {state.get('kind', 'fact')} {state['id']} "
-        f"says: {shown(memory, state)}."
-        for state in states
-    ]
+    """What the agent says to the owner (U1): each fact's own words, for a Replace the whole text
+    of the new fact and its summary, the reason, then the exact question as the last sentence, so
+    the owner never has to look up an id."""
+    said = [says(memory, state) for state in states]
     other = memory.fact(new) if status == "superseded" and new else None
     if other:
         words = shown(memory, other, NEW_SHOWN_CHARS)
         said.append(f"The new {other.get('kind', 'fact')} {new} says: {words}.")
+        if summary := _own_summary(memory, other):
+            said.append(f"Its summary says: {summary}.")
     if reason.rstrip(". "):
         said.append(f"{reason.rstrip('. ')}.")
     ids = join_ids([state["id"] for state in states])
@@ -1695,7 +1735,8 @@ def gate(
     verdict = names_ids(memory, ids, status, path=path, new=named)
     if verdict.bound:
         return Gate(tuple(told), verdict)
-    ask = owner_ask(memory, told, status, "REASON", path=path, new=new)
+    reason = REPLACE_ADVICE if status == "superseded" else "REASON"
+    ask = owner_ask(memory, told, status, reason, path=path, new=new)
     typed = typed_form(status, ids, path=path, new=new)
     refusal = (
         f"{why}, so an agent may {ACTIONS[status].verb} only on the "

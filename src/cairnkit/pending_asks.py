@@ -59,6 +59,10 @@ SHOW = (
     "as one item of the numbered list that ends your reply, with your own asks if you have any, "
     "and show the owner each one:"
 )
+RECOMMEND = (
+    f'Before each "Replace", write "{owner_evidence.REPLACE_ADVICE}." with your short reason. If '
+    'you recommend keeping the fact, ask "Shall I keep ID?" instead.'
+)
 RUN = "memory: the owner approved {n} pending change(s). Run each now:"
 
 
@@ -285,6 +289,14 @@ def _keeps(row: dict, typed: str, message: str) -> bool:
     )
 
 
+def _yes_to_keep(row: dict, block: owner_evidence.Block, reply: owner_evidence.Reply) -> bool:
+    """The owner said yes to "Shall I keep ID?", so the question that replaces ID is answered."""
+    chosen = [item.text for item in block.asks if item.n in reply.chosen]
+    return row["status"] == "superseded" and any(
+        owner_evidence.asks_to_keep(text, row["id"]) for text in chosen
+    )
+
+
 def _declines(reply: owner_evidence.Reply, n: int | None) -> bool:
     """The reply says no to ask n: "no", or a selection that leaves it out and names it
     nowhere. A question about it ("what is 2?") keeps it open. A "no" beside a quote of whole
@@ -321,7 +333,11 @@ def at_prompt(
             n = next((item.n for item in block.asks if _asks_for(row, item.text)), None)
             if n is not None and n in reply.chosen:
                 approved.append(row)
-            elif _declines(reply, n) or _keeps(row, typed, message or ""):
+            elif (
+                _declines(reply, n)
+                or _keeps(row, typed, message or "")
+                or _yes_to_keep(row, block, reply)
+            ):
                 row.update(state="declined", at=moment)
         for row in found:
             if row["state"] != "open" or key in row["shown"] or row in approved:
@@ -345,5 +361,6 @@ def at_prompt(
         items = [
             f"{n}. {line(memory, row)}{_typed_hint(row, reader)}" for n, row in enumerate(shown, 1)
         ]
-        lines.append("\n".join([SHOW.format(n=len(shown)), *items]))
+        advice = [RECOMMEND] if any(row["status"] == "superseded" for row in shown) else []
+        lines.append("\n".join([SHOW.format(n=len(shown)), *items, *advice]))
     return lines

@@ -995,7 +995,7 @@ def update_note() -> str:
 def setup_on_init(memdir: Path, dry_run: bool) -> None:
     """Provision missing skills only on explicit init. Memory remains usable offline."""
     from cairnkit.adapters import BINARIES
-    from cairnkit.scrum import run_scrum
+    from cairnkit.scrum import needs_install, run_scrum
 
     failed = False
     try:
@@ -1004,9 +1004,27 @@ def setup_on_init(memdir: Path, dry_run: bool) -> None:
         for row in rows():
             if not row.found and not _which(BINARIES[row.tool]):
                 continue
+            state = row.state(None, catalog_count()) if pstack else "current"
+            need_pstack = state != "current" and (
+                state != "partial" or _has_gaps(row.tool, catalog_names())
+            )
+            target = skills_dir(row.tool)
+            planned = {target: ["Scrum"]} if needs_install(row.tool) else {}
+            folder = tool_home(row.tool) / "plugins" if row.tool == "claude" else target
+            if need_pstack and user_install_path(folder):
+                planned.setdefault(folder, []).append("pstack")
+            if planned:
+                plan = " and ".join(
+                    f"{' and '.join(names)} in {clean_path(path)}"
+                    for path, names in planned.items()
+                )
+                print(
+                    f"{row.label}: set up {plan} for all projects. Use --no-skills to skip this.",
+                    flush=True,
+                )
             if run_scrum(row.tool, not dry_run, initializing=True):
                 failed = True
-            if not pstack or row.state(None, catalog_count()) == "current":
+            if not need_pstack:
                 continue
             if row.tool == "claude":
                 ok = _install_claude(row, not dry_run)

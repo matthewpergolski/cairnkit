@@ -7,9 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-29
+## [0.6.2] - 2026-12-31
 
-- Coming from 0.5.1, you also get 0.6.0, such as Thoughts: read its part in the full notes. It is the next section below. The new parts are a recall after an agent reads a file (`thoughts`) or during a task (`proactive_recall`), read-only search over `memory mcp`, and the Antigravity CLI.
+### Changed
+
+- After a rename or move, `memory load` helps you find your notes if the old path fails.
+  It lists nearby memories with their owners and note counts. It offers a fresh start only if it finds none.
+  See "After a rename or a move" in the README.
+- When a change points to older notes, the agent asks before replacing one you stated.
+  `memory add` suggests up to three matches across all areas. The hint ends no note.
+  If only part of a note changes, the agent gets a reminder to save what still holds.
+  The agent recommends keeping or replacing your note and explains why.
+  You see the full replacement and any distinct summary. The question flags an excerpt of the old note.
+  A yes to "Shall I keep ID?" closes the replacement question and keeps the note.
+- When a note ends, you can see which active notes may depend on it.
+  `memory change`, `memory add --supersedes` and `memory tidy --apply` show up to three that cite its ID
+  or link to it with `depends_on`, `caused_by` or `related`.
+  At session end, the guide asks for the ID of any note the new one builds on.
+- Setup and session messages show the full Python command when `memory` is missing from `PATH`.
+  Outside Windows, they also check for a different program. Only `memory init` checks for a missing uv tool receipt.
+- `memory check` explains what to do when a secret warning is a false alarm.
+  The line can stay, but `--strict` still fails. For a setting in a note, put its name and description on separate lines.
+- `memory init` and its preview name the shared user folders before installing skills.
+  Use `--no-skills` to skip that step. The preview now also tells you when it finds no agent tool.
+- For contributors, `scripts/verify.sh` reports the slowest tests and test files.
+
+### Fixed
+
+- When a search by recorded ID finds several nearby copies, you choose one with `memory init --path FOLDER`.
+  The search checks one level inside an expected folder. It no longer picks a copy for you.
+  A link in another worktree with the wrong memory ID no longer selects that memory.
+- If a nearby repository still lists a disconnected worktree, `memory load` names it when the notes are missing.
+  Run `git worktree repair` before `memory init` without `--path`.
+- `memory init` and `memory migrate` skip a `<name>.memory-old` folder that Git history ties to another project.
+- Agents can create cards with different IDs at the same time without waiting for each other.
+
+### Added
+
+- `memory card list` shows the default board. Use `--path DIR` to select a memory folder.
+
+## [0.6.1] - 2026-12-29
 
 ### Fixed
 
@@ -53,6 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The uninstall steps in the README say how to tell the Scrum skill of cairnkit from your own skill with that name. `docs/update.md` says when a refresh is due, and `docs/thoughts.md` says when a note can come again.
 - For contributors: `scripts/verify.sh` runs the tests side by side, 4 at most. Tests marked `alone` run after that, one at a time. The tests find no agent app and no network. `scripts/verify.sh` and `scripts/e2e.sh` remove their temp folders after a pass, and keep them after a failure.
+
+If you update from 0.5.1, you also get the changes in 0.6.0 below.
+These include Thoughts, proactive recall, read-only search with `memory mcp` and the Antigravity CLI.
 
 ## [0.6.0] - 2026-12-28
 

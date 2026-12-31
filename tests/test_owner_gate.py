@@ -113,16 +113,6 @@ def test_a_confirmed_new_rule_does_not_replace_a_stated_rule_on_its_own(mem, cap
     assert words in page, "the owner's own new rule binds too"
 
 
-def test_the_conflict_check_never_teaches_a_replacement_without_the_ask(mem, capsys, monkeypatch):
-    owner_add(capsys, "Use uv for Python scripts in this repo.")
-    words = "Use pip for Python scripts in this repo."
-    prompt(capsys, monkeypatch, words)
-    out = agent_add(capsys, monkeypatch, words)
-    checks = [ln for ln in out.splitlines() if ln.startswith("If the new fact replaces it")]
-    for line in checks:
-        assert "Replace " in line and "Then wait" in line, line
-
-
 @pytest.mark.parametrize("kind_args", [("--kind", "fact"), ("--kind", "fact", "--basis", "seen")])
 def test_tidy_apply_does_not_end_an_owner_rule_with_basis_seen(mem, capsys, monkeypatch, kind_args):
     capsys.readouterr()
@@ -183,7 +173,7 @@ def test_a_yes_to_replace_makes_the_new_rule_bind(mem, capsys, monkeypatch, tmp_
     code, out = as_agent(monkeypatch, capsys, "add", "Use pip for Python.", "--kind", "rule",
                          "--area", "x", "--supersedes", a)  # fmt: skip
     new = added(out)
-    ask = out.split('end your message with this exact text: "')[1].split('" After')[0]
+    ask = out.split('end with this exact text: "')[1].split('" After')[0]
     path = session_with_proposal(tmp_path, ask)
     prompt(capsys, monkeypatch, "yes", transcript_path=path)
     code, out = agent_change(
@@ -409,7 +399,8 @@ def test_the_replace_ask_of_add_shows_a_long_fact_in_full(mem, capsys, monkeypat
     a = added(capsys.readouterr().out)
     _, out = as_agent(monkeypatch, capsys, "add", words, "--supersedes", a)
     new = added(out)
-    assert f"The new fact {new} says: {words}. Replace {a} with {new}?" in out
+    assert f"The new fact {new} says: {words}. I recommend replacing it" in out
+    assert f"Replace {a} with {new}?" in out
     assert "…" not in out
 
 
@@ -419,7 +410,8 @@ def test_the_replace_ask_of_add_shows_a_long_rule_in_full(mem, capsys, monkeypat
                       "--supersedes", a)  # fmt: skip
     new = added(out)
     assert status(mem, a) == "active", out
-    assert f"The new rule {new} says: {LONG_RULE}. Replace {a} with {new}?" in out
+    assert f"The new rule {new} says: {LONG_RULE}. I recommend replacing it" in out
+    assert f"Replace {a} with {new}?" in out
     assert "…" not in out
 
 

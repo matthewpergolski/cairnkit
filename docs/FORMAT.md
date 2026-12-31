@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.6.1. It also includes the changes under
+language. It describes version 0.6.2. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -21,11 +21,15 @@ The memory folder is the first of these:
 3. the first line of `.memory-path` in the project's home, when that folder holds `facts/`.
    A relative path is relative to the home. `~` is expanded;
 4. the folder that a `memory-bank` link resolves to, when it holds `facts/`. The link of the
-   main checkout goes first;
+   main checkout goes first. A link to a memory whose id is not the one in point 5 does not count
+   when only another worktree has it, or when the repo moved since that file was written. In a
+   worktree that its repo does not list, a link does not count while a repo is at the old place
+   and another folder near lists the worktree;
 5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, where a
    memory with no id counts too, or
-   directly in the parent of the home or of the recorded path, when it is the only folder there
-   with that id and its name is the recorded name, `<name of home>.memory` or the default name;
+   directly in the parent of the home or of the recorded path, when its name is the recorded name
+   or a default name and no other folder near has that id. Near also means one level inside an
+   expected folder. When a link in point 4 did not count, only the recorded path is used;
 6. the `.memory-path` target that does not exist yet;
 7. the default: `<parent of home>/<name of home>.memory`. A folder there that holds `facts/`
    counts only when something shows that it is this project's: the home's own `memory-bank` link
@@ -33,8 +37,9 @@ The memory folder is the first of these:
    is the one in this repo's record, or it has no id and is at the recorded path; or, with no
    record, it shares a root commit with this repo, or its root commits are not known on one side
    and `info/exclude` has the line `memory-bank`. It never counts while another owner still uses
-   it. When it does not count, the default is the first of `<name>-own.memory`,
-   `<name>-own-2.memory` and so on that is free or this project's. A load names each skipped folder.
+   it. With a record, only the folder of point 5 counts. When it does not count, the default is
+   the first of `<name>-own.memory`, `<name>-own-2.memory` and so on that is free or this
+   project's. A load names each skipped folder.
 
 A `.memory-path` or a `memory-bank` link counts only when the current user owns it and git does
 not track it. A tracked one is skipped, and the load and `memory check` show a line for each.
@@ -125,7 +130,8 @@ stops before the home folder and the file system root.
   docs/view.html                built by `memory docs --open` (safe to delete)
   docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
   docs/<other>                  not the tool's: an old note there is a stray file for `memory migrate`
-  board/.locks/<id>.lock, board/.new.lock   the lock of one card, and of a new card
+  board/.locks/<id>.lock        the lock of one card
+  board/.new.lock               the lock of new cards in 0.6.1 and older; not used any more (safe to delete when no cairnkit 0.6.1 or older runs in the project)
   board/.card-*.tmp, board/done/.card-*.tmp   a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)
   tool-version.json             the tool version that last wrote the repo files (section 6)
@@ -190,7 +196,7 @@ not include cards. Each card is one file, one JSON object: `board/<id>.json` whi
 
 | Field | Values |
 |---|---|
-| `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. The six hex digits differ from those of each other card in `board/` and `board/done/`, so the short id `c-xxxxxx` names one card. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
+| `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. A new card takes six hex digits that no card in `board/` and `board/done/` has, so the short id `c-xxxxxx` names one card. Very rarely, two cards made at the same moment on two dates (at midnight, or in two time zones) share them; then the short id takes the open card first, with no question, and `memory card` asks for more of the id when both are open. The full id always names one card. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
 | `title` | At most 12 words and 200 characters, masked and made one line. |
 | `state` | `backlog`, `next`, `doing`, `blocked`, `done`, `dropped`. Only `memory card`, the helper call and the moves of the tool (below) change it. |
 | `rank` | A whole number: the order in `next` and `backlog`. `memory card next ID` gives the card the lowest rank in `next`. |
@@ -212,11 +218,11 @@ A write takes the lock of the card (`board/.locks/<id>.lock`) for at most 0.5 se
 card, writes a temp file in the folder of the card and renames it over the card. When the new
 state is `done` or `dropped`, it then renames the file into `board/done/`, still under the lock;
 a move back to an open state renames it back. So one file holds each card at all times. A new
-card takes `board/.new.lock` only to list the file names of `board/` and `board/done/` and to
-write the card, with no read of a card. When the wait ends, nothing is written: `memory card`
-says so and exits 1. A hook waits once more when its time budget has room for that wait, and
-then goes on without that card. One file for each card, so two helpers that write at the same
-time never write the same file.
+card takes an id that no file name in `board/` and `board/done/` holds, with no read of a card,
+and only the lock of that id, so it waits only for a card with the same id. When the wait ends,
+nothing is written: `memory card` says so and exits 1. A hook waits once more when its time
+budget has room for that wait, and then goes on without that card. One file for each card, so
+two helpers that write at the same time never write the same file.
 
 The hooks, the load, the stop and the check that a hook runs read only `board/*.json`, so their
 cost does not grow with the done cards. `memory board` reads the files in `board/done/` newest
@@ -1050,6 +1056,10 @@ So is an active rule fact that `AGENTS.md`, `CLAUDE.md` or `CLAUDE.local.md`
 already says in the same words. So is a line with a secret shape in `notes/`, `branches/`, the `.memory-old` copy or `proposals/`,
 and a fact that holds a plain word from a `.env` file. One distinct line is one warning, at the note,
 and the warning names its copies. In these files, one plain word under a label or from a `.env` file
-is a `note:` line, with no exit code. A worklist row is read by its strings, not its JSON. `--strict` makes each warning an error. A value in git history or in
+is a `note:` line, with no exit code. A worklist row is read by its strings, not its JSON.
+`--strict` makes each warning an error. If a note in `notes/` triggers only the `assigned secret`
+warning, change any real secret where it was issued and remove it from the note. If the line
+only describes a setting, put the name alone on one line and the sentence on the next.
+A value in git history or in
 Claude Code's own memory is a note and sets no exit code, because this tool does not change
 either one.

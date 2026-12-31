@@ -26,8 +26,9 @@ finish() {
 }
 trap finish EXIT
 side=0 alone=0
-uv run --group dev pytest --shard="$shard" -m "not alone" -n auto --maxprocesses=4 --basetemp="$temp/side" "$@" || side=$?
-uv run --group dev pytest --shard="$shard" -m alone --basetemp="$temp/alone" "$@" || alone=$?
+tests=(uv run --group dev pytest --shard="$shard" --durations=25 --durations-min=0)
+"${tests[@]}" -m "not alone" -n auto --maxprocesses=4 --basetemp="$temp/side" "$@" || side=$?
+"${tests[@]}" -m alone --basetemp="$temp/alone" "$@" || alone=$?
 # Code 5 means that no test matched. One part can be empty when you name the tests to run.
 # Without names, an empty part is a lost check.
 if [ $# -gt 0 ] && [ "$side$alone" != 55 ]; then

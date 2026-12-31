@@ -17,14 +17,26 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import islice
 
 from cairnkit import deadline
+from cairnkit.ranking import STOPWORDS, index_words
 from cairnkit.state import effective_status
 
 NEAR = 0.75
 # Same area and this much overlap: 11 of 13 stale pairs and 0 false pairs on the fixture.
 # See docs/forgetting-tests.md. The fixture is hand-written, so this only prompts the agent.
 CONFLICT_OVERLAP = 0.25
+# The hint after a save names this many older facts at most.
+NAMED = 3
+# A new fact with one of these words can tell of a change, so its closest older facts are named.
+CHANGE = re.compile(
+    r"\b(now|no longer|any ?more|instead|from now on|as of|used to|until now|previously|formerly|"
+    r"chang(?:e|es|ed)|switch(?:ed|es)?|mov(?:ed|es)|replac(?:ed|es|ing)|supersed(?:ed|es)|"
+    r"drop(?:ped|s)|remov(?:ed|es)|retired|renamed|revert(?:ed|s)|gone|"
+    r"rais(?:ed|es)|lower(?:ed|s)|increas(?:ed|es)|reduc(?:ed|es)|bumped)\b",
+    re.IGNORECASE,
+)
 # About 0.1 s. A hook runs this at each session start and each write.
 MAX_COMPARISONS = 30_000
 
@@ -119,20 +131,67 @@ def similar_pairs(words: dict[str, set[str]], limit: int = MAX_COMPARISONS) -> l
     return found
 
 
-def possible_conflicts(memory, fact: dict, moment, is_merged) -> list[dict]:
-    """Active facts in the same area that share enough words to disagree. It only prompts."""
+def _subject(state: dict) -> set[str]:
+    """The words of a fact that say what it is about, so without the words of CHANGE.
+
+    A line that another program wrote can hold any value in a field, such as a number as a tag.
+    """
+    parts = [state.get(name) for name in ("summary", "text", "area")]
+    for name in ("tags", "files"):
+        value = state.get(name)
+        parts += value if isinstance(value, list) else [value]
+    text = " ".join(str(part) for part in parts if part is not None)
+    return set(index_words(CHANGE.sub(" ", text))) - STOPWORDS
+
+
+def _closest(fact: dict, states: list[dict]) -> list[dict]:
+    """The states that share a word with the fact, closest first. A rare word weighs more."""
+    words = {s["id"]: _subject(s) for s in (*states, fact)}
+    held = Counter(word for found in words.values() for word in found)
+    weight = {word: math.log(1 + len(words) / n) ** 2 for word, n in held.items()}
+
+    def size(found: set[str]) -> float:
+        return sum(weight[word] for word in found)
+
+    mine = words[fact["id"]]
+    share = {
+        s["id"]: size(mine & words[s["id"]]) / math.sqrt(size(words[s["id"]]))
+        for s in states
+        if mine & words[s["id"]]
+    }
+    found = [s for s in states if s["id"] in share]
+    return sorted(found, key=lambda s: (-share[s["id"]], s["id"]))
+
+
+def possible_conflicts(memory, fact: dict, moment, is_merged, skip=frozenset()) -> list[dict]:
+    """Older active facts that the fact may replace, at most NAMED, and none of `skip`. It only
+    prompts.
+
+    A fact that tells of a change (CHANGE) names its closest facts of every area. Any other fact
+    names only facts of its own area that share enough words to disagree. The end of a short-term
+    fact can cost a git call, so it is read last, and only for a fact that can be named.
+    """
+    states = [
+        s
+        for s in memory.states.values()
+        if s["id"] != fact["id"]
+        and s["id"] not in skip
+        and s.get("kind") != "rule"
+        and s.get("status", "active") == "active"
+    ]
     area = fact.get("area")
-    if not area or area == "general":
+    if CHANGE.search(fact["text"]):
+        ranked = _closest(fact, states)
+    elif area and area != "general":
+        words = tokens(fact["text"])
+        rows = [
+            (overlap(words, tokens(str(s.get("text", "")))), s)
+            for s in states
+            if s.get("area") == area
+        ]
+        rows = [row for row in rows if row[0] >= CONFLICT_OVERLAP]
+        ranked = [s for _, s in sorted(rows, key=lambda row: (-row[0], row[1]["id"]))]
+    else:
         return []
-    words = tokens(fact["text"])
-    rows = []
-    for state in memory.states.values():
-        if state["id"] == fact["id"] or state.get("kind") == "rule" or state.get("area") != area:
-            continue
-        if effective_status(state, moment, is_merged)[0] != "active":
-            continue
-        score = overlap(words, tokens(str(state.get("text", ""))))
-        if score >= CONFLICT_OVERLAP:
-            rows.append((score, state))
-    rows.sort(key=lambda row: (-row[0], row[1]["id"]))
-    return [state for _, state in rows[:3]]
+    active = (s for s in ranked if effective_status(s, moment, is_merged)[0] == "active")
+    return list(islice(active, NAMED))

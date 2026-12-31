@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cairnkit import plainfile
 from cairnkit.ignore import exclude, is_tracked, keep_out_of_git
+from cairnkit.migrate_refs import OLD_SUFFIX
 from cairnkit.paths import (
     COPY,
     ENV_DIR,
@@ -26,6 +27,8 @@ from cairnkit.paths import (
     linked_memory,
     lost_memory,
     lost_note,
+    moved_worktree,
+    old_copy_note,
     owner_line,
     owner_state,
     pointer_tracked,
@@ -336,7 +339,8 @@ def run_init(
     memdir, source = resolve_memory_dir(project, path_flag)
     memdir, source, left_note = _own_memory_note(project, memdir, source)
     older = unproven_memories(project) if source == "default" and not left_note else []
-    if not holds_memory(memdir) and not moved and not left_note:
+    away = None if source in ("flag", ENV_DIR) else moved_worktree(project)
+    if ((away and away.now) or not holds_memory(memdir)) and not moved and not left_note:
         lost = None if source in ("flag", ENV_DIR) else lost_memory(project)
         refusal = _empty_path_refusal(project, memdir) if source in ("flag", ENV_DIR) else None
         if lost and lost.gone:
@@ -429,8 +433,10 @@ def run_init(
 
     if not dry_run:
         found, found_by = resolve_memory_dir(project)
-        # The lines above can make older notes at the default place look like this project's own.
-        remember(project, memdir if found_by == "default" else found, found_by, chosen=True)
+        # The lines above can make older notes at the default place look like this project's own,
+        # and a copied repo still has the record of the first one.
+        own = memdir if left_note or found_by == "default" else found
+        remember(project, own, found_by, chosen=True)
 
     if verbose or dry_run:
         for step in steps:
@@ -442,7 +448,9 @@ def run_init(
         shown = _links_in_git([checkout for checkout, _, _ in plans])
         say(f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; {shown}).")
     older_note = f"note: {unproven_note(older, start=False)}" if older else None
-    for note in (left_note, older_note, beside_line(project, memdir), owner_line(project, memdir)):
+    copy = project.main_root.with_name(f"{project.main_root.name}{OLD_SUFFIX}")
+    notes = (left_note, older_note, old_copy_note(project, copy))
+    for note in (*notes, beside_line(project, memdir), owner_line(project, memdir)):
         if note:
             say(clean_path(note))
     return 0

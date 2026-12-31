@@ -14,6 +14,11 @@ cairnkit --version
 This installs `cairnkit` and `memory`. They are the same program. This README uses `memory`.
 
 If the shell does not find the command, run `uv tool update-shell` and open a new terminal.
+Setup and the session rules show the full Python command if `memory` is missing from
+`PATH`. Use it in place of `memory` with the same arguments. Outside Windows, they
+also show it if `memory` points to a different program. Only `memory init` checks
+for a uv tool receipt and shows the command if it is missing, as with `uv run`.
+On Windows, only a missing command triggers the hint.
 
 ## Quick start
 
@@ -31,6 +36,18 @@ memory search docker
 `memory init` creates `../demo.memory` and links it as `memory-bank`. `memory load` prints what an agent sees at session start. `memory search docker` prints the fact.
 
 ![Quick start: init, add, load, and search](docs/quickstart.gif)
+
+### When to trust a note
+
+A wrong note can lead an agent to repeat a mistake. If nothing in the project
+contradicts the note, no program can tell from the project that it is wrong.
+We tested one model on made-up tasks. It followed the wrong note in 6 of 6 runs with no
+contrary evidence. When code or a document showed the mistake, it followed
+the note in 0 of 8 runs.
+
+Correct a wrong note at once with `memory add "Corrected text" --supersedes ID`.
+A note stated by a person ends only after that person says yes.
+Read the notes the command lists. Correct anything in them that is no longer true.
 
 ## Supported agents
 
@@ -144,8 +161,11 @@ and restart the client.
 - `memory init` is the one setup step. It makes the memory folder `../demo.memory`
   and the link `memory-bank`, and it adds the link to `.git/info/exclude`, so git
   ignores it. It connects the agent tools that it finds and adds personal git
-  hooks. It sets up Scrum and pstack in the user folders of detected tools.
-  Use `--no-skills` to skip this step. It prints a short result. `--verbose` prints each step.
+  hooks. If it finds no agent tool, both `memory init --dry-run` and `memory init`
+  say so and show how to connect an agent by hand.
+  Both show where setup will put Scrum and pstack before it writes skills.
+  These user folders serve all projects. Use `--no-skills` to skip this step.
+  `memory init` prints a short result. `--verbose` prints each step.
 - `memory add` writes one fact. It prints the new fact id.
 - `memory load` prints what an agent sees at session start.
 - `memory search` finds facts by words or by a question. You do not need quotes
@@ -923,6 +943,9 @@ names up to 3 checkouts, with up to 5 changed files and the short note of the br
   that description, `## Board` names the card with no title, so the title is said once, in the
   list that a cut drops last. A card that the helper joined by its id keeps its title there.
 
+`memory card list` shows the default board. Both `memory card list` and `memory board`
+accept `--path DIR` to select the memory folder.
+
 **Board.** When a card (`memory card`) is open, the load adds `## Board` after `## Live work`:
 the blocked cards, the doing cards (this session's first), the first 2 cards of next, and one line
 with the count of the backlog and of the cards it left out. It has at most 6 lines and about 120
@@ -982,10 +1005,12 @@ promotes each private decision record only on that approval too, also one that i
 `seen` or `guess` (see [Decision records](#decision-records)). Each
 action has one exact question: "End ID?", "Mark ID wrong?", "Promote ID to FILE?", "Replace ID with
 NEW?", "Purge ID?", "Bring back ID?", "Make ID lasting?", "Mark ID enforced by REF?" and "Make ID
-advisory?". The same holds when an agent brings such a fact back with `memory change ID --status
-active`, unless auto-tidy ended it, or makes a stated rule lasting with `memory keep ID`, or marks
-it enforced (`--enforced-by`) or advisory (`--no-enforced-by`); `--no-enforced-by` stays free when
-no such check exists. The agent ends its message with the fact's own words, its reason, and that
+advisory?". When it advises to keep a fact that a new one could replace, it asks "Shall I keep ID?"
+instead: a yes ends nothing and closes a waiting Replace question for that ID. The same approval
+is needed when an agent brings such a fact back with `memory change ID --status active`, unless
+auto-tidy ended it, or makes a stated rule lasting with `memory keep ID`, or marks it enforced
+(`--enforced-by`) or advisory (`--no-enforced-by`); `--no-enforced-by` stays free when no such check
+exists. The agent ends its message with the fact's own words, its reason, and that
 question as the last sentence ("Your rule ID says: Use uv for Python. The project moved to pip. Mark
 ID wrong?"), the owner says yes, and the agent runs the change in that turn. Or the owner types the
 request: "end ID", "remove ID from memory", "mark ID wrong", "ID is stale", "promote ID to FILE",
@@ -997,7 +1022,8 @@ nothing, and a yes to the agent's recommendations ends no fact. A promotion need
 `--held-by`. A replacement always needs the owner's yes to "Replace ID with NEW?", or the typed
 "replace ID" when the new fact is the owner's own words; `memory change` and `tidy --apply` need
 "replace ID with NEW". The owner's words that confirm the new fact alone end no rule: they prove the
-new text, not which old rule ends. Each Replace question shows the new fact's words in full.
+new text, not which old rule ends. Each Replace question shows the new fact's whole text, and its
+summary when that differs from the text. When it shows only a part of the old fact, it says so.
 Otherwise `memory add --supersedes` writes the new fact beside the old one, linked, leaves the old
 one active, and prints the Replace question. After the yes, the new fact binds: when it is data, the
 change writes a told copy of it with the approval as `owner_words`, and the copy replaces both, so
@@ -1414,7 +1440,7 @@ level only. It writes nothing into a repo.
 | `memory hooks install [--agent auto\|claude\|codex\|cursor\|grok\|pi\|opencode\|generic] [--dry-run] [--no-git-hook] [--commit-msg-guard[=local]]`, `memory hooks uninstall [--dry-run]` | you, for repair or for one agent | `memory init` already runs the install. It connects the agent tool and git, and it prints each step. `--no-git-hook` skips every git hook. `--commit-msg-guard` adds the guard when no rule asks for it. `memory hooks uninstall` removes only what it added. |
 | `memory tidy`, `memory tidy --apply ID ...` | an agent | Lists exact repeats, pinned short-term notes that ended, chains of superseded facts, rules that a newer fact says it replaces, and one-time approvals whose work landed (with the commit and the `memory change` command). Writes a report to `proposals/<date>.md`, and refreshes the agent task. `--apply` writes only the chosen changes. |
 | `memory tidy --auto [--dry-run]`, `memory tidy --release` | the session-start and stop hooks; the personal pre-push and post-merge hooks; an agent, to look or to release a hold | Retires the clear cases now: a repeat of the same text (the older fact is superseded by the newer), a short-term fact past its end date or whose branch is merged, and a short-term fact whose `source: file:PATH` is in no checkout. Never touches a rule, a pinned fact, or a fact that someone set back to `active`. A fact with basis `told` is not superseded by a fact with another basis. One line per retire in `auto-tidy.log`, with the undo command. Deletes nothing. A push or a merge does not count as a session start. `--release` clears the hold that an undo set, after the agent has reviewed the rule. |
-| `memory add [--area AREA] [--short] [--expires DATE] [--until-merged [BRANCH]] [--supersedes ID]`, `change`, `keep`, `search`, `show` | agents | Write, change and find facts. `add` does not refuse a repeat. It supersedes an exact repeat and links a near repeat with `similar_to`. It names older facts in the same area that may be stale. `search` takes one or more words with no quotes. It ranks facts by BM25: a fact that holds any word of the query is found, a rare word counts more than a common one, and filler words such as `the` and `how` and a plural ending do not matter, so a question works. When no whole word matches anywhere, it tries the words (4 letters or more) as the start of a longer word, so `deploy` finds "deployment" and `pass` finds "passed", and it says so on the first line. A short start must be a whole word with an ending: `retr` does not find "retries". A fact id is one word, so `memory search f-20261026-a053` finds that fact only. `--strict` brings back the old match, where every word must appear as a substring (also for an empty query, which is an error without it). `search` also lists up to 5 lines of `notes/`, best first, after the facts, as `memory-bank/notes/PATH:LINE: text`, or with the memory folder path when no `memory-bank` link leads to it. It does not follow links out of `notes/`. |
+| `memory add [--area AREA] [--short] [--expires DATE] [--until-merged [BRANCH]] [--supersedes ID]`, `change`, `keep`, `search`, `show` | agents | Write, change and find facts. `add` does not refuse a repeat. It supersedes an exact repeat and links a near repeat with `similar_to`. When the new fact tells of a change (now, moved, no longer), it names up to 3 older facts in total, the closest ones of all areas. Else it names up to 3 older facts in the same area that share many words. This hint ends none (`--supersedes` or an exact repeat can end one): the agent decides, and it asks before a fact of a person ends, with a recommendation. `search` takes one or more words with no quotes. It ranks facts by BM25: a fact that holds any word of the query is found, a rare word counts more than a common one, and filler words such as `the` and `how` and a plural ending do not matter, so a question works. When no whole word matches anywhere, it tries the words (4 letters or more) as the start of a longer word, so `deploy` finds "deployment" and `pass` finds "passed", and it says so on the first line. A short start must be a whole word with an ending: `retr` does not find "retries". A fact id is one word, so `memory search f-20261026-a053` finds that fact only. `--strict` brings back the old match, where every word must appear as a substring (also for an empty query, which is an error without it). `search` also lists up to 5 lines of `notes/`, best first, after the facts, as `memory-bank/notes/PATH:LINE: text`, or with the memory folder path when no `memory-bank` link leads to it. It does not follow links out of `notes/`. |
 | `memory board [--agent WHO] [--session ID] [--here] [--all] [--json]` | you, to see what the agents do | Prints the work of the agent and its helpers in groups, in this order: In progress, Blocked, Next, Backlog and Done. Each card (see `memory card`) is in the group of its state, with its short id and title. A card that a helper holds shows that helper's checkout, branch and work. In progress also holds helpers with no card and no end, sessions at work, and checkouts with changes where no agent is at work. A session at work shows the title of the doing card that it holds, and no title when it holds none. Next and Backlog list the cards, then the lines of `notes/status.md` (the first 8 are Next). Backlog is a count unless `--all` lists it. Done holds the cards done or dropped since the newest session started and at most 5 more, read newest first from `board/done/` (`--all` reads and shows all), and helpers that ended and left commits that no `main`, `master`, `dev` or `develop` ref holds, or uncommitted changes. Each row names its holder, checkout, branch and badges such as `on owner: QUESTION; since 12m ago`, `helper ended 3m ago`, `no agent at work`, `1 commit(s) not landed` or `at work 2m ago`. A badge is what the hooks and git say now; the state is what the agent said. Stored text is masked and made one line, and a title or a line of the note is cut at 200 characters. `--agent` keeps the rows of one holder: `lead` (a session), a tool name (`claude`, `codex`, ...: the rows whose card names it), a helper id or its start, or a helper type. Only `lead` matches a session, and an empty value is refused. `--session` keeps the rows of one session id. `--here` keeps the rows of this checkout. `--json` prints the rows for a script, with the counts before the filters. Each row there also has `card`, `state`, `tool`, `session`, `commits`, `files` and `work_known`, so a script does not read the badges. It writes no file, also not the cleanup that a load does. The whole command, with the search for the project and its checkouts, has one budget of 5 seconds. A git that is slow or fails gives an unknown badge, and the helper stays on the board. When `git worktree list` gives no answer, a helper whose folder is not a listed checkout stays too, with an unknown badge, and no git runs in that folder. Then the board says that it can miss work. |
 | `memory card add "TITLE" [--start\|--backlog] [--fact ID]`, `start ID`, `block ID --on owner\|card ID\|helper ID\|check CMD\|other --why "..."`, `done ID [--fact ID]`, `drop ID --why "..."`, `next ID`, `backlog ID`, `show ID` | agents, in any tool; the helper hooks of Claude Code | Writes and moves the cards of the board, one JSON file each: open cards in `<memory>/board/`, done and dropped cards in `<memory>/board/done/`, so a hook or a load reads only the open ones. `add` puts a card last in next (`--start`: doing now, held by this agent and checkout). `start` holds it here; `next` puts it first in next, and `backlog` back in the backlog, both with no holder; `block` names what it waits on; `done` and `drop` end it. Each move adds a history line, and no card is deleted. A title keeps 12 words and 200 characters. ID is the short id (`c-a3f0b1`; an older card has four hex digits), the full id, or a unique start of either. Each command prints one line; bad input prints an error and exits 1, and writes nothing. A helper call with the id of an open card in its description, such as `[c-a3f0b1] Build the API`, joins that card and moves it to doing; with no id, the id of a done or dropped card, or the id of a card that a running helper holds, it makes a doing card from the description. The lead's `start` takes a card from a plain helper that ended. The helper's start fills its checkout, branch and base; its end adds "helper ended". The session load shows the open cards under `## Board` (at most 6 lines and about 120 words), and a helper's load shows only its own card. A stop names an ended helper's card once, and a turn that changed work with no card gets one line at the next prompt; neither adds a turn. The tool moves a card by itself in two cases. A card that a stop made for a behavior story (`docs_stories = "board"`; it has a `docs` field and `source: hook`) goes to done when its story matches the code's shape again. A tool-made helper card goes to done when its helper ended and is known to have left no work. A plain helper's card moves at its end ("its work is in the lead's checkout"). A helper whose own checkout is gone moves its card when git says that its branch is gone or holds no commit that did not land, and one whose checkout holds no change and whose HEAD and start branch hold no commit that did not land moves it at a later load. Unknown work, as when git fails, keeps the card doing. `memory export` does not include cards. |
 | `memory load [--area AREA] [--budget N] [--explain]`, `memory check [--strict]` | hooks | Session start and session end. |
@@ -1488,12 +1514,33 @@ file of another user, such as one in a shared temporary folder, does not count. 
 record shows where a file came from, so the tool trusts a file of yours, as it trusts your
 memory folder.
 
-Rename or move the project, and the memory comes along. No step is needed. Move the
-memory folder beside the project or beside its old place, under its recorded name or the
-project's name, and the next load finds it by its id and relinks. With another name, or with
-more than one folder that has its id, the tool adopts none, because a copy can be an old
-backup. The load names each folder, and `memory init --path FOLDER` picks one. For a move
-farther away, the load names the old place and asks for `memory init --path NEW_PLACE`.
+A project folder that you rename or move alone keeps its memory. To move the memory too, or when the
+project has Git worktrees, use the steps below.
+
+#### After a rename or a move
+
+1. Close all agent sessions of the project.
+2. Move the project folder and its `.memory` folder to names that no file or folder has.
+3. Only with Git worktrees: in the project folder, run `git worktree repair PATH...`. Name each
+   worktree that is inside the project. When none is inside, leave `PATH...` out.
+4. In the project folder, run `memory init`. Use `memory init --path FOLDER`, with the new memory
+   folder, in three cases: the project has no Git, it has a `.memory-path`, or `memory init` stops
+   for a choice.
+5. Only with Git worktrees: now run `memory init` in each one, not before step 4.
+6. In each folder, run `memory load`. The first line must name the new memory folder.
+
+A Git project with a recorded id can also find a moved memory by itself. A load searches only when
+the `.memory-path` and the link lead to no memory, and the project's memory is not at its recorded
+place. The search takes the folder with the recorded id beside the project or beside its old place,
+under an expected name, and relinks. Expected are the recorded name and the default names of the
+project, such as `<name>.memory`, or `<name>-own.memory` when no `<name>.memory` is there. With
+another name or place, or when more than one folder near has that id, the search adopts none,
+because a copy can be an old backup. It also adopts none when the project did not move and the
+folder around the old memory is gone, because that folder can be on a disk that is not connected.
+The load then names each memory near that can be the project's, and `memory init --path FOLDER`
+picks one. A project without Git has no recorded id, so there you always pick the folder. When the
+load in the project folder finds no such memory near, it names the old place and asks for
+`memory init --path NEW_PLACE`.
 
 `memory init` never refuses because of a neighbor. It makes this project's own memory. A
 folder `<name>.memory` with no folder `<name>` is named only when `<name>` is a name that this
@@ -1519,6 +1566,9 @@ moves the owner. Only `memory init` by a repo takes a memory, and only when its 
 A copied repo hears once which memory it uses and the command that keeps those facts in a memory
 of its own. The first repo keeps its memory. `memory init` in a copy whose first repo is still
 there starts an empty memory on purpose.
+
+When the first commits show that `<name>.memory-old` holds the memory of another project,
+`memory init` says so and does not migrate it.
 
 A memory that lands inside a work tree (an older memory, a `--path`, or no
 writable folder outside) gets a line in that repo's `.git/info/exclude`. Git must then
@@ -1606,7 +1656,8 @@ no fact followed:
   limit, a preference, a reason or a review. Each new statement blocks once, also after an answer of
   "nothing". The detector is in `signals.py`.
 
-The block gives the test, the moments and the `memory add` line, in 87 words. It says that a
+The block gives the test, the moments and the `memory add` line, in 86 words.
+If a note builds on another, the guide asks for the earlier note’s ID. It says that a
 commit, a branch or the diff is no fact, because git holds them. `memory instructions` holds the
 same guide. The memory folder is outside the work, so an edit of a note there does not block. When a
 check blocks, it names the notes under `notes/` and `branches/` that changed since the last check
@@ -1687,6 +1738,9 @@ worktree raises it.
 
 **One answer.** `memory status`, `memory check` and `memory load` print the same answer line, and
 stop blocks on what `--strict` fails, except a line in a note that this session did not write. A healthy load prints no answer, so it spends no words.
+If a note, story, old copy or proposal triggers a secret warning, `--strict` fails even
+for a false alarm. In that case the line can stay. A plain word reported only as a
+note does not fail the check.
 `memory check: ok` means that nothing is open. Work outside the facts prints as `to do`. The answer
 line counts it. Each item follows on its own `to do:` line, which names the item and the command
 that ends it. `memory check` and the session start count the same items. A to-do exits 0, also with

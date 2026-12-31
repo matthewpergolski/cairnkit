@@ -403,16 +403,21 @@ def test_a_memory_named_for_the_project_returns(repo, mem, capsys, tmp_path, mon
     assert (new / "memory-bank").resolve() == (tmp_path / "renamed.memory").resolve()
 
 
-def test_a_backup_does_not_beat_the_project_name(repo, mem, capsys, tmp_path, monkeypatch):
+def test_a_backup_beside_the_moved_memory_leaves_the_choice(
+    repo, mem, capsys, tmp_path, monkeypatch
+):
     with_fact(capsys)
     new = tmp_path / "renamed"
     repo.rename(new)
     good = tmp_path / "renamed.memory"
     mem.rename(good)
-    shutil.copytree(good, tmp_path / "proj.memory-x")
+    backup = tmp_path / "proj.memory-x"
+    shutil.copytree(good, backup)
     monkeypatch.chdir(new)
     _, out = run(capsys, "load")
-    assert FACT in out
+    assert FACT not in out and str(good) in out and str(backup) in out
+    assert run(capsys, "init", "--no-default-rules", "--path", str(good))[0] == 0
+    assert FACT in run(capsys, "load")[1]
     assert (new / "memory-bank").resolve() == good.resolve()
 
 

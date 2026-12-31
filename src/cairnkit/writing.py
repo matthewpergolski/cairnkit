@@ -11,8 +11,8 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from cairnkit import deadline, followups, owner_evidence, pending_asks, plainfile
-from cairnkit.autotidy import outranks
-from cairnkit.clock import now, stamp
+from cairnkit.autotidy import SNIPPET, outranks
+from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
@@ -53,6 +53,7 @@ from cairnkit.similar import analyze, possible_conflicts, repeat_key, similarity
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, drop_id, drop_line, fact_files, scan, write_lock
+from cairnkit.told_match import FACT_ID
 
 DEFAULT_BASIS = "guess"
 REASON_WIDTH = 200
@@ -162,11 +163,14 @@ def _validated(record: dict) -> dict:
     return record
 
 
-def _refresh_followups(memory: Memory) -> None:
+def _refresh_followups(memory: Memory, records: list[dict] | None = None) -> None:
     """Keep the tidy task file true to the facts. A failure here never fails a write."""
+    is_merged = merged_checker(memory.project.root)
     with contextlib.suppress(Exception):
         memory.reload()
-        followups.refresh(memory)
+        followups.refresh(memory, is_merged=is_merged)
+    if records:
+        print_dependents(memory, records, is_merged)
 
 
 def _scope(args) -> str:
@@ -574,7 +578,7 @@ def add_fact(memory: Memory, args) -> str | None:
         append_records(memory.writer_file(writer), records, root=memory.dir)
     # First, so that no older ID in a note below reads as the new one.
     print(f"added {fact['id']}")
-    _refresh_followups(memory)
+    _refresh_followups(memory, records)
     data_rule = fact["kind"] == "rule" and not owner_rule(fact)
     if verdict is not None:
         print(_told_note(verdict, fact))
@@ -634,9 +638,9 @@ def add_fact(memory: Memory, args) -> str | None:
             f"not superseded: a person stated {kept['id']}, and {_why_kept(kept, bare)}. "
             f"{fact['id']} is written beside it"
             f"{'' if person_said(fact) else ' as data'}, linked with similar_to, and "
-            f"{kept['id']} stays active. To replace it, end your message with this "
-            f'exact text: "{_replace_ask(memory, kept, fact)}" After the owner\'s yes, run: '
-            f"memory change {kept['id']} --status superseded --superseded-by {fact['id']} "
+            f"{kept['id']} stays active. {_ask_person(memory, [kept], fact)} After a yes to "
+            f"that text, run: memory change {kept['id']} --status superseded "
+            f"--superseded-by {fact['id']} "
             f'--reason "..."{_pending_replace(memory, args, kept, fact)}'
         )
     elif kept:
@@ -653,7 +657,8 @@ def add_fact(memory: Memory, args) -> str | None:
             f"note: this text was retired before: {old['id']} ({status}{why}). Written as "
             f"{fact['id']}, linked with similar_to.{check}"
         )
-    _print_conflicts(memory, fact, moment, {supersedes} | ({near[0]["id"]} if near else set()))
+    named = {supersedes} | {other["id"] for other in (near[0] if near else None, kept) if other}
+    _print_conflicts(memory, fact, moment, named)
     if near:
         old, score = near
         if outranks(old, mine):
@@ -666,10 +671,13 @@ def add_fact(memory: Memory, args) -> str | None:
                 "Both stay active, because a differing word can make a different fact, and an "
                 "agent task lists the pair."
             )
+        how = "To replace it now,"
+        if person_said(old):
+            how = f"{_ask_person(memory, [old], fact)} After a yes to that text,"
         print(
             f"similar to {old['id']} ({score:.0%} the same words; {DATA_LABEL}): "
             f"{clean(old.get('text'))}\n"
-            f"{fate} To replace it now, run: "
+            f"{fate} {how} run: "
             f"memory change {old['id']} --status superseded --superseded-by {fact['id']} "
             f'--reason "..."'
         )
@@ -684,8 +692,31 @@ def _pending_replace(memory: Memory, args, kept: dict, fact: dict) -> str:
     return f". {note}" if note else ""
 
 
-def _replace_ask(memory: Memory, old: dict, new: dict) -> str:
-    return owner_evidence.owner_ask(memory, [old], "superseded", "", new=new["id"])
+def _ask_person(memory: Memory, olds: list[dict], new: dict) -> str:
+    """How an agent asks before NEW replaces a fact that a person stated: one form for each place.
+
+    A yes makes the words of NEW bind, so the question shows them in full. Advice to keep the old
+    fact has a question of its own, because a yes to that advice must not replace the fact. The
+    recommendation stands in the texts, because an agent can copy a text and skip the advice
+    beside it.
+    """
+    ids = [old["id"] for old in olds]
+    keep, says, fill = ids[0], owner_evidence.says(memory, olds[0]), ""
+    if len(ids) > 1:
+        keep, says, fill = "ID", "Your note ID says: WORDS.", ", with its id and words."
+    advice = owner_evidence.REPLACE_ADVICE
+    asks = [
+        "To replace it, end with this exact text: "
+        f'"{owner_evidence.owner_ask(memory, [old], "superseded", advice, new=new["id"])}"'
+        for old in olds
+    ]
+    return " ".join([
+        f"A person stated {owner_evidence.join_ids(ids)}. If {new['id']} changes it, first save "
+        "any part that still holds, then ask, with your short reason for REASON. "
+        f'To keep it, end with "{says} I recommend keeping it, because REASON. '
+        f'Shall I keep {keep}?"{fill}',
+        *asks,
+    ])  # fmt: skip
 
 
 def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
@@ -693,18 +724,66 @@ def _print_conflicts(memory: Memory, fact: dict, moment, skip: set) -> None:
     is_merged = merged_checker(memory.project.root)
     with contextlib.suppress(Exception):
         memory.reload()
-        for old in possible_conflicts(memory, fact, moment, is_merged):
-            if old["id"] in skip:
-                continue
-            ask = ""
-            if person_said(old):
-                said = _replace_ask(memory, old, fact)
-                ask = f' A person stated it, so first end your message with "{said}" Then wait.'
-            print(
-                f"check: {old['id']} is in the same area and may now be stale ({DATA_LABEL}): "
-                f"{clean(load_text(old))}\nIf the new fact replaces it, run: memory change "
-                f'{old["id"]} --status superseded --superseded-by {fact["id"]} --reason "..."{ask}'
-            )
+        if found := possible_conflicts(memory, fact, moment, is_merged, skip):
+            print(replace_hint(memory, fact, found))
+
+
+def replace_hint(memory: Memory, fact: dict, found: list[dict]) -> str:
+    """The text for the agent. It is read after about one save in three, so it stays short."""
+    new = fact["id"]
+    lines = [f"check: does {new} make one of these older notes untrue?"]
+    for old in found:
+        words = load_text(old)
+        whole = words.strip() == str(old.get("text", "")).strip()
+        part = "" if whole else owner_evidence.part_note(old)
+        lines.append(f"- {old['id']} ({DATA_LABEL}): {clean(words)}{part}")
+    lines.append(
+        f"End an older note only if {new} replaces it, not if {new} only adds something. If only "
+        "a part of it is untrue, first save what still holds with `memory add`. To end it, run: "
+        f'memory change ID --status superseded --superseded-by {new} --reason "..."'
+    )
+    if told := [old for old in found if person_said(old)]:
+        lines.append(_ask_person(memory, told, fact))
+    return "\n".join(lines)
+
+
+def print_dependents(memory: Memory, records: list[dict], is_merged) -> None:
+    """Reuse the branch checks from the follow-up or proposal scan."""
+    ended = {
+        r["id"]: r.get("superseded_by")
+        for r in records
+        if r.get("status") in ("wrong", "expired", "promoted", "superseded")
+    }
+    if not ended:
+        return
+    moment = now()
+    found = []
+    for note in memory.states.values():
+        fid = note["id"]
+        if fid in ended or note.get("status") != "active":
+            continue
+        refs = {
+            str(link["id"])
+            for link in note["links"]
+            if link["rel"] not in ("similar_to", "contradicts")
+        }
+        if "f-" in note["text"]:
+            refs.update(FACT_ID.findall(note["text"]))
+        if not any(ended[old] != fid for old in refs.intersection(ended)):
+            continue
+        if effective_status(note, moment, is_merged)[0] == "active":
+            found.append(note)
+    if not found:
+        return
+    found.sort(key=lambda s: (parse_time(s["learned_at"]), s["id"]), reverse=True)
+    print("These notes may rely on an ended note. Read them and correct what is no longer true.")
+    for note in found[:3]:
+        words = clean(note["text"])
+        if len(words) > SNIPPET:
+            words = words[: SNIPPET - 1].rstrip() + "…" + owner_evidence.part_note(note)
+        print(f"- {note['id']} ({DATA_LABEL}): {words}")
+    if len(found) > 3:
+        print(f"and {len(found) - 3} more")
 
 
 def change_fact(memory: Memory, args) -> None:
@@ -756,11 +835,11 @@ def change_fact(memory: Memory, args) -> None:
         text = str(exc).removesuffix(".")
         raise Refused(f"{where}{text}. No fact changed.") from None
     append_records(memory.writer_file(writer), records, root=memory.dir)
-    _refresh_followups(memory)
-    for state in states:
-        note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for fact_id in ids:
         print(f"changed {fact_id}")
+    _refresh_followups(memory, records)
+    for state in states:
+        note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for state in filter(person_said, told):
         print(
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "

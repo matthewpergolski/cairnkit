@@ -40,8 +40,9 @@ MAX_PAIRS = 20
 SCAN_SECONDS = 1.0
 
 
-def _active(memory: Memory) -> dict[str, dict]:
-    moment, is_merged = now(), merged_checker(memory.project.root)
+def _active(memory: Memory, is_merged=None) -> dict[str, dict]:
+    moment = now()
+    is_merged = is_merged or merged_checker(memory.project.root)
     return {
         s["id"]: s
         for s in memory.states.values()
@@ -236,13 +237,13 @@ def _warn(line: str) -> None:
     print(line, file=sys.stderr)
 
 
-def refresh(memory: Memory, say: Callable[[str], None] = _warn) -> int:
+def refresh(memory: Memory, say: Callable[[str], None] = _warn, *, is_merged=None) -> int:
     """Publish a complete scan. Return its task count, or zero if the scan was interrupted.
 
     `say` gets a line when a damaged task file was set aside."""
     with deadline.within(SCAN_SECONDS):
         cuts = deadline.git_cuts()
-        active = _active(memory)
+        active = _active(memory, is_merged)
         if not deadline.has_time() or deadline.git_cuts() != cuts:
             return 0
         pairs = open_pairs(memory, active)
