@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
+
 ### Changed
 
 - When a new note tells of a change (now, moved, no longer), `memory add` names the 3 closest older notes in every area, not only in the same one. It says when to end an old note and when to keep it. It ends nothing. For a note that a person stated, the agent asks that person, with a recommendation and its reason. The question to replace the note shows both notes. The question to keep it shows that note. The note ends only after a yes. `Shall I keep ID?` is the question when it advises to keep the note, and a yes to it closes a waiting Replace question. A Replace question that comes back later gets a recommendation too.

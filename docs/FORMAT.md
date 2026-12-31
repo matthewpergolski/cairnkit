@@ -125,7 +125,8 @@ stops before the home folder and the file system root.
   docs/view.html                built by `memory docs --open` (safe to delete)
   docs/.index.lock, docs/.*.tmp the lock for a save, and a write that a kill ended
   docs/<other>                  not the tool's: an old note there is a stray file for `memory migrate`
-  board/.locks/<id>.lock, board/.new.lock   the lock of one card, and of a new card
+  board/.locks/<id>.lock        the lock of one card
+  board/.new.lock               the lock of new cards in 0.6.1 and older; not used any more (safe to delete when no cairnkit 0.6.1 or older runs in the project)
   board/.card-*.tmp, board/done/.card-*.tmp   a card write that a kill ended; the next new card removes one older than an hour
   auto-tidy.log                 one line per retire, with the undo command (tidy --auto, session start, stop, push, merge)
   tool-version.json             the tool version that last wrote the repo files (section 6)
@@ -190,7 +191,7 @@ not include cards. Each card is one file, one JSON object: `board/<id>.json` whi
 
 | Field | Values |
 |---|---|
-| `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. The six hex digits differ from those of each other card in `board/` and `board/done/`, so the short id `c-xxxxxx` names one card. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
+| `id` | `c-YYYYMMDD-xxxxxx`, the same as the file name. A new card takes six hex digits that no card in `board/` and `board/done/` has, so the short id `c-xxxxxx` names one card. Very rarely, two cards made at the same moment on two dates (at midnight, or in two time zones) share them; then `memory card` asks for more of the id. A card of an older build has four hex digits (`c-YYYYMMDD-xxxx`), and it stays valid. `memory card` takes the short id, the id, or a unique start of either: the open cards first, then the file names in `board/done/`. |
 | `title` | At most 12 words and 200 characters, masked and made one line. |
 | `state` | `backlog`, `next`, `doing`, `blocked`, `done`, `dropped`. Only `memory card`, the helper call and the moves of the tool (below) change it. |
 | `rank` | A whole number: the order in `next` and `backlog`. `memory card next ID` gives the card the lowest rank in `next`. |
@@ -212,11 +213,11 @@ A write takes the lock of the card (`board/.locks/<id>.lock`) for at most 0.5 se
 card, writes a temp file in the folder of the card and renames it over the card. When the new
 state is `done` or `dropped`, it then renames the file into `board/done/`, still under the lock;
 a move back to an open state renames it back. So one file holds each card at all times. A new
-card takes `board/.new.lock` only to list the file names of `board/` and `board/done/` and to
-write the card, with no read of a card. When the wait ends, nothing is written: `memory card`
-says so and exits 1. A hook waits once more when its time budget has room for that wait, and
-then goes on without that card. One file for each card, so two helpers that write at the same
-time never write the same file.
+card takes an id that no file name in `board/` and `board/done/` holds, with no read of a card,
+and only the lock of that id, so it waits only for a card with the same id. When the wait ends,
+nothing is written: `memory card` says so and exits 1. A hook waits once more when its time
+budget has room for that wait, and then goes on without that card. One file for each card, so
+two helpers that write at the same time never write the same file.
 
 The hooks, the load, the stop and the check that a hook runs read only `board/*.json`, so their
 cost does not grow with the done cards. `memory board` reads the files in `board/done/` newest
