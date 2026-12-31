@@ -262,7 +262,7 @@ def test_stop_names_a_secret_that_this_session_wrote_once(mem, capsys, monkeypat
     out = hook(capsys, monkeypatch, "stop")[1]
     assert blocked(out)
     reason = json.loads(out)["reason"]
-    assert "notes/new.md:1" in reason and "may be a false catch" in reason
+    assert "notes/new.md:1" in reason and "put the name alone" in reason
     assert "notes/brief.md" not in reason and "q1w2e3r4t5y6" not in reason
     assert not blocked(hook(capsys, monkeypatch, "stop")[1])
 
