@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 from conftest import add_worktree, git, git_that_lists_nothing
@@ -702,3 +703,126 @@ def test_check_reports_a_cut_during_hook_discovery(repo, monkeypatch, capsys):
     new_process(monkeypatch)
     main(["check"])
     assert "memory init --refresh" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["load", "check", "refresh"])
+def test_plain_folder_without_git_can_refresh(tmp_path, monkeypatch, capsys, command):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    files_from_another_build(monkeypatch)
+    remove_start_hook(folder)
+    capsys.readouterr()
+    if command == "refresh":
+        assert main(["init", "--refresh"]) == 0
+        assert refresh.read_stamp(tmp_path / "plain.memory")["commit"] == NEW_BUILD
+    else:
+        main([command])
+        out = capsys.readouterr().out
+        assert "comparison is incomplete" not in out
+        assert "memory init --refresh" in out
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+@pytest.mark.parametrize("older", [True, False])
+def test_history_timeout_does_not_hide_refresh(repo, monkeypatch, capsys, command, older):
+    from cairnkit import check, deadline
+
+    files_from_another_build(monkeypatch)
+    if older:
+        monkeypatch.setattr(refresh, "tool_version", lambda: "99.0.0")
+    else:
+        remove_start_hook(repo)
+    run = check.run_git
+
+    def slow_history(root, *args, **kwargs):
+        if args[:2] == ("log", "--all"):
+            deadline.note_git_cut()
+            return None
+        return run(root, *args, **kwargs)
+
+    monkeypatch.setattr(check, "run_git", slow_history)
+    capsys.readouterr()
+    main([command])
+    out = capsys.readouterr().out
+    assert "comparison is incomplete" not in out
+    assert "memory init --refresh" in out
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_hook_folder_timeout_inside_comparison(repo, monkeypatch, capsys, command):
+    files_from_another_build(monkeypatch)
+    hooks = refresh._local_hooks
+    calls = []
+
+    def cut_folder(project):
+        found = hooks(project)
+        calls.append(1)
+        if len(calls) == 2:
+            cut_once(monkeypatch, HOOKS)
+        return found
+
+    monkeypatch.setattr(refresh, "_local_hooks", cut_folder)
+    capsys.readouterr()
+    main([command])
+    assert "comparison is incomplete" in capsys.readouterr().out
+
+
+def editable_build(repo, monkeypatch, *, timeout=True):
+    from cairnkit import install_source
+
+    with monkeypatch.context() as setup:
+        files_from_another_build(setup)
+    data = {"url": repo.as_uri(), "dir_info": {"editable": True}}
+    monkeypatch.setattr(install_source, "_direct_url", lambda: data)
+    monkeypatch.setattr(install_source, "tool_env", lambda: repo.parent / "tool")
+    monkeypatch.setattr(install_source, "update_line", lambda **kwargs: None)
+    run = subprocess.run
+    calls = []
+
+    def lookup(args, *rest, **kwargs):
+        if args == ["git", "-C", str(repo), "rev-parse", "HEAD"]:
+            calls.append(args)
+            if not timeout:
+                return subprocess.CompletedProcess(args, 1, "")
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(args, 3)
+        return run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", lookup)
+    return calls
+
+
+def test_editable_build_timeout_leaves_the_stamp_for_retry(repo, monkeypatch):
+    calls = editable_build(repo, monkeypatch)
+    before = stamp(repo)
+    assert main(["init", "--refresh"]) == 1
+    assert stamp(repo) == before
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == git(repo, "rev-parse", "HEAD").strip()
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_editable_build_timeout_reports_incomplete(repo, monkeypatch, capsys, command):
+    editable_build(repo, monkeypatch)
+    capsys.readouterr()
+    main([command])
+    assert "comparison is incomplete" in capsys.readouterr().out
+
+
+def test_editable_build_without_a_commit_is_checked_once(repo, monkeypatch):
+    calls = editable_build(repo, monkeypatch, timeout=False)
+    assert refresh.build_commit() is None
+    assert refresh.build_commit() is None
+    assert len(calls) == 1
+
+
+def test_editable_build_timeout_does_not_cut_the_load(repo, monkeypatch, capsys):
+    from cairnkit import deadline
+
+    calls = editable_build(repo, monkeypatch)
+    cuts = deadline.git_cuts()
+    assert "this load is partial" not in load_text(capsys)
+    assert calls and deadline.git_cuts() == cuts
