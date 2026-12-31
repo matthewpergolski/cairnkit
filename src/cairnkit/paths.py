@@ -361,8 +361,8 @@ def resolve_memory_dir(project: Project, flag: str | None = None) -> tuple[Path,
 
     Order: flag, MEMORY_DIR, the .memory-path target when it holds a memory, a link that
     resolves to a memory, the place this repo last recorded, the .memory-path target, then
-    the default folder. A name is only a guess, so a link or a record beats it. The record beats
-    a link that only another worktree has, when the two name different memories.
+    the default folder. A name is only a guess, so a link or a record beats it. A link that can lead
+    to another project's memory does not count.
     """
     if flag:
         return Path(flag).expanduser().absolute(), "flag"
@@ -373,10 +373,9 @@ def resolve_memory_dir(project: Project, flag: str | None = None) -> tuple[Path,
     if named and holds_memory(named):
         return named, PATH_FILE
     linked = linked_memory(project)
-    stray = linked and _is_stray(project, linked)
-    if linked and not stray:
+    if linked and not _is_stray(project, linked):
         return linked, "link"
-    recorded = _read_record(project).place if stray else _recorded_memory(project)
+    recorded = _recorded_memory(project)
     if recorded:
         return recorded, "this repo's record"
     if named:
@@ -429,17 +428,16 @@ def linked_memory(project: Project) -> Path | None:
 
 
 def _is_stray(project: Project, linked: Path) -> bool:
-    """True when only another worktree leads to this memory, and this project's own is still near.
-
-    A worktree that was out of reach can have got a memory of its own.
-    """
-    link = project.main_root / LINK_NAME
-    if not project.bare and link.is_symlink() and link.resolve() == linked:
-        return False
+    """True when the memory has not the recorded id, and only another worktree leads to it or this
+    repo moved. For a worktree that its repo does not know, the repo there can be another one."""
     record = _read_record(project)
-    if record is None or _is_recorded(record, linked):
+    if record is None:
+        moved = moved_worktree(project)
+        return bool(moved and (moved.repo / moved.record).parent.exists())
+    stays = record.repo in (None, project_key(project))
+    if stays and (project.main_root / LINK_NAME).resolve() == linked:
         return False
-    return bool(_same_id_folders(project, record) or _nested_memory(project))
+    return not _is_recorded(record, linked)
 
 
 def _owner_put(project: Project | None, path: Path) -> bool:
@@ -571,10 +569,24 @@ def _is_away(project: Project, record: Record) -> bool:
     return record.repo == project_key(project) and not record.place.parent.is_dir()
 
 
-def _same_id_folders(project: Project, record: Record) -> list[Path]:
-    """The folders near the project or the old place that hold a memory with the recorded id."""
-    parents = dict.fromkeys((project.home.parent, record.place.parent))
-    return [f for parent in parents for f in _folders(parent) if _has_id(f, record.id)]
+def _candidates(project: Project, moved: MovedWorktree | None = None) -> list[Path]:
+    """Each memory near the project that can be its own: at an expected place, one level inside
+    one (a move into a folder that exists puts it there), and each copy. It chooses none."""
+    record = _read_record(project)
+    known = [record] if record else []
+    links = (_dangling_target(project), linked_memory(project), *_earlier_memories(project))
+    places = [*itertools.islice(_default_places(project), 2), *links]
+    if moved:
+        known = [r for repo in moved.now if (r := _record_in(repo / moved.record))]
+        repos = (moved.repo, *moved.now)
+        places += [r.with_name(f"{r.name.removesuffix('.git')}.memory") for r in repos]
+    places = [place for place in (*places, *(r.place for r in known)) if place]
+    folders = (f for p in places for parent in (p.parent, p) for f in _folders(parent))
+    near = {f.resolve(): f for f in reversed([*folders]) if holds_memory(f)}
+    expected = {place.resolve() for place in places}
+    named = {f for real, f in near.items() if expected & {real, real.parent}}
+    ids = {r.id for r in known} | {i.id for f in named if (i := read_identity(f))}
+    return sorted(f for f in near.values() if f in named or any(_has_id(f, i) for i in ids))
 
 
 def _recorded_memory(project: Project) -> Path | None:
@@ -588,31 +600,13 @@ def _recorded_memory(project: Project) -> Path | None:
         return None
     if _is_recorded(record, record.place):
         return record.place
-    if _is_away(project, record):
+    linked = linked_memory(project)
+    if _is_away(project, record) or (linked and _is_stray(project, linked)):
         return None
-    if _nested_memory(project):
-        return record.place  # nothing is there, so the caller stops and names the place
-    found = _same_id_folders(project, record)
-    expected = {
-        record.place.name,
-        f"{project.home.name}.memory",
-        default_memory_dir(project).name,
-    }
-    return found[0] if len(found) == 1 and found[0].name in expected else None
-
-
-def _nested_memory(project: Project) -> Path | None:
-    """This project's memory, one level inside the folder where it should be.
-
-    `mv old.memory new.memory` puts it there when `new.memory` is already a folder.
-    """
-    record = _read_record(project)
-    place = record.place if record else _dangling_target(project)
-    if place is None:
-        return None
-    inner = next(_default_places(project)) / place.name
-    known = _has_id(inner, record.id) if record else holds_memory(inner)
-    return inner if known else None
+    found = [folder for folder in _candidates(project) if _has_id(folder, record.id)]
+    expected = (record.place, *itertools.islice(_default_places(project), 2))
+    beside = len(found) == 1 and found[0].parent in (project.home.parent, record.place.parent)
+    return found[0] if beside and found[0].name in {p.name for p in expected} else None
 
 
 OURS, COPY, ANOTHER, UNCLAIMED = "ours", "copy", "another", "unclaimed"
@@ -689,26 +683,6 @@ def _repo_of(key: Path) -> Path:
 
 def _shown(owner: Path | None) -> str:
     return f"another project ({clean_path(_repo_of(owner))})" if owner else "another project"
-
-
-def whose_copy(project: Project, folder: Path) -> str | None:
-    """The other project whose memory this folder holds, in words. None when nothing shows one.
-
-    A project that came later to the same path has the same owner line, so the record of the
-    project that uses the memory now, or the root commits, tell the two apart.
-    """
-    identity = read_identity(folder)
-    here, record = project_key(project), _read_record(project)
-    if identity is None or (record and record.id == identity.id and record.repo in (None, here)):
-        return None
-    for near in _folders(project.home.parent):
-        used = _record_in(near / ".git" / RECORD_FILE)
-        if used and used.id == identity.id and (near / ".git").resolve() != here:
-            return _shown(near)
-    other_roots = project.is_git and identity.roots and not identity.roots & root_commits(project)
-    if not other_roots and owner_state(project, folder)[0] != ANOTHER:
-        return None
-    return _shown(None if identity.owner == here else identity.owner)
 
 
 def _other_claimants(project: Project, memdir: Path, gone: Path) -> list[Path]:
@@ -953,7 +927,7 @@ def _is_ours(project: Project, folder: Path) -> bool:
             return False
     record = _read_record(project)
     if record:
-        return _is_recorded(record, folder) and not _is_away(project, record)
+        return _recorded_memory(project) in (folder, folder.resolve())
     if identity and identity.roots:
         ours = root_commits(project)
         if ours & identity.roots:
@@ -1024,63 +998,37 @@ class LostMemory:
     found: list[Path]
     default: Path
     unproven: list[Path] = field(default_factory=list)
-    nested: Path | None = None
-    stray: Path | None = None
+    root: Path | None = None
     worktree: MovedWorktree | None = None
 
 
 class MovedWorktree(NamedTuple):
-    """A git worktree whose `.git` file names a repo that is gone. Git does not work here."""
+    """A git worktree that its repo does not know any more. `now` has each folder that lists it."""
 
-    root: Path
     repo: Path
-    now: Path | None
+    record: Path
+    now: list[Path]
 
 
-def _moved_worktree(project: Project) -> MovedWorktree | None:
+def moved_worktree(project: Project) -> MovedWorktree | None:
     marker = project.root / ".git"
     if project.is_git or not marker.is_file():
         return None
-    try:
-        named = plainfile.read_text(marker).removeprefix("gitdir:").strip()
-    except (OSError, UnicodeDecodeError):
-        return None
+    named = plainfile.read_text(marker, errors="replace").removeprefix("gitdir:").strip()
     git_dir = Path(os.path.normpath(project.root / named))
     if git_dir.exists() or git_dir.parent.name != "worktrees":
         return None
-    common = git_dir.parent.parent
-    repo = _repo_of(common)
-    inside = git_dir.relative_to(repo)
-    near = (*project.root.parents, *_folders(repo.parent))
-    now = next((f for f in near if _lists_worktree(f, repo, f / inside / "gitdir", marker)), None)
-    return MovedWorktree(project.root, repo, now)
-
-
-def _lists_worktree(folder: Path, repo: Path, entry: Path, marker: Path) -> bool:
-    """True when this folder is the repo that moved: its entry names this worktree, at its place
-    or, for a worktree inside the repo, at the place that it had before the move."""
-    try:
-        place = Path(os.path.normpath(entry.parent / plainfile.read_text(entry).strip()))
-    except (OSError, UnicodeDecodeError):
-        return False
-    if place.is_relative_to(repo):
-        place = folder / place.relative_to(repo)
-    return place.resolve() == marker.resolve()
-
-
-def _worktree_memory(moved: MovedWorktree) -> list[Path]:
-    """The memory of the repo that moved: what that repo finds, else each with its owner line."""
-    if moved.now:
-        project = find_project(moved.now)
-        memdir, _ = resolve_memory_dir(project)
-        if holds_memory(memdir):
-            return [memdir]
-        lost = lost_memory(project)
-        return ([lost.nested] if lost.nested else lost.found) if lost else []
-    parents = dict.fromkeys(f.parent for f in (moved.repo, moved.root))
-    owners = {moved.repo.resolve(), (moved.repo / ".git").resolve()}
-    near = [(f, read_identity(f)) for parent in parents for f in _folders(parent)]
-    return [f for f, identity in near if identity and identity.owner in owners and holds_memory(f)]
+    repo = _repo_of(git_dir.parent.parent)
+    entry = git_dir.relative_to(repo) / "gitdir"
+    now = []
+    for folder in (*project.root.parents, *_folders(repo.parent), *_folders(project.root.parent)):
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            place = (folder / entry).parent / plainfile.read_text(folder / entry).strip()
+            if place.is_relative_to(repo):  # a worktree inside the repo moved with it
+                place = folder / place.relative_to(repo)
+            if place.resolve() == marker.resolve() and folder.resolve() not in now:
+                now.append(folder.resolve())
+    return MovedWorktree(repo, entry.parents[2] / RECORD_FILE, now)
 
 
 def lost_memory(project: Project) -> LostMemory | None:
@@ -1088,41 +1036,27 @@ def lost_memory(project: Project) -> LostMemory | None:
 
     `gone` is proof that it had one. `found` alone is only a folder that could be its memory.
     `unproven` is a memory under this project's own name that can be another project's.
-    `nested` is the memory one level inside the folder where it should be. `stray` is another
-    memory that only a worktree leads to.
     """
-    moved = _moved_worktree(project)
-    if moved:
-        found, gone = _worktree_memory(moved), _dangling_target(project)
-        if found or gone:
-            default = default_memory_dir(project)
-            return LostMemory(gone or moved.repo, found, default, worktree=moved)
-    record = _read_record(project)
-    gone = _dangling_target(project) or (record.place if record else None)
-    found = _same_id_folders(project, record) if record else []
-    found = found or _earlier_memories(project)
+    record, moved = _read_record(project), moved_worktree(project)
+    gone = _dangling_target(project) or (record.place if record else moved and moved.repo)
+    found = _candidates(project, moved) if gone else _earlier_memories(project)
     default, unproven = _default_place(project)
     if gone is None and not found and not unproven:
         return None
-    linked = linked_memory(project)
-    stray = linked if linked and _is_stray(project, linked) else None
-    if gone:  # only a memory that can be the one that is gone: not one with another id or owner
-        unproven = [f for f in unproven if not (record and read_identity(f))]
-        unproven = [f for f in unproven if owner_state(project, f)[0] != ANOTHER]
-    return LostMemory(gone, found, default, unproven, _nested_memory(project), stray)
+    return LostMemory(gone, found, default, unproven, project.main_root, moved)
 
 
-def counted(folder: Path) -> str:
-    """A memory and how many notes were written to it: a new one has none."""
-    return f"{clean_path(folder)} {_note_count(folder)}"
-
-
-def _note_count(folder: Path) -> str:
+def described(folder: Path, command: bool = True) -> str:
+    """A memory, its owner and its number of notes. A path that shows exactly gets its command."""
+    identity = read_identity(folder)
+    owner = clean_path(_repo_of(identity.owner)) if identity and identity.owner else "not known"
     count = 0
     for file in (folder / "facts").glob("*.jsonl"):
         with contextlib.suppress(OSError):
             count += plainfile.read_bytes(file).count(b'"text":')
-    return f"({count} note{'' if count == 1 else 's'} written)"
+    exact = command and clean_path(folder) == str(folder)
+    shown = f"`memory init --path {shell_word(folder)}`" if exact else clean_path(folder)
+    return f"{shown} (owner: {owner}; notes written: {count})"
 
 
 def earlier_note(found: list[Path]) -> str:
@@ -1143,80 +1077,42 @@ def beside_line(project: Project, memdir: Path) -> str | None:
 
 
 def lost_note(lost: LostMemory) -> str:
-    """Say what is known and the one command that is needed. A new memory is offered only when no
-    place of the notes is known."""
-    if lost.worktree:
-        return _worktree_note(lost, lost.worktree)
+    """Say what is known and the one command that is needed."""
     if lost.gone is None and lost.unproven:
         return unproven_note([*lost.unproven, *lost.found])
     if lost.gone is None:
         return f"{earlier_note(lost.found)} If not, run `memory init`."
     # A bare init would hide a memory that this project is known to have.
     parts = [f"This project's memory was at {clean_path(lost.gone)}, and it is not there."]
+    if lost.worktree:
+        parts = [f"Git in {clean_path(lost.worktree.repo)} does not know this worktree any more."]
+        near = ", ".join(map(clean_path, lost.worktree.now)) or "no folder near"
+        parts.append(f"Git lists it in: {near}.")
     if not lost.gone.parent.is_dir():
         parts.append("If it is on another disk, connect that disk.")
-    if lost.stray:
-        parts.append(f"A worktree leads to another memory, {counted(lost.stray)}.")
-    if lost.nested:
-        return " ".join([*parts, _nested_note(lost.nested, lost.gone)])
-    names = " or ".join(
-        f"`memory init --path {shell_word(folder)}` {_note_count(folder)}"
-        for folder in lost.found or lost.unproven
-    )
-    if lost.found:
-        parts.append(f"Found, and each can be an old copy, so choose the newest: {names}.")
-    elif lost.unproven:
-        parts.append(
-            f"Found under this project's name, and it can be another project's: {names}. "
-            "An agent asks the person first."
-        )
+    names = " or ".join(described(folder, not lost.worktree) for folder in lost.found)
+    if names:
+        parts.append(f"Found, and each can be an old copy or another project's: {names}.")
+    if lost.worktree:
+        parts.append("The README of cairnkit has the steps under `After a rename or a move`.")
+    elif names:
+        parts.append(f"Choose one, and run its command in the folder {clean_path(lost.root)}.")
     else:
-        parts.append("If you moved it, run `memory init --path NEW_PLACE`.")
-        parts.append(_new_memory(lost))
+        parts.append("If you moved it, run `memory init --path NEW_PLACE`. To start a new memory")
+        parts.append(f"instead: `memory init --path {shell_word(lost.default)}`.")
     return " ".join(parts)
 
 
-def _new_memory(lost: LostMemory) -> str:
-    return f"To start a new memory instead: `memory init --path {shell_word(lost.default)}`."
-
-
-def _nested_note(nested: Path, gone: Path) -> str:
-    """Where the memory is, and the command that puts it back at the place that the record names."""
-    outer = nested.parent
-    also = f" {counted(outer)} is another memory or an old copy." if holds_memory(outer) else ""
-    place = gone if gone.parent.is_dir() else outer.parent / nested.name
-    command = (
-        f"memory init --path {shell_word(nested)}"
-        if os.path.lexists(place)
-        else f"mv {shell_word(nested)} {shell_word(place)}"
-    )
-    return (
-        f"It is one level inside the folder {clean_path(outer)}: {counted(nested)}.{also} "
-        f"To use it again: `{command}`."
-    )
-
-
-def _worktree_note(lost: LostMemory, moved: MovedWorktree) -> str:
-    root = shell_word(moved.root)
-    parts = [f"This is a git worktree of {clean_path(moved.repo)}, and that folder is not there."]
-    if moved.now:
-        parts.append(f"The project is now at {clean_path(moved.now)}.")
-    if lost.found:
-        parts.append(f"Its notes are in {' or '.join(map(counted, lost.found))}.")
-    if moved.now:
-        repair = f"git -C {shell_word(moved.now)} worktree repair {root}"
-        # A path file still names the old place, and only a stated path renews it.
-        stated = len(lost.found) == 1 and (moved.now / PATH_FILE).is_file()
-        path = f" --path {shell_word(lost.found[0])}" if stated else ""
-        parts.append(f"To connect this worktree again: `{repair} && memory init{path}`.")
-    else:
-        parts.append(
-            "If the project was renamed or moved, run in its new folder: "
-            f"`git worktree repair {root}`, then `memory init`."
-        )
-    if not moved.now and not lost.found:
-        parts.append(_new_memory(lost))
-    return " ".join(parts)
+def old_copy_note(project: Project, folder: Path) -> str | None:
+    """Whose memory an old copy holds. None for this project's own, and for a folder of prose."""
+    identity, record = read_identity(folder), _read_record(project)
+    if identity is None or (record and record.id == identity.id):
+        return None
+    if (ours := root_commits(project)) & identity.roots:
+        return None
+    if (ours and identity.roots) or owner_state(project, folder)[0] == ANOTHER:
+        return f"{described(folder, command=False)} is a memory of another project."
+    return f"It is not clear whose memory this is, and only you can say it: {described(folder)}."
 
 
 def _dangling_target(project: Project) -> Path | None:

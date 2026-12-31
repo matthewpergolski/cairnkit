@@ -21,13 +21,14 @@ from cairnkit.paths import (
     Identity,
     Project,
     beside_line,
-    counted,
     default_memory_dir,
     holds_memory,
     inside_git_folder,
     linked_memory,
     lost_memory,
     lost_note,
+    moved_worktree,
+    old_copy_note,
     owner_line,
     owner_state,
     pointer_tracked,
@@ -42,7 +43,6 @@ from cairnkit.paths import (
     tree_env,
     unproven_memories,
     unproven_note,
-    whose_copy,
     write_identity,
 )
 from cairnkit.presets import NONE, apply
@@ -339,7 +339,8 @@ def run_init(
     memdir, source = resolve_memory_dir(project, path_flag)
     memdir, source, left_note = _own_memory_note(project, memdir, source)
     older = unproven_memories(project) if source == "default" and not left_note else []
-    if not holds_memory(memdir) and not moved and not left_note:
+    unknown = source not in ("flag", ENV_DIR) and moved_worktree(project)
+    if (unknown or not holds_memory(memdir)) and not moved and not left_note:
         lost = None if source in ("flag", ENV_DIR) else lost_memory(project)
         refusal = _empty_path_refusal(project, memdir) if source in ("flag", ENV_DIR) else None
         if lost and lost.gone:
@@ -445,12 +446,8 @@ def run_init(
         shown = _links_in_git([checkout for checkout, _, _ in plans])
         say(f"Memory {state}: {clean_path(memdir)} (linked as {LINK_NAME}; {shown}).")
     older_note = f"note: {unproven_note(older, start=False)}" if older else None
-    copy = project.main_root.parent / f"{project.main_root.name}{OLD_SUFFIX}"
-    whose = whose_copy(project, copy)
-    copy_note = (
-        f"note: {counted(copy)} belongs to {whose}, and it is not used here." if whose else ""
-    )
-    notes = (left_note, older_note, copy_note)
+    copy = project.main_root.with_name(f"{project.main_root.name}{OLD_SUFFIX}")
+    notes = (left_note, older_note, old_copy_note(project, copy))
     for note in (*notes, beside_line(project, memdir), owner_line(project, memdir)):
         if note:
             say(clean_path(note))

@@ -1508,17 +1508,17 @@ file of another user, such as one in a shared temporary folder, does not count. 
 record shows where a file came from, so the tool trusts a file of yours, as it trusts your
 memory folder.
 
-Rename or move the project folder alone, and it keeps its memory. The next load repairs the link.
-A Git worktree does not follow by itself. Run `git -C NEW_PROJECT worktree repair WORKTREE` for each
-worktree, then `memory init` in the project. When the memory folder moved too, a load in such a
-worktree names the project, its notes and this command until you run it. With a `.memory-path`
-file, use `memory init --path NEW_MEMORY` after a move of the memory folder.
+A project folder that you rename or move alone keeps its memory. To move the memory too, or when the
+project has Git worktrees, use the steps below.
 
-Check that no folder has the new name before you move a memory folder. `mv` puts the memory inside
-a folder that is already there. The load then names it and prints the command that takes it out.
-When a worktree leads to another memory and this project's own is near, the project uses
-neither. The load names both. Each message shows how many notes were written to a memory. It offers a
-new memory only when it knows no place of the old one.
+#### After a rename or a move
+
+1. Close all agent sessions of the project.
+2. Move the project folder and its `.memory` folder to names that no file or folder has.
+3. In the project folder, run `git worktree repair PATH...`. Name each worktree that is inside it.
+4. In the project folder, run `memory init`. With a `.memory-path`, use `memory init --path FOLDER`.
+5. Only then, run `memory init` in each worktree.
+6. In each folder, run `memory load`. The first line must name the new memory folder.
 
 Move the memory folder beside the project or beside its old place, under its recorded name or the
 project's name, and the next load finds it by its id and relinks. With another name, or with
@@ -1551,8 +1551,8 @@ A copied repo hears once which memory it uses and the command that keeps those f
 of its own. The first repo keeps its memory. `memory init` in a copy whose first repo is still
 there starts an empty memory on purpose.
 
-A new project can have the name of an earlier one. When `<name>.memory-old` holds the memory of that
-other project, `memory init` says whose it is, sets up a memory of its own and migrates nothing.
+A `<name>.memory-old` that holds the memory of another project is not migrated. `memory init` says
+so. When it is not clear whose memory it is, `memory init` says that too, and you choose.
 
 A memory that lands inside a work tree (an older memory, a `--path`, or no
 writable folder outside) gets a line in that repo's `.git/info/exclude`. Git must then

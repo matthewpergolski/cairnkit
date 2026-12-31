@@ -27,7 +27,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from cairnkit import adapters, githook, hooks_cmd, instruction_files, plainfile, skills
+from cairnkit import adapters, githook, hooks_cmd, instruction_files, paths, plainfile, skills
 from cairnkit.candidates import Candidate, Counts, mark_repeats, scan_text
 from cairnkit.check import run_check
 from cairnkit.envsecrets import EnvValues, read_env_values
@@ -60,15 +60,7 @@ from cairnkit.migrate_refs import (
     stray_files,
     stub_text,
 )
-from cairnkit.paths import (
-    LINK_NAME,
-    Project,
-    counted,
-    inside_git_folder,
-    resolve_memory_dir,
-    run_git,
-    whose_copy,
-)
+from cairnkit.paths import LINK_NAME, Project, inside_git_folder, resolve_memory_dir, run_git
 from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import find_secrets
 from cairnkit.selection import clean, clean_path, shell_word
@@ -628,11 +620,8 @@ def needs_migration(project: Project) -> bool:
         return True
     holder = root.parent / f"{root.name}{OLD_SUFFIX}"
     return (
-        holder.is_dir()
-        and not (root / LINK_NAME / CANDIDATES).is_file()
-        and _has_content(holder)
-        and whose_copy(project, holder) is None
-    )
+        holder.is_dir() and not (root / LINK_NAME / CANDIDATES).is_file() and _has_content(holder)
+    ) and not paths.old_copy_note(project, holder)
 
 
 def _destination_problem(memdir: Path, protected: list[Path]) -> str | None:
@@ -691,8 +680,8 @@ def run_migrate(
 
     real = _has_content(src)
     resume = not real and _has_content(holder)
-    if resume and (whose := whose_copy(project, holder)):
-        return _fail(f"{counted(holder)} belongs to {whose}. There is nothing to migrate")
+    if resume and (note := paths.old_copy_note(project, holder)):
+        return _fail(f"{note} There is nothing to migrate")
     if initializing:
         if resume:
             return _fail(

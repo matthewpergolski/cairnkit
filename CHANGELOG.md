@@ -17,15 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When `memory` is missing from `PATH`, setup and the session rules show a command that uses the full path to Python.
 - A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
 
-- After a project folder is renamed or moved, a load in one of its Git worktrees names the project, its notes and the command that connects the worktree again: `git worktree repair`, then `memory init`.
-- When a worktree leads to another memory than the one of its project, the project names both and waits for your choice.
-- A message about a memory that is not at its place says how many notes were written to each memory that it found. It offers a new memory only when it found none.
-- When a memory is one level inside the folder where it should be, the load and `memory check` name it and print the command that takes it out.
-- When `<name>.memory-old` holds the memory of another project, `memory init` says whose it is and sets up a new memory. `memory migrate` leaves that folder alone.
+- A Git worktree that its repo does not list any more says so when its memory is not in place. It names each folder that lists it and the memories near, and it offers no new one. `memory init` there waits until `git worktree repair` ran.
+- When a memory is not at its place, the message names each candidate near the project with its owner and its number of notes, also a copy and a memory one level inside an expected folder. It offers a new memory only when it finds none.
+- A project does not use the memory of another worktree when its id is not the recorded one.
+- `memory init` and `memory migrate` say when `<name>.memory-old` holds the memory of another project, or when that is not clear, and they do not migrate it.
 
 ### Changed
 
-- The README says what to do after a rename: repair each Git worktree, then run `memory init`.
+- After a move, a project takes a memory under an expected name only when no other folder near has the same id. With a copy beside it, you choose.
+- The README has the steps after a rename or a move.
 - `memory init` and its preview name the user folders shared by all projects before skill setup. Use `--no-skills` to skip it.
 - When a new note tells of a change (now, moved, no longer), `memory add` names up to 3 older notes in total, the closest ones of all areas, not only of the same one. It says when to end an old note and when to keep it. This hint ends nothing. An explicit `--supersedes` or an exact repeat can end a note. For a note that a person stated, the agent asks that person, with a recommendation and its reason. The question to replace the note shows the whole text of the new note, and its summary when that differs from the text. Of the old note it shows at most 120 characters or the summary, and it says when that is not the whole text. The question to keep a note shows that note in the same way. The note ends only after a yes. `Shall I keep ID?` is the question when it advises to keep the note, and a yes to it closes a waiting Replace question. A Replace question that comes back later gets a recommendation too.
 

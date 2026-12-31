@@ -686,7 +686,7 @@ def _read_health(
         health.info += list(filter(None, [landed.stale_line(memory, rules)]))
     stray = migrate_refs.stray_files(memdir)
     open_work = (migrate_refs.pending_line(memdir), migrate_refs.stray_line(stray))
-    health.todo += [line for line in open_work if line] + migrate_refs.inner_lines(memdir)
+    health.todo += [line for line in open_work if line]
     health.info += migrate_refs.stray_notes(stray)
     _hook_lines(hooks, health)
     # For a hook that it can fix, repo_line says only what the hook state already said.

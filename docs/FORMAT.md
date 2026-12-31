@@ -21,15 +21,14 @@ The memory folder is the first of these:
 3. the first line of `.memory-path` in the project's home, when that folder holds `facts/`.
    A relative path is relative to the home. `~` is expanded;
 4. the folder that a `memory-bank` link resolves to, when it holds `facts/`. The link of the
-   main checkout goes first. A link that only another worktree has does not count when its memory
-   has another id than the record in point 5 and a memory with the recorded id is near;
+   main checkout goes first. A link to a memory whose id is not the one in point 5 does not count
+   when only another worktree has it, or when the repo moved since that file was written. In a
+   worktree that its repo does not list, a link does not count while a repo is at the old place;
 5. the folder with the id in `<common git folder>/cairnkit-memory`: at the recorded path, where a
    memory with no id counts too, or
-   directly in the parent of the home or of the recorded path, when it is the only folder there
-   with that id and its name is the recorded name, `<name of home>.memory` or the default name.
-   When the memory with that id is one level inside the default folder, under its recorded name, or
-   when point 4 set a link aside, only the recorded path counts. With nothing there, the load stops
-   and names each folder;
+   directly in the parent of the home or of the recorded path, when its name is the recorded name
+   or a default name and no other folder near has that id. Near also means one level inside an
+   expected folder. When a link in point 4 did not count, only the recorded path is used;
 6. the `.memory-path` target that does not exist yet;
 7. the default: `<parent of home>/<name of home>.memory`. A folder there that holds `facts/`
    counts only when something shows that it is this project's: the home's own `memory-bank` link
@@ -37,8 +36,9 @@ The memory folder is the first of these:
    is the one in this repo's record, or it has no id and is at the recorded path; or, with no
    record, it shares a root commit with this repo, or its root commits are not known on one side
    and `info/exclude` has the line `memory-bank`. It never counts while another owner still uses
-   it. When it does not count, the default is the first of `<name>-own.memory`,
-   `<name>-own-2.memory` and so on that is free or this project's. A load names each skipped folder.
+   it. With a record, only the folder of point 5 counts. When it does not count, the default is
+   the first of `<name>-own.memory`, `<name>-own-2.memory` and so on that is free or this
+   project's. A load names each skipped folder.
 
 A `.memory-path` or a `memory-bank` link counts only when the current user owns it and git does
 not track it. A tracked one is skipped, and the load and `memory check` show a line for each.
