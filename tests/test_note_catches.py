@@ -155,6 +155,7 @@ def test_a_secret_only_in_the_worklist_stays_reported(mem, capsys):
     (mem / "proposals" / "migrate-candidates.jsonl").write_text(worklist_row(REAL_LINE))
     code, out = run(capsys, "check", "--strict")
     assert code == 1 and "proposals/migrate-candidates.jsonl:1" in out and TOKEN not in out
+    assert "`--strict` still fails" in out
 
 
 def test_a_secret_only_in_the_old_copy_stays_reported(repo, mem, capsys):
@@ -175,6 +176,8 @@ def test_the_advice_never_says_to_delete_a_line(repo, mem, capsys):
     old_file(old_copy(repo) / "other.md", "CRON_SECRET=q1w2e3r4t5y6\n")
     _, out = run(capsys, "check")
     assert out.count("may be a false catch") == 2
+    assert out.count("`--strict` still fails") == 2
+    assert "the line can stay" not in out
     assert out.count("change it where it is used, then replace the value") == 2
     assert "emove" not in out
 
