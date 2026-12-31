@@ -36,6 +36,8 @@ is not in your context, run it. Read it before you work.
 
 {guide}
 
+If a note builds on another, include the earlier note's ID.
+
 Only the text is required. A stop blocks once to ask this when the work changed or the owner stated
 something and no fact followed. Options: `--kind`, `--area NAME`, `--basis`, `--source`.
 Kinds: {kinds}. Basis: {bases}.

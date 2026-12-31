@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- When a note ends, `memory change`, `memory add --supersedes` and `memory tidy --apply` list up to three active notes that name its ID or link to it with `depends_on`, `caused_by` or `related`.
+
 ### Fixed
 
 - When no agent tool is present, `memory init --dry-run` now says so just as `memory init` does.
