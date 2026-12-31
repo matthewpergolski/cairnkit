@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from cairnkit import (
@@ -131,11 +132,13 @@ def _first_words(lines: list[str], limit: int) -> list[str]:
     return kept
 
 
-def active_states(memory: Memory) -> list[dict]:
+def active_states(memory: Memory, include: Callable[[dict], bool] | None = None) -> list[dict]:
     moment = now()
     is_merged = merged_checker(memory.project.root)
     active = []
     for state in memory.states.values():
+        if include and not include(state):
+            continue
         if effective_status(state, moment, is_merged)[0] == "active":
             active.append(state)
     return active
@@ -147,18 +150,29 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     branch = current_branch(root)
     writer = writer_name(root)
     moment = now()
-    states = active_states(memory)
-    if area:
-        states = [s for s in states if s.get("area") == area or s.get("pinned")]
-
     names = {branch} | earlier_names(root, branch)
 
     def mine(state: dict) -> bool:
         owner = state.get("until_branch_merged")
         return owner in names if owner else state.get("writer") in (writer, UNREAD_WRITER)
 
-    # A told answer such as "3" or "both" says nothing alone. Search still finds it.
-    bare = [s for s in states if s.get("basis") == "told" and bare_answer(str(s.get("text", "")))]
+    def is_bare(s: dict) -> bool:
+        return s.get("basis") == "told" and bare_answer(str(s.get("text", "")))
+
+    def include(s: dict) -> bool:
+        if area and s.get("area") != area and not s.get("pinned"):
+            return False
+        # The footer counts bare answers and notes held back when the branch is unknown.
+        return (
+            not branch
+            or s.get("scope") != "short"
+            or s.get("kind") == "rule"
+            or mine(s)
+            or is_bare(s)
+        )
+
+    states = active_states(memory, include)
+    bare = [s for s in states if is_bare(s)]
     states = [s for s in states if s not in bare]
     rules = [s for s in states if s.get("kind") == "rule"]
     states = [s for s in states if s.get("kind") != "rule"]
