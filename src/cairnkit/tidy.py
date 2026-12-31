@@ -24,6 +24,7 @@ from cairnkit.similar import repeat_key
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
 from cairnkit.store import append_records
+from cairnkit.writing import print_dependents
 
 WRITER = "tidy"
 
@@ -308,4 +309,5 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
     if records:
         append_records(memory.writer_file(WRITER), records, root=memory.dir)
     print(f"applied {len(chosen)} proposal(s): {len(records)} change record(s)")
+    print_dependents(memory, records)
     return 0

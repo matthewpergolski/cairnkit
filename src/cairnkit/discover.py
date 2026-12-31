@@ -17,7 +17,8 @@ CAPTURE_GUIDE = (
     "Ask: what would the next agent get wrong if this session ended now? Write a fact for each "
     "moment it had: an owner decision or approval, a promise or a limit, a review finding, the "
     "purpose and next step of started work, or a failure and its fix. Give the reason and the "
-    f"files. A commit, a branch or the diff is no fact.\n{ADD_LINE}"
+    "files. If a note builds on another, include the earlier note's ID. "
+    f"A commit, a branch or the diff is no fact.\n{ADD_LINE}"
 )
 
 RULES_SHORT = """\

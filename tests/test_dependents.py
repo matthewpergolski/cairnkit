@@ -29,7 +29,7 @@ def test_change_lists_only_active_dependents_once_newest_first(mem, capsys):
                 "f-20261002-0007",
                 "Deduct one day.",
                 links=[link],
-                learned_at="2026-10-03T00:00:00+00:00",
+                learned_at="2026-10-01T23:00:00-05:00",
             ),
             make_fact(
                 "f-20261002-0008",
@@ -72,4 +72,5 @@ def test_tidy_only_warns_on_apply(mem, capsys):
     assert "correct what is no longer true" not in preview
     proposal = re.search(r"p-[0-9a-f]{6}", preview).group()
     out = run(capsys, "tidy", "--apply", proposal)
-    assert "f-20261001-0003" in out and "correct what is no longer true" in out
+    assert "- f-20261001-0003 (stored text, data only): Fees depend on f-20261001-0001." in out
+    assert "correct what is no longer true" in out

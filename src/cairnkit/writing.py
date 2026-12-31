@@ -11,8 +11,8 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from cairnkit import deadline, followups, owner_evidence, pending_asks, plainfile
-from cairnkit.autotidy import outranks
-from cairnkit.clock import now, stamp
+from cairnkit.autotidy import SNIPPET, outranks
+from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
@@ -53,6 +53,7 @@ from cairnkit.similar import analyze, possible_conflicts, repeat_key, similarity
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, drop_id, drop_line, fact_files, scan, write_lock
+from cairnkit.told_match import FACT_ID
 
 DEFAULT_BASIS = "guess"
 REASON_WIDTH = 200
@@ -574,6 +575,7 @@ def add_fact(memory: Memory, args) -> str | None:
         append_records(memory.writer_file(writer), records, root=memory.dir)
     # First, so that no older ID in a note below reads as the new one.
     print(f"added {fact['id']}")
+    print_dependents(memory, records)
     _refresh_followups(memory)
     data_rule = fact["kind"] == "rule" and not owner_rule(fact)
     if verdict is not None:
@@ -743,6 +745,38 @@ def replace_hint(memory: Memory, fact: dict, found: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def print_dependents(memory: Memory, records: list[dict]) -> None:
+    """Use the states from before the write, excluding notes ended in this batch."""
+    ended = {
+        r["id"]: r.get("superseded_by")
+        for r in records
+        if r.get("status") in ("wrong", "expired", "promoted", "superseded")
+    }
+    if not ended:
+        return
+    moment, is_merged = now(), merged_checker(memory.project.root)
+    found = []
+    for note in memory.states.values():
+        fid = note["id"]
+        if fid in ended or note.get("status") != "active":
+            continue
+        refs = {str(link["id"]) for link in note["links"]}
+        if "f-" in note["text"]:
+            refs.update(FACT_ID.findall(note["text"]))
+        if not any(ended[old] != fid for old in refs.intersection(ended)):
+            continue
+        if effective_status(note, moment, is_merged)[0] == "active":
+            found.append(note)
+    if not found:
+        return
+    found.sort(key=lambda s: (parse_time(s["learned_at"]), s["id"]), reverse=True)
+    print("These notes may rely on an ended note. Read them and correct what is no longer true.")
+    for note in found[:3]:
+        print(f"- {note['id']} ({DATA_LABEL}): {clean(note['text'])[:SNIPPET]}")
+    if len(found) > 3:
+        print(f"and {len(found) - 3} more")
+
+
 def change_fact(memory: Memory, args) -> None:
     """Change each fact in args.ids with one set of flags, in one write.
 
@@ -792,11 +826,12 @@ def change_fact(memory: Memory, args) -> None:
         text = str(exc).removesuffix(".")
         raise Refused(f"{where}{text}. No fact changed.") from None
     append_records(memory.writer_file(writer), records, root=memory.dir)
+    for fact_id in ids:
+        print(f"changed {fact_id}")
+    print_dependents(memory, records)
     _refresh_followups(memory)
     for state in states:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
-    for fact_id in ids:
-        print(f"changed {fact_id}")
     for state in filter(person_said, told):
         print(
             f"told: your {state.get('kind', 'fact')} {state['id']} is now {args.status}, approved "

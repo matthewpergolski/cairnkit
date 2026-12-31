@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- When a note ends, `memory change`, `memory add --supersedes` and `memory tidy --apply` list up to three active notes that link to it or name its ID.
+
 ### Fixed
 
 - A new card no longer waits for the new card of another agent. On a slow or busy computer, `memory card add` could stop with "card new is being changed by another agent", and a helper could start without its card on the board.
