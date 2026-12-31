@@ -7,6 +7,7 @@ import itertools
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -275,6 +276,8 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")
 
+    # `HTTPServer` asks for the name of its own address. A Mac at GitHub waits 35 s for that.
+    monkeypatch.setattr(socket, "gethostbyaddr", offline)
     monkeypatch.setattr(skills, "fetch_text", offline)
     monkeypatch.setattr(skills, "_which", lambda name: None)
     monkeypatch.setattr(skills, "_run", lambda argv, timeout=120: (1, "tests run no commands"))
