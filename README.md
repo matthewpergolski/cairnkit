@@ -1530,12 +1530,16 @@ project has Git worktrees, use the steps below.
 6. In each folder, run `memory load`. The first line must name the new memory folder.
 
 A Git project with a recorded id can also find a moved memory by itself. A load searches only when
-the `.memory-path`, the link and the recorded place lead to no memory. The search takes the folder
-with the recorded id beside the project or beside its old place, under its recorded name or the
-project's name, and relinks. With another name, or when more than one folder near has that id, the
-search adopts none, because a copy can be an old backup. The load names each folder, and
-`memory init --path FOLDER` picks one. A project without Git has no recorded id, so there you
-always pick the folder. For a move farther away, the load names the old place and asks for
+the `.memory-path` and the link lead to no memory, and the project's memory is not at its recorded
+place. The search takes the folder with the recorded id beside the project or beside its old place,
+under an expected name, and relinks. Expected are the recorded name and the default names of the
+project, such as `<name>.memory`, or `<name>-own.memory` when no `<name>.memory` is there. With
+another name or place, or when more than one folder near has that id, the search adopts none,
+because a copy can be an old backup. It also adopts none when the project did not move and the
+folder around the old memory is gone, because that folder can be on a disk that is not connected.
+The load then names each memory near that can be the project's, and `memory init --path FOLDER`
+picks one. A project without Git has no recorded id, so there you always pick the folder. When the
+load in the project folder finds no such memory near, it names the old place and asks for
 `memory init --path NEW_PLACE`.
 
 `memory init` never refuses because of a neighbor. It makes this project's own memory. A
