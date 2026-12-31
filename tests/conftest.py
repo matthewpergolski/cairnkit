@@ -7,6 +7,7 @@ import itertools
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -275,6 +276,8 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")
 
+    # `HTTPServer` asks for the name of its own address. A Mac at GitHub waits 35 s for that.
+    monkeypatch.setattr(socket, "gethostbyaddr", offline)
     monkeypatch.setattr(skills, "fetch_text", offline)
     monkeypatch.setattr(skills, "_which", lambda name: None)
     monkeypatch.setattr(skills, "_run", lambda argv, timeout=120: (1, "tests run no commands"))
@@ -284,18 +287,32 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
         shutil.rmtree(machine, ignore_errors=True)
 
 
+@pytest.fixture(scope="session")
+def first_commit(tmp_path_factory) -> Path:
+    """The repo that `repo` copies. No test gets it, so no test can change it."""
+    root = tmp_path_factory.mktemp("first-commit") / "proj"
+    root.mkdir()
+    with pytest.MonkeyPatch.context() as patch:  # git reads no settings of this computer
+        for name in ("HOME", "XDG_CONFIG_HOME"):
+            patch.setenv(name, str(root.parent))
+        patch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Test")
+        git(root, "config", "user.email", "test@example.invalid")
+        (root / "README.md").write_text("test\n")
+        (root / ".gitignore").write_text(".worktrees/\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "init")
+    return root
+
+
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch) -> Path:
+def repo(first_commit: Path, tmp_path: Path, monkeypatch) -> Path:
     """A git repo at <tmp>/proj with one commit, on branch main. CWD is the repo."""
     root = tmp_path / "proj"
-    root.mkdir()
-    git(root, "init", "-q", "-b", "main")
-    git(root, "config", "user.name", "Test")
-    git(root, "config", "user.email", "test@example.invalid")
-    (root / "README.md").write_text("test\n")
-    (root / ".gitignore").write_text(".worktrees/\n")
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "init")
+    shutil.copytree(first_commit, root)
+    git(root, "update-index", "-q", "--refresh")  # the index holds the inode of each file
     monkeypatch.chdir(root)
     return root
 

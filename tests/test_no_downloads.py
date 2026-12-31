@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -40,6 +41,12 @@ def test_a_started_program_reaches_a_server_of_the_test():
         threading.Thread(target=server.handle_request, daemon=True).start()
         done = program(code, f"http://127.0.0.1:{server.server_port}/")
     assert "HTTP Error 501" in done.stderr
+
+
+def test_a_server_of_the_test_asks_no_name_server():
+    """`HTTPServer` asks for the name of its address. A Mac at GitHub waited 35 s for that."""
+    with pytest.raises(OSError, match="tests do not use the network"):
+        socket.gethostbyaddr("127.0.0.1")
 
 
 @pytest.mark.parametrize(
