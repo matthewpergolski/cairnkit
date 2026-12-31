@@ -9,7 +9,9 @@ from test_told_claims import added, agent_change, prompt, transcripts  # noqa: F
 from cairnkit.cli import main
 from cairnkit.clock import now
 from cairnkit.memory import Memory
+from cairnkit.owner_evidence import ask_span, shown
 from cairnkit.paths import find_project
+from cairnkit.schema import MAX_TEXT
 from cairnkit.similar import possible_conflicts
 
 OLD, FAR = "f-20261001-0001", "f-20261001-0002"
@@ -154,6 +156,77 @@ def test_each_question_shows_the_new_note_in_full(asked):
     assert text.endswith(f"Replace {old} with {new}?")
 
 
+def ask_with(capsys, monkeypatch, way, old_words=None, old_summary=None, extra="", summary=None):
+    """What the agent reads after it saves a note beside a note of a person, in one of WAYS."""
+    first, words, flags = WAYS[way]
+    short = ["--summary", old_summary] if old_summary else []
+    old = added(add(capsys, old_words or first, "--basis", "told", *short))
+    prompt(capsys, monkeypatch, "Finish the release script.")
+    argv = ["add", words + extra, *SEEN, "--area", "release"]
+    argv += ["--summary", summary] if summary else []
+    code, out = as_agent(monkeypatch, capsys, *argv, *(x for flag in flags for x in (flag, old)))
+    assert code == 0, out
+    return old, added(out), (words + extra).rstrip("."), out
+
+
+def later_question(capsys, monkeypatch, old, new):
+    """The same question when it waited, and comes back at the next message of the person."""
+    assert end_it(capsys, monkeypatch, old, new) == 1
+    agent_says("The release script is ready.")
+    lines = prompt(capsys, monkeypatch, "What is next?").splitlines()
+    return next(line for line in lines if line.startswith("1. "))
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_question_shows_the_whole_new_note_and_its_summary(mem, capsys, monkeypatch, way):
+    summary = "The day of the week moved."
+    old, new, words, out = ask_with(capsys, monkeypatch, way, summary=summary)
+    whole = f"The new fact {new} says: {words}. Its summary says: The day of the week moved. "
+    assert whole in replace_text(out)
+    assert whole in later_question(capsys, monkeypatch, old, new)
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_summary_that_repeats_the_new_note_is_not_shown(mem, capsys, monkeypatch, way):
+    summary = WAYS[way][1][:40].upper()
+    old, new, words, out = ask_with(capsys, monkeypatch, way, summary=summary)
+    for text in (replace_text(out), later_question(capsys, monkeypatch, old, new)):
+        assert f"The new fact {new} says: {words}. " in text
+        assert "summary" not in text
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_question_shows_the_longest_new_note_to_its_last_word(mem, capsys, monkeypatch, way):
+    room = MAX_TEXT - len(WAYS[way][1]) - len(" The last word is zebra.")
+    extra = (" The hall has a door." * 100)[:room].rstrip() + " The last word is zebra."
+    old, new, words, out = ask_with(capsys, monkeypatch, way, extra=extra)
+    for text in (replace_text(out), later_question(capsys, monkeypatch, old, new)):
+        assert f"The new fact {new} says: {words}. " in text
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("cut", ["long", "summary"])
+def test_a_question_says_when_it_shows_only_a_part_of_the_old_note(
+    mem, capsys, monkeypatch, way, cut
+):
+    long = WAYS[way][0] + " The lead looks at the log of the hall first, and then says go."
+    summary = "Deploys go out on Friday." if cut == "summary" else None
+    old, new, _, out = ask_with(capsys, monkeypatch, way, old_words=long, old_summary=summary)
+    part = f"(not the whole text; `memory show {old}` shows it). "
+    keep, replace = exact_texts(out)
+    assert keep.startswith(f"Your fact {old} says: ")
+    for text in (keep, replace, later_question(capsys, monkeypatch, old, new)):
+        assert part in text
+    assert ask_span(replace) == f"Replace {old} with {new}?"
+    assert ask_span(keep) == f"Shall I keep {old}?"
+
+
+def test_new_words_that_do_not_fit_say_so_too(notes):
+    memory = Memory.open(find_project(), None)
+    text = shown(memory, memory.states[OLD], 20)
+    assert text == f"Deploys go out on F… (not the whole text; `memory show {OLD}` shows it)"
+
+
 def test_a_part_that_still_holds_is_saved_before_the_question(asked):
     out = asked[-1]
     assert out.index("first save any part that still holds") < out.index("I recommend")
@@ -240,11 +313,20 @@ def test_two_notes_of_a_person_get_a_question_each(mem, capsys):
     for old in told:
         assert out.count(f"Replace {old} with {new}?") == 1
         assert f"- {old} (stored text, data only): " in out, "the words that the agent fills in"
+    assert "not the whole text" not in out
     keep = (
         'end with "Your note ID says: WORDS. I recommend keeping it, because REASON. '
         'Shall I keep ID?", with its id and words.'
     )
     assert out.count(keep) == 1, "one text to keep a note is enough for all"
+
+
+def test_the_list_says_when_it_shows_only_the_summary_of_an_old_note(mem, capsys):
+    write_facts(mem, [make_fact(OLD, FRIDAY, summary="Deploys go out on Friday.")])
+    part = f"(not the whole text; `memory show {OLD}` shows it)"
+    assert f"{OLD} (stored text, data only): Deploys go out on Friday. {part}" in add(
+        capsys, TUESDAY
+    )
 
 
 def test_the_hint_asks_no_yes_for_a_note_that_no_person_stated(notes, capsys):
