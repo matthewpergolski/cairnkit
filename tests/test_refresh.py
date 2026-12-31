@@ -626,3 +626,79 @@ def test_refresh_keeps_the_old_build_after_a_cut_agent_hook_check(repo, monkeypa
     assert "memory init --refresh" in load_text(capsys)
     assert main(["init", "--refresh"]) == 0
     assert stamp(repo)["commit"] == NEW_BUILD
+
+
+WORKTREES = ("worktree", "list", "--porcelain")
+ROOT = ("rev-parse", "--show-toplevel")
+COMMON = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+HOOKS = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+
+
+def cut_once(monkeypatch, args):
+    from cairnkit import deadline, paths
+
+    module = githook if args == HOOKS else paths
+    run = module.run_git
+
+    def cut(cwd, *command, **kwargs):
+        if command == args:
+            monkeypatch.setattr(module, "run_git", run)
+            deadline.note_git_cut()
+            return None
+        return run(cwd, *command, **kwargs)
+
+    monkeypatch.setattr(module, "run_git", cut)
+
+
+@pytest.mark.parametrize("args", [WORKTREES, ROOT, COMMON])
+def test_refresh_retries_after_incomplete_discovery(repo, monkeypatch, capsys, args):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    before = stamp(repo)
+    cut_once(monkeypatch, args)
+    assert main(["init", "--refresh"]) == 1
+    assert "This is not done" in capsys.readouterr().out
+    assert stamp(repo) == before
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+    settings = other / adapters.ADAPTERS["claude"].rel
+    assert "SessionStart" in json.loads(settings.read_text())["hooks"]
+
+
+@pytest.mark.parametrize("args", [WORKTREES, ROOT, COMMON])
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_check_retries_after_incomplete_discovery(repo, monkeypatch, capsys, args, command):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    capsys.readouterr()
+    cut_once(monkeypatch, args)
+    main([command])
+    out = capsys.readouterr().out
+    assert "Git did not answer in time" in out and "memory check: ok" not in out
+    new_process(monkeypatch)
+    main([command])
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [ROOT, COMMON])
+def test_load_does_not_cache_after_a_cut_root_lookup(repo, monkeypatch, capsys, args):
+    files_from_another_build(monkeypatch)
+    cut_once(monkeypatch, args)
+    load_text(capsys)
+    remove_start_hook(repo)
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+
+
+def test_check_reports_a_cut_during_hook_discovery(repo, monkeypatch, capsys):
+    files_from_another_build(monkeypatch)
+    capsys.readouterr()
+    cut_once(monkeypatch, HOOKS)
+    main(["check"])
+    assert "Git did not answer in time" in capsys.readouterr().out
+    remove_start_hook(repo)
+    new_process(monkeypatch)
+    main(["check"])
+    assert "memory init --refresh" in capsys.readouterr().out
