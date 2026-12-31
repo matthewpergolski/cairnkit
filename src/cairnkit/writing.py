@@ -163,11 +163,14 @@ def _validated(record: dict) -> dict:
     return record
 
 
-def _refresh_followups(memory: Memory) -> None:
+def _refresh_followups(memory: Memory, records: list[dict] | None = None) -> None:
     """Keep the tidy task file true to the facts. A failure here never fails a write."""
+    is_merged = merged_checker(memory.project.root)
     with contextlib.suppress(Exception):
         memory.reload()
-        followups.refresh(memory)
+        followups.refresh(memory, is_merged=is_merged)
+    if records:
+        print_dependents(memory, records, is_merged)
 
 
 def _scope(args) -> str:
@@ -575,8 +578,7 @@ def add_fact(memory: Memory, args) -> str | None:
         append_records(memory.writer_file(writer), records, root=memory.dir)
     # First, so that no older ID in a note below reads as the new one.
     print(f"added {fact['id']}")
-    print_dependents(memory, records)
-    _refresh_followups(memory)
+    _refresh_followups(memory, records)
     data_rule = fact["kind"] == "rule" and not owner_rule(fact)
     if verdict is not None:
         print(_told_note(verdict, fact))
@@ -745,8 +747,8 @@ def replace_hint(memory: Memory, fact: dict, found: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def print_dependents(memory: Memory, records: list[dict]) -> None:
-    """Use the states from before the write, excluding notes ended in this batch."""
+def print_dependents(memory: Memory, records: list[dict], is_merged) -> None:
+    """Reuse the branch checks from the follow-up or proposal scan."""
     ended = {
         r["id"]: r.get("superseded_by")
         for r in records
@@ -754,13 +756,17 @@ def print_dependents(memory: Memory, records: list[dict]) -> None:
     }
     if not ended:
         return
-    moment, is_merged = now(), merged_checker(memory.project.root)
+    moment = now()
     found = []
     for note in memory.states.values():
         fid = note["id"]
         if fid in ended or note.get("status") != "active":
             continue
-        refs = {str(link["id"]) for link in note["links"]}
+        refs = {
+            str(link["id"])
+            for link in note["links"]
+            if link["rel"] not in ("similar_to", "contradicts")
+        }
         if "f-" in note["text"]:
             refs.update(FACT_ID.findall(note["text"]))
         if not any(ended[old] != fid for old in refs.intersection(ended)):
@@ -772,7 +778,10 @@ def print_dependents(memory: Memory, records: list[dict]) -> None:
     found.sort(key=lambda s: (parse_time(s["learned_at"]), s["id"]), reverse=True)
     print("These notes may rely on an ended note. Read them and correct what is no longer true.")
     for note in found[:3]:
-        print(f"- {note['id']} ({DATA_LABEL}): {clean(note['text'])[:SNIPPET]}")
+        words = clean(note["text"])
+        if len(words) > SNIPPET:
+            words = words[: SNIPPET - 1].rstrip() + "…" + owner_evidence.part_note(note)
+        print(f"- {note['id']} ({DATA_LABEL}): {words}")
     if len(found) > 3:
         print(f"and {len(found) - 3} more")
 
@@ -828,8 +837,7 @@ def change_fact(memory: Memory, args) -> None:
     append_records(memory.writer_file(writer), records, root=memory.dir)
     for fact_id in ids:
         print(f"changed {fact_id}")
-    print_dependents(memory, records)
-    _refresh_followups(memory)
+    _refresh_followups(memory, records)
     for state in states:
         note_change(memory, state, f"status {args.status}" if args.status else "edited")
     for state in filter(person_said, told):

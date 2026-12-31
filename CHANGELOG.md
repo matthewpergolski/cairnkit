@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- When a note ends, `memory change`, `memory add --supersedes` and `memory tidy --apply` list up to three active notes that link to it or name its ID.
+- When a note ends, `memory change`, `memory add --supersedes` and `memory tidy --apply` list up to three active notes that name its ID or link to it with `depends_on`, `caused_by` or `related`.
 
 ### Fixed
 

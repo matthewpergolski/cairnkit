@@ -183,9 +183,8 @@ def _listed(ids: list[str]) -> str:
     return ", ".join(ids[:NAMED]) + (f" and {len(ids) - NAMED} more" if len(ids) > NAMED else "")
 
 
-def build_proposals(memory: Memory) -> list[Proposal]:
+def build_proposals(memory: Memory, is_merged) -> list[Proposal]:
     moment = now()
-    is_merged = merged_checker(memory.project.root)
     states = {k: v for k, v in memory.states.items() if v.get("status") != "purged"}
     status = {k: effective_status(v, moment, is_merged) for k, v in states.items()}
     active = [s for s in states.values() if status[s["id"]][0] == "active"]
@@ -243,7 +242,8 @@ def write_report(memory: Memory, proposals: list[Proposal]) -> str:
 
 
 def run_tidy(memory: Memory, apply: list[str] | None) -> int:
-    proposals = build_proposals(memory)
+    is_merged = merged_checker(memory.project.root)
+    proposals = build_proposals(memory, is_merged)
     if not apply:
         report = write_report(memory, proposals)
         for p in proposals:
@@ -309,5 +309,5 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
     if records:
         append_records(memory.writer_file(WRITER), records, root=memory.dir)
     print(f"applied {len(chosen)} proposal(s): {len(records)} change record(s)")
-    print_dependents(memory, records)
+    print_dependents(memory, records, is_merged)
     return 0

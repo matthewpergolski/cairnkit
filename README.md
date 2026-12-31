@@ -36,11 +36,12 @@ memory search docker
 
 A wrong note can lead an agent to repeat a mistake. If nothing in the project
 contradicts the note, no program can tell from the project that it is wrong.
-In our small test, the agent followed the wrong note in 6 of 6 runs with no
+We tested one model on made-up tasks. It followed the wrong note in 6 of 6 runs with no
 contrary evidence. When code or a document showed the mistake, it followed
 the note in 0 of 8 runs.
 
 Correct a wrong note at once with `memory add "Corrected text" --supersedes ID`.
+A note stated by a person ends only after that person says yes.
 Read the notes the command lists. Correct anything in them that is no longer true.
 
 ## Supported agents
