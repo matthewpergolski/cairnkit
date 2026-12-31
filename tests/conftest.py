@@ -292,18 +292,23 @@ def first_commit(tmp_path_factory) -> Path:
     """The repo that `repo` copies. No test gets it, so no test can change it."""
     root = tmp_path_factory.mktemp("first-commit") / "proj"
     root.mkdir()
+    trace = root.parent / "trace"  # git writes here each program that it starts
     with pytest.MonkeyPatch.context() as patch:  # git reads no settings of this computer
         for name in ("HOME", "XDG_CONFIG_HOME"):
             patch.setenv(name, str(root.parent))
         patch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
         patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        patch.setenv("GIT_TRACE2_EVENT", str(trace))
         git(root, "init", "-q", "-b", "main")
         git(root, "config", "user.name", "Test")
         git(root, "config", "user.email", "test@example.invalid")
         (root / "README.md").write_text("test\n")
         (root / ".gitignore").write_text(".worktrees/\n")
         git(root, "add", "-A")
-        git(root, "commit", "-q", "-m", "init")
+        # A commit starts maintenance in the background, and its lock file goes away during a copy.
+        rest = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+        git(root, *rest, "commit", "-q", "-m", "init")
+    assert "child_start" not in trace.read_text(), "git started a program that can still run"
     return root
 
 
