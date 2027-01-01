@@ -7,6 +7,7 @@ import shlex
 from collections.abc import Collection
 from datetime import datetime
 
+from cairnkit import ranking
 from cairnkit.clock import parse_time
 from cairnkit.schema import stated
 
@@ -51,6 +52,29 @@ def branch_words(branch: str | None) -> set[str]:
     if not branch:
         return set()
     return {w for w in re.split(r"[^a-z0-9]+", branch.lower()) if len(w) >= 3} - STOP_WORDS
+
+
+# The branch of a helper, which its agent tool names.
+_HELPER_BRANCH = re.compile(r"(worktree-)?agent-[0-9a-f]{6,}")
+# A part of a generated name, such as `614b`: a hex number with a digit and a letter.
+_GENERATED = re.compile(r"(?=.*\d)(?=.*[a-f])[0-9a-f]{4,}")
+
+
+def branch_topic(branch: str | None) -> list[str]:
+    """The search words of a branch name that say what the work is about. Often there are none.
+
+    The part before the first slash names a person or a kind of work, so it does not count.
+    """
+    topic = (branch or "").lower().split("/", 1)[-1]
+    if _HELPER_BRANCH.fullmatch(topic):
+        return []
+    return [
+        word
+        for word in ranking.query_terms(topic)
+        if word not in STOP_WORDS | ranking.STOPWORDS
+        and not word.isdigit()
+        and not _GENERATED.fullmatch(word)
+    ]
 
 
 def areas_for_paths(paths: list[str], area_map: dict[str, str]) -> set[str]:
@@ -101,6 +125,13 @@ def _mentions(state: dict, areas: set[str]) -> bool:
     )
 
 
+def _age_days(state: dict, moment: datetime) -> float:
+    try:
+        return (moment - parse_time(state["learned_at"])).total_seconds() / 86400
+    except (KeyError, ValueError, TypeError):
+        return 365.0
+
+
 def score_parts(
     state: dict,
     moment: datetime,
@@ -118,10 +149,7 @@ def score_parts(
     - branch: 2.0 for each word (at most 2) that the branch name shares with a tag or the area;
     - use: 1.5, halved every 14 days since the fact was last looked up on purpose.
     """
-    try:
-        age = (moment - parse_time(state["learned_at"])).total_seconds() / 86400
-    except (KeyError, ValueError, TypeError):
-        age = 365.0
+    age = _age_days(state, moment)
     labels = {str(t).lower() for t in state.get("tags", [])} | {str(state.get("area", "")).lower()}
     idle = (moment - used_at).total_seconds() / 86400 if used_at else None
     in_area = bool(labels & {area.lower() for area in areas})
@@ -308,10 +336,14 @@ def bound_rules(rules: list[dict], one_time: Collection[str] = ()) -> tuple[list
 # With no signal about the work, this share of the budget keeps one place for each area. Newer
 # facts would crowd out an old fact, also in a busy area. See docs/forgetting-tests.md.
 AREA_SHARE = 1 / 3
-# The newest facts that a person stated come next, before the area places. A new statement has no
-# lookups yet, so its score loses to older facts that searches keep warm, and a session lost the
-# owner's open questions that way. This orders what fits. It ends nothing.
-RECENT_TOLD = 5
+# These places come next, before the area places. They go to the facts that best match the words of
+# the branch name, and the newest facts that a person stated take what is left: all of them when
+# the name says nothing. A new statement has no lookups yet, so its score loses to older facts that
+# searches keep warm, and a session lost the owner's open questions that way. So the newest
+# statements of the last days keep some places in each case. This orders what fits. It ends nothing.
+RESERVED = 5
+FRESH_TOLD = 2
+FRESH_DAYS = 2.0
 
 
 def _area_places(ranked: list[dict]) -> list[dict]:
@@ -334,6 +366,26 @@ def _area_places(ranked: list[dict]) -> list[dict]:
     return sorted(best.values(), key=lambda s: order[s["id"]])
 
 
+def _reserved_places(
+    unpinned: list[dict], moment: datetime, topic: list[str]
+) -> list[tuple[dict, str]]:
+    """The facts of the reserved places, each with the reason."""
+    told = sorted(
+        (s for s in unpinned if stated(s)),
+        key=lambda s: (s.get("learned_at", ""), s["id"]),
+        reverse=True,
+    )
+    matches = [s for s, _ in ranking.rank_facts(unpinned, topic)[:RESERVED]] if topic else []
+    fresh = [s for s in told[:FRESH_TOLD] if _age_days(s, moment) <= FRESH_DAYS]
+    places = {s["id"]: (s, "one of the newest statements of a person") for s in fresh}
+    for state in matches:
+        words = ", ".join(w for w in topic if w in ranking.matched(state, topic))
+        places.setdefault(state["id"], (state, f"matches the branch name ({words})"))
+    for state in told[:RESERVED]:
+        places.setdefault(state["id"], (state, "one of the newest statements of a person"))
+    return list(places.values())[:RESERVED]
+
+
 def pick(
     states: list[dict],
     budget: int,
@@ -341,13 +393,17 @@ def pick(
     areas: set[str],
     words: set[str],
     used: dict[str, datetime] | None = None,
+    topic: list[str] | None = None,
+    why: dict[str, str] | None = None,
 ) -> list[dict]:
-    """Pinned facts, the newest statements of a person, one place per area when no signal
-    exists, then the best scores.
+    """Pinned facts, the reserved places, one place per area when no signal exists, then the
+    best scores.
 
     A changed file that matches no fact says nothing about which fact is relevant, so it is no
-    signal.
+    signal. `topic` holds the words of the branch name (`branch_topic`). `why` takes the reason
+    for the place of each unpinned fact.
     """
+    reasons = {} if why is None else why
     last_used = used or {}
     pinned = [s for s in states if s.get("pinned")]
     unpinned = [s for s in states if not s.get("pinned")]
@@ -361,14 +417,13 @@ def pick(
         chosen.append(state)
         used += words_in(render(state))
     taken = set()
-    told = [s for s in unpinned if stated(s)]
-    newest = sorted(told, key=lambda s: (s.get("learned_at", ""), s["id"]), reverse=True)
-    for state in newest[:RECENT_TOLD]:
+    for state, reason in _reserved_places(unpinned, moment, topic or []):
         cost = words_in(render(state))
         if budget and used + cost > budget:
             continue
         chosen.append(state)
         taken.add(state["id"])
+        reasons[state["id"]] = reason
         used += cost
     if budget and AREA_SHARE and not signal:
         limit = used + int(budget * AREA_SHARE)
@@ -378,6 +433,7 @@ def pick(
                 continue
             chosen.append(state)
             taken.add(state["id"])
+            reasons[state["id"]] = "holds the place of its area"
             used += cost
     for state in rest:
         if state["id"] in taken:
@@ -386,5 +442,6 @@ def pick(
         if budget and used + cost > budget:
             continue
         chosen.append(state)
+        reasons[state["id"]] = "by its total"
         used += cost
     return chosen

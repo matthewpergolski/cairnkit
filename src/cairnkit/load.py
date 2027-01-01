@@ -30,6 +30,7 @@ from cairnkit.envsecrets import EnvValues
 from cairnkit.init import real_folder_warning
 from cairnkit.memory import Memory, MemoryMissing, listed
 from cairnkit.paths import (
+    INTEGRATION_BRANCHES,
     UNREAD_WRITER,
     Project,
     beside_line,
@@ -49,9 +50,11 @@ from cairnkit.selection import (
     APPROVAL_RULES,
     FRAME_FOOTER,
     FRAME_HEADER,
+    RESERVED,
     RULE_WORD_LIMIT,
     areas_for_paths,
     bound_rules,
+    branch_topic,
     branch_words,
     clean,
     clean_path,
@@ -77,15 +80,30 @@ WATCH_MAX = 50
 WATCH_RESERVE = 1.0  # the seconds of the load budget that the watch leaves to the rest of the load
 
 
-def changed_paths(root: Path, branch: str | None) -> list[str]:
-    """The files of the work in progress: uncommitted changes, and the branch's own diff."""
+# The newest commits of a branch whose files count, so that a long branch costs no time limit.
+OWN_COMMITS = 200
+
+
+def changed_paths(root: Path, branch: str | None, base: str | None = None) -> list[str]:
+    """The files of the work in progress: uncommitted changes, and the branch's own commits.
+
+    A commit is the branch's own when no main line holds it: the default branch (`base`, when the
+    caller knows it) or an integration branch, here or on `origin`. So the work starts where the
+    branch started, also when nobody pulls the local `main`.
+    """
     paths = git_names(run_git(root, "diff", "--name-only", "-z", "HEAD", timeout=GIT_TIMEOUT))
-    base = default_branch(root)
-    if base and branch and base != branch:
-        args = ("diff", "--name-only", "-z", f"{base}...HEAD")
-        out = git_names(run_git(root, *args, timeout=GIT_TIMEOUT))
-        paths += [path for path in out if path not in paths]
-    return paths
+    base = default_branch(root) if base is None else base
+    if base and branch and branch not in (base, *INTEGRATION_BRANCHES):
+        # Git ignores a pattern that no ref matches, and it takes a name for a pattern only with a
+        # wildcard in it: `mai[n]` is `main`.
+        lines = [f"{name[:-1]}[{name[-1]}]" for name in (base, *INTEGRATION_BRANCHES)]
+        known = [f"--glob=refs/{at}/{line}" for line in lines for at in ("heads", "remotes/origin")]
+        # In a shallow clone the oldest commit has no parent, and `showRoot` would name each file.
+        args = ("-c", "log.showRoot=false", "log", "--no-merges", "--no-show-signature")
+        args += ("--name-only", "--format=", "-z")
+        out = run_git(root, *args, f"-{OWN_COMMITS}", "HEAD", "--not", *known, timeout=GIT_TIMEOUT)
+        paths += git_names(out)
+    return list(dict.fromkeys(paths))
 
 
 def note_lines(path: Path) -> list[str] | None:
@@ -183,19 +201,23 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     short = [s for s in states if s.get("scope") == "short" and mine(s)]
     other_short = [s for s in states if s.get("scope") == "short" and not mine(s)]
     long = [s for s in states if s.get("scope", "long") == "long"]
-    paths = changed_paths(root, branch)
+    base = default_branch(root) or ""
+    paths = changed_paths(root, branch, base)
     long += [s for s in unlanded(memory, moment) if not area or s.get("area") == area]
     areas = areas_for_paths(paths, memory.config["areas"])
     words = branch_words(branch)
+    topic = [] if branch in (base, *INTEGRATION_BRANCHES) else branch_topic(branch)
+    why: dict[str, str] = {}
 
     used_at = usage.last_used(memory)
     short_budget = max(budget // 4, 1) if budget else 0
-    short_shown = pick(short, short_budget, moment, areas, words, used_at)
+    short_shown = pick(short, short_budget, moment, areas, words, used_at, why=why)
     if short and not short_shown:
         short_shown = short[:1]
+        why[short[0]["id"]] = "one note of this branch always shows"
     used = sum(words_in(render(s)) for s in short_shown)
     long_budget = max(budget - used, 1) if budget else 0
-    long_shown = pick(long, long_budget, moment, areas, words, used_at)
+    long_shown = pick(long, long_budget, moment, areas, words, used_at, topic, why)
 
     out = [f"# Project memory ({clean_path(memory.dir)})"]
     if memory.errors:
@@ -315,8 +337,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
         parts.append(f"{hidden} active fact(s) not shown")
     out.append("; ".join(parts) + f". {DISCOVER}")
     if explain:
-        shown_ids = {s["id"] for s in short_shown + long_shown}
-        out += _explain(short + long, shown_ids, moment, areas, words, used_at)
+        out += _explain(short + long, why, moment, areas, words, used_at)
     return out
 
 
@@ -362,13 +383,16 @@ def adr_lines(memory: Memory) -> list[str]:
 
 
 def _explain(
-    states: list[dict], shown: set[str], moment, areas: set[str], words: set[str], used_at: dict
+    states: list[dict], why: dict[str, str], moment, areas: set[str], words: set[str], used_at: dict
 ) -> list[str]:
     out = [
         "## Ranking (--explain)",
-        f"Pinned facts always show, and rules up to {RULE_WORD_LIMIT} words. Other facts rank by "
-        "total = recency + kind + area + mention + trap + branch + use, until the word budget "
-        "is used. A fact that does not fit stays active and searchable.",
+        f"Pinned facts always show, and rules up to {RULE_WORD_LIMIT} words. {RESERVED} places "
+        "then go to the facts that best match the words of the branch name, and to the newest "
+        "statements of a person. With no match on the files of the work, one fact of each area "
+        "has a place too. Other facts rank by total = recency + kind + area + mention + trap + "
+        "branch + use, until the word budget is used. A fact that does not fit stays active and "
+        "searchable.",
     ]
     rows = []
     for state in states:
@@ -378,7 +402,7 @@ def _explain(
         rows.append((sum(parts.values()), state, parts))
     for total, state, parts in sorted(rows, key=lambda r: (-r[0], r[1]["id"])):
         detail = ", ".join(f"{name} {value:.2f}" for name, value in parts.items())
-        verdict = "shown" if state["id"] in shown else "not shown"
+        verdict = f"shown, {why[state['id']]}" if state["id"] in why else "not shown"
         out.append(f"- [{state['id']}] total {total:.2f} ({detail}): {verdict}")
     return out
 

@@ -107,4 +107,4 @@ def test_explain_shows_each_part_of_each_score(mem, capsys, monkeypatch):
         assert part in out
     line_older = next(ln for ln in out.splitlines() if ln.startswith(f"- [{OLDER}] total"))
     line_newer = next(ln for ln in out.splitlines() if ln.startswith(f"- [{NEWER}] total"))
-    assert line_older.endswith("shown") and line_newer.endswith("not shown")
+    assert line_older.endswith(": shown, by its total") and line_newer.endswith(": not shown")

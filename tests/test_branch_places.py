@@ -165,3 +165,16 @@ def test_work_that_starts_on_dev_counts_only_its_own_files(repo):
     assert changed_paths(repo, "topic") == []
     commit(repo, "mine.py")
     assert changed_paths(repo, "topic") == ["mine.py"]
+
+
+def test_a_shallow_clone_does_not_count_each_file(repo, tmp_path):
+    """Its oldest commit has no parent there, so Git would name each file as new."""
+    git(repo, "checkout", "-q", "-b", "topic")
+    commit(repo, "mine.py")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, "landed.py")
+    clone = tmp_path / "shallow"
+    source = f"file://{repo}"
+    git(repo, "clone", "-q", "--depth", "1", "--no-single-branch", source, str(clone))
+    git(clone, "checkout", "-q", "topic")
+    assert changed_paths(clone, "topic") == []
