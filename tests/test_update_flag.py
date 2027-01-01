@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import json
 
-from conftest import git
+from conftest import cut_git, git
 from test_update import machine  # noqa: F401  (a fixture)
 
 from cairnkit import install_source, instructions
@@ -193,6 +193,19 @@ def test_offline_says_nothing(repo, machine, monkeypatch, capsys):  # noqa: F811
     out = capsys.readouterr().out
     assert "newer" not in out
     assert "newer" not in load_output(capsys)
+
+
+def test_status_names_an_update_check_that_did_not_finish(repo, machine, monkeypatch, capsys):  # noqa: F811
+    assert main(["init"]) == 0
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "-C", str(machine.source), "rev-parse", "HEAD")
+        assert main(["status"]) == 0
+        assert cut
+    out = capsys.readouterr().out
+    assert "No update found" not in out
+    assert "The last check for an update did not finish" in out
+    assert "did not finish" not in load_output(capsys)
 
 
 def test_no_line_without_a_known_source(repo, machine, capsys):  # noqa: F811

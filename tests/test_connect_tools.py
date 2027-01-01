@@ -200,6 +200,19 @@ def test_a_tool_chosen_out_stays_out(tools, repo, capsys):
     assert not (repo / ".codex" / "hooks.json").exists()
 
 
+@pytest.mark.parametrize("words", [("rev-parse", "--is-inside-git-dir"), ("--git-path", "hooks")])
+def test_a_tool_chosen_out_stays_out_after_a_cut(tools, repo, monkeypatch, capsys, words):
+    tools.append("codex")
+    assert main(["init", "--no-hooks"]) == 0
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        assert main(["hooks", "install", "--agent", "claude"]) == 1
+        assert cut
+    session_start(capsys)
+    assert (repo / CLAUDE_FILE).is_file()
+    assert not (repo / ".codex" / "hooks.json").exists()
+
+
 def test_a_removed_adapter_does_not_come_back(tools, repo, capsys):
     tools.append("codex")
     assert main(["init"]) == 0

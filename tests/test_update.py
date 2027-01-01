@@ -10,6 +10,7 @@ import errno
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -111,23 +112,35 @@ def test_update_from_a_local_folder_shows_each_step_and_both_versions(machine, c
     assert record["version"] == "0.2.0"
 
 
-@pytest.mark.parametrize("command", [["update", "--check"], ["update"]])
-def test_update_says_nothing_is_current_when_git_did_not_answer(
-    machine, monkeypatch, capsys, command
-):
-    monkeypatch.setenv("FAKE_NEW_VERSION", "0.1.0")
+@pytest.mark.parametrize("words", [("rev-parse", "HEAD"), ("status",), ("merge-base",)])
+@pytest.mark.parametrize("flags", [["--check"], ["--dry-run"], []])
+def test_update_reads_no_timeout_as_an_answer(machine, monkeypatch, capsys, flags, words):
+    monkeypatch.setenv("FAKE_NEW_VERSION", "0.2.0")
     monkeypatch.setattr(install_source, "current_version", lambda: "0.2.0")
-    install_source.write_record(install_source.parse(str(machine.source)), "0" * 40, "0.2.0", None)
-    capsys.readouterr()
+    source = install_source.parse(str(machine.source))
+    install_source.write_record(source, "0" * 40, "0.2.0", None)
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "-C", str(machine.source), "rev-parse", "HEAD")
-        assert main(command) == 1
+        cut = cut_git(patch, "-C", str(machine.source), *words)
+        assert main(["update", *flags]) == 1
         assert cut
     done = capsys.readouterr()
-    assert "p to date" not in done.out
-    assert "Could not read the commit" in done.err
+    assert "p to date" not in done.out and "Update available" not in done.out
+    assert "Git did not answer in time" in done.err
+    assert not machine.uv_calls()
+    assert not install_source._cache_path().exists()
     assert main(["update", "--check"]) == 0
     assert "Update available" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state", ["no commit yet", "broken link"])
+def test_a_check_still_compares_versions_when_the_folder_has_no_commit(machine, capsys, state):
+    shutil.rmtree(machine.source / ".git")
+    if state == "broken link":
+        (machine.source / ".git").write_text("gitdir: gone/.git/worktrees/src\n")
+    else:
+        git(machine.source, "init", "-q")
+    assert main(["update", "--check"]) == 0
+    assert "Update available: 0.1.0 -> 0.2.0" in capsys.readouterr().out
 
 
 def install_line(machine) -> str:

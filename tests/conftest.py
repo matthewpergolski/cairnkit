@@ -210,7 +210,10 @@ def assert_marker_gone(marker: str, *, label: str = "hung process") -> None:
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    """Tests must not see the caller's memory settings."""
+    """Tests must not see the caller's memory settings, or a git call that an earlier test cut."""
+    from cairnkit import deadline
+
+    deadline.new_command()
     for name in (
         "MEMORY_DIR",
         "MEMORY_WRITER",
@@ -334,16 +337,16 @@ def git_that_lists_nothing(monkeypatch, folder):
         yield
 
 
-def cut_git(monkeypatch, *words: str, after: int = 0) -> list[list[str]]:
-    """One git call whose arguments hold `words` in this order runs past its time: the first one,
-    or the one after `after` of them. The returned list then holds that call."""
+def cut_git(monkeypatch, *words: str, after: int = 0, times: int = 1) -> list[list[str]]:
+    """A git call whose arguments hold `words` in this order runs past its time: the first one, or
+    the one after `after` of them, or `times` of them. The returned list then holds each one."""
     real, seen, cut = subprocess.run, [], []
 
     def run(argv, *args, **kwargs):
         text = " ".join(argv) if isinstance(argv, list) else ""
         if text.startswith("git ") and " ".join(words) in text:
             seen.append(argv)
-            if len(seen) == after + 1:
+            if after < len(seen) <= after + times:
                 cut.append(argv)
                 raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
         return real(argv, *args, **kwargs)
