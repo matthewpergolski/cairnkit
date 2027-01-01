@@ -121,7 +121,7 @@ def test_session_start_checks_each_branch_once_for_tidy_and_load(repo, mem, monk
 
 def test_next_step_rechecks_a_branch_after_a_cut(repo):
     from cairnkit import deadline
-    from cairnkit.paths import DONE, OPEN, branch_reader, shared_branches
+    from cairnkit.paths import DONE, UNSURE, branch_reader, shared_branches
 
     git(repo, "switch", "-qc", "topic")
     git(repo, "commit", "--allow-empty", "-qm", "work")
@@ -129,5 +129,5 @@ def test_next_step_rechecks_a_branch_after_a_cut(repo):
     git(repo, "merge", "--ff-only", "topic")
     with shared_branches():
         with deadline.within(0):
-            assert branch_reader(repo)("topic") == OPEN
+            assert branch_reader(repo)("topic") == UNSURE
         assert branch_reader(repo)("topic") == DONE

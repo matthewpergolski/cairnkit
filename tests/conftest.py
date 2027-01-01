@@ -337,9 +337,12 @@ def git_that_lists_nothing(monkeypatch, folder):
         yield
 
 
-def cut_git(monkeypatch, *words: str, after: int = 0, times: int = 1) -> list[list[str]]:
+def cut_git(
+    monkeypatch, *words: str, after: int = 0, times: int = 1, code: int | None = None
+) -> list[list[str]]:
     """A git call whose arguments hold `words` in this order runs past its time: the first one, or
-    the one after `after` of them, or `times` of them. The returned list then holds each one."""
+    the one after `after` of them, or `times` of them. The returned list then holds each one.
+    With `code`, the call ends with that exit code instead."""
     real, seen, cut = subprocess.run, [], []
 
     def run(argv, *args, **kwargs):
@@ -348,6 +351,8 @@ def cut_git(monkeypatch, *words: str, after: int = 0, times: int = 1) -> list[li
             seen.append(argv)
             if after < len(seen) <= after + times:
                 cut.append(argv)
+                if code is not None:
+                    return subprocess.CompletedProcess(argv, code, "", "fatal: made up")
                 raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
         return real(argv, *args, **kwargs)
 

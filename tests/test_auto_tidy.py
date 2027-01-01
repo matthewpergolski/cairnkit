@@ -235,7 +235,7 @@ def test_same_short_note_for_two_branches_is_not_a_duplicate(mem, capsys, monkey
             make_fact(B, "Retry the job.", scope="short", expires_at=far, until_branch_merged="b"),
         ],
     )
-    monkeypatch.setattr("cairnkit.autotidy.merged_checker", lambda root: lambda branch, tip: False)
+    monkeypatch.setattr("cairnkit.autotidy.branch_reader", lambda root: lambda branch, tip: "open")
     auto(capsys)
     assert status_of(mem, A)["status"] == "active"
 

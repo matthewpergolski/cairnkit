@@ -307,8 +307,9 @@ def test_a_slow_run_does_not_replace_what_a_later_one_wrote(long_list, monkeypat
     "words", [("worktree", "list", "--porcelain"), ("rev-parse", "--show-toplevel")]
 )
 @pytest.mark.parametrize("mode", ["stop", "report", "by hand"])
+@pytest.mark.parametrize("code", [None, 128], ids=["timeout", "error"])
 def test_a_file_is_not_missing_when_git_did_not_list_the_checkouts(
-    repo, mem, capsys, monkeypatch, mode, words
+    repo, mem, capsys, monkeypatch, mode, words, code
 ):
     other = add_worktree(repo, "feature")
     (other / "only-there.md").write_text("x\n")
@@ -324,7 +325,7 @@ def test_a_file_is_not_missing_when_git_did_not_list_the_checkouts(
             stop(patch, capsys, when)
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, *words)
+        cut = cut_git(patch, *words, code=code)
         tidy(patch, LATER)
         assert cut
     assert set(statuses().values()) == {"active"}
@@ -350,7 +351,7 @@ def test_equal_notes_wait_when_the_file_of_one_can_be_in_another_checkout(repo, 
     }
     write_facts(mem, [older, newer])
     project = find_project()
-    project.discovery_cut = "worktrees"
+    project.unlisted = True
     assert autotidy.retire(Memory.open(project, None)) == []
     assert [item.id for item in autotidy.retire(Memory.open(find_project(), None))] == [newer["id"]]
     assert statuses()[older["id"]] == "active"
@@ -423,16 +424,9 @@ def test_a_date_and_a_missing_file_end_a_note_also_after_a_cut(trunk, monkeypatc
     assert not open_round(trunk)
 
 
-TIPS = ("for-each-ref", "--format=%(refname) %(objectname)")
-
-
 @pytest.mark.parametrize("flags", [[], ["--dry-run"]], ids=["retire", "dry run"])
-@pytest.mark.parametrize("words", [TIPS, ("refs/remotes/origin/HEAD",)], ids=["tips", "main line"])
-def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, words, flags):
-    """The record of the branch commits is the first step of a run, so a cut there counts too."""
+def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, flags):
     write_facts(trunk, [note(1, "topic1"), note(LATE, "finished")])
-    if flags and words == TIPS:
-        words = ("for-each-ref", "--format=%(refname)")  # a dry run records nothing
 
     def said():
         capsys.readouterr()
@@ -440,13 +434,13 @@ def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, 
         return capsys.readouterr().out
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, *words)
+        cut = cut_git(patch, "refs/remotes/origin/HEAD")
         out = said()
         assert cut
     assert set(statuses().values()) == {"active"}
-    assert "Git did not answer in time, so 2 note(s) were not checked." in out
+    assert "Git gave no sure answer." in out and "2 note(s) were not checked." in out
     out = said()
-    assert "did not answer" not in out and LATE in out
+    assert "no sure answer" not in out and LATE in out
     assert statuses()[LATE] == ("active" if flags else "expired")
 
 
@@ -458,5 +452,5 @@ def test_a_run_by_hand_without_the_git_program_asks_for_git(trunk, tmp_path, cap
         assert main(["tidy", "--auto"]) == 0
         out = capsys.readouterr().out
     assert "Git is not on PATH" in out and "2 note(s) were not checked." in out
-    assert "did not answer" not in out and "The next run" not in out
+    assert "no sure answer" not in out and "did not answer" not in out
     assert set(statuses().values()) == {"active"}

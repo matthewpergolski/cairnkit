@@ -108,7 +108,8 @@ def test_a_missing_git_binary_is_a_cut_too(mem, repo, tmp_path):
     empty.mkdir()
     done, _ = _command(repo, {**os.environ, "PATH": str(empty)}, "load")
     assert "Note one on feat." in done.stdout
-    assert "git did not answer" in done.stdout
+    assert "this load is partial: Git is not on PATH" in done.stdout
+    assert "did not answer" not in done.stdout and "when git answers" not in done.stdout
 
 
 def test_add_short_under_a_hung_git_lands_on_the_known_branch(mem, repo, tmp_path):
