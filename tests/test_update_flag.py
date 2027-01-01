@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 
+import pytest
 from conftest import cut_git, git
 from test_update import machine  # noqa: F401  (a fixture)
 
@@ -205,6 +206,52 @@ def test_a_check_that_failed_shows_no_old_update(repo, machine, monkeypatch, cap
     assert "a newer memory" not in load_output(capsys)
     assert main(["update", "--check"]) == 0
     assert "a newer memory" in status_output(capsys)
+
+
+@pytest.mark.parametrize("kind", ["folder", "git"])
+def test_a_check_by_hand_that_failed_shows_no_old_update(
+    repo,
+    machine,  # noqa: F811
+    monkeypatch,
+    capsys,
+    kind,
+):
+    assert main(["init"]) == 0
+    words = ("-C", str(machine.source), "rev-parse", "HEAD")
+    if kind == "git":
+        url, words = machine.source.as_uri(), ("ls-remote",)
+        (machine.env / "uv-receipt.toml").write_text(
+            f'[tool]\nrequirements = [{{ name = "cairnkit", git = "{url}" }}]\n'
+        )
+        record = {"source": f"git+{url}", "commit": "0" * 40, "version": "0.1.0"}
+        (machine.env / install_source.RECORD).write_text(json.dumps(record))
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words, times=2)
+        assert main(["update", "--dry-run"]) == 1
+        assert "a newer memory" in status_output(capsys)  # a dry run changes no state
+        assert main(["update", "--check"]) == 1
+        assert len(cut) == 2
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out and "commits:" not in out and "compare" not in out
+    assert "a newer memory" not in load_output(capsys)
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+
+
+def test_a_failed_record_that_still_says_newer_shows_no_update(repo, machine, capsys):  # noqa: F811
+    """An earlier version wrote such a record."""
+    assert main(["init"]) == 0
+    assert "a newer memory" in status_output(capsys)
+    path = install_source._cache_path()
+    path.write_text(json.dumps({**json.loads(path.read_text()), "failed": True}))
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out
+    assert install_source.pending_change_lines() == []
+    assert "a newer memory" not in load_output(capsys)
 
 
 def test_offline_says_nothing(repo, machine, monkeypatch, capsys):  # noqa: F811

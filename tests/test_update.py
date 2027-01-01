@@ -127,7 +127,12 @@ def test_update_reads_no_timeout_as_an_answer(machine, monkeypatch, capsys, flag
     assert "p to date" not in done.out and "Update available" not in done.out
     assert "Git did not answer in time" in done.err
     assert not machine.uv_calls()
-    assert not install_source._cache_path().exists()
+    saved = install_source._cache_path()
+    if "--dry-run" in flags:
+        assert not saved.exists()
+    else:
+        record = json.loads(saved.read_text())
+        assert record["failed"] and not record["newer"]
     assert main(["update", "--check"]) == 0
     assert "Update available" in capsys.readouterr().out
 
