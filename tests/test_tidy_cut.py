@@ -354,3 +354,70 @@ def test_equal_notes_wait_when_the_file_of_one_can_be_in_another_checkout(repo, 
     assert autotidy.retire(Memory.open(project, None)) == []
     assert [item.id for item in autotidy.retire(Memory.open(find_project(), None))] == [newer["id"]]
     assert statuses()[older["id"]] == "active"
+
+
+def by_hand():
+    """`memory tidy --auto` has no time budget, so git still answers after a cut."""
+    assert main(["tidy", "--auto"]) == 0
+    return {fact_id for fact_id, status in statuses().items() if status != "active"}
+
+
+def open_round(mem):
+    return (mem / STATE_NAME).exists() and state(mem).get("tidy_round")
+
+
+@pytest.fixture
+def trunk(repo, mem):
+    """Work lands in trunk, which origin/HEAD names. The local main took two topics of its own."""
+    git(repo, "branch", "trunk")
+    for name in ("topic1", "topic2"):
+        work(repo, name)
+        land(repo, name)
+    work(repo, "finished", "trunk")
+    git(repo, "switch", "-q", "trunk")
+    land(repo, "finished")
+    git(repo, "update-ref", "refs/remotes/origin/trunk", "trunk")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    return mem
+
+
+def test_a_cut_lookup_of_the_main_line_ends_no_note_by_hand(trunk, monkeypatch):
+    """With no answer, main reads as the main line, for each note of the run."""
+    write_facts(trunk, [note(1, "topic1"), note(2, "topic2"), note(LATE, "finished")])
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "refs/remotes/origin/HEAD")
+        assert by_hand() == set()
+        assert cut
+    assert open_round(trunk)["seen"] == []
+    assert by_hand() == {LATE}
+    assert not open_round(trunk)
+
+
+@pytest.mark.parametrize("which", ["topic", "main"])
+def test_a_cut_lookup_of_a_tree_makes_no_empty_change_a_squash(repo, mem, monkeypatch, which):
+    git(repo, "switch", "-qc", "topic")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "start the work")
+    git(repo, "switch", "-q", "main")
+    write_facts(mem, [note(1, "topic")])
+    tree = git(repo, "rev-parse", which).strip() + "^{tree}"
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "rev-parse", tree)
+        assert by_hand() == set()
+        assert cut
+    assert by_hand() == set()
+    assert not open_round(mem)
+
+
+@pytest.mark.parametrize("cut_first", [True, False])
+def test_a_date_and_a_missing_file_end_a_note_also_after_a_cut(trunk, monkeypatch, cut_first):
+    """The complete run that follows, or that comes alone, ends each note that is over."""
+    dated = {**note(1, "topic1"), "expires_at": "2026-10-02T00:00:00+00:00"}
+    lost = file_note(2, "nowhere.md", until_branch_merged="topic2")
+    write_facts(trunk, [dated, lost, note(3, "topic1"), note(LATE, "finished")])
+    if cut_first:
+        with monkeypatch.context() as patch:
+            cut = cut_git(patch, "refs/remotes/origin/HEAD")
+            assert by_hand() == {dated["id"], lost["id"]}
+            assert cut
+    assert by_hand() == {dated["id"], lost["id"], LATE}
+    assert not open_round(trunk)
