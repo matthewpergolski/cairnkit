@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Pull requests into `dev` run macOS tests on Python 3.12 only. Pushes to `dev` and `main`
+  and pull requests into other branches still test both Python versions on macOS.
+
 ### Fixed
 
 - If worktree discovery, hook checks or the build lookup time out, `memory init --refresh` keeps the previous build on record.

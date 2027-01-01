@@ -95,7 +95,11 @@ Start the independent review as soon as the PR exists.
 Do not wait for the CI matrix before review.
 
 A new commit stops the CI run of the older commit. An edit of the title or text
-does not stop it.
+does not stop it. Edits skip the test matrix, even when the base branch changes.
+
+Linux tests run on Python 3.12 and 3.15. On macOS, pull requests into `dev`
+run only Python 3.12. Pull requests into other branches and pushes to `dev`
+and `main` run both versions on macOS.
 
 Do not call the PR ready until review finishes.
 

@@ -9,6 +9,9 @@ bash scripts/e2e.sh      # end-to-end run; the last line is "e2e: ok" (CI on Lin
 bash scripts/install-verify-pre-push.sh   # optional: local pre-push runs verify.sh
 ```
 
+CI runs `verify.sh` on Linux and macOS with Python 3.12 and 3.15.
+Only pull requests into `dev` omit macOS with Python 3.15.
+
 `verify.sh` runs the tests side by side, 4 at most (`-n0` runs all of them one at a time). Give a
 test the mark `@pytest.mark.alone` when it measures time, relies on a short wait, sets a real time
 limit or reads the process list. Those tests run one at a time.
