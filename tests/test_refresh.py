@@ -941,6 +941,26 @@ def test_a_rules_file_of_the_person_stays_on_record_after_a_cut(repo, monkeypatc
     assert "Old text." not in (repo / "MINE.md").read_text()
 
 
+@pytest.mark.parametrize("command", [["init"], INSTALL, WRITE, ["init", "--refresh"]])
+def test_without_the_git_program_a_command_asks_for_git(
+    repo, tmp_path, monkeypatch, capsys, command
+):
+    files_from_another_build(monkeypatch)
+    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", True)
+    monkeypatch.setattr(adapters, "detect", lambda project: ["claude"])
+    before = stamp(repo)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", str(tmp_path / "no programs"))
+        for _ in range(2):
+            capsys.readouterr()
+            assert main(command) == 1
+            out = capsys.readouterr().out
+            assert "Git is not on PATH" in out and "when git answers" not in out
+    assert stamp(repo) == before
+    assert main(command) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+
+
 @pytest.mark.parametrize("command", [INSTALL, WRITE])
 def test_a_cut_build_lookup_keeps_the_old_build_on_record(repo, monkeypatch, command):
     calls = editable_build(repo, monkeypatch)
