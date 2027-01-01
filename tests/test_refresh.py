@@ -374,6 +374,11 @@ def repo_files(repo) -> dict[str, bytes]:
     return {str(p): p.read_bytes() for p in paths if p.is_file()}
 
 
+def memory_changes(repo) -> list[str]:
+    folder = repo.parent / "proj.memory" / "facts"
+    return sorted(line for path in folder.rglob("*.jsonl") for line in path.open())
+
+
 def files_from_another_build(monkeypatch) -> None:
     monkeypatch.setattr(refresh, "build_commit", lambda: OLD_BUILD)
     assert main(["init"]) == 0
@@ -928,6 +933,27 @@ def test_an_install_stops_when_it_cannot_see_a_damaged_hook(repo, monkeypatch, c
     assert main(INSTALL) == 1
     assert str(hook) in capsys.readouterr().out
     assert hook.read_text() == damaged
+
+
+@pytest.mark.parametrize("times", [1, 99])
+def test_an_install_without_git_hooks_stops_when_it_cannot_see_the_guard(
+    repo, monkeypatch, capsys, times
+):
+    command = [*INSTALL, "--no-git-hook"]
+    assert main(["init", "--preset", "commits"]) == 0
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    remove_start_hook(repo)
+    before, memory = repo_files(repo), memory_changes(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *HOOKS, times=times)
+        assert main(command) == 1
+    assert len(cut) == 1
+    assert "This is not done. Run this command again" in capsys.readouterr().out
+    assert repo_files(repo) == before
+    assert memory_changes(repo) == memory  # the guard still works, and its rule still says so
+    assert main(command) == 0
+    assert repo_files(repo) != before
 
 
 def test_a_rules_file_of_the_person_stays_on_record_after_a_cut(repo, monkeypatch):

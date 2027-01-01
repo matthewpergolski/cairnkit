@@ -182,6 +182,31 @@ def test_a_git_source_is_checked_in_the_background(repo, machine, monkeypatch, c
     assert f"a newer memory is at {url}" in load_output(capsys)
 
 
+def test_a_check_that_failed_shows_no_old_update(repo, machine, monkeypatch, capsys):  # noqa: F811
+    assert main(["init"]) == 0
+    url = machine.source.as_uri()
+    (machine.env / "uv-receipt.toml").write_text(
+        f'[tool]\nrequirements = [{{ name = "cairnkit", git = "{url}" }}]\n'
+    )
+    record = {"source": f"git+{url}", "commit": "0" * 40, "version": "0.1.0"}
+    (machine.env / install_source.RECORD).write_text(json.dumps(record))
+    started = []
+    monkeypatch.setattr(install_source, "spawn_check", lambda: started.append(1))
+    monkeypatch.setenv("MEMORY_NOW", "2026-10-25T09:00:00+00:00")
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+    # A day later the load starts a check in the background, and that check is offline.
+    monkeypatch.setenv("MEMORY_NOW", "2026-10-26T10:00:00+00:00")
+    assert "a newer memory" not in load_output(capsys)
+    assert started == [1]
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out and "commits:" not in out and "compare" not in out
+    assert "a newer memory" not in load_output(capsys)
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+
+
 def test_offline_says_nothing(repo, machine, monkeypatch, capsys):  # noqa: F811
     assert main(["init"]) == 0
     (machine.env / "uv-receipt.toml").write_text(
