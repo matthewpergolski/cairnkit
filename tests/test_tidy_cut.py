@@ -444,6 +444,31 @@ def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, 
     assert statuses()[LATE] == ("active" if flags else "expired")
 
 
+def test_a_cut_record_of_the_branch_commits_loses_nothing(trunk, capsys, monkeypatch):
+    """That step comes before the checks, and none of them needs it. So the run is complete, it
+    says nothing, and the next one makes the record."""
+    write_facts(trunk, [note(1, "topic1"), note(LATE, "finished")])
+
+    def said():
+        capsys.readouterr()
+        assert main(["tidy", "--auto"]) == 0
+        return capsys.readouterr().out
+
+    def recorded():
+        states = Memory.open(find_project(), None).states
+        return {fact_id for fact_id, state in states.items() if state.get("branch_tip")}
+
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "for-each-ref", "--format=%(refname) %(objectname)")
+        out = said()
+        assert cut
+    assert statuses() == {"f-20261001-0001": "active", LATE: "expired"}
+    assert "no sure answer" not in out and "not checked" not in out
+    assert recorded() == set()
+    said()
+    assert "f-20261001-0001" in recorded()
+
+
 def test_a_run_by_hand_without_the_git_program_asks_for_git(trunk, tmp_path, capsys, monkeypatch):
     write_facts(trunk, [note(1, "topic1"), note(LATE, "finished")])
     with monkeypatch.context() as patch:
