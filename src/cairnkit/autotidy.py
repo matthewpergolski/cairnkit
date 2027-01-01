@@ -32,7 +32,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from cairnkit import plainfile
+from cairnkit import not_landed, plainfile
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.hygiene import source_paths
 from cairnkit.memory import Memory
@@ -40,6 +40,7 @@ from cairnkit.paths import UNKNOWN, branch_reader, branch_tip, merged_checker
 from cairnkit.schema import validate_record
 from cairnkit.selection import clean, clean_path, person_said
 from cairnkit.similar import repeat_key
+from cairnkit.skills import cache_dir
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, locked
 
@@ -115,6 +116,13 @@ def _file_gone(memory: Memory, state: dict) -> str | None:
 
 
 def find(memory: Memory) -> list[Retirement]:
+    if memory.project.common_dir is None:
+        return _find(memory)
+    with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir):
+        return _find(memory)
+
+
+def _find(memory: Memory) -> list[Retirement]:
     moment = now()
     is_merged = merged_checker(memory.project.root)
     candidates = [

@@ -1007,6 +1007,16 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   if discovery, the hook or build lookup, or the comparison times out.
   A timeout in the separate history search does not affect this comparison.
   Other comparison errors show the line and save no answer.
+- `not-landed/<16 hex of the git folder path>.json`: answers of auto-tidy, so that the next run
+  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`).
+  A pair says that the work of the first commit is not in the second one, which is the tip of a
+  main line. Both are full commit ids, so a branch or a main line that moves is asked again.
+  Only this "no" is kept, so the file never ends a note. An answer is not kept when Git failed
+  or ran out of time. All worktrees of a repo share the file. It holds the 1000 pairs that were
+  used last. A file that is damaged, or that names another repo, holds no answers.
+  Some Git changes can turn a "no" into a yes with the same commits: merge, diff or attribute
+  settings, grafts or replaced commits, more history in a shallow clone, or a newer Git.
+  Then a note waits until its branch or that main line moves. To ask at once, delete the file.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
 - `wheels/update.lock`: the lock that one update holds from the check to the

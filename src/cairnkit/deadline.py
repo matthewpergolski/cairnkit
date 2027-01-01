@@ -39,6 +39,7 @@ COMMAND_BUDGET = {
 _end: float | None = None
 _git_stuck = False
 _git_cuts = 0
+_git_failures = 0
 _cuts_at_start = 0
 
 
@@ -74,6 +75,16 @@ def git_cuts_in_budget() -> int:
 def note_git_cut() -> None:
     global _git_cuts
     _git_cuts += 1
+
+
+def git_failures() -> int:
+    """How many git calls of this process ended with an error, which is not the answer "no"."""
+    return _git_failures
+
+
+def note_git_failure() -> None:
+    global _git_failures
+    _git_failures += 1
 
 
 def note_git_timeout() -> None:

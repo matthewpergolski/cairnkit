@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - If worktree discovery, hook checks or the build lookup time out, `memory init --refresh` keeps the previous build on record.
 - After a build change, `memory load` checks the shared Git hooks and the current checkout's agent hooks and rules.
   `memory check` and `memory status` report an incomplete search or comparison across worktrees.
+- Sessions start faster in a project with many worktrees and notes on open branches.
+  The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
+  The first starts after an update still take as long as before.
+- A finished note late in a long list is now found. Before, the tidy stopped at its time limit at the same place each time.
 - `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
 
 ## [0.6.2] - 2026-12-31

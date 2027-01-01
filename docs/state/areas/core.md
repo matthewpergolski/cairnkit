@@ -30,7 +30,7 @@ diagramLinks: {}
 | `ignore` | load |
 | `markers` | load |
 | `memory` | load, trust, setup |
-| `paths` | load |
+| `paths` | load, tidy |
 | `plainfile` | none |
 | `schema` | none |
 | `state` | none |

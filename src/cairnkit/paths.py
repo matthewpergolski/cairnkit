@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Literal, NamedTuple
 
-from cairnkit import deadline, plainfile
+from cairnkit import deadline, not_landed, plainfile
 from cairnkit.selection import clean_path, shell_word
 
 LINK_NAME = "memory-bank"
@@ -188,9 +188,15 @@ def run_git(
         if counts:
             deadline.note_git_cut()
         return None
+    if result.returncode not in (0, 1, USAGE):
+        deadline.note_git_failure()
     if result.returncode != 0:
         return None
     return result.stdout.strip()
+
+
+# Git exits with 1 for "no", and with this when it does not know an option, which stays so.
+USAGE = 129
 
 
 def git_names(listed: str | None) -> list[str]:
@@ -1401,12 +1407,11 @@ def _checked_out(root: Path, branch: str) -> bool:
 
 
 def _bases(root: Path, branch: str, default: str) -> list[str]:
-    """The refs where work lands, one for each commit: local and `origin` copies, not `branch`."""
+    """The commits where work lands: of the local and `origin` copies, not of `branch`."""
     names = {name for name in (default, *INTEGRATION_BRANCHES) if name != branch}
     wanted = [f"refs/heads/{n}" for n in names] + [f"refs/remotes/origin/{n}" for n in names]
-    out = run_git(root, "for-each-ref", "--format=%(objectname) %(refname)", *wanted) or ""
-    by_commit = dict(line.split(" ", 1) for line in out.splitlines())
-    return sorted(by_commit.values())
+    out = run_git(root, "for-each-ref", "--format=%(objectname)", *wanted) or ""
+    return sorted(set(out.splitlines()))
 
 
 def _read_branch(root: Path, branch: str, base: str) -> str:
@@ -1435,17 +1440,38 @@ def _read_branch(root: Path, branch: str, base: str) -> str:
     return DONE if any(_landed(root, branch, tip, b) for b in _bases(root, branch, base)) else OPEN
 
 
-def _landed(root: Path, branch: str, tip: str, base: str) -> bool:
+IN_BASE, SQUASHED, NOT_THERE = "in base", "squashed", "not there"
+
+
+def _taken(root: Path, tip: str, base: str) -> str:
+    """How the commit `base` holds the work of the commit `tip`.
+
+    Both are commit ids, so NOT_THERE stays true and the tidy keeps it (`not_landed`). It does not
+    keep it when a git call failed or got no answer, because that reads as "no" too.
+    """
+    if not_landed.known(tip, base):
+        return NOT_THERE
+    before = deadline.git_cuts(), deadline.git_failures()
     if _in_base(root, tip, base):
-        return _made_commit_landed(root, branch, base)
-    return _squashed(root, tip, base)
+        return IN_BASE
+    if _squashed(root, tip, base):
+        return SQUASHED
+    if (deadline.git_cuts(), deadline.git_failures()) == before:
+        not_landed.keep(tip, base)
+    return NOT_THERE
+
+
+def _landed(root: Path, branch: str, tip: str, base: str) -> bool:
+    how = _taken(root, tip, base)
+    return how == SQUASHED or (how == IN_BASE and _made_commit_landed(root, branch, base))
 
 
 def _copy_landed(root: Path, ref: str, base: str) -> bool:
     """A remote copy has no reflog of its work, so a tip in the base needs a merge that names it."""
     tip = run_git(root, "rev-parse", ref) or ""
-    if not _in_base(root, tip, base):
-        return _squashed(root, tip, base)
+    how = _taken(root, tip, base)
+    if how != IN_BASE:
+        return how == SQUASHED
     merges = run_git(root, "log", "--merges", "--format=%P", f"{tip}..{base}") or ""
     return any(tip in line.split()[1:] for line in merges.splitlines())
 
@@ -1454,7 +1480,7 @@ def _recorded_landed(root: Path, recorded: str | None, bases: list[str]) -> bool
     """A gone branch ended if its recorded commit landed. A commit that did not is live work."""
     if not recorded or not _commit_here(root, recorded):
         return False
-    return any(_in_base(root, recorded, b) or _squashed(root, recorded, b) for b in bases)
+    return any(_taken(root, recorded, b) != NOT_THERE for b in bases)
 
 
 def _commit_here(root: Path, commit: str | None) -> bool:
