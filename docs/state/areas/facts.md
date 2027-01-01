@@ -24,6 +24,6 @@ diagramLinks: {}
 | `ranking` | none |
 | `reading` | load, trust, core |
 | `similar` | core |
-| `transfer` | load, rules, trust, core |
+| `transfer` | load, tidy, rules, trust, core |
 | `usage` | core |
 | `writing` | guards, load, tidy, trust, setup, core |
