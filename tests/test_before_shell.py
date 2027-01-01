@@ -222,9 +222,9 @@ def test_the_time_budget_holds_through_code_that_catches_errors():
     start = time.monotonic()
     with _time_budget(0.2):
         with contextlib.suppress(Exception):
-            time.sleep(1)
-        time.sleep(3)
-    assert time.monotonic() - start < 1
+            time.sleep(30)
+        time.sleep(30)
+    assert time.monotonic() - start < 5
 
 
 def test_install_stops_no_tool_with_an_allow(repo, mem):

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
-from conftest import add_worktree, git, git_that_lists_nothing
+from conftest import add_worktree, cut_git, git, git_that_lists_nothing
 
-from cairnkit import __version__, adapters, githook, instructions, refresh
+from cairnkit import __version__, adapters, githook, hooks_cmd, instructions, refresh
 from cairnkit.cli import main
 from cairnkit.paths import find_project
 
@@ -373,6 +374,11 @@ def repo_files(repo) -> dict[str, bytes]:
     return {str(p): p.read_bytes() for p in paths if p.is_file()}
 
 
+def memory_changes(repo) -> list[str]:
+    folder = repo.parent / "proj.memory" / "facts"
+    return sorted(line for path in folder.rglob("*.jsonl") for line in path.open())
+
+
 def files_from_another_build(monkeypatch) -> None:
     monkeypatch.setattr(refresh, "build_commit", lambda: OLD_BUILD)
     assert main(["init"]) == 0
@@ -515,3 +521,515 @@ def test_a_refresh_with_no_answer_from_git_is_not_done(repo, tmp_path, monkeypat
     assert main(["init", "--refresh"]) == 0
     assert stamp(repo)["commit"] == NEW_BUILD
     assert not (repo / name).exists() or (repo / name).read_text() != OLD_BLOCK
+
+
+def remove_start_hook(checkout):
+    path = checkout / adapters.ADAPTERS["claude"].rel
+    data = json.loads(path.read_text())
+    del data["hooks"]["SessionStart"]
+    path.write_text(json.dumps(data))
+
+
+def test_load_compares_hooks_only_in_its_checkout(repo, monkeypatch, capsys):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    seen = []
+    tracked = adapters.is_tracked
+
+    def count(project, rel, checkout=None):
+        seen.append(checkout)
+        return tracked(project, rel, checkout)
+
+    monkeypatch.setattr(adapters, "is_tracked", count)
+    text = load_text(capsys)
+    assert repo in seen and other not in seen
+    assert "memory init --refresh" not in text
+
+
+def test_load_warns_only_in_the_checkout_with_old_hooks(repo, monkeypatch, capsys):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    main(["check"])
+    assert "memory init --refresh" in capsys.readouterr().out
+    assert "memory init --refresh" not in load_text(capsys)
+    monkeypatch.chdir(other)
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+
+
+def test_check_compares_all_hooks_after_a_cached_load(repo, monkeypatch, capsys):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    assert "memory init --refresh" not in load_text(capsys)
+    remove_start_hook(other)
+    new_process(monkeypatch)
+    main(["check"])
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+def cut_tracking_check(monkeypatch, rel):
+    from cairnkit import deadline, ignore
+
+    run_git = ignore.run_git
+
+    def cut(checkout, *args, **kwargs):
+        if args == ("ls-files", "--", rel):
+            deadline.note_git_cut()
+            return None
+        return run_git(checkout, *args, **kwargs)
+
+    monkeypatch.setattr(ignore, "run_git", cut)
+
+
+@pytest.mark.parametrize("other_change", [False, True])
+def test_load_retries_a_cut_hook_comparison(repo, monkeypatch, capsys, other_change):
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    if other_change:
+        new_hook_text(monkeypatch)
+    plans = counted_plans(monkeypatch)
+    with monkeypatch.context() as patch:
+        cut_tracking_check(patch, adapters.ADAPTERS["claude"].rel)
+        assert "memory init --refresh" not in load_text(capsys)
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+    assert len(plans) == 2
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+@pytest.mark.parametrize("rel", [adapters.ADAPTERS["claude"].rel, "CLAUDE.local.md"])
+def test_full_comparison_reports_a_cut(repo, monkeypatch, capsys, command, rel):
+    files_from_another_build(monkeypatch)
+    if rel == "CLAUDE.local.md":
+        (repo / rel).write_text(OLD_BLOCK)
+    else:
+        remove_start_hook(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut_tracking_check(patch, rel)
+        main([command])
+    out = capsys.readouterr().out
+    assert "memory check: ok" not in out
+    assert out.count("Git did not answer in time") == 1
+    assert "comparison is incomplete" in out and "Run this command again" in out
+    new_process(monkeypatch)
+    main([command])
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+def test_refresh_keeps_the_old_build_after_a_cut_agent_hook_check(repo, monkeypatch, capsys):
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    before = stamp(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut_tracking_check(patch, adapters.ADAPTERS["claude"].rel)
+        assert main(["init", "--refresh"]) == 1
+    assert "This is not done. Run `memory init --refresh` again" in capsys.readouterr().out
+    assert stamp(repo) == before
+    assert "memory init --refresh" in load_text(capsys)
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+
+
+WORKTREES = ("worktree", "list", "--porcelain")
+ROOT = ("rev-parse", "--show-toplevel")
+COMMON = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+HOOKS = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+
+
+def cut_once(monkeypatch, args):
+    from cairnkit import deadline, paths
+
+    module = githook if args == HOOKS else paths
+    run = module.run_git
+
+    def cut(cwd, *command, **kwargs):
+        if command == args:
+            monkeypatch.setattr(module, "run_git", run)
+            deadline.note_git_cut()
+            return None
+        return run(cwd, *command, **kwargs)
+
+    monkeypatch.setattr(module, "run_git", cut)
+
+
+@pytest.mark.parametrize("args", [WORKTREES, ROOT, COMMON])
+def test_refresh_retries_after_incomplete_discovery(repo, monkeypatch, capsys, args):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    before = stamp(repo)
+    cut_once(monkeypatch, args)
+    assert main(["init", "--refresh"]) == 1
+    assert "This is not done" in capsys.readouterr().out
+    assert stamp(repo) == before
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+    settings = other / adapters.ADAPTERS["claude"].rel
+    assert "SessionStart" in json.loads(settings.read_text())["hooks"]
+
+
+@pytest.mark.parametrize("args", [WORKTREES, ROOT, COMMON])
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_check_retries_after_incomplete_discovery(repo, monkeypatch, capsys, args, command):
+    other = add_worktree(repo, "feature")
+    files_from_another_build(monkeypatch)
+    remove_start_hook(other)
+    capsys.readouterr()
+    cut_once(monkeypatch, args)
+    main([command])
+    out = capsys.readouterr().out
+    assert "Git did not answer in time" in out and "memory check: ok" not in out
+    new_process(monkeypatch)
+    main([command])
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [ROOT, COMMON])
+def test_load_does_not_cache_after_a_cut_root_lookup(repo, monkeypatch, capsys, args):
+    files_from_another_build(monkeypatch)
+    cut_once(monkeypatch, args)
+    load_text(capsys)
+    remove_start_hook(repo)
+    new_process(monkeypatch)
+    assert "memory init --refresh" in load_text(capsys)
+
+
+def test_check_reports_a_cut_during_hook_discovery(repo, monkeypatch, capsys):
+    files_from_another_build(monkeypatch)
+    capsys.readouterr()
+    cut_once(monkeypatch, HOOKS)
+    main(["check"])
+    assert "Git did not answer in time" in capsys.readouterr().out
+    remove_start_hook(repo)
+    new_process(monkeypatch)
+    main(["check"])
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rules", [False, True])
+@pytest.mark.parametrize("command", ["load", "check", "refresh"])
+def test_plain_folder_without_git_can_refresh(tmp_path, monkeypatch, capsys, command, rules):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    files_from_another_build(monkeypatch)
+    if rules:
+        new_rules_text(monkeypatch)
+    else:
+        remove_start_hook(folder)
+    capsys.readouterr()
+    if command == "refresh":
+        assert main(["init", "--refresh"]) == 0
+        assert refresh.read_stamp(tmp_path / "plain.memory")["commit"] == NEW_BUILD
+    else:
+        main([command])
+        out = capsys.readouterr().out
+        assert "comparison is incomplete" not in out
+        assert "memory init --refresh" in out
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+@pytest.mark.parametrize("older", [True, False])
+def test_history_timeout_does_not_hide_refresh(repo, monkeypatch, capsys, command, older):
+    from cairnkit import check, deadline
+
+    files_from_another_build(monkeypatch)
+    if older:
+        monkeypatch.setattr(refresh, "tool_version", lambda: "99.0.0")
+    else:
+        remove_start_hook(repo)
+    run = check.run_git
+
+    def slow_history(root, *args, **kwargs):
+        if args[:2] == ("log", "--all"):
+            deadline.note_git_cut()
+            return None
+        return run(root, *args, **kwargs)
+
+    monkeypatch.setattr(check, "run_git", slow_history)
+    capsys.readouterr()
+    main([command])
+    out = capsys.readouterr().out
+    assert "comparison is incomplete" not in out
+    assert "memory init --refresh" in out
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_hook_lookup_timeout_inside_comparison(repo, monkeypatch, capsys, command):
+    files_from_another_build(monkeypatch)
+    plan, cuts = refresh._plan, []
+
+    def cut_plan(*args, **kwargs):
+        cuts.append(cut_git(monkeypatch, "config", "--local", "--get", "hook.cairnkit-"))
+        return plan(*args, **kwargs)
+
+    monkeypatch.setattr(refresh, "_plan", cut_plan)
+    capsys.readouterr()
+    main([command])
+    assert cuts and cuts[0]
+    assert "comparison is incomplete" in capsys.readouterr().out
+
+
+def editable_build(repo, monkeypatch, *, timeout="first"):
+    from cairnkit import install_source
+
+    with monkeypatch.context() as setup:
+        files_from_another_build(setup)
+    data = {"url": repo.as_uri(), "dir_info": {"editable": True}}
+    monkeypatch.setattr(install_source, "_direct_url", lambda: data)
+    monkeypatch.setattr(install_source, "tool_env", lambda: repo.parent / "tool")
+    monkeypatch.setattr(install_source, "update_line", lambda **kwargs: None)
+    run = subprocess.run
+    calls = []
+
+    def lookup(args, *rest, **kwargs):
+        if args == ["git", "-C", str(repo), "rev-parse", "HEAD"]:
+            calls.append(args)
+            if not timeout:
+                return subprocess.CompletedProcess(args, 1, "")
+            if timeout == "always" or len(calls) == 1:
+                raise subprocess.TimeoutExpired(args, 3)
+        return run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", lookup)
+    return calls
+
+
+def test_editable_build_timeout_leaves_the_stamp_for_retry(repo, monkeypatch):
+    calls = editable_build(repo, monkeypatch)
+    before = stamp(repo)
+    assert main(["init", "--refresh"]) == 1
+    assert stamp(repo) == before
+    assert main(["init", "--refresh"]) == 0
+    assert stamp(repo)["commit"] == git(repo, "rev-parse", "HEAD").strip()
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_a_build_lookup_that_hangs_costs_its_time_once(repo, monkeypatch, capsys, command):
+    calls = editable_build(repo, monkeypatch)
+    remove_start_hook(repo)
+    capsys.readouterr()
+    assert main([command]) == 0
+    out = capsys.readouterr().out
+    assert len(calls) == 1
+    assert "comparison is incomplete" in out and "memory check: ok" not in out
+    assert main([command]) == 0  # the next command asks again
+    out = capsys.readouterr().out
+    assert "memory init --refresh" in out
+    assert "comparison is incomplete" not in out
+
+
+def test_a_load_waits_once_for_a_build_lookup_that_hangs(repo, monkeypatch, capsys):
+    from cairnkit import install_source
+
+    look_for_update = install_source.update_line  # it asks for the running build too
+    calls = editable_build(repo, monkeypatch, timeout="always")
+    monkeypatch.setattr(install_source, "update_line", look_for_update)
+    text = load_text(capsys)
+    assert "# Project memory" in text and "this load is partial" not in text
+    assert len(calls) == 1
+
+
+def test_editable_build_without_a_commit_is_checked_once(repo, monkeypatch):
+    calls = editable_build(repo, monkeypatch, timeout=None)
+    assert refresh.build_commit() is None
+    assert refresh.build_commit() is None
+    assert len(calls) == 1
+
+
+def test_editable_build_timeout_does_not_cut_the_load(repo, monkeypatch, capsys):
+    from cairnkit import deadline
+
+    calls = editable_build(repo, monkeypatch)
+    cuts = deadline.git_cuts()
+    assert "this load is partial" not in load_text(capsys)
+    assert calls and deadline.git_cuts() == cuts
+
+
+CLAUDE = adapters.ADAPTERS["claude"].rel
+LOCAL = "CLAUDE.local.md"
+PI = ".pi/APPEND_SYSTEM.md"
+INSTALL = ["hooks", "install", "--agent", "claude"]
+WRITE = ["instructions", "--write-instructions"]
+
+
+@pytest.mark.parametrize(
+    ("command", "words", "skipped"),
+    [
+        (INSTALL, WORKTREES, None),
+        (INSTALL, HOOKS, CLAUDE),
+        (INSTALL, ("ls-files", "--", CLAUDE), CLAUDE),
+        (WRITE, WORKTREES, None),
+        (WRITE, ("ls-files", "--", LOCAL), LOCAL),
+        (WRITE, ("ls-files", "--", PI), PI),
+    ],
+)
+def test_a_command_that_writes_files_keeps_the_old_build_after_a_cut(
+    repo, monkeypatch, capsys, command, words, skipped
+):
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    for name in (LOCAL, PI):
+        (repo / name).write_text(OLD_BLOCK)
+    old = {name: (repo / name).read_text() for name in (CLAUDE, LOCAL, PI)}
+    before = stamp(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        assert main(command) == 1
+        assert cut
+    out = capsys.readouterr().out
+    assert "This is not done. Run this command again" in out and "Nothing to do" not in out
+    assert stamp(repo) == before
+    if skipped:
+        assert (repo / skipped).read_text() == old[skipped]
+        assert words == HOOKS or skipped in out  # the output names the file that it left out
+    assert main(command) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+    for name in [CLAUDE] if command == INSTALL else [LOCAL, PI]:
+        assert (repo / name).read_text() != old[name]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [("rev-parse", "--is-inside-git-dir"), ("ls-files", "--", LOCAL), ("ls-files", "--", PI)],
+)
+def test_init_records_the_build_once_at_its_end(repo, monkeypatch, capsys, words):
+    files_from_another_build(monkeypatch)
+    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", True)
+    monkeypatch.setattr(adapters, "detect", lambda project: ["claude"])
+    before = stamp(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        assert main(["init", "--write-instructions"]) == 1
+        assert cut
+    assert "This is not done. Run this command again" in capsys.readouterr().out
+    assert stamp(repo) == before
+    assert main(["init", "--write-instructions"]) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+
+
+@pytest.mark.parametrize("times", [1, 99])
+def test_an_install_stops_when_it_cannot_see_a_damaged_hook(repo, monkeypatch, capsys, times):
+    files_from_another_build(monkeypatch)
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    damaged = f"#!/bin/sh\n{githook.START}\necho mine\n"
+    hook.write_text(damaged)
+    before = repo_files(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *HOOKS, times=times)
+        assert main(INSTALL) == 1
+    assert len(cut) == 1  # a lookup that hangs costs its time once
+    assert "This is not done. Run this command again" in capsys.readouterr().out
+    assert repo_files(repo) == before
+    assert main(INSTALL) == 1
+    assert str(hook) in capsys.readouterr().out
+    assert hook.read_text() == damaged
+
+
+@pytest.mark.parametrize("times", [1, 99])
+def test_an_install_without_git_hooks_stops_when_it_cannot_see_the_guard(
+    repo, monkeypatch, capsys, times
+):
+    command = [*INSTALL, "--no-git-hook"]
+    assert main(["init", "--preset", "commits"]) == 0
+    assert main(["hooks", "install", "--agent", "claude"]) == 0
+    remove_start_hook(repo)
+    before, memory = repo_files(repo), memory_changes(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *HOOKS, times=times)
+        assert main(command) == 1
+    assert len(cut) == 1
+    assert "This is not done. Run this command again" in capsys.readouterr().out
+    assert repo_files(repo) == before
+    assert memory_changes(repo) == memory  # the guard still works, and its rule still says so
+    assert main(command) == 0
+    assert repo_files(repo) != before
+
+
+def test_a_rules_file_of_the_person_stays_on_record_after_a_cut(repo, monkeypatch):
+    editable_build(repo, monkeypatch)
+    before = stamp(repo)
+    assert main([*WRITE, "--instructions-file", "MINE.md"]) == 1
+    after = stamp(repo)
+    assert after == {**before, "blocks": sorted([*before["blocks"], "MINE.md"])}
+    (repo / "MINE.md").write_text(OLD_BLOCK)
+    assert main(["init", "--refresh"]) == 0
+    assert "Old text." not in (repo / "MINE.md").read_text()
+
+
+@pytest.mark.parametrize("command", [["init"], INSTALL, WRITE, ["init", "--refresh"]])
+def test_without_the_git_program_a_command_asks_for_git(
+    repo, tmp_path, monkeypatch, capsys, command
+):
+    files_from_another_build(monkeypatch)
+    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", True)
+    monkeypatch.setattr(adapters, "detect", lambda project: ["claude"])
+    before = stamp(repo)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", str(tmp_path / "no programs"))
+        for _ in range(2):
+            capsys.readouterr()
+            assert main(command) == 1
+            out = capsys.readouterr().out
+            assert "Git is not on PATH" in out and "when git answers" not in out
+    assert stamp(repo) == before
+    assert main(command) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+
+
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_without_the_git_program_a_health_answer_asks_for_git(
+    repo, tmp_path, monkeypatch, capsys, command
+):
+    """Another run alone changes nothing there, so the line must not ask for one."""
+    files_from_another_build(monkeypatch)
+    monkeypatch.setenv("PATH", str(tmp_path / "no programs"))
+    capsys.readouterr()
+    assert main([command]) == 0
+    out = capsys.readouterr().out
+    assert "Git is not on PATH" in out and "did not answer" not in out
+
+
+@pytest.mark.parametrize("command", [INSTALL, WRITE])
+def test_a_cut_build_lookup_keeps_the_old_build_on_record(repo, monkeypatch, command):
+    calls = editable_build(repo, monkeypatch)
+    before = stamp(repo)
+    assert main(command) == 1
+    assert len(calls) == 1
+    assert stamp(repo) == before
+    assert main(command) == 0
+    assert stamp(repo)["commit"] == git(repo, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("command", [["init", "--refresh"], ["check"], ["status"]])
+def test_no_cut_lookup_of_the_hooks_folder_ends_in_a_python_error(
+    repo, monkeypatch, capsys, command
+):
+    files_from_another_build(monkeypatch)
+    before = (repo.parent / "proj.memory" / refresh.STAMP).read_bytes()
+    for after in range(20):
+        new_process(monkeypatch)
+        (repo.parent / "proj.memory" / refresh.STAMP).write_bytes(before)
+        capsys.readouterr()
+        with monkeypatch.context() as patch:
+            cut = cut_git(patch, *HOOKS, after=after)
+            code = main(command)
+        out = capsys.readouterr().out
+        assert "unexpected error" not in out
+        if not cut:
+            break
+        if command == ["init", "--refresh"]:
+            assert code == 1 and "This is not done" in out
+        else:
+            assert "comparison is incomplete" in out
+    assert after and not cut

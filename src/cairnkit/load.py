@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from cairnkit import (
@@ -39,6 +40,7 @@ from cairnkit.paths import (
     load_owner_line,
     merged_checker,
     run_git,
+    shared_branches,
     writer_name,
 )
 from cairnkit.secretscan import mask
@@ -131,11 +133,13 @@ def _first_words(lines: list[str], limit: int) -> list[str]:
     return kept
 
 
-def active_states(memory: Memory) -> list[dict]:
+def active_states(memory: Memory, include: Callable[[dict], bool] | None = None) -> list[dict]:
     moment = now()
     is_merged = merged_checker(memory.project.root)
     active = []
     for state in memory.states.values():
+        if include and not include(state):
+            continue
         if effective_status(state, moment, is_merged)[0] == "active":
             active.append(state)
     return active
@@ -147,18 +151,29 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     branch = current_branch(root)
     writer = writer_name(root)
     moment = now()
-    states = active_states(memory)
-    if area:
-        states = [s for s in states if s.get("area") == area or s.get("pinned")]
-
     names = {branch} | earlier_names(root, branch)
 
     def mine(state: dict) -> bool:
         owner = state.get("until_branch_merged")
         return owner in names if owner else state.get("writer") in (writer, UNREAD_WRITER)
 
-    # A told answer such as "3" or "both" says nothing alone. Search still finds it.
-    bare = [s for s in states if s.get("basis") == "told" and bare_answer(str(s.get("text", "")))]
+    def is_bare(s: dict) -> bool:
+        return s.get("basis") == "told" and bare_answer(str(s.get("text", "")))
+
+    def include(s: dict) -> bool:
+        if area and s.get("area") != area and not s.get("pinned"):
+            return False
+        # The footer counts bare answers and notes held back when the branch is unknown.
+        return (
+            not branch
+            or s.get("scope") != "short"
+            or s.get("kind") == "rule"
+            or mine(s)
+            or is_bare(s)
+        )
+
+    states = active_states(memory, include)
+    bare = [s for s in states if is_bare(s)]
     states = [s for s in states if s not in bare]
     rules = [s for s in states if s.get("kind") == "rule"]
     states = [s for s in states if s.get("kind") != "rule"]
@@ -283,12 +298,14 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     cut = memory.project.is_git and deadline.git_cuts() > cuts
     held = len(other_short) if cut and not branch else 0
     if cut:
+        timed_out = deadline.left() <= 0
+        why = "the load reached its time limit" if timed_out else "git did not answer"
+        retry = "" if timed_out else " Run `memory load` again when git answers."
         unread = "the branch, the changed files" if not branch else "the changed files"
         out.insert(
             1,
-            f"warning: this load is partial: git did not answer, so it could not read {unread} "
-            f"and which branches merged. {held} fact(s) held back. Run `memory load` again when "
-            "git answers.",
+            f"warning: this load is partial: {why}. Checks may be incomplete for {unread}, "
+            f"which branches merged and work in other checkouts. {held} fact(s) held back.{retry}",
         )
     hidden = len(bare) + held + len(held_rules)
     hidden += len(short) + len(long) - len(short_shown) - len(long_shown)
@@ -381,7 +398,7 @@ def run_load(project: Project, flag: str | None, area: str | None, *args, **opti
     """Print the load (`_run_load`). Its steps read the open cards once between them."""
     from cairnkit import cards
 
-    with cards.shared():
+    with cards.shared(), shared_branches():
         return _run_load(project, flag, area, *args, **options)
 
 
@@ -404,7 +421,7 @@ def _run_load(
     from cairnkit import board, live
 
     try:
-        health = read_health(project, flag, compare=True)
+        health = read_health(project, flag, compare="local")
         if health.missing:
             print(health.answer())
             return 0

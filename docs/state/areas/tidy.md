@@ -10,6 +10,7 @@ sources:
   - src/cairnkit/followups.py
   - src/cairnkit/landed.py
   - src/cairnkit/legacy.py
+  - src/cairnkit/not_landed.py
   - src/cairnkit/repair.py
   - src/cairnkit/tidy.py
 diagramLinks: {}
@@ -19,9 +20,10 @@ diagramLinks: {}
 
 | Module | Imports from other areas |
 |---|---|
-| `autotidy` | load, facts, core |
+| `autotidy` | load, facts, setup, core |
 | `followups` | load, facts, rules, core |
 | `landed` | load, trust, core |
 | `legacy` | core |
+| `not_landed` | core |
 | `repair` | load, facts, trust, core |
 | `tidy` | load, facts, trust, setup, core |

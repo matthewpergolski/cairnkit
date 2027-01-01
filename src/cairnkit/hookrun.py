@@ -61,6 +61,7 @@ from cairnkit.paths import (
     lost_note,
     resolve_memory_dir,
     run_git,
+    shared_branches,
     unverified_pointers,
 )
 from cairnkit.reads import validated_read
@@ -93,6 +94,8 @@ STOP_SEEN = ".stop-problems.json"
 STDIN_WAIT = 1
 # Of the total session budget. The optional steps stop first, so the load keeps this much.
 LOAD_RESERVE = 3.0
+# A tidy takes at most this long at a session start or a turn end. The next one goes on from there.
+TIDY_TIME = 4.0
 SUBAGENT_BUDGET = 300
 # Agents that need a JSON empty object when memory exists but there is nothing to say.
 JSON_NEUTRAL = frozenset({"codex", "cursor"})
@@ -150,11 +153,14 @@ def _names(items) -> str:
     return names + (f" and {len(items) - NOTE_IDS} more" if len(items) > NOTE_IDS else "")
 
 
-def gated_auto_tidy(project: Project, flag: str | None, *, count_session: bool):
+def gated_auto_tidy(
+    project: Project, flag: str | None, *, count_session: bool, timed: bool = False
+):
     """Run the gated tidy step. Return `(decision, items, retired)` or None when off.
 
     `retired` is true when `items` were retired. Otherwise `items` is a report.
     A git event passes `count_session=False`, so it does not move the gate counter.
+    With `timed`, it records when it ran, and the stop hook tidies again a day after a whole tidy.
     """
     memory = Memory.open(project, flag)
     mode = memory.config["auto_tidy"]
@@ -164,8 +170,14 @@ def gated_auto_tidy(project: Project, flag: str | None, *, count_session: bool):
     if mode == "auto":
         decision = autotidy.decide(memory, count_session=count_session)
     if decision.mode == "on":
-        return decision, autotidy.retire(memory), True
-    return decision, autotidy.report(memory), False
+        return decision, autotidy.retire(memory, timed=timed), True
+    return decision, autotidy.report(memory, timed=timed), False
+
+
+def _recorded_tidy(project: Project, flag: str | None, *, count_session: bool):
+    """The gated tidy in its own time, with a record of when it ran."""
+    with deadline.within(TIDY_TIME):
+        return gated_auto_tidy(project, flag, count_session=count_session, timed=True)
 
 
 def auto_retire_note(project: Project, flag: str | None) -> str:
@@ -174,11 +186,9 @@ def auto_retire_note(project: Project, flag: str | None) -> str:
     Return one line for the session, or an empty string.
     """
     try:
-        result = gated_auto_tidy(project, flag, count_session=True)
+        result = _recorded_tidy(project, flag, count_session=True)
         if result is None:
             return ""
-        with contextlib.suppress(Exception):  # the stop hook tidies again a day after this
-            autotidy.mark_tidied(Memory.open(project, flag))
         decision, items, retired = result
         lines = [f"auto-tidy {n}." for n in decision.notes]
         if retired:
@@ -323,21 +333,23 @@ def _legacy_clean(project: Project, flag: str | None) -> None:
 def _optional_work(project: Project, flag: str | None) -> str:
     """Do what can wait for a later session, in order, while time is left. Return its notes.
 
-    A step that it skips runs at the next session start. After a git timeout it skips the rest:
-    tidy reads which checkouts exist, and a timed-out git may have left some out.
+    A step that it skips runs at the next session start. The last three ask git about the branch
+    of each note, which can take all the time, so the quick steps come before them. After a git
+    timeout it skips the rest: tidy reads which checkouts exist, and a timed-out git may have
+    left some out.
     """
     steps = (
         _legacy_clean,
         sync_tools,
         blocked_note,
         grok_note,
-        auto_retire_note,
-        landed_note,
         skills_note,
         _native_note,
         _older_instructions_note,
-        refresh_followups,
         compact_usage,
+        auto_retire_note,
+        landed_note,
+        refresh_followups,
     )
     note = ""
     with deadline.within(deadline.left() - LOAD_RESERVE):
@@ -556,6 +568,7 @@ def _lookup_reply(project: Project, flag: str | None, payload: dict) -> str:
     return json.dumps(reply | ({"asked": _lookup_text(facts, hint)} if hint else {}))
 
 
+@shared_branches()
 def session_start(project: Project, flag: str | None, agent: str, payload: dict) -> int:
     with contextlib.suppress(Exception):  # before all else: an old command stops each commit
         githook.heal_wiring(project)
@@ -801,8 +814,7 @@ def stop(project: Project, flag: str | None, agent: str, payload: dict) -> int:
         with contextlib.suppress(Exception):
             memory = Memory.open(project, flag)
             if memory.config.get("auto_tidy") != "off" and autotidy.periodic_due(memory):
-                gated_auto_tidy(project, flag, count_session=False)
-                autotidy.mark_tidied(memory)
+                _recorded_tidy(project, flag, count_session=False)
     try:
         message = None if continued else stop_message(project, flag, agent, payload)
     except Exception:

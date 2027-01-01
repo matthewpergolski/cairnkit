@@ -580,15 +580,17 @@ def test_the_owners_reply_to_a_side_agent_note_binds(mem, capsys, monkeypatch):
 
 @pytest.mark.alone
 def test_a_prompt_of_unmatched_quotes_is_cleaned_fast():
+    """A scan that starts again at each mark needs 16 times as long for 4 times the text. So a big
+    text and processor time keep that fault and a slow machine far apart."""
     marks = '"\u201c\u2018\u00ab\u201e\u201d'
-    texts = [(mark + "Never run the tests. ") * 9_100 for mark in marks]
-    texts.append("\u201cNever run the tests before you push.\u201d " * 5_200)
-    texts += [f"Cut the 6{mark} board. " * 12_000 for mark in '"\u201d']
+    texts = [(mark + "Never run the tests. ") * 36_400 for mark in marks]
+    texts.append("\u201cNever run the tests before you push.\u201d " * 20_800)
+    texts += [f"Cut the 6{mark} board. " * 48_000 for mark in '"\u201d']
     for text in texts:
-        assert len(text) >= 200_000
-        start = time.perf_counter()
+        assert len(text) >= 800_000
+        start = time.process_time()
         owner_typed(text)
-        assert time.perf_counter() - start < 0.3, text[:3]
+        assert time.process_time() - start < 2.5, text[:3]
 
 
 @pytest.mark.parametrize(

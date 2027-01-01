@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -54,6 +55,33 @@ def test_ci_shards_cover_one_to_n():
     assert shards == [f"{k}/{n}" for k in range(1, n + 1)]
 
 
+@pytest.mark.parametrize(
+    ("event", "base", "expected"),
+    [
+        ("pull_request", "dev", [{"os": "macos-latest", "python": "3.15"}]),
+        ("pull_request", "main", []),
+        ("pull_request", "other", []),
+        ("pull_request", "", []),
+        ("push", "", []),
+        ("push", "dev", []),
+    ],
+)
+def test_only_pull_requests_into_dev_omit_one_mac_check(event, base, expected):
+    text = CI.read_text()
+    shards, summaries = text.split("\n  test-shard:\n")[1].split("\n  test:\n")
+    found = re.search(r"exclude: &(\w+) >-\n(.*?)\}\}", shards, re.S)
+    assert found and f"exclude: *{found[1]}" in summaries.split("\n  e2e:")[0]
+    expression = " ".join(found[2].split()).removeprefix("${{ fromJSON(").removesuffix(")")
+    values = {"github.event_name": event, "github.base_ref": base}
+    assert json.loads(_evaluate(expression, values)) == expected
+
+
+def _evaluate(expression, values):
+    code = re.sub(r"github[.\w]+", lambda name: repr(values[name[0]]), expression)
+    code = code.replace("&&", " and ").replace("||", " or ")
+    return eval(code.strip())
+
+
 def _group(event: str, run: int, action: str = "", pr: int | None = None, attempt: int = 1) -> str:
     """The concurrency group that ci.yml gives a run. `&&` and `||` work as Python's words do."""
     found = re.search(
@@ -68,9 +96,7 @@ def _group(event: str, run: int, action: str = "", pr: int | None = None, attemp
         "github.run_attempt": attempt,
         "github.run_id": run,
     }
-    code = re.sub(r"github[.\w]+", lambda name: repr(values[name[0]]), expression)
-    code = code.replace("&&", " and ").replace("||", " or ")
-    return f"{before}{eval(code.strip())}{after}"
+    return f"{before}{_evaluate(expression, values)}{after}"
 
 
 def test_a_new_commit_stops_the_older_run_of_its_pull_request_only():

@@ -7,16 +7,18 @@ import contextlib
 import functools
 import itertools
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
 import time
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
-from cairnkit import deadline, plainfile
+from cairnkit import deadline, not_landed, plainfile
 from cairnkit.selection import clean_path, shell_word
 
 LINK_NAME = "memory-bank"
@@ -47,6 +49,9 @@ class Project:
     common_dir: Path | None = None
     home: Path | None = None
     bare: bool = False
+    discovery_cut: Literal["root", "worktrees"] | None = None
+    # What `githook.git_folder` heard from git in each checkout. None: no answer in time.
+    hook_folders: dict[Path, Path | None] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         self.home = self.home or self.main_root
@@ -186,9 +191,22 @@ def run_git(
         if counts:
             deadline.note_git_cut()
         return None
+    if result.returncode not in (0, 1, USAGE):
+        deadline.note_git_failure()
     if result.returncode != 0:
         return None
     return result.stdout.strip()
+
+
+# Git exits with 1 for "no", and with this when it does not know an option, which stays so.
+USAGE = 129
+
+
+def git_missing(command: str) -> str | None:
+    """What to say when the git program is not there. Then another run alone changes nothing."""
+    if shutil.which("git"):
+        return None
+    return f"Git is not on PATH, and this repo needs it. Install Git, then run {command} again."
 
 
 def git_names(listed: str | None) -> list[str]:
@@ -197,8 +215,14 @@ def git_names(listed: str | None) -> list[str]:
 
 
 def find_project(cwd: Path | None = None) -> Project:
-    cwd = Path(cwd or Path.cwd()).absolute()
     cuts = deadline.git_cuts()
+    project = _discover(Path(cwd or Path.cwd()).absolute(), cuts)
+    if project.is_git and deadline.git_cuts() != cuts and not project.discovery_cut:
+        project.discovery_cut = "root"
+    return project
+
+
+def _discover(cwd: Path, cuts: int) -> Project:
     top = run_git(cwd, "rev-parse", "--show-toplevel")
     if top is None:
         found = _repo_above(cwd) if deadline.git_cuts() > cuts else None
@@ -212,7 +236,10 @@ def find_project(cwd: Path | None = None) -> Project:
     if not shared or first is None:  # no answer in time: the files of git say the same
         found = _repo_above(root)
         if found:
-            return _project_from_files(*found)
+            project = _project_from_files(*found)
+            if shared and deadline.git_cuts() != cuts:
+                project.discovery_cut = "worktrees"
+            return project
     if not shared:
         return Project(root=root, main_root=root, checkouts=[root])
     common = Path(shared)
@@ -1258,7 +1285,33 @@ _SAME_CHANGE_CHECKS = 30
 _SAME_CHANGE_FILES = 100
 
 
+_readers: ContextVar[dict | None] = ContextVar("branch_readers", default=None)
+
+
+@contextlib.contextmanager
+def shared_branches() -> Iterator[None]:
+    if _readers.get() is not None:
+        yield
+        return
+    token = _readers.set({})
+    try:
+        yield
+    finally:
+        _readers.reset(token)
+
+
 def branch_reader(root: Path):
+    readers = _readers.get()
+    # A cut during optional session work must not supply an incomplete answer to the load.
+    key = root, deadline.git_cuts()
+    if readers is None:
+        return _branch_reader(root)
+    if key not in readers:
+        readers[key] = _branch_reader(root)
+    return readers[key]
+
+
+def _branch_reader(root: Path):
     """Return a cached function: (branch, recorded tip) to OPEN, DONE or UNKNOWN.
 
     A false end is worse than a stale note, so each read needs evidence.
@@ -1274,14 +1327,18 @@ def branch_reader(root: Path):
     did not land. A renamed branch reads as its new name.
     """
     base = functools.cache(lambda: default_branch(root))
-    cache: dict[tuple[str, str | None], str] = {}
 
+    @functools.cache
+    def current(branch: str) -> str:
+        default = base()
+        return _read_branch(root, branch, default) if default and branch != default else OPEN
+
+    @functools.cache
     def read(branch: str, tip: str | None = None) -> str:
-        key = (branch, tip)
-        if key not in cache:
-            can_end = base() and branch != base()
-            cache[key] = _read_branch(root, branch, base(), tip) if can_end else OPEN
-        return cache[key]
+        status = current(branch)
+        if status == UNKNOWN and tip and _recorded_landed(root, tip, _bases(root, branch, base())):
+            return DONE
+        return status
 
     return read
 
@@ -1302,12 +1359,16 @@ def branch_exists(root: Path, name: str) -> bool:
     return refs is None or f"refs/heads/{name}" in refs or _has_remote_copy(refs, name)
 
 
-def branch_tip(root: Path, name: str) -> str | None:
-    """The commit of a local branch, else of a remote copy. None when no ref has the name."""
+def branch_tips(root: Path) -> dict[str, str]:
+    """The commit of each local and remote branch ref."""
     out = run_git(
         root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"
     )
-    tips = dict(line.split(" ", 1) for line in (out or "").splitlines())
+    return dict(line.split(" ", 1) for line in (out or "").splitlines())
+
+
+def branch_tip(tips: dict[str, str], name: str) -> str | None:
+    """The commit of a local branch, else of a remote copy. None when no ref has the name."""
     local = tips.get(f"refs/heads/{name}")
     return local or next((tip for ref, tip in tips.items() if _has_remote_copy([ref], name)), None)
 
@@ -1360,15 +1421,14 @@ def _checked_out(root: Path, branch: str) -> bool:
 
 
 def _bases(root: Path, branch: str, default: str) -> list[str]:
-    """The refs where work lands, one for each commit: local and `origin` copies, not `branch`."""
+    """The commits where work lands: of the local and `origin` copies, not of `branch`."""
     names = {name for name in (default, *INTEGRATION_BRANCHES) if name != branch}
     wanted = [f"refs/heads/{n}" for n in names] + [f"refs/remotes/origin/{n}" for n in names]
-    out = run_git(root, "for-each-ref", "--format=%(objectname) %(refname)", *wanted) or ""
-    by_commit = dict(line.split(" ", 1) for line in out.splitlines())
-    return sorted(by_commit.values())
+    out = run_git(root, "for-each-ref", "--format=%(objectname)", *wanted) or ""
+    return sorted(set(out.splitlines()))
 
 
-def _read_branch(root: Path, branch: str, base: str, recorded: str | None) -> str:
+def _read_branch(root: Path, branch: str, base: str) -> str:
     refs = _branch_refs(root)
     if refs is None:
         return OPEN
@@ -1383,7 +1443,7 @@ def _read_branch(root: Path, branch: str, base: str, recorded: str | None) -> st
         if renamed == "":
             if len(seen) > 1:
                 return DONE
-            return DONE if _recorded_landed(root, recorded, _bases(root, branch, base)) else UNKNOWN
+            return UNKNOWN
         if renamed is None or renamed in seen:
             return OPEN
         seen.add(renamed)
@@ -1394,17 +1454,38 @@ def _read_branch(root: Path, branch: str, base: str, recorded: str | None) -> st
     return DONE if any(_landed(root, branch, tip, b) for b in _bases(root, branch, base)) else OPEN
 
 
-def _landed(root: Path, branch: str, tip: str, base: str) -> bool:
+IN_BASE, SQUASHED, NOT_THERE = "in base", "squashed", "not there"
+
+
+def _taken(root: Path, tip: str, base: str) -> str:
+    """How the commit `base` holds the work of the commit `tip`.
+
+    Both are commit ids, so NOT_THERE stays true and the tidy keeps it (`not_landed`). It does not
+    keep it when a git call failed or got no answer, because that reads as "no" too.
+    """
+    if not_landed.known(tip, base):
+        return NOT_THERE
+    before = deadline.git_cuts(), deadline.git_failures()
     if _in_base(root, tip, base):
-        return _made_commit_landed(root, branch, base)
-    return _squashed(root, tip, base)
+        return IN_BASE
+    if _squashed(root, tip, base):
+        return SQUASHED
+    if (deadline.git_cuts(), deadline.git_failures()) == before:
+        not_landed.keep(tip, base)
+    return NOT_THERE
+
+
+def _landed(root: Path, branch: str, tip: str, base: str) -> bool:
+    how = _taken(root, tip, base)
+    return how == SQUASHED or (how == IN_BASE and _made_commit_landed(root, branch, base))
 
 
 def _copy_landed(root: Path, ref: str, base: str) -> bool:
     """A remote copy has no reflog of its work, so a tip in the base needs a merge that names it."""
     tip = run_git(root, "rev-parse", ref) or ""
-    if not _in_base(root, tip, base):
-        return _squashed(root, tip, base)
+    how = _taken(root, tip, base)
+    if how != IN_BASE:
+        return how == SQUASHED
     merges = run_git(root, "log", "--merges", "--format=%P", f"{tip}..{base}") or ""
     return any(tip in line.split()[1:] for line in merges.splitlines())
 
@@ -1413,7 +1494,7 @@ def _recorded_landed(root: Path, recorded: str | None, bases: list[str]) -> bool
     """A gone branch ended if its recorded commit landed. A commit that did not is live work."""
     if not recorded or not _commit_here(root, recorded):
         return False
-    return any(_in_base(root, recorded, b) or _squashed(root, recorded, b) for b in bases)
+    return any(_taken(root, recorded, b) != NOT_THERE for b in bases)
 
 
 def _commit_here(root: Path, commit: str | None) -> bool:

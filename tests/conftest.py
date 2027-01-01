@@ -7,6 +7,7 @@ import itertools
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -209,7 +210,10 @@ def assert_marker_gone(marker: str, *, label: str = "hung process") -> None:
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    """Tests must not see the caller's memory settings."""
+    """Tests must not see the caller's memory settings, or a git call that an earlier test cut."""
+    from cairnkit import deadline
+
+    deadline.new_command()
     for name in (
         "MEMORY_DIR",
         "MEMORY_WRITER",
@@ -275,6 +279,8 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
     def offline(*args, **kwargs):
         raise OSError("tests do not use the network")
 
+    # `HTTPServer` asks for the name of its own address. A Mac at GitHub waits 35 s for that.
+    monkeypatch.setattr(socket, "gethostbyaddr", offline)
     monkeypatch.setattr(skills, "fetch_text", offline)
     monkeypatch.setattr(skills, "_which", lambda name: None)
     monkeypatch.setattr(skills, "_run", lambda argv, timeout=120: (1, "tests run no commands"))
@@ -284,18 +290,37 @@ def no_real_machine(request, tmp_path_factory, monkeypatch):
         shutil.rmtree(machine, ignore_errors=True)
 
 
+@pytest.fixture(scope="session")
+def first_commit(tmp_path_factory) -> Path:
+    """The repo that `repo` copies. No test gets it, so no test can change it."""
+    root = tmp_path_factory.mktemp("first-commit") / "proj"
+    root.mkdir()
+    trace = root.parent / "trace"  # git writes here each program that it starts
+    with pytest.MonkeyPatch.context() as patch:  # git reads no settings of this computer
+        for name in ("HOME", "XDG_CONFIG_HOME"):
+            patch.setenv(name, str(root.parent))
+        patch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        patch.setenv("GIT_TRACE2_EVENT", str(trace))
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Test")
+        git(root, "config", "user.email", "test@example.invalid")
+        (root / "README.md").write_text("test\n")
+        (root / ".gitignore").write_text(".worktrees/\n")
+        git(root, "add", "-A")
+        # A commit starts maintenance in the background, and its lock file goes away during a copy.
+        rest = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+        git(root, *rest, "commit", "-q", "-m", "init")
+    assert "child_start" not in trace.read_text(), "git started a program that can still run"
+    return root
+
+
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch) -> Path:
+def repo(first_commit: Path, tmp_path: Path, monkeypatch) -> Path:
     """A git repo at <tmp>/proj with one commit, on branch main. CWD is the repo."""
     root = tmp_path / "proj"
-    root.mkdir()
-    git(root, "init", "-q", "-b", "main")
-    git(root, "config", "user.name", "Test")
-    git(root, "config", "user.email", "test@example.invalid")
-    (root / "README.md").write_text("test\n")
-    (root / ".gitignore").write_text(".worktrees/\n")
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "init")
+    shutil.copytree(first_commit, root)
+    git(root, "update-index", "-q", "--refresh")  # the index holds the inode of each file
     monkeypatch.chdir(root)
     return root
 
@@ -310,6 +335,24 @@ def git_that_lists_nothing(monkeypatch, folder):
     with monkeypatch.context() as patch:
         patch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
         yield
+
+
+def cut_git(monkeypatch, *words: str, after: int = 0, times: int = 1) -> list[list[str]]:
+    """A git call whose arguments hold `words` in this order runs past its time: the first one, or
+    the one after `after` of them, or `times` of them. The returned list then holds each one."""
+    real, seen, cut = subprocess.run, [], []
+
+    def run(argv, *args, **kwargs):
+        text = " ".join(argv) if isinstance(argv, list) else ""
+        if text.startswith("git ") and " ".join(words) in text:
+            seen.append(argv)
+            if after < len(seen) <= after + times:
+                cut.append(argv)
+                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return cut
 
 
 def add_worktree(repo: Path, branch: str) -> Path:

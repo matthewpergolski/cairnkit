@@ -48,6 +48,37 @@ def push_with_path(repo: Path, path: str) -> tuple[subprocess.CompletedProcess[s
     return result, time.monotonic() - began
 
 
+def hook_wait(repo: Path, path: str, folder: Path, program: str = sys.executable, code: int = 0):
+    """The seconds of the hook itself, with a tiny program in place of `program`: the smallest of
+    five runs, as git starts it.
+
+    A wait in the hook is in each run. A slow moment of the machine is not. The start of Python and
+    the push need most of a second on a slow Mac, so they do not count here.
+    """
+    hook = repo / ".git" / "hooks" / "pre-push"
+    fake, ran = folder / "fast-python", folder / "ran"
+    fake.write_text(f"#!/bin/sh\necho \"$@\" >> '{ran}'\nexit {code}\n")
+    fake.chmod(0o755)
+    text = hook.read_text()
+    assert program in text
+    hook.write_text(text.replace(program, str(fake)))
+    took = []
+    for _ in range(5):
+        began = time.monotonic()
+        done = subprocess.run(
+            [hook, "origin", "url"],
+            cwd=repo,
+            env={**os.environ, "PATH": path},
+            input="",
+            capture_output=True,
+            text=True,
+        )
+        took.append(time.monotonic() - began)
+        assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert ran.read_text() == "-P -m cairnkit hook pre-push\n" * 5
+    return min(took)
+
+
 def ensure_origin(repo: Path) -> None:
     bare = repo.parent / "remote.git"
     if not bare.exists():
@@ -391,17 +422,18 @@ def test_bash_hook_stays_silent_when_perl_stops_a_hung_start(repo, mem, capsys, 
 
 @pytest.mark.alone
 def test_no_timeout_path_fast_push_is_quick_and_quiet(repo, mem, capsys, tmp_path):
-    """Without timeout/gtimeout, a fast hook must finish well under 1s."""
+    """Without timeout/gtimeout, the fallback must not add a wait to a fast hook."""
     install(capsys)
     bin_dir = tool_bin(tmp_path / "bin", "git", "perl")
     ensure_origin(repo)
     (repo / "no-timeout-fast.txt").write_text("x\n")
     git(repo, "add", "no-timeout-fast.txt")
     git_quiet(repo, "commit", "-q", "-m", "no-timeout fast")
-    result, elapsed = push_with_path(repo, str(bin_dir))
+    result, _ = push_with_path(repo, str(bin_dir))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "" and result.stderr == ""
-    assert elapsed < 1.0, f"fast fallback stalled for {elapsed:.2f}s"
+    wait = hook_wait(repo, str(bin_dir), tmp_path)
+    assert wait < 0.4, f"fast fallback stalled for {wait:.2f}s"
 
 
 @pytest.mark.alone
@@ -420,12 +452,13 @@ def test_no_timeout_path_is_silent_when_cairnkit_is_missing(repo, mem, capsys, t
     (repo / "no-timeout-missing.txt").write_text("x\n")
     git(repo, "add", "no-timeout-missing.txt")
     git_quiet(repo, "commit", "-q", "-m", "no-timeout missing")
-    result, elapsed = push_with_path(repo, str(bin_dir))
+    result, _ = push_with_path(repo, str(bin_dir))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "" and result.stderr == ""
     assert "No module named" not in result.stderr
     assert "cairnkit" not in result.stderr
-    assert elapsed < 1.0, f"missing-module fallback stalled for {elapsed:.2f}s"
+    wait = hook_wait(repo, str(bin_dir), tmp_path, py, code=1)
+    assert wait < 0.4, f"missing-module fallback stalled for {wait:.2f}s"
 
 
 @pytest.mark.alone
@@ -440,10 +473,11 @@ def test_no_timeout_no_perl_path_fast_push_still_works(repo, mem, capsys, tmp_pa
     (repo / "no-perl-fast.txt").write_text("x\n")
     git(repo, "add", "no-perl-fast.txt")
     git_quiet(repo, "commit", "-q", "-m", "no-perl fast")
-    result, elapsed = push_with_path(repo, str(bin_dir))
+    result, _ = push_with_path(repo, str(bin_dir))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "" and result.stderr == ""
-    assert elapsed < 1.0, f"unbounded fallback stalled for {elapsed:.2f}s"
+    wait = hook_wait(repo, str(bin_dir), tmp_path)
+    assert wait < 0.4, f"unbounded fallback stalled for {wait:.2f}s"
 
 
 def test_git_events_exit_0_when_the_store_is_locked(repo, mem, capsys):

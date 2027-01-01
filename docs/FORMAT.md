@@ -2,7 +2,7 @@
 
 This page specifies the files that cairnkit reads and writes. It is precise
 enough to write another implementation of the `memory` command in another
-language. It describes version 0.6.2. It also includes the changes under
+language. It describes version 0.6.3. It also includes the changes under
 `Unreleased` in [CHANGELOG.md](../CHANGELOG.md), which are on the `dev` branch.
 
 For what each kind and scope means, see [memory-types.md](memory-types.md).
@@ -141,7 +141,7 @@ stops before the home folder and the file system root.
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
   .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys], "start": true (optional)}]}: each change of a stated fact, or promotion of a private decision record, that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; one row for each promotion of a fact, whatever its path; `start` marks a promotion to the first project ADR of the project, and a no to it holds for the project; a row goes after 14 days, a declined promotion after 365 days (safe to delete: the asks are lost)
   .usage/<writer>.log           lookups for the rank: one line per lookup, a time and a fact id (safe to delete)
-  .auto-tidy-state.json         the time of the last tidy, and the window of `auto_tidy = "auto"` (safe to delete)
+  .auto-tidy-state.json         the last whole tidy (`last_tidy_at`), the last tidy that did not get each answer from Git (`tidy_cut_at`), the round that it left open (`tidy_round`: `start`, the id of the note where the next run starts, or empty, and `seen`, the ids of the notes whose branch was checked; a value that cannot be read starts a new round), and the window of `auto_tidy = "auto"` (safe to delete)
   .auto-tidy.lock               the lock for a retire
   .landed.json                  {"version": 2, "tips": [...], "facts": {KEY: [commit, date, subject] or null or "unknown"}}: the commit that landed the work of each one-time approval, kept until a main branch moves or the fact changes; "unknown" when git did not answer in time; a bad entry is ignored; written whole (safe to delete)
   .stop-problems.json           hashes of the problems that a stop already named (safe to delete)
@@ -687,13 +687,18 @@ and hooks of this repo, and the commit of that build when the tool knows it:
 dev builds can have one version number, so the refresh line names both builds:
 "come from memory 0.3.1 @6b4bdf0; this is 0.3.1 @81f8499". A record with no
 `commit` reads as an older build of that version.
+When Git gives no answer in time, a command that writes these files exits with
+code 1 and keeps the `version`, `at` and `commit` on record. It can still add the
+files that it wrote to `blocks`, so a record can hold `blocks` alone. Run that
+command again.
 When `version` is lower than the running tool, the session start prints one
 line that asks for `memory init --refresh`. For the same `version`, when
 `commit` and the running build's commit are both known and differ, the session
-start and `memory status` print it only when the running build would write the
-repo files differently. They read the files to find out and write no repo
-file. The user cache keeps the answer for this repo and these two commits, so
-the compare runs once for each pair. The stop hook does not make this compare. The same line appears when the
+start and `memory load` compare the current checkout's agent hooks and rules.
+`memory check` and `memory status` compare those files in all checkouts.
+Both comparisons include the shared Git hooks. The tool asks for a refresh
+only when the running build would change a file in that scope. The comparison
+writes no repo file. The stop hook skips it. The same line appears when the
 local `post-merge` hook still holds `# cairnkit:docs-check`, the docs check
 that older builds of the same version wrote. A release that changes a block
 or hook raises the version.
@@ -716,8 +721,16 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   gives the text. A payload with `source: compact` keeps the same session. It always
   exits 0.
 - `stop`: when `stop_hook_active` or `stopHookActive` is true, or `loop_count` or `loopCount`
-  is above 0, it says nothing more. Else it runs auto-tidy when the last tidy is more than one
-  day old.
+  is above 0, it says nothing more. Else it runs auto-tidy when the last whole tidy is more than
+  one day old. Its Git calls get about 4 seconds. A tidy that ran out of time goes on at each
+  session start, and at a later stop about once in an hour. It starts at the note where the last
+  run stopped. The tidy is whole when the branch of each note was checked, in one run or in
+  several. After a Git call that got no answer in time, a run, also of `memory tidy --auto`, ends
+  no more notes because of their branch, and they count as not checked. The run still asks Git
+  about the other branches. An end date still counts.
+  When Git did not list the checkouts in time, a run ends no note for a missing file.
+  It is then not whole if it found such a note. A run settles a repeat only when it checked the
+  branch, and the missing file, of each note with the same text.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
@@ -991,15 +1004,36 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
 
 - `update-check.json`: the last update check (`checked`, `source`,
   `installed`, `newer`, `from`, `to`, and `failed` after a failure). It is
-  fresh for one day, or one hour after a failure. In `source`, the user name
+  fresh for one day, or one hour after a failure. With `failed`, `newer` does not
+  count. In `source`, the user name
   and password of a URL are replaced by `***`.
 - `update-notice.json`: the last update notice that a load showed. It holds
   the notice to once per version pair. It holds no user name or password.
 - `build-compare/<16 hex of the repo path>.json`: the last answer of the
   compare with another build of the same version (`key`: the repo, the memory
-  folder, the recorded commit, the running commit and the guard patterns;
-  `differs`). A different key compares again. A compare that fails shows the
-  line and keeps no answer.
+  folder, the recorded commit, the running commit, the guard patterns and
+  the scope of the comparison; `differs`). A different key compares again.
+  If Git cannot list all worktrees in time, a load can still compare the
+  current checkout and shared Git hooks. If the root lookup or the local
+  comparison times out, the load skips the refresh notice and saves no answer.
+  `memory check` and `memory status` need the full list. They ask you to retry
+  if discovery, the hook or build lookup, or the comparison times out.
+  A timeout in the separate history search does not affect this comparison.
+  Other comparison errors show the line and save no answer.
+- `not-landed/<16 hex of the git folder path>.json`: answers of auto-tidy, so that the next run
+  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`).
+  A pair says that the work of the first commit is not in the second one, which is the tip of a
+  main line. Both are full commit ids, so a branch or a main line that moves is asked again.
+  Only this "no" is kept. An answer is not kept when Git failed or ran out of time.
+  All worktrees of a repo share the file. When two programs save at the same moment, one of them
+  can lose its answers, and the next run asks again. The file holds at most 1000 pairs. When it
+  is full, the pairs that the saving run did not use go first. A file that cannot be read, or that
+  names another repo, holds no answers. An entry of the list that is not a pair is left out.
+  In a shallow clone, or with a grafts file, no answer is kept or used, because a later fetch can
+  show more history for the same commits. Other Git changes can also turn a "no" into a yes with
+  the same commits: merge, diff or attribute settings, replaced commits, or a newer Git. Then the
+  tidy can see a landed branch as open until the branch or that main line moves. To ask at once,
+  delete the file.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
 - `wheels/update.lock`: the lock that one update holds from the check to the

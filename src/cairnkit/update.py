@@ -141,17 +141,23 @@ def _checked_update(
     want = channel or src.channel(source)
     switching = want != src.channel(source)
     bar.start("Check")
-    found = src.latest(source, on=want) if switching else src.latest(source)
-    if source.kind == "folder" and src.dirty(Path(source.spec)):
-        raise SourceError(
-            f"{source.spec} has uncommitted changes.",
-            "Commit or stash them in that folder. Then run `memory update` again.",
-        )
-    # A switch of channel installs the other channel's commit, even at a lower version.
-    newer = found.commit != commit if switching else src.is_newer(source, old, commit, found)
-    bar.done()
     # A dry run changes no state. A look at another channel must not fill the saved one's cache.
-    if not dry_run and not switching:
+    saves = not dry_run and not switching
+    try:
+        found = src.latest(source, on=want) if switching else src.latest(source)
+        if source.kind == "folder" and src.dirty(Path(source.spec)):
+            raise SourceError(
+                f"{source.spec} has uncommitted changes.",
+                "Commit or stash them in that folder. Then run `memory update` again.",
+            )
+        # A switch of channel installs the other channel's commit, even at a lower version.
+        newer = found.commit != commit if switching else src.is_newer(source, old, commit, found)
+    except SourceError:
+        if saves:
+            src.save_failed(source, old, commit)
+        raise
+    bar.done()
+    if saves:
         src.save_check(source, old, commit, found, newer)
     before, after = src.describe(old, commit), src.describe(found.version, found.commit)
     command = f"memory update --channel {want}" if switching else "memory update"

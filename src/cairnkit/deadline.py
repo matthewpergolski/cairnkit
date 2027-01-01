@@ -38,8 +38,12 @@ COMMAND_BUDGET = {
 
 _end: float | None = None
 _git_stuck = False
+_build_stuck = False
+_build_cuts = 0
 _git_cuts = 0
+_git_failures = 0
 _cuts_at_start = 0
+_command_start = (0, 0)
 
 
 def left() -> float:
@@ -76,9 +80,50 @@ def note_git_cut() -> None:
     _git_cuts += 1
 
 
+def git_failures() -> int:
+    """How many git calls of this process ended with an error, which is not the answer "no"."""
+    return _git_failures
+
+
+def note_git_failure() -> None:
+    global _git_failures
+    _git_failures += 1
+
+
 def note_git_timeout() -> None:
     global _git_stuck
     _git_stuck = _end is not None
+
+
+def build_stuck() -> bool:
+    """True after a lookup of the running build used its whole timeout. It asks the folder of an
+    editable install, so one that hangs must not cost its time again in the same command."""
+    return _build_stuck
+
+
+def build_cuts() -> int:
+    """How many lookups of the running build got no answer. Git in the project can still answer."""
+    return _build_cuts
+
+
+def note_build_cut(hung: bool) -> None:
+    global _build_cuts, _build_stuck
+    _build_cuts += 1
+    _build_stuck = _build_stuck or hung
+
+
+def new_command() -> None:
+    """A command starts. It counts its own cuts, and it asks for the running build again.
+
+    Only `cli.main` calls this. `memory mcp` runs for long after it, and looks up no build."""
+    global _build_stuck, _command_start
+    _build_stuck = False
+    _command_start = _git_cuts, _build_cuts
+
+
+def command_cuts() -> tuple[int, int]:
+    """The git calls, and the lookups of the running build, with no answer in this command."""
+    return _git_cuts - _command_start[0], _build_cuts - _command_start[1]
 
 
 @contextlib.contextmanager

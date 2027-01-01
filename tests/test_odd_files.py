@@ -194,7 +194,7 @@ def _raw_writes(path: Path) -> list[str]:
     for node in ast.walk(ast.parse(text)):
         if not isinstance(node, ast.Call):
             continue
-        func, call = node.func, ast.get_source_segment(text, node) or ""
+        func = node.func
         if isinstance(func, ast.Name):
             writes = func.id == "open" and any(c in _mode(node, 1) for c in "wax+")
         elif isinstance(func, ast.Attribute):
@@ -202,7 +202,9 @@ def _raw_writes(path: Path) -> list[str]:
             if owner == "plainfile":
                 continue
             if owner == "os":
-                writes = func.attr == "open" and "O_RDONLY" not in call
+                writes = func.attr == "open" and "O_RDONLY" not in (
+                    ast.get_source_segment(text, node) or ""  # slow: it splits the whole file
+                )
             else:
                 writes = func.attr in ("write_text", "write_bytes") or (
                     func.attr == "open"

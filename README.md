@@ -430,8 +430,10 @@ needs no judgment:
 - a short-term note whose `source: file:PATH` is in no checkout.
 
 The same step runs after a push or a merge. In a long session, the stop hook also
-runs it when the last tidy is more than one day old. This timing never ends a fact
-by its age. The git hooks are personal. They live in this clone's `.git/hooks`.
+runs it when the last whole tidy is more than one day old. At a session start and at a
+stop its Git calls get about 4 seconds. If they run out, the next session start goes on
+from there, and so does a later stop, about once in an hour. This timing never ends a
+fact by its age. The git hooks are personal. They live in this clone's `.git/hooks`.
 They are not shared, and a teammate never runs them. A push or a merge does not
 count as a session start. The git hook never stops git, and it prints nothing. A shell bound of 3 seconds covers a hung
 python start when `timeout`, `gtimeout`, or `perl` is available (stock macOS

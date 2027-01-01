@@ -185,7 +185,10 @@ Use the next release tag once it exists. After that, `memory update` works.
 `memory status` shows one line when the source is newer. A load shows it once per
 version pair. The answer is cached for a day. A local folder is read with local git
 only. A git URL is checked in the background, so the session start never
-waits. Offline, the line does not show.
+waits. While that check runs, a load shows no line, and `memory status` says
+that the last check did not finish. The same is true after that check or
+`memory update --check` failed, also when it refused a folder with uncommitted
+changes. Neither shows an older answer then.
 
 ## Repo files
 
@@ -206,16 +209,37 @@ commit, as `memory --version` does: "come from memory 0.3.1 @6b4bdf0; this is
 
 The line compares version numbers, and it also reads that post-merge block.
 When the record and the running tool both know their commit and the builds
-differ, the session start and `memory status` compare the files: they show the
-line only when this build would write a hook or a rules block differently. A
-dev update that changes no such text asks for nothing. The compare reads each
-file and writes no repo file. It costs about 0.2 s, so the stop hook, which
-runs on each turn, does not make it. The answer is kept in
-`~/.cache/cairnkit/build-compare/`, so the compare runs once for each repo,
-pair of builds and set of guard patterns. A compare that fails, as on a hook
-config that is not valid, shows the line. A later session start reads the
-answer in less than 1 ms. A refresh records the new build, so the next compare
-is for a new pair.
+differ, the session start and `memory load` compare agent hooks and rules in
+the current checkout. `memory check` and `memory status` compare those files
+in all checkouts. All four also check the shared Git hooks.
+They ask for a refresh only if the build would change a file they checked.
+The stop hook skips this comparison.
+
+The tool keeps the last answer for each checkout in
+`~/.cache/cairnkit/build-compare/`. It compares again if the scope, either
+build or the guard patterns change. A load can still compare local files and
+shared Git hooks if Git cannot list the other worktrees in time. If the root
+lookup or local comparison times out, the load saves no answer and tries
+again next time. An invalid hook configuration still gives a warning.
+
+`memory check` and `memory status` need the full worktree list. They report
+an incomplete comparison if discovery, the hook or build lookup, or the
+comparison times out. A slow history search does not hide a refresh notice.
+
+If Git times out during discovery or refresh, including the commit lookup
+for an editable install, `memory init --refresh` exits with code 1. It keeps
+the previous build on record. Run it again when Git answers. Files already
+updated stay in place. A plain folder needs no Git repository. The same is
+true for `memory hooks install` and `memory instructions --write-instructions`,
+also when `memory init` or `memory migrate` does their work. Each command
+records the build once, at its end. If Git does not say where the Git hooks
+are, `memory hooks install` stops before it writes a Git hook or an agent
+file, also with `--no-git-hook`. In a repository on a computer without the
+Git program, these commands ask for Git and exit with code 1.
+
+A commit lookup that hangs uses its 3 seconds once in a command. The command
+does not ask again, and it treats the build as unknown until it ends.
+
 A release that changes these files raises the version in `__init__.py`.
 `pyproject.toml` reads that file. A test checks that, and that
 `docs/FORMAT.md` names that same version.

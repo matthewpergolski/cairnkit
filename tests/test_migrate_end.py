@@ -3,10 +3,10 @@
 import json
 from pathlib import Path
 
-from conftest import add_worktree, git
+from conftest import add_worktree, cut_git, git
 from test_migrate import sibling, snapshot
 
-from cairnkit import adapters, hooks_cmd, skills
+from cairnkit import adapters, hooks_cmd, refresh, skills
 from cairnkit.cli import main
 
 OLD_CHECKER = """\
@@ -763,6 +763,22 @@ def test_the_hooks_of_the_tool_are_not_named(repo, capsys, monkeypatch):
     migrate(capsys, "--yes")
     assert (repo / ".claude" / "settings.local.json").is_file()
     assert "Migration finished" in migrate(capsys, "--yes")
+
+
+def test_a_cut_before_the_install_step_records_no_build(repo, capsys, monkeypatch):
+    monkeypatch.setattr(hooks_cmd, "INSTALL_ON_INIT", True)
+    monkeypatch.setattr(adapters, "detect", lambda project: ["claude"])
+    write(repo / "memory-bank" / "status.md", "# Status\n")
+    write(repo / ".gitignore", ".worktrees/\nmemory-bank/\n")
+    record = repo.parent / "proj.memory" / refresh.STAMP
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "--git-path", "hooks")
+        assert main(["migrate", "--preset", "none", "--yes"]) == 1
+        assert cut
+    assert "This is not done. Run `memory hooks install` again" in capsys.readouterr().out
+    assert not record.exists()
+    assert main(["hooks", "install"]) == 0
+    assert record.is_file()
 
 
 # --- the task quotes the file ---------------------------------------------------------------

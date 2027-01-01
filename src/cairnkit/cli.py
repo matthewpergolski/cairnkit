@@ -699,7 +699,8 @@ def run(args) -> int:
             )
         else:
             code = run_init(project, args.path, args.dry_run, chosen, verbose=args.verbose)
-        if code == 0 and hooks_cmd.INSTALL_ON_INIT and not args.no_hooks:
+        hooks = hooks_cmd.INSTALL_ON_INIT and not args.no_hooks
+        if code == 0 and hooks:
             code = run_install(
                 project,
                 "auto",
@@ -709,10 +710,11 @@ def run(args) -> int:
                 args.path,
                 quiet=not args.verbose and not args.dry_run,
                 initializing=True,
+                last=not args.write_instructions,
             )
         if code == 0 and args.write_instructions:
             code = write_instructions(
-                project, args.write_instructions, args.instructions_file, args.dry_run
+                project, args.write_instructions, args.instructions_file, args.dry_run, hooks
             )
         if code == 0 and not args.no_skills:
             memdir, _ = resolve_memory_dir(project, args.path)
@@ -829,6 +831,9 @@ def _quiet_stdout() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from cairnkit import deadline
+
+    deadline.new_command()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "card" and args.card_command == "list":
@@ -838,7 +843,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    from cairnkit import deadline
     from cairnkit.store import LockBusy
 
     # A load and a hook never block a session, whatever went wrong.

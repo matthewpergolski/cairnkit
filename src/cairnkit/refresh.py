@@ -13,13 +13,26 @@ import json
 import os
 import re
 import sys
+from collections.abc import Collection
+from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
-from cairnkit import __version__, adapters, githook, instructions, markers, plainfile, rules_target
+from cairnkit import (
+    __version__,
+    adapters,
+    githook,
+    install_source,
+    instructions,
+    markers,
+    plainfile,
+    rules_target,
+)
 from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
+from cairnkit.deadline import build_cuts, command_cuts, git_cuts
 from cairnkit.ignore import NO_ANSWER, exclude, tracked_where_it_is
-from cairnkit.paths import Project, resolve_memory_dir
+from cairnkit.paths import Project, git_missing, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
 from cairnkit.skills import cache_dir, is_behind
 
@@ -40,6 +53,7 @@ _OPEN_LAUNCH = re.compile(
 # 0.3.1 builds on the dev channel wrote this line into post-merge. It printed on each merge.
 OLD_DOCS_CHECK_MARK = "# cairnkit:docs-check"
 COMPARED = "build-compare"
+Compare = bool | Literal["local"]
 # The compare answers of this process. A load runs read_health once for each pass.
 _compared: dict[tuple, bool] = {}
 
@@ -50,10 +64,8 @@ def tool_version() -> str:
 
 def build_commit() -> str | None:
     """The commit of the running build. Two dev builds can share one version number."""
-    from cairnkit.install_source import running_commit
-
     try:
-        return running_commit()
+        return install_source.running_commit()
     except Exception:
         return None
 
@@ -85,23 +97,53 @@ def read_stamp(memdir: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def record(project: Project, flag: str | None, block_file: str | None = None) -> None:
-    """Record this tool version as the one that wrote the repo files. Never raises."""
+def not_done(command: str) -> str:
+    """What a command that writes repo files says, with exit 1, when `record` returns False."""
+    return git_missing(command) or f"This is not done. Run {command} again when git answers."
+
+
+def was_cut(project: Project) -> bool:
+    """True when git gave no answer in this command, so a step can have left out a file. A plain
+    folder needs no git."""
+    git, build = command_cuts()
+    return bool(project.discovery_cut or (project.is_git and git) or build)
+
+
+def record(
+    project: Project, flag: str | None, blocks: Collection[str] = (), *, build: bool = True
+) -> bool:
+    """Record this build as the one that wrote the repo files, and `blocks` as files with a rules
+    block. Call it once, at the end of a command. Never raises.
+
+    It returns False when git gave no answer in this command. Then a file can be old, and only
+    the old build on record makes a later load warn about it, so that stays. `blocks` are noted
+    also then, because nothing else finds a file that the person chose. With `build=False` it
+    records no build.
+    """
+    memdir = commit = None
     with contextlib.suppress(Exception):
         memdir = _memdir(project, flag)
-        if memdir is None:
-            return
+        commit = build_commit() if build else None
+    answered = not was_cut(project)
+    if memdir is not None:
+        _write_stamp(memdir, commit, blocks, build and answered)
+    return answered
+
+
+def _write_stamp(memdir: Path, commit: str | None, files: Collection[str], build: bool) -> None:
+    """With `build=False`, add only the files and keep the build that is on record."""
+    with contextlib.suppress(Exception):
         old = read_stamp(memdir)
-        blocks = set(old.get("blocks") or [])
-        if block_file:
-            blocks.add(block_file)
-        commit = build_commit()
-        same = old.get("version") == tool_version() and old.get("commit") == commit
-        if same and old.get("blocks") == sorted(blocks):
-            return  # nothing new: a second run changes nothing
-        data = {"version": tool_version(), "at": stamp(now()), "blocks": sorted(blocks)}
+        blocks = sorted({*(old.get("blocks") or []), *files})
+        data = {"version": tool_version(), "at": stamp(now()), "blocks": blocks}
         if commit:
             data["commit"] = commit
+        if not build:
+            if not files:
+                return
+            data = {**old, "blocks": blocks}
+        if {**data, "at": None} == {**old, "at": None}:
+            return  # nothing new: a second run changes nothing
         path = plainfile.inside(memdir, memdir / STAMP)
         plainfile.write_text(path, json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
@@ -267,12 +309,21 @@ def changed_line(project: Project) -> str | None:
     )
 
 
-def repo_line(project: Project, flag: str | None, compare: bool = False) -> str | None:
+def _incomplete() -> str:
+    return git_missing("this command") or (
+        "Git did not answer in time. The comparison is incomplete. Run this command again."
+    )
+
+
+def repo_line(
+    project: Project, flag: str | None, compare: Compare = False, *, hook_cut: bool = False
+) -> str | None:
     """One line when repo files are older than this tool. Never raises.
 
     With `compare`, files from another build of this version count when this build would write
-    them differently. The compare reads each file, so only the session start asks for it.
+    them differently. Loads compare the current checkout and shared Git hooks.
     """
+    cuts = git_cuts()
     try:
         memdir = _memdir(project, flag)
         if memdir is None:
@@ -296,17 +347,28 @@ def repo_line(project: Project, flag: str | None, compare: bool = False) -> str 
         stale_hook = _hook_text_is_old(project) or any(map(_OPEN_LAUNCH.search, texts))
         running = None
         fix = f"Run `{COMMAND}` now. It rewrites them in place."
+        if compare is True and (project.discovery_cut or hook_cut or git_cuts() != cuts):
+            return _incomplete()
         if version:
             current = not is_behind(version, tool_version()) and not stale_hook
             if compare and current and version == tool_version() and recorded:
+                before = build_cuts()
                 running = build_commit()
+                if build_cuts() != before:
+                    return _incomplete() if compare is True else None
             if current and not (running and recorded != running):
                 return None
             if current:
+                if compare == "local" and (
+                    project.discovery_cut == "root" or hook_cut or git_cuts() != cuts
+                ):
+                    return None
                 try:
-                    if not _writes_other_files(project, flag, memdir, recorded, running):
+                    if not _writes_other_files(project, flag, memdir, recorded, running, compare):
                         return None
                 except Exception:
+                    if git_cuts() != cuts:
+                        return _incomplete() if compare is True else None
                     # A refresh fails for the same reason, so the line must not ask for one.
                     fix = (
                         f"The tool could not compare the files. `{COMMAND} --dry-run` shows why. "
@@ -319,7 +381,7 @@ def repo_line(project: Project, flag: str | None, compare: bool = False) -> str 
             f"{_origin(version, recorded, running or build_commit())}. {fix}"
         )
     except Exception:
-        return None
+        return _incomplete() if compare is True and git_cuts() != cuts else None
 
 
 def _ensure_local_block(project: Project, dry_run: bool) -> list[str]:
@@ -424,7 +486,7 @@ def _unanswered(steps: list[str]) -> bool:
 
 
 def _writes_other_files(
-    project: Project, flag: str | None, memdir: Path, recorded: str, running: str
+    project: Project, flag: str | None, memdir: Path, recorded: str, running: str, compare: Compare
 ) -> bool:
     """True when this build would rewrite a repo file. It writes no repo file. Raises when the
     compare fails, and keeps no answer then.
@@ -435,7 +497,7 @@ def _writes_other_files(
     """
     config = load_config(memdir)
     patterns = json.dumps([config["guard_patterns"], config["guard_identity_patterns"]])
-    key = (str(project.root), str(memdir), recorded, running, patterns)
+    key = (str(project.root), str(memdir), recorded, running, patterns, compare)
     if key in _compared:
         return _compared[key]
     path = cache_dir() / COMPARED / f"{hashlib.sha1(key[0].encode()).hexdigest()[:16]}.json"
@@ -444,8 +506,11 @@ def _writes_other_files(
         if data.get("key") == list(key) and isinstance(data.get("differs"), bool):
             _compared[key] = data["differs"]
             return data["differs"]
+    if compare == "local":
+        project = replace(project, checkouts=[project.root])
+    cuts = git_cuts()
     steps, _ = _plan(project, flag, memdir, dry_run=True)
-    if _unanswered(steps):
+    if (project.is_git and git_cuts() != cuts) or _unanswered(steps):
         raise RuntimeError(NO_ANSWER)
     differs = _compared[key] = not all(map(_is_plain, steps))
     with contextlib.suppress(OSError):
@@ -457,6 +522,9 @@ def _writes_other_files(
 
 
 def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
+    if project.discovery_cut:
+        print(not_done(f"`{COMMAND}`"))
+        return 1
     memdir = _memdir(project, flag)
     if memdir is None:
         print("error: there is no memory here. Run `memory init` first.", file=sys.stderr)
@@ -477,12 +545,12 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(own)
     for path in broken:
         print(markers.broken_message(path, COMMAND))
-    if _unanswered(steps):
-        print(f"This is not done. Run `{COMMAND}` again when git answers.")
-    if broken or _unanswered(steps):
+    build = not (dry_run or broken or _unanswered(steps))
+    if not record(project, flag, build=build) or _unanswered(steps):
+        print(not_done(f"`{COMMAND}`"))
         return 1
-    if not dry_run:
-        record(project, flag)
+    if broken:
+        return 1
     if not steps:
         print("The repo files are current. Nothing to do.")
     return 0

@@ -96,7 +96,7 @@ AREAS = (
         ("load", "selection", "discover", "hygiene", "live", "signals", "native", "project_adrs"),
     ),
     ("facts", ("writing", "reading", "ranking", "similar", "usage", "transfer", "check")),
-    ("tidy", ("tidy", "autotidy", "followups", "landed", "repair", "legacy")),
+    ("tidy", ("tidy", "autotidy", "not_landed", "followups", "landed", "repair", "legacy")),
     ("board", ("board", "cards")),
     ("rules", ("rules", "rules_target", "presets", "detect", "enforcement", "instruction*")),
     (

@@ -364,8 +364,28 @@ def _tracked_link(project, rel: str) -> str | None:
     return None
 
 
-def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> int:
-    """Write the block to an untracked local file. Never write a tracked rules file."""
+def write_instructions(
+    project, mode: str, file: str | None, dry_run: bool, hooks_done: bool = False
+) -> int:
+    """Write the block to an untracked local file. Never write a tracked rules file.
+
+    With `hooks_done`, this command installed the hooks before, and the build goes on record here
+    for them too, also when the rules are refused."""
+    from cairnkit import refresh
+
+    written: list[str] = []
+    code = _write_instructions(project, mode, file, dry_run, written)
+    build = not dry_run and (code == 0 or hooks_done)
+    if refresh.record(project, None, [] if dry_run else written, build=build):
+        return code
+    print(refresh.not_done("this command"))
+    return 1
+
+
+def _write_instructions(
+    project, mode: str, file: str | None, dry_run: bool, written: list[str]
+) -> int:
+    """Add each file that gets the block to `written`."""
     from cairnkit import harness_local, rules_target
     from cairnkit.ignore import NO_ANSWER, exclude, is_tracked, tracked_where_it_is
 
@@ -445,7 +465,7 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
             f"{said}add {rules_target.IMPORT} at the top of {clean_path(rel)}. Claude Code skips "
             f"AGENTS.md when {clean_path(rel)} exists, so the import makes it load both."
         )
-    written = [rel]
+    written.append(rel)
     if not file:
         for harness in harness_local.TARGETS:
             path = root / harness.rel
@@ -479,11 +499,6 @@ def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> i
                 return 1
             print(f"{said}{action} the rules block in {clean_path(path)} ({harness.harness})")
             written.append(harness.rel)
-    if not dry_run:
-        from cairnkit.refresh import record
-
-        for name in written:
-            record(project, None, name)
     exclude_lines = list(dict.fromkeys(written))
     for step in exclude(project, exclude_lines, dry_run):
         print(said + clean_path(step))

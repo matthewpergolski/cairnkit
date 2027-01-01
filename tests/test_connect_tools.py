@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import add_worktree, git
+from conftest import add_worktree, cut_git, git
 
 from cairnkit import adapters, hooks_cmd, refresh
 from cairnkit.cli import main
@@ -197,6 +197,19 @@ def test_a_tool_chosen_out_stays_out(tools, repo, capsys):
     assert main(["init", "--no-hooks"]) == 0
     assert main(["hooks", "install", "--agent", "claude"]) == 0
     session_start(capsys)
+    assert not (repo / ".codex" / "hooks.json").exists()
+
+
+@pytest.mark.parametrize("words", [("rev-parse", "--is-inside-git-dir"), ("--git-path", "hooks")])
+def test_a_tool_chosen_out_stays_out_after_a_cut(tools, repo, monkeypatch, capsys, words):
+    tools.append("codex")
+    assert main(["init", "--no-hooks"]) == 0
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        assert main(["hooks", "install", "--agent", "claude"]) == 1
+        assert cut
+    session_start(capsys)
+    assert (repo / CLAUDE_FILE).is_file()
     assert not (repo / ".codex" / "hooks.json").exists()
 
 
@@ -609,6 +622,19 @@ def test_a_tracked_claude_file_does_not_remove_grok(tools, repo, capsys):
     session_start(capsys, "codex")
     assert (repo / GROK_FILE).is_file()
     assert path.read_text() == "{}\n"
+
+
+def test_a_session_start_tries_again_when_git_did_not_answer(tools, repo, monkeypatch, capsys):
+    assert main(["init"]) == 0
+    tools.append("cursor")
+    cursor = adapters.ADAPTERS["cursor"].rel
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "ls-files", "--", cursor)
+        session_start(capsys)
+        assert cut
+    assert not (repo / cursor).exists()
+    session_start(capsys)
+    assert (repo / cursor).is_file()
 
 
 def test_the_quiet_path_runs_no_program(tools, repo, monkeypatch):

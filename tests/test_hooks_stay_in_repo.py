@@ -9,10 +9,11 @@ import shutil
 import subprocess
 
 import pytest
-from conftest import add_worktree, git
+from conftest import add_worktree, cut_git, git
 
 from cairnkit import githook
 from cairnkit.cli import main
+from cairnkit.memory import Memory
 from cairnkit.paths import find_project
 
 RULE = "Never add a Co-authored-by trailer that names an AI model."
@@ -272,3 +273,41 @@ def test_unset_hooks_path_with_config_hooks_never_says_none(tracked, capsys):
     capsys.readouterr()
     assert main(["check"]) == 0
     assert "core.hooksPath None" not in capsys.readouterr().out
+
+
+@needs_config_hooks
+def test_a_cut_while_the_check_reads_the_hooks_is_no_python_error(tracked, monkeypatch, capsys):
+    assert main(HOOK) == 0
+    for after in range(20):
+        capsys.readouterr()
+        with monkeypatch.context() as patch:
+            cut = cut_git(patch, "config", "--local", "--get", "hook.cairnkit-", after=after)
+            main(["check"])
+        out = capsys.readouterr().out
+        assert "unexpected error" not in out
+        if not cut:
+            break
+        assert "memory check: ok" not in out
+    assert after and not cut
+
+
+@needs_config_hooks
+def test_a_cut_while_the_install_reads_the_guard_leaves_its_rule_alone(
+    tracked, monkeypatch, capsys
+):
+    def guard_of_the_rule():
+        states = Memory.open(find_project()).states.values()
+        return [s.get("enforced_by") for s in states if s.get("preset_rule") == "commits.co-author"]
+
+    assert main(["preset", "add", "commits"]) == 0
+    assert main(HOOK) == 0
+    assert guard_of_the_rule() == ["githook:commit-msg"]
+    for after in range(20):
+        with monkeypatch.context() as patch:
+            words = ("config", "--local", "--get", "hook.cairnkit-commit-msg")
+            cut = cut_git(patch, *words, after=after)
+            assert main([*HOOK, "--no-git-hook"]) == (1 if cut else 0)
+        assert guard_of_the_rule() == ["githook:commit-msg"]
+        if not cut:
+            break
+    assert after and not cut

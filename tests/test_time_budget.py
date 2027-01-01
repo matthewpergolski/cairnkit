@@ -171,13 +171,12 @@ def test_budgets_nest_and_end(repo):
     assert deadline.left() == float("inf")
 
 
-def test_the_update_check_git_stays_inside_the_budget():
+def test_the_update_check_git_stays_inside_the_budget(monkeypatch):
     from cairnkit import install_source
 
-    with deadline.within(0):
-        begun = time.monotonic()
+    with monkeypatch.context() as patch, deadline.within(0):
+        patch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("git was started"))
         assert install_source.git(["--version"]) is None
-    assert time.monotonic() - begun < 1
     assert install_source.git(["--version"])
 
 

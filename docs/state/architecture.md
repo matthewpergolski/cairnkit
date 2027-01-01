@@ -61,6 +61,7 @@ sources:
   - src/cairnkit/migrate.py
   - src/cairnkit/migrate_refs.py
   - src/cairnkit/native.py
+  - src/cairnkit/not_landed.py
   - src/cairnkit/owner_evidence.py
   - src/cairnkit/paths.py
   - src/cairnkit/pending_asks.py
@@ -147,6 +148,7 @@ flowchart TB
     a_core --> a_hooks
     a_core --> a_load
     a_core --> a_setup
+    a_core --> a_tidy
     a_core --> a_trust
     a_docs --> a_board
     a_docs --> a_core

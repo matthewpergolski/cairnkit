@@ -1,3 +1,5 @@
+import re
+import subprocess
 import time
 
 import pytest
@@ -244,7 +246,8 @@ def test_unexpected_error_never_blocks(mem, capsys, monkeypatch):
 
 
 @pytest.mark.alone
-def test_one_thousand_facts_load_fast(mem, capsys):
+def test_thousands_of_facts_load_fast(mem, capsys, monkeypatch):
+    """The load is complete, its own work is fast, and it asks git no question for each fact."""
     facts = [
         make_fact(
             f"f-2026{(i % 9) + 1:02d}01-{i:04x}",
@@ -252,12 +255,25 @@ def test_one_thousand_facts_load_fast(mem, capsys):
             area=f"a{i % 7}",
             tags=[f"t{i % 11}"],
         )
-        for i in range(1000)
+        for i in range(8000)
     ]
     write_facts(mem, facts)
-    start = time.perf_counter()
-    load(capsys)
-    assert time.perf_counter() - start < 1.0
+    calls, run = [], subprocess.run
+
+    def counted(args, *rest, **options):
+        calls.append(args)
+        return run(args, *rest, **options)
+
+    monkeypatch.setattr(subprocess, "run", counted)
+    start = time.process_time()
+    out = load(capsys)
+    assert time.process_time() - start < 4.0
+    assert len(calls) < 60  # about 25, for any number of facts
+    assert "warning" not in out and "not loaded" not in out
+    shown, hidden = re.search(
+        r"(\d+) fact\(s\) shown; (\d+) active fact\(s\) not shown", out
+    ).groups()
+    assert int(shown) > 0 and int(shown) + int(hidden) == len(facts)
 
 
 def test_fresh_status_template_is_not_printed(mem, capsys):

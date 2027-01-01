@@ -159,14 +159,24 @@ def git_env() -> dict[str, str]:
     return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
 
 
-def git(args: list[str], timeout: float = 3.0) -> str | None:
+def git(
+    args: list[str], timeout: float = 3.0, *, build: bool = False, must_answer: bool = False
+) -> str | None:
     """Stdout of a git command, or None when it fails.
 
-    Empty stdout on exit 0 stays ``""``. A failed command is ``None``.
+    Empty stdout on exit 0 stays ``""``. A failed command is ``None``. With ``build``, it asks
+    about the running build. After one such call used its whole time, each later one in the same
+    command gets no answer at once, and each counts as a cut. With ``must_answer``, no answer in
+    time raises SourceError, for a caller that reads ``None`` as "no".
     """
     refuse_pinned_args(args)
+    late = SourceError("Git did not answer in time.", "Run this command again when Git answers.")
     room = deadline.left()
-    if room <= 0 or deadline.git_stuck():
+    if room <= 0 or deadline.git_stuck() or (build and deadline.build_stuck()):
+        if build:
+            deadline.note_build_cut(hung=False)
+        if must_answer:
+            raise late
         return None
     try:
         done = subprocess.run(
@@ -179,8 +189,12 @@ def git(args: list[str], timeout: float = 3.0) -> str | None:
             env=git_env(),
         )
     except subprocess.TimeoutExpired:
-        if timeout <= room:
+        if build:
+            deadline.note_build_cut(hung=timeout <= room)
+        elif timeout <= room:
             deadline.note_git_timeout()
+        if must_answer:
+            raise late from None
         return None
     except OSError:
         return None
@@ -413,7 +427,11 @@ def built_from() -> tuple[Source, str | None] | None:
     if isinstance(folder, dict) and folder.get("editable"):
         path = unquote(urlparse(url).path)
         if path not in _CHECKOUT_HEADS:
-            _CHECKOUT_HEADS[path] = git(["-C", path, "rev-parse", "HEAD"])
+            before = deadline.build_cuts()
+            head = git(["-C", path, "rev-parse", "HEAD"], build=True)
+            if deadline.build_cuts() != before:
+                return parse(path, editable=True), None
+            _CHECKOUT_HEADS[path] = head
         return parse(path, editable=True), _CHECKOUT_HEADS[path]
     return None
 
@@ -460,13 +478,14 @@ def _channel_name(source: Source | None) -> str | None:
         return channel(source)
     if not source.editable:
         return "folder"
-    branch = git(["-C", source.spec, "rev-parse", "--abbrev-ref", "HEAD"])
+    branch = git(["-C", source.spec, "rev-parse", "--abbrev-ref", "HEAD"], build=True)
     return "dev" if branch == DEV_BRANCH else f"checkout {branch or 'unknown'}"
 
 
 def _running() -> tuple[Source | None, str | None]:
+    before = deadline.build_cuts()
     source, commit = installed(None)
-    if commit is None:
+    if commit is None and deadline.build_cuts() == before:
         built = built_from()
         if built and _same_place(built[0], source):
             commit = built[1]
@@ -658,7 +677,7 @@ def latest(source: Source, timeout: float = 3.0, on: str | None = None) -> Lates
                 "Run `memory update --source PATH` with the folder you installed memory from.",
             )
         if is_git_folder(folder):
-            commit = git(["-C", str(folder), "rev-parse", "HEAD"], timeout)
+            commit = git(["-C", str(folder), "rev-parse", "HEAD"], timeout, must_answer=True)
         else:
             commit = content_id(folder)
         return Latest(commit, folder_version(folder))
@@ -692,7 +711,8 @@ def latest(source: Source, timeout: float = 3.0, on: str | None = None) -> Lates
 def dirty(folder: Path) -> bool:
     if not is_git_folder(folder):
         return False
-    return bool(git(["-C", str(folder), "status", "--porcelain", "--untracked-files=no"]))
+    args = ["-C", str(folder), "status", "--porcelain", "--untracked-files=no"]
+    return bool(git(args, must_answer=True))
 
 
 def is_newer(source: Source, version: str, commit: str | None, found: Latest) -> bool:
@@ -709,7 +729,7 @@ def is_newer(source: Source, version: str, commit: str | None, found: Latest) ->
     # A folder moved back to an older commit is not an update. A rebase or an amend can leave the
     # installed commit out of the folder's history, and the folder then holds the newer work.
     check = ["-C", source.spec, "merge-base", "--is-ancestor", found.commit, commit]
-    return git(check) is None
+    return git(check, must_answer=True) is None
 
 
 def describe(version: str | None, commit: str | None) -> str:
@@ -890,15 +910,21 @@ def _cached(source: Source, version: str, commit: str | None) -> tuple[dict, boo
 def refresh(source: Source, version: str, commit: str | None, timeout: float) -> dict:
     try:
         found = latest(source, timeout)
+        newer = is_newer(source, version, commit, found)
     except SourceError:
         found = None
     if found is None or (source.kind == "folder" and found.version is None):
-        record = {"checked": stamp(now()), "source": source.shown, "failed": True}
-        record |= {"installed": [version, commit], "newer": False}
-        _write_cache(record)
-        return record
-    save_check(source, version, commit, found, is_newer(source, version, commit, found))
+        return save_failed(source, version, commit)
+    save_check(source, version, commit, found, newer)
     return _cached(source, version, commit)[0]
+
+
+def save_failed(source: Source, version: str, commit: str | None) -> dict:
+    """A check with no answer yet. It keeps nothing of an older answer, which can be out of date."""
+    record = {"checked": stamp(now()), "source": source.shown, "failed": True}
+    record |= {"installed": [version, commit], "newer": False}
+    _write_cache(record)
+    return record
 
 
 def update_line(background: bool = True) -> str | None:
@@ -912,18 +938,15 @@ def update_line(background: bool = True) -> str | None:
         if not fresh:
             if source.kind == "git" and background:
                 # Mark the check as started, so the next sessions do not start it again.
-                _write_cache(
-                    {
-                        **data,
-                        "checked": stamp(now()),
-                        "source": source.shown,
-                        "installed": [version, commit],
-                        "failed": True,
-                    }
-                )
+                data = save_failed(source, version, commit)
                 spawn_check()
             else:
                 data = refresh(source, version, commit, 1.0 if source.kind == "folder" else 3.0)
+        if data.get("failed"):
+            late = (
+                "The last check for an update did not finish. `memory update --check` asks again."
+            )
+            return None if background else late
         if data.get("newer"):
             return (
                 f"memory: a newer memory is at {source.shown} ({data['from']} -> {data['to']}). "
@@ -972,7 +995,7 @@ def pending_change_lines() -> list[str]:
         if source is None or source.editable:
             return []
         data, _ = _cached(source, current_version(), commit)
-        if not data.get("newer"):
+        if data.get("failed") or not data.get("newer"):
             return []
         found = data.get("found_commit")
         if not isinstance(found, str):

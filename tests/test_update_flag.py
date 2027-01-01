@@ -9,7 +9,8 @@ from __future__ import annotations
 import io
 import json
 
-from conftest import git
+import pytest
+from conftest import cut_git, git
 from test_update import machine  # noqa: F401  (a fixture)
 
 from cairnkit import install_source, instructions
@@ -182,6 +183,101 @@ def test_a_git_source_is_checked_in_the_background(repo, machine, monkeypatch, c
     assert f"a newer memory is at {url}" in load_output(capsys)
 
 
+def test_a_check_that_failed_shows_no_old_update(repo, machine, monkeypatch, capsys):  # noqa: F811
+    assert main(["init"]) == 0
+    url = machine.source.as_uri()
+    (machine.env / "uv-receipt.toml").write_text(
+        f'[tool]\nrequirements = [{{ name = "cairnkit", git = "{url}" }}]\n'
+    )
+    record = {"source": f"git+{url}", "commit": "0" * 40, "version": "0.1.0"}
+    (machine.env / install_source.RECORD).write_text(json.dumps(record))
+    started = []
+    monkeypatch.setattr(install_source, "spawn_check", lambda: started.append(1))
+    monkeypatch.setenv("MEMORY_NOW", "2026-10-25T09:00:00+00:00")
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+    # A day later the load starts a check in the background, and that check is offline.
+    monkeypatch.setenv("MEMORY_NOW", "2026-10-26T10:00:00+00:00")
+    assert "a newer memory" not in load_output(capsys)
+    assert started == [1]
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out and "commits:" not in out and "compare" not in out
+    assert "a newer memory" not in load_output(capsys)
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+
+
+@pytest.mark.parametrize("kind", ["folder", "git"])
+def test_a_check_by_hand_that_failed_shows_no_old_update(
+    repo,
+    machine,  # noqa: F811
+    monkeypatch,
+    capsys,
+    kind,
+):
+    assert main(["init"]) == 0
+    words = ("-C", str(machine.source), "rev-parse", "HEAD")
+    if kind == "git":
+        url, words = machine.source.as_uri(), ("ls-remote",)
+        (machine.env / "uv-receipt.toml").write_text(
+            f'[tool]\nrequirements = [{{ name = "cairnkit", git = "{url}" }}]\n'
+        )
+        record = {"source": f"git+{url}", "commit": "0" * 40, "version": "0.1.0"}
+        (machine.env / install_source.RECORD).write_text(json.dumps(record))
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words, times=2)
+        assert main(["update", "--dry-run"]) == 1
+        assert "a newer memory" in status_output(capsys)  # a dry run changes no state
+        assert main(["update", "--check"]) == 1
+        assert len(cut) == 2
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out and "commits:" not in out and "compare" not in out
+    assert "a newer memory" not in load_output(capsys)
+    assert main(["update", "--check"]) == 0
+    assert "a newer memory" in status_output(capsys)
+
+
+def test_a_check_that_a_changed_folder_refused_shows_no_old_update(
+    repo,
+    machine,  # noqa: F811
+    monkeypatch,
+    capsys,
+):
+    assert main(["init"]) == 0
+    monkeypatch.setattr(install_source, "current_version", lambda: "0.2.0")
+    source = install_source.parse(str(machine.source))
+    install_source.write_record(source, "0" * 40, "0.2.0", None)
+    assert "a newer memory" in status_output(capsys)
+    with (machine.source / "pyproject.toml").open("a") as file:
+        file.write("# a change\n")
+    with monkeypatch.context() as patch:
+        asked = cut_git(patch, "merge-base")  # the history is not asked before the refusal
+        assert main(["update", "--check"]) == 1
+        assert not asked
+    assert "uncommitted changes" in capsys.readouterr().err
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out
+    assert "a newer memory" not in load_output(capsys)
+
+
+def test_a_failed_record_that_still_says_newer_shows_no_update(repo, machine, capsys):  # noqa: F811
+    """An earlier version wrote such a record."""
+    assert main(["init"]) == 0
+    assert "a newer memory" in status_output(capsys)
+    path = install_source._cache_path()
+    path.write_text(json.dumps({**json.loads(path.read_text()), "failed": True}))
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out
+    assert install_source.pending_change_lines() == []
+    assert "a newer memory" not in load_output(capsys)
+
+
 def test_offline_says_nothing(repo, machine, monkeypatch, capsys):  # noqa: F811
     assert main(["init"]) == 0
     (machine.env / "uv-receipt.toml").write_text(
@@ -193,6 +289,19 @@ def test_offline_says_nothing(repo, machine, monkeypatch, capsys):  # noqa: F811
     out = capsys.readouterr().out
     assert "newer" not in out
     assert "newer" not in load_output(capsys)
+
+
+def test_status_names_an_update_check_that_did_not_finish(repo, machine, monkeypatch, capsys):  # noqa: F811
+    assert main(["init"]) == 0
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "-C", str(machine.source), "rev-parse", "HEAD")
+        assert main(["status"]) == 0
+        assert cut
+    out = capsys.readouterr().out
+    assert "No update found" not in out
+    assert "The last check for an update did not finish" in out
+    assert "did not finish" not in load_output(capsys)
 
 
 def test_no_line_without_a_known_source(repo, machine, capsys):  # noqa: F811
