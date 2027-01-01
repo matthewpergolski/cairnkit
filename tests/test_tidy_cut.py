@@ -448,3 +448,15 @@ def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, 
     out = said()
     assert "did not answer" not in out and LATE in out
     assert statuses()[LATE] == ("active" if flags else "expired")
+
+
+def test_a_run_by_hand_without_the_git_program_asks_for_git(trunk, tmp_path, capsys, monkeypatch):
+    write_facts(trunk, [note(1, "topic1"), note(LATE, "finished")])
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", str(tmp_path / "no programs"))
+        capsys.readouterr()
+        assert main(["tidy", "--auto"]) == 0
+        out = capsys.readouterr().out
+    assert "Git is not on PATH" in out and "2 note(s) were not checked." in out
+    assert "did not answer" not in out and "The next run" not in out
+    assert set(statuses().values()) == {"active"}

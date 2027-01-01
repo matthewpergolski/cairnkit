@@ -987,6 +987,19 @@ def test_without_the_git_program_a_command_asks_for_git(
     assert stamp(repo)["commit"] == NEW_BUILD
 
 
+@pytest.mark.parametrize("command", ["check", "status"])
+def test_without_the_git_program_a_health_answer_asks_for_git(
+    repo, tmp_path, monkeypatch, capsys, command
+):
+    """Another run alone changes nothing there, so the line must not ask for one."""
+    files_from_another_build(monkeypatch)
+    monkeypatch.setenv("PATH", str(tmp_path / "no programs"))
+    capsys.readouterr()
+    assert main([command]) == 0
+    out = capsys.readouterr().out
+    assert "Git is not on PATH" in out and "did not answer" not in out
+
+
 @pytest.mark.parametrize("command", [INSTALL, WRITE])
 def test_a_cut_build_lookup_keeps_the_old_build_on_record(repo, monkeypatch, command):
     calls = editable_build(repo, monkeypatch)
