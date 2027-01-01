@@ -390,3 +390,29 @@ def test_a_cut_tidy_settles_no_repeat_of_a_note_that_it_could_not_check(
     assert statuses() == {older["id"]: "active", newer["id"]: "active"}
     assert main(["tidy", "--auto"]) == 0
     assert statuses() == {older["id"]: "active", newer["id"]: "expired"}
+
+
+def test_a_cut_tidy_settles_nothing_in_a_group_with_a_note_that_it_could_not_check(
+    repo, mem, monkeypatch
+):
+    """The owner said the two older notes. The newest is from an agent, so both older ones stay."""
+    rows = []
+    for number, basis in enumerate(("told", "told", "seen"), 1):
+        row = note(number, "gone", work(repo, f"open{number}"))
+        learned = f"2026-10-0{number}T12:00:00+00:00"
+        rows.append({**row, "text": "The same words.", "basis": basis, "learned_at": learned})
+    write_facts(mem, rows)
+    memory = Memory.open(find_project(), None)
+    assert find(memory) == []
+    git_log(monkeypatch, cost=1.0)
+    wrong = {}
+    for seconds in range(1, 200):
+        for path in (cache_dir() / not_landed.FOLDER).glob("*.json"):
+            path.unlink()
+        cuts = deadline.git_cuts()
+        with deadline.within(seconds):
+            wrong[seconds] = [item.id for item in find(memory)]
+        if deadline.git_cuts() == cuts:
+            break
+    assert 10 < seconds < 199, "no run was cut, or none was whole"
+    assert not any(wrong.values()), {at: ids for at, ids in wrong.items() if ids}

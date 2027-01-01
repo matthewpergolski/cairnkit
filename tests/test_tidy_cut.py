@@ -6,12 +6,13 @@ import io
 import json
 
 import pytest
-from conftest import write_facts
-from test_kept_answers import git_log, land, note, start, work
+from conftest import git, write_facts
+from test_kept_answers import git_log, land, note, start, statuses, work
 
-from cairnkit import hookrun
+from cairnkit import hookrun, not_landed
 from cairnkit.autotidy import STATE_NAME
 from cairnkit.cli import main
+from cairnkit.skills import cache_dir
 
 DAY1, LATER = "2026-10-20T12:00:00+00:00", "2026-10-22T12:00:00+00:00"
 SOON, NEXT_HOUR = "2026-10-22T12:30:00+00:00", "2026-10-22T13:01:00+00:00"
@@ -91,7 +92,8 @@ def test_a_turn_end_goes_on_when_no_tidy_was_ever_whole(long_list, capsys, monke
     monkeypatch.setenv("MEMORY_NOW", LATER)
     calls = git_log(monkeypatch, cost=CUT)
     start(monkeypatch, capsys)
-    assert state(long_list) == {"tidy_cut_at": LATER}
+    assert state(long_list)["tidy_cut_at"] == LATER
+    assert "last_tidy_at" not in state(long_list)
     calls.clear()
     stop(monkeypatch, capsys, NEXT_HOUR)
     assert compared(calls)
@@ -112,3 +114,115 @@ def test_the_steps_after_a_cut_tidy_get_their_turn(long_list, capsys, monkeypatc
     for _ in range(3):
         start(monkeypatch, capsys)
     assert {"landed_note", "refresh_followups"} <= set(ran)
+
+
+def keep_no_answers(repo, why):
+    """Each of these places keeps no answer of an earlier run."""
+    if why == "shallow":  # the first commit has no parent, so no history is hidden here
+        (repo / ".git/shallow").write_text(git(repo, "rev-list", "--max-parents=0", "main"))
+    elif why == "grafts":
+        (repo / ".git/info").mkdir(exist_ok=True)
+        (repo / ".git/info/grafts").touch()
+    else:
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        (cache_dir() / not_landed.FOLDER).write_text("a file where the folder goes")
+
+
+def starts_until_whole(mem, monkeypatch, capsys, most=12):
+    """Start sessions until the tidy is recorded as whole. Return how many it took."""
+    for count in range(1, most + 1):
+        start(monkeypatch, capsys)
+        if state(mem).get("last_tidy_at") == LATER:
+            return count
+    raise AssertionError(f"not whole after {most} starts: {state(mem)}")
+
+
+@pytest.mark.parametrize("why", ["shallow", "grafts", "no cache folder"])
+def test_a_long_list_is_finished_where_no_answer_is_kept(repo, long_list, capsys, monkeypatch, why):
+    keep_no_answers(repo, why)
+    write_state(long_list, last_tidy_at=DAY1)
+    monkeypatch.setenv("MEMORY_NOW", LATER)
+    git_log(monkeypatch, cost=CUT)
+    start(monkeypatch, capsys)
+    assert statuses()[LATE] == "active", "the list is too short to test a cut"
+    assert state(long_list)["last_tidy_at"] == DAY1
+    starts_until_whole(long_list, monkeypatch, capsys, most=3)
+    assert statuses()[LATE] == "expired"
+    assert "tidy_round" not in state(long_list)
+
+
+def test_a_note_that_came_during_a_round_is_checked_before_the_round_is_whole(
+    repo, mem, long_list, capsys, monkeypatch
+):
+    keep_no_answers(repo, "shallow")
+    write_state(mem, last_tidy_at=DAY1)
+    monkeypatch.setenv("MEMORY_NOW", LATER)
+    # They come before the note where the next run starts, and they need more than one run.
+    early = [note(f"f-20260901-{number:04x}", f"open{number}") for number in range(7)]
+    work(repo, "finished-too")
+    land(repo, "finished-too")
+    early.append(note("f-20260901-ffff", "finished-too"))
+    with monkeypatch.context() as patch:
+        git_log(patch, cost=CUT)
+        start(patch, capsys)
+    place = state(mem)["tidy_round"]["start"]
+    assert main(["change", place, "--status", "expired", "--reason", "Ended by hand."]) == 0
+    with (mem / "facts/main.jsonl").open("a") as file:
+        file.writelines(json.dumps(row) + "\n" for row in early)
+    git_log(monkeypatch, cost=CUT)
+    starts_until_whole(mem, monkeypatch, capsys)
+    assert statuses()["f-20260901-ffff"] == statuses()[LATE] == "expired"
+
+
+def test_two_equal_notes_far_apart_are_settled_where_no_answer_is_kept(
+    repo, mem, long_list, capsys, monkeypatch
+):
+    """No run has the time for the notes between them, in either direction."""
+    keep_no_answers(repo, "shallow")
+    older = note("f-20261001-0000", "open0")
+    newer = {**note("f-20261001-1000", "open0"), "learned_at": "2026-10-02T12:00:00+00:00"}
+    rows = [{**newer, "text": older["text"]}]
+    for number in range(0x2000, 0x2007):
+        work(repo, f"open{number}")
+        rows.append(note(number, f"open{number}"))
+    with (mem / "facts/main.jsonl").open("a") as file:
+        file.writelines(json.dumps(row) + "\n" for row in rows)
+    write_state(mem, last_tidy_at=DAY1)
+    monkeypatch.setenv("MEMORY_NOW", LATER)
+    git_log(monkeypatch, cost=CUT)
+    assert starts_until_whole(mem, monkeypatch, capsys) > 1
+    assert statuses()[older["id"]] == "superseded"
+    assert statuses()[newer["id"]] == "active"
+
+
+ODD = {
+    "none": None,
+    "number": 7,
+    "list": ["f-20261001-0003"],
+    "empty": {},
+    "other types": {"start": 3, "seen": {"f-20261001-0003": 1}},
+    "other items": {"start": "zzz", "seen": [None, [], {}, 1, "no such note"]},
+    "text": {"start": "f-20261001-0003", "seen": "f-20261001-0003"},
+}
+
+
+@pytest.mark.parametrize("odd", ODD.values(), ids=ODD)
+def test_an_odd_round_in_the_state_file_does_no_harm(long_list, capsys, monkeypatch, odd):
+    write_state(long_list, last_tidy_at=DAY1, tidy_round=odd)
+    monkeypatch.setenv("MEMORY_NOW", LATER)
+    git_log(monkeypatch)
+    assert starts_until_whole(long_list, monkeypatch, capsys) == 1
+    assert statuses()[LATE] == "expired"
+    assert state(long_list) == {"started_at": DAY1, "sessions": 1, "last_tidy_at": LATER}
+
+
+def test_many_branches_that_are_not_here_do_not_use_all_the_time(repo, mem, capsys, monkeypatch):
+    work(repo, "finished")
+    land(repo, "finished")
+    absent = [note(number, f"not-here{number}") for number in range(70)]
+    write_facts(mem, [*absent, note(LATE, "finished")])
+    (mem / "config.toml").write_text('auto_tidy = "on"\n')
+    git_log(monkeypatch, cost=CUT)
+    for _ in range(3):
+        start(monkeypatch, capsys)
+    assert statuses()[LATE] == "expired"
