@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 
 import pytest
-from conftest import git, write_facts
+from conftest import add_worktree, cut_git, git, make_fact, write_facts
 from test_kept_answers import git_log, land, note, start, statuses, work
 
-from cairnkit import hookrun, not_landed
-from cairnkit.autotidy import STATE_NAME
+from cairnkit import autotidy, hookrun, not_landed, plainfile
+from cairnkit.autotidy import LOCK_NAME, STATE_NAME
 from cairnkit.cli import main
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
 from cairnkit.skills import cache_dir
 
 DAY1, LATER = "2026-10-20T12:00:00+00:00", "2026-10-22T12:00:00+00:00"
@@ -226,3 +229,128 @@ def test_many_branches_that_are_not_here_do_not_use_all_the_time(repo, mem, caps
     for _ in range(3):
         start(monkeypatch, capsys)
     assert statuses()[LATE] == "expired"
+
+
+def file_note(number, path, **extra):
+    fid = f"f-20261001-{number:04x}"
+    return make_fact(fid, f"Note {fid}.", scope="short", source=f"file:{path}", **extra)
+
+
+@pytest.mark.parametrize("mode", ["report", "on"])
+def test_a_note_with_a_missing_file_still_needs_its_branch_checked(
+    repo, mem, capsys, monkeypatch, mode
+):
+    work(repo, "open")
+    lost = file_note(1, "nowhere.txt", until_branch_merged="open")
+    write_facts(mem, [lost])
+    (mem / "config.toml").write_text(f'auto_tidy = "{mode}"\n')
+    write_state(mem, last_tidy_at=DAY1)
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "for-each-ref", "--format=%(refname)", "refs/heads")
+        stop(patch, capsys, LATER)
+        assert cut
+    assert state(mem)["last_tidy_at"] == DAY1
+    assert state(mem)["tidy_cut_at"] == LATER
+    stop(monkeypatch, capsys, NEXT_HOUR)
+    assert state(mem)["last_tidy_at"] == NEXT_HOUR
+    assert "tidy_round" not in state(mem)
+    assert statuses()[lost["id"]] == ("active" if mode == "report" else "expired")
+
+
+@pytest.mark.parametrize("failures", [1, 99])
+def test_a_round_that_cannot_be_written_does_not_read_as_whole(
+    long_list, capsys, monkeypatch, failures
+):
+    write_state(long_list, last_tidy_at=DAY1)
+    left, write = [failures], plainfile.write_text
+
+    def full_disk(path, *args, **kwargs):
+        if path.name == STATE_NAME and left[0]:
+            left[0] -= 1
+            raise OSError("no space left")
+        return write(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plainfile, "write_text", full_disk)
+        git_log(patch, cost=CUT)
+        stop(patch, capsys, LATER)
+    assert left[0] < failures
+    assert statuses()[LATE] == "active", "the list is too short to test a cut"
+    assert state(long_list)["last_tidy_at"] == DAY1
+
+
+@pytest.mark.parametrize("mode", ["report", "retire"])
+def test_a_slow_run_does_not_replace_what_a_later_one_wrote(long_list, monkeypatch, mode):
+    """The other run has to wait for the lock, or its round must be there at the end."""
+    write_state(long_list)
+    later = {"start": LATE, "seen": [f"f-20261001-{number:04x}" for number in range(8)]}
+    find, waited = autotidy.find, []
+
+    def find_while_another_run_ends(*args):
+        found = find(*args)
+        with (long_list / LOCK_NAME).open("ab") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                waited.append(True)
+                return found
+            write_state(long_list, tidy_round=later)
+        return found
+
+    monkeypatch.setattr(autotidy, "find", find_while_another_run_ends)
+    git_log(monkeypatch)
+    getattr(autotidy, mode)(Memory.open(find_project(), None))
+    assert waited or state(long_list)["tidy_round"] == later
+
+
+@pytest.mark.parametrize(
+    "words", [("worktree", "list", "--porcelain"), ("rev-parse", "--show-toplevel")]
+)
+@pytest.mark.parametrize("mode", ["stop", "report", "by hand"])
+def test_a_file_is_not_missing_when_git_did_not_list_the_checkouts(
+    repo, mem, capsys, monkeypatch, mode, words
+):
+    other = add_worktree(repo, "feature")
+    (other / "only-there.md").write_text("x\n")
+    there, gone = file_note(1, "only-there.md"), file_note(2, "nowhere.md")
+    write_facts(mem, [there, gone])
+    (mem / "config.toml").write_text(f'auto_tidy = "{"report" if mode == "report" else "on"}"\n')
+    write_state(mem, last_tidy_at=DAY1)
+
+    def tidy(patch, when):
+        if mode == "by hand":
+            assert main(["tidy", "--auto"]) == 0
+        else:
+            stop(patch, capsys, when)
+
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        tidy(patch, LATER)
+        assert cut
+    assert set(statuses().values()) == {"active"}
+    assert not (mem / autotidy.LOG_NAME).exists()
+    if mode != "by hand":
+        assert state(mem)["last_tidy_at"] == DAY1
+    tidy(monkeypatch, NEXT_HOUR)
+    assert there["id"] not in (mem / autotidy.LOG_NAME).read_text()
+    assert statuses()[there["id"]] == "active"
+    assert statuses()[gone["id"]] == ("active" if mode == "report" else "expired")
+    if mode != "by hand":
+        assert state(mem)["last_tidy_at"] == NEXT_HOUR
+
+
+def test_equal_notes_wait_when_the_file_of_one_can_be_in_another_checkout(repo, mem, capsys):
+    """The newer one can end because its file is gone. Then the older one must be there."""
+    (repo / "here.md").write_text("x\n")
+    older = file_note(1, "here.md")
+    newer = {
+        **file_note(2, "nowhere.md"),
+        "text": older["text"],
+        "learned_at": "2026-10-02T12:00:00+00:00",
+    }
+    write_facts(mem, [older, newer])
+    project = find_project()
+    project.discovery_cut = "worktrees"
+    assert autotidy.retire(Memory.open(project, None)) == []
+    assert [item.id for item in autotidy.retire(Memory.open(find_project(), None))] == [newer["id"]]
+    assert statuses()[older["id"]] == "active"
