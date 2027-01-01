@@ -165,8 +165,8 @@ def run_git(
 
     `deadline.git_unsure` counts a call with no answer, and one that ended with an error. Exit 1
     is the "no" of git, and USAGE says that this git does not know an option, which stays so. Any
-    other code is an error, but not in a folder with no repo. So a question whose "no" has another
-    code is asked in a form that exits with 1.
+    other code is an error, but not in a folder with no `.git` in it or above it. So a question
+    whose "no" has another code is asked in a form that exits with 1.
     """
     room = deadline.left()
     if room <= 0 or deadline.git_stuck():
@@ -195,10 +195,11 @@ def run_git(
                 deadline.note_git_timeout()
         return None
     except (OSError, subprocess.SubprocessError):
-        if counts:
+        # With no repo and no git program, nothing is lost: git would say that no repo is here.
+        if counts and (_git_above(cwd) or shutil.which("git")):
             deadline.note_git_cut()
         return None
-    if counts and result.returncode not in (0, 1, USAGE) and _repo_above(cwd):
+    if counts and result.returncode not in (0, 1, USAGE) and _git_above(cwd):
         deadline.note_git_failure()
     if result.returncode != 0:
         return None
@@ -253,8 +254,8 @@ def _discover(cwd: Path, cuts: int) -> Project:
             return _project_from_files(*found)
         root = plain_root(cwd)
         # A bare repo and a git folder have no work tree to name, and that is an answer.
-        failed = found and run_git(cwd, "rev-parse", "--is-inside-work-tree") != "false"
-        return Project(root=root, main_root=root, checkouts=[root], unlisted=bool(failed))
+        failed = _git_above(cwd) and run_git(cwd, "rev-parse", "--is-inside-work-tree") != "false"
+        return Project(root=root, main_root=root, checkouts=[root], unlisted=failed)
     root = Path(top)
     shared = run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     first, bare, listed = _read_worktrees(root)
@@ -340,9 +341,24 @@ def _git_dir(folder: Path) -> Path | None:
     try:
         if marker.is_file():
             marker = folder / plainfile.read_text(marker).removeprefix("gitdir:").strip()
+        return marker if (marker / "HEAD").is_file() else None
     except (OSError, UnicodeDecodeError):
         return None
-    return marker if (marker / "HEAD").is_file() else None
+
+
+def _git_above(cwd: Path) -> bool:
+    """True when a folder from cwd up holds a `.git`, also one that git cannot use: its repo is
+    away, it is not whole, or nobody here can read it. Then an error of git is not the answer "no
+    repo". A folder that we cannot look into can hold one too. Never raises."""
+    for folder in (cwd, *cwd.parents):
+        try:
+            os.lstat(folder / ".git")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass
+        return True
+    return False
 
 
 def _repo_above(cwd: Path) -> tuple[Path, Path] | None:
@@ -1066,9 +1082,12 @@ def moved_worktree(project: Project) -> MovedWorktree | None:
     marker = project.root / ".git"
     if project.is_git or not marker.is_file():
         return None
-    named = plainfile.read_text(marker, errors="replace").removeprefix("gitdir:").strip()
-    git_dir = Path(os.path.normpath(project.root / named))
-    if git_dir.exists() or git_dir.parent.name != "worktrees":
+    try:
+        named = plainfile.read_text(marker, errors="replace").removeprefix("gitdir:").strip()
+        git_dir = Path(os.path.normpath(project.root / named))
+        if git_dir.exists() or git_dir.parent.name != "worktrees":
+            return None
+    except OSError:  # we cannot look there, so nothing shows that the repo moved
         return None
     repo = _repo_of(git_dir.parent.parent)
     entry = git_dir.relative_to(repo) / "gitdir"

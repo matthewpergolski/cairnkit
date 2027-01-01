@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -253,20 +254,153 @@ def test_a_folder_with_no_work_tree_is_an_answer_too(repo, tmp_path, where):
     assert paths.find_project(proj / where).unlisted is False
 
 
+def away(repo, side):
+    """The worktree stays, and its repo is on a disk that is not there."""
+    repo.rename(repo.with_name("away"))
+    return side
+
+
+def points_to_nothing(repo, side):
+    (side / ".git").write_text("gitdir: /nowhere/at/all\n")
+    return side
+
+
+def empty_git_file(repo, side):
+    (side / ".git").write_text("")
+    return side
+
+
+def submodule(repo, side):
+    source = repo.parent / "source"
+    source.mkdir()
+    git(source, "init", "-q")
+    git(source, "commit", "-q", "--allow-empty", "-m", "first")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "part")
+    (repo / "part/memory-bank").symlink_to((side / "memory-bank").resolve())
+    (repo / ".git/modules").rename(repo / ".git/was")
+    return repo / "part"
+
+
+def no_head(repo, side):
+    (repo / ".git/HEAD").unlink()
+    return repo
+
+
+def below_no_head(repo, side):
+    (repo / "deep").mkdir()
+    return no_head(repo, side) / "deep"
+
+
+def unreadable(repo, side):
+    (repo / ".git").chmod(0)
+    return repo
+
+
+def unreadable_from_the_worktree(repo, side):
+    (repo / ".git").chmod(0)
+    return side
+
+
+def unreadable_git_file(repo, side):
+    (side / ".git").chmod(0)
+    return side
+
+
+@pytest.fixture
+def side(repo, mem):
+    """A worktree beside the repo. Each of the two holds one file that the other has not."""
+    side = repo.parent / "side"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(side))
+    if not (side / "memory-bank").exists():
+        (side / "memory-bank").symlink_to(mem)
+    (repo / "only-main.md").write_text("x\n")
+    (side / "only-side.md").write_text("x\n")
+    yield side
+    for path in (repo / ".git", side / ".git"):
+        if path.exists():
+            path.chmod(0o755)
+
+
 @pytest.mark.parametrize(
-    "args",
+    "harm",
     [
-        ["tidy"],
-        ["tidy", "--apply", "p-000000"],
-        ["tidy", "--auto"],
-        ["export"],
-        ["board"],
-        ["load"],
-        ["add", "A new short note.", "--short", "--basis", "seen"],
-        ["hook", "session-start", "--agent", "claude"],
+        away,
+        points_to_nothing,
+        empty_git_file,
+        submodule,
+        no_head,
+        below_no_head,
+        unreadable,
+        unreadable_from_the_worktree,
+        unreadable_git_file,
     ],
-    ids=lambda args: " ".join(args[:2]),
+    ids=lambda harm: harm.__name__,
 )
+def test_a_repo_that_git_cannot_use_gives_no_sure_answer(
+    repo, mem, side, capsys, monkeypatch, harm
+):
+    if "unreadable" in harm.__name__ and not getattr(os, "geteuid", lambda: 0)():
+        pytest.skip("this user can read each file")
+    work(repo, "finished")
+    land(repo, "finished")
+    files = [
+        make_fact(f"f-20261001-00a{n}", f"About {name}.", scope="short", source=f"file:{name}")
+        for n, name in enumerate(("only-main.md", "only-side.md"))
+    ]
+    dated = make_fact("f-20261001-00b0", "Dated.", scope="short")
+    dated |= {"expires_at": "2026-10-02T00:00:00+00:00"}
+    write_facts(mem, [*files, dated, note(LATE, "finished")])
+    monkeypatch.chdir(harm(repo, side))
+    assert "This list can miss a proposal." in run(capsys, "tidy")
+    assert "can be over: 1 short-term note." in run(capsys, "export")
+    run(capsys, "board")
+    out = run(capsys, "tidy", "--auto")
+    assert NOT_SURE in out and "were not checked." in out
+    monkeypatch.setenv("MEMORY_DIR", str(mem))
+    assert ended() == {dated["id"]: "expired"}
+
+
+def test_a_folder_that_nobody_can_look_into_can_hold_a_repo(tmp_path):
+    inside = tmp_path / "locked/inside"
+    inside.mkdir(parents=True)
+    assert not paths._git_above(inside)
+    if not getattr(os, "geteuid", lambda: 0)():
+        pytest.skip("this user can look into each folder")
+    inside.parent.chmod(0)
+    try:
+        assert paths._git_above(inside)
+    finally:
+        inside.parent.chmod(0o755)
+
+
+COMMANDS = [
+    ["tidy"],
+    ["tidy", "--apply", "p-000000"],
+    ["tidy", "--auto"],
+    ["export"],
+    ["board"],
+    ["load"],
+    ["add", "A new short note.", "--short", "--basis", "seen"],
+    ["hook", "session-start", "--agent", "claude"],
+]
+each_command = pytest.mark.parametrize("args", COMMANDS, ids=lambda args: " ".join(args[:2]))
+
+
+@each_command
+def test_with_no_repo_and_no_git_program_a_command_does_not_speak_of_git(
+    repo, mem, tmp_path, capsys, monkeypatch, args
+):
+    plain_folder(repo)
+    write_facts(mem, [note(1, "topic1"), note(LATE, "finished")])
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    monkeypatch.setenv("PATH", str(tmp_path / "no programs"))
+    out = run(capsys, *args, code="--apply" in args)
+    for words in (MISSING, "Install Git", "this repo", "did not answer", "no sure answer"):
+        assert words not in out
+    assert ended() == {}
+
+
+@each_command
 def test_without_the_git_program_each_command_asks_for_git(
     trunk,  # noqa: F811
     tmp_path,
