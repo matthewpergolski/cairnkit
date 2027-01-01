@@ -83,6 +83,18 @@ def test_a_tidy_at_a_turn_end_has_the_time_of_a_start(long_list, capsys, monkeyp
     stop(monkeypatch, capsys, LATER)
     assert len(compared(calls)) <= 1
     assert state(long_list)["last_tidy_at"] == DAY1
+    assert state(long_list)["tidy_cut_at"] == LATER  # it ran, and the time was over
+
+
+def test_a_turn_end_goes_on_when_no_tidy_was_ever_whole(long_list, capsys, monkeypatch):
+    (long_list / STATE_NAME).unlink(missing_ok=True)  # "on" records no first session
+    monkeypatch.setenv("MEMORY_NOW", LATER)
+    calls = git_log(monkeypatch, cost=CUT)
+    start(monkeypatch, capsys)
+    assert state(long_list) == {"tidy_cut_at": LATER}
+    calls.clear()
+    stop(monkeypatch, capsys, NEXT_HOUR)
+    assert compared(calls)
 
 
 def test_the_steps_after_a_cut_tidy_get_their_turn(long_list, capsys, monkeypatch):

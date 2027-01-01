@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import add_worktree, git, make_fact, write_facts
 
-from cairnkit import deadline, not_landed
+from cairnkit import deadline, not_landed, plainfile
 from cairnkit.autotidy import find
 from cairnkit.cli import main
 from cairnkit.memory import Memory
@@ -232,17 +232,39 @@ def test_a_place_that_takes_no_file_costs_only_the_answers(repo, mem, capsys):
     assert ended(capsys) == set()
 
 
-def test_two_programs_at_once_keep_the_answers_of_both(tmp_path):
+def other_program(folder, tip):
+    """A whole run of another program: it reads, asks and saves."""
+    token = not_landed._run.set(None)
+    with not_landed.kept(folder, folder / ".git"):
+        assert not not_landed.known(TIP, BASE)
+        not_landed.keep(tip, BASE)
+    not_landed._run.reset(token)
+
+
+def test_a_program_that_saves_during_a_run_loses_nothing(tmp_path):
     other = "c" * 40
     with not_landed.kept(tmp_path, tmp_path / ".git"):
         not_landed.keep(TIP, BASE)
-        token = not_landed._run.set(None)
-        with not_landed.kept(tmp_path, tmp_path / ".git"):  # starts later and ends first
-            assert not not_landed.known(TIP, BASE)
-            not_landed.keep(other, BASE)
-        not_landed._run.reset(token)
+        other_program(tmp_path, other)
     with not_landed.kept(tmp_path, tmp_path / ".git"):
         assert not_landed.known(TIP, BASE) and not_landed.known(other, BASE)
+
+
+def test_two_saves_at_the_same_moment_leave_one_whole_file(tmp_path, monkeypatch):
+    other, write, late = "c" * 40, plainfile.write_text, []
+
+    def overtaken(path, text, **options):
+        if not late:  # the other program saves after this one read the file again
+            late.append(True)
+            other_program(tmp_path, other)
+            assert json.loads(path.read_text())["pairs"] == [f"{other} {BASE}"]
+        return write(path, text, **options)
+
+    monkeypatch.setattr(plainfile, "write_text", overtaken)
+    with not_landed.kept(tmp_path, tmp_path / ".git"):
+        not_landed.keep(TIP, BASE)
+    (path,) = tmp_path.iterdir()
+    assert json.loads(path.read_text())["pairs"] == [f"{TIP} {BASE}"]  # the other one asks again
 
 
 def test_the_file_stays_small_and_the_oldest_answers_go(tmp_path, monkeypatch):
@@ -282,3 +304,89 @@ def test_a_finished_note_late_in_a_long_list_is_found_within_a_few_starts(
     found = [LATE in start(monkeypatch, capsys).split("# Project memory")[0] for _ in range(4)]
     assert not found[0], "the list is too short to test a cut"
     assert found[-1]
+
+
+def statuses():
+    return {fid: s["status"] for fid, s in Memory.open(find_project(), None).states.items()}
+
+
+@pytest.mark.parametrize("early", [False, True], ids=["never asked before", "asked while shallow"])
+def test_a_deeper_fetch_ends_the_same_one_of_two_equal_notes(
+    repo, mem, tmp_path, capsys, monkeypatch, early
+):
+    """The older note is on work that is still open. The newer one is on work that landed."""
+    still_open, done = work(repo, "still-open"), work(repo, "done")
+    land(repo, "done")
+    for depth in range(3):
+        git(repo, "commit", "-q", "--allow-empty", "-m", f"later {depth}")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth=1", repo.as_uri(), str(clone))
+    for tip in ("still-open", "done"):
+        git(clone, "fetch", "-q", "--depth=1", "origin", tip)
+    monkeypatch.chdir(clone)
+    assert main(["init"]) == 0
+    older, newer = note(1, "gone", still_open), note(2, "gone", done)
+    older["text"] = newer["text"] = "The same words."
+    newer["learned_at"] = "2026-10-02T12:00:00+00:00"
+    write_facts(tmp_path / "clone.memory", [older, newer])
+    if early:
+        assert ended(capsys) == set()
+    git(clone, "fetch", "-q", "--unshallow", "origin", "main", "still-open", "done")
+    assert main(["tidy", "--auto"]) == 0
+    assert statuses() == {older["id"]: "active", newer["id"]: "expired"}
+
+
+def open_list(repo, mem, count):
+    rows = []
+    for number in range(count):
+        work(repo, f"open{number}")
+        rows.append(note(number, f"open{number}"))
+    work(repo, "finished")
+    land(repo, "finished")
+    write_facts(mem, [*rows, note(LATE, "finished")])
+
+
+def test_kept_answers_alone_can_take_all_the_time_and_the_end_is_still_reached(
+    repo, mem, capsys, monkeypatch
+):
+    open_list(repo, mem, 8)
+    ended(capsys)  # every answer is kept
+    git_log(monkeypatch, cost=0.2)  # 20 calls: four or five of the nine notes
+    found = [LATE in start(monkeypatch, capsys).split("# Project memory")[0] for _ in range(4)]
+    assert not found[0], "the list is too short to test a cut"
+    assert any(found)
+
+
+def test_a_branch_that_git_cannot_answer_does_not_hold_up_the_others(
+    repo, mem, capsys, monkeypatch
+):
+    open_list(repo, mem, 0)
+    write_facts(mem, [note("f-20261001-0000", "gone")])  # git searches each reflog for its name
+    run = subprocess.run
+
+    def slow_reflogs(args, *rest, **options):
+        if args[:4] == ["git", "log", "-g", "--all"]:
+            raise subprocess.TimeoutExpired(args, 3)
+        return run(args, *rest, **options)
+
+    monkeypatch.setattr(subprocess, "run", slow_reflogs)
+    found = [LATE in start(monkeypatch, capsys).split("# Project memory")[0] for _ in range(3)]
+    assert any(found)
+
+
+def test_a_cut_tidy_settles_no_repeat_of_a_note_that_it_could_not_check(
+    repo, mem, capsys, monkeypatch
+):
+    still_open, done = work(repo, "still-open"), work(repo, "done")
+    land(repo, "done")
+    older, newer = note(1, "gone", still_open), note(2, "gone", done)
+    older["text"] = newer["text"] = "The same words."
+    newer["learned_at"] = "2026-10-02T12:00:00+00:00"
+    write_facts(mem, [older, newer])
+    with monkeypatch.context() as patch:
+        git_log(patch, cost=1.0)
+        with deadline.within(12):
+            assert main(["tidy", "--auto"]) == 0
+    assert statuses() == {older["id"]: "active", newer["id"]: "active"}
+    assert main(["tidy", "--auto"]) == 0
+    assert statuses() == {older["id"]: "active", newer["id"]: "expired"}
