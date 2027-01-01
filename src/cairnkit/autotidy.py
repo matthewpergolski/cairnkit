@@ -129,13 +129,21 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
     """The clear cases. Each check of a branch can use up the time, so a cut run moves `turn` to
     the place where the next one starts. `turn.whole` says whether the round came to its end.
 
+    After a git call that got no answer, the run ends no note for its branch. That call can have
+    named the main line, and a guess then counts for each later note. A date still ends a note.
+
     Equal notes stand together in the walk. A run settles them only when it checked all of them.
     When git did not list the checkouts, a file that is not here can be in another one. Then no
     note ends for it, and the round is not whole.
     """
     turn = turn or Round()
     moment = now()
-    is_merged = merged_checker(memory.project.root)
+    read = merged_checker(memory.project.root)
+    cuts = deadline.git_cuts()
+
+    def is_merged(branch: str, tip: str | None = None) -> bool:
+        return read(branch, tip) and deadline.git_cuts() == cuts
+
     candidates = [
         s
         for s in sorted(memory.states.values(), key=lambda s: s["id"])
@@ -152,7 +160,6 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
     taken: set[str] = set()
     unsure: list[str] = []  # git gave no answer about the branch
     hidden: list[str] = []  # the file can be in a checkout that git did not list
-    cuts = deadline.git_cuts()
     with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir):
         # False sorts first, so the notes before the start come last.
         for state in sorted(
