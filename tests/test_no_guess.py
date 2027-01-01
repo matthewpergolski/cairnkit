@@ -91,9 +91,13 @@ def test_work_that_landed_beside_the_main_line_is_no_proposal(trunk, capsys, mon
     assert proposals(run(capsys, "tidy")) == []
 
 
-@both
+TOP, TIPS = "rev-parse --show-toplevel", "for-each-ref --format=%(objectname) %(refname)"
+
+
+# After a timeout of TOP the files of Git name the folder, so nothing is missing then.
 @pytest.mark.parametrize(
-    "words", ["for-each-ref --format=%(objectname) %(refname)", "--name-status"]
+    ("words", "code"),
+    [(w, c) for w in (TOP, TIPS, "--name-status") for c in (None, 128, -9) if c or w != TOP],
 )
 def test_tidy_says_when_it_cannot_read_what_landed(repo, mem, capsys, monkeypatch, words, code):
     work(repo, "topic")

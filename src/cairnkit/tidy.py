@@ -248,7 +248,7 @@ def write_report(memory: Memory, proposals: list[Proposal]) -> str:
 def run_tidy(memory: Memory, apply: list[str] | None) -> int:
     before, read = deadline.git_unsure(), branch_reader(memory.project.root)
     proposals = build_proposals(memory, read)
-    unsure = deadline.git_unsure() != before
+    unsure = memory.project.unlisted or deadline.git_unsure() != before
     if not apply:
         report = write_report(memory, proposals)
         for p in proposals:
