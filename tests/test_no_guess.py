@@ -20,6 +20,7 @@ from cairnkit.tidy import Proposal
 MAIN_LINE = "refs/remotes/origin/HEAD"  # with no answer, main reads as the main line
 NOT_SURE = "Git gave no sure answer."
 MISSING = "Git is not on PATH"
+AUTO = ["tidy", "--auto"]
 
 both = pytest.mark.parametrize("code", [None, 128, -9], ids=["timeout", "error", "killed"])
 
@@ -274,6 +275,8 @@ def submodule(repo, side):
     source = repo.parent / "source"
     source.mkdir()
     git(source, "init", "-q")
+    git(source, "config", "user.name", "Test")
+    git(source, "config", "user.email", "test@example.invalid")
     git(source, "commit", "-q", "--allow-empty", "-m", "first")
     git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "part")
     (repo / "part/memory-bank").symlink_to((side / "memory-bank").resolve())
@@ -358,6 +361,31 @@ def test_a_repo_that_git_cannot_use_gives_no_sure_answer(
     assert NOT_SURE in out and "were not checked." in out
     monkeypatch.setenv("MEMORY_DIR", str(mem))
     assert ended() == {dated["id"]: "expired"}
+
+
+@both
+def test_a_repo_that_only_git_dir_names_is_a_repo(
+    trunk,  # noqa: F811
+    repo,
+    tmp_path,
+    capsys,
+    monkeypatch,
+    code,
+):
+    (repo / ".git").rename(tmp_path / "elsewhere.git")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere.git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    holds = note(1, "topic1")
+    write_facts(trunk, [holds, note(LATE, "finished")])
+    for args, words in ((["export"], "can be over: 2 short-term notes."), (AUTO, "not checked.")):
+        with monkeypatch.context() as patch:
+            cut = cut_git(patch, MAIN_LINE, code=code)
+            out = run(capsys, *args)
+            assert cut and NOT_SURE in out and words in out
+    assert holds["text"] in run(capsys, "export")
+    assert ended() == {}
+    run(capsys, *AUTO)
+    assert ended() == {LATE: "expired"}
 
 
 def test_a_folder_that_nobody_can_look_into_can_hold_a_repo(tmp_path):

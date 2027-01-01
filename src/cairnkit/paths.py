@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -165,8 +165,8 @@ def run_git(
 
     `deadline.git_unsure` counts a call with no answer, and one that ended with an error. Exit 1
     is the "no" of git, and USAGE says that this git does not know an option, which stays so. Any
-    other code is an error, but not in a folder with no `.git` in it or above it. So a question
-    whose "no" has another code is asked in a form that exits with 1.
+    other code is an error, but not in a folder with no repo (`_git_above`). So a question whose
+    "no" has another code is asked in a form that exits with 1.
     """
     room = deadline.left()
     if room <= 0 or deadline.git_stuck():
@@ -196,10 +196,10 @@ def run_git(
         return None
     except (OSError, subprocess.SubprocessError):
         # With no repo and no git program, nothing is lost: git would say that no repo is here.
-        if counts and (_git_above(cwd) or shutil.which("git")):
+        if counts and (_git_above(cwd, env) or shutil.which("git")):
             deadline.note_git_cut()
         return None
-    if counts and result.returncode not in (0, 1, USAGE) and _git_above(cwd):
+    if counts and result.returncode not in (0, 1, USAGE) and _git_above(cwd, env):
         deadline.note_git_failure()
     if result.returncode != 0:
         return None
@@ -346,10 +346,12 @@ def _git_dir(folder: Path) -> Path | None:
         return None
 
 
-def _git_above(cwd: Path) -> bool:
-    """True when a folder from cwd up holds a `.git`, also one that git cannot use: its repo is
-    away, it is not whole, or nobody here can read it. Then an error of git is not the answer "no
-    repo". A folder that we cannot look into can hold one too. Never raises."""
+def _git_above(cwd: Path, env: Mapping[str, str] = os.environ) -> bool:
+    """True when a folder from cwd up holds a `.git`, or GIT_DIR names a repo. Also when git cannot
+    use it: the repo is away, it is not whole, or nobody here can read it. Then an error of git is
+    not the answer "no repo". A folder that we cannot look into can hold one too. Never raises."""
+    if env.get("GIT_DIR"):
+        return True
     for folder in (cwd, *cwd.parents):
         try:
             os.lstat(folder / ".git")

@@ -472,8 +472,8 @@ A reader computes the status of a fact; it does not only read it:
   This is also so when a `.git` is there that Git cannot use: its repo is away, it is not whole, or
   nobody here can read it. An ordinary "no" of Git is a sure answer: a branch or a commit that is
   not there, no `origin`, a repo with no commit, or a Git that does not know an option. In a folder
-  with no `.git` in it or above it, an error is a sure answer too, and so is a Git that is missing:
-  no repo is there.
+  with no `.git` in it or above it, and with no `GIT_DIR` set, no repo is there. Then an error is a
+  sure answer too, and so is a Git that is missing.
 
 A short-term fact loads when `until_branch_merged` is the current branch. With no
 such field, it loads when `writer` is the current writer.
