@@ -305,7 +305,7 @@ def test_a_slow_worktree_list_keeps_the_helpers_and_ends_in_time(
     done = [row for row in data["rows"] if row["group"] == "done"]
     assert {row["title"] for row in done} == {"Build the loader", "Build the docs"}
     text = board(capsys)
-    assert "Git did not answer in time while it found the checkouts" in text
+    assert "Git gave no sure answer while it listed the checkouts." in text
     assert "Done: none" not in text
 
 

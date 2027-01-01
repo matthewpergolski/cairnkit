@@ -307,7 +307,7 @@ def test_a_slow_run_does_not_replace_what_a_later_one_wrote(long_list, monkeypat
     "words", [("worktree", "list", "--porcelain"), ("rev-parse", "--show-toplevel")]
 )
 @pytest.mark.parametrize("mode", ["stop", "report", "by hand"])
-@pytest.mark.parametrize("code", [None, 128], ids=["timeout", "error"])
+@pytest.mark.parametrize("code", [None, 128, 1, 129, 0], ids=lambda code: f"exit {code}")
 def test_a_file_is_not_missing_when_git_did_not_list_the_checkouts(
     repo, mem, capsys, monkeypatch, mode, words, code
 ):
@@ -442,6 +442,25 @@ def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, 
     out = said()
     assert "no sure answer" not in out and LATE in out
     assert statuses()[LATE] == ("active" if flags else "expired")
+
+
+def test_a_dry_run_skips_only_the_note_whose_question_was_cut(trunk, capsys, monkeypatch):
+    write_facts(trunk, [note(1, "topic1"), note(LATE, "finished")])
+    before = {path.name: path.read_bytes() for path in (trunk / "facts").iterdir()}
+
+    def said():
+        capsys.readouterr()
+        assert main(["tidy", "--auto", "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert LATE in out and "f-20261001-0001" not in out
+        assert {path.name: path.read_bytes() for path in (trunk / "facts").iterdir()} == before
+        return out
+
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "for-each-ref", "--format=%(refname)", "refs/heads")
+        assert "1 note(s) were not checked." in said()
+        assert cut
+    assert "not checked" not in said()
 
 
 def test_a_cut_record_of_the_branch_commits_loses_nothing(trunk, capsys, monkeypatch):

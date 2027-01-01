@@ -33,6 +33,8 @@ from cairnkit.paths import (
     UNREAD_WRITER,
     Project,
     beside_line,
+    branch_tip,
+    branch_tips,
     current_branch,
     default_branch,
     earlier_names,
@@ -40,6 +42,7 @@ from cairnkit.paths import (
     git_names,
     load_owner_line,
     merged_checker,
+    not_sure,
     run_git,
     shared_branches,
     writer_name,
@@ -152,11 +155,18 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     branch = current_branch(root)
     writer = writer_name(root)
     moment = now()
-    names = {branch} | earlier_names(root, branch)
+    earlier = earlier_names(root, branch)
+    names = {branch} | (earlier or set())
+    tips = branch_tips(root) if earlier is None else {}
 
     def mine(state: dict) -> bool:
         owner = state.get("until_branch_merged")
         return owner in names if owner else state.get("writer") in (writer, UNREAD_WRITER)
+
+    def maybe_mine(state: dict) -> bool:
+        """With no answer about the earlier names, a branch that is not here can be one of them."""
+        owner = state.get("until_branch_merged")
+        return bool(earlier is None and owner and not mine(state) and not branch_tip(tips, owner))
 
     def is_bare(s: dict) -> bool:
         return s.get("basis") == "told" and bare_answer(str(s.get("text", "")))
@@ -170,6 +180,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
             or s.get("scope") != "short"
             or s.get("kind") == "rule"
             or mine(s)
+            or maybe_mine(s)
             or is_bare(s)
         )
 
@@ -297,7 +308,10 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     out += adr_lines(memory)
     out.append(FRAME_FOOTER)
     cut = memory.project.is_git and deadline.git_cuts() > cuts
-    held = len(other_short) if cut and not branch else 0
+    held = len(other_short) if (cut and not branch) or earlier is None else 0
+    if held and not cut:
+        effect = f"{held} short-term note(s) can belong to an earlier name of this branch."
+        out.insert(1, f"warning: {not_sure('`memory load`', effect)}")
     if cut:
         why, retry = "git did not answer.", " Run `memory load` again when git answers."
         if missing := git_missing("`memory load`"):

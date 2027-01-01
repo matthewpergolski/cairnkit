@@ -178,9 +178,69 @@ def test_a_note_that_can_be_over_does_not_stand_in_for_a_new_one(
     args = ("add", old["text"], "--until-merged", "topic1", "--basis", "seen")
     with monkeypatch.context() as patch:
         cut = cut_git(patch, MAIN_LINE, code=code)
-        assert "Nothing written" not in run(capsys, *args)
-        assert cut
+        out = run(capsys, *args)
+        assert cut and "Nothing written" not in out and f"{old['id']} has the same words" in out
     assert len(statuses()) == 2
+
+
+# Each of these codes is no answer to a question that always has an answer with text.
+no_text = pytest.mark.parametrize("code", [1, 129, 0], ids=lambda code: f"exit {code}")
+
+
+@no_text
+def test_a_branch_in_a_checkout_is_live_when_git_does_not_list_it(
+    repo, mem, capsys, monkeypatch, code
+):
+    """The branch landed, and a checkout still has it. Without the list, it reads as done."""
+    work(repo, "finished")
+    land(repo, "finished")
+    git(repo, "worktree", "add", "-q", str(repo.parent / "side"), "finished")
+    write_facts(mem, [note(1, "finished")])
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "worktree list", after=1, code=code)
+        assert "1 note(s) were not checked." in run(capsys, *AUTO)
+        assert cut
+    assert ended() == {}
+
+
+def test_a_list_of_branches_with_no_branch_is_no_answer(repo, mem, capsys, monkeypatch):
+    """A new branch starts at a commit of the main line. A missing branch there reads as landed."""
+    git(repo, "branch", "fresh")
+    write_facts(mem, [note(1, "fresh", git(repo, "rev-parse", "fresh").strip())])
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "for-each-ref --format=%(refname) refs/heads", code=0)
+        assert "1 note(s) were not checked." in run(capsys, *AUTO)
+        assert cut
+    assert ended() == {}
+
+
+@pytest.mark.parametrize("code", [None, 128, 1, 129], ids=lambda code: f"exit {code}")
+def test_a_load_says_when_a_note_can_belong_to_an_earlier_name(
+    repo, mem, capsys, monkeypatch, code
+):
+    git(repo, "branch", "other")
+    git(repo, "switch", "-qc", "before")
+    git(repo, "branch", "-m", "after")
+    mine, other = note(1, "before"), note(2, "other")
+    write_facts(mem, [mine, other])
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "reflog show", code=code)
+        out = run(capsys, "load")
+        assert cut and mine["text"] not in out and other["text"] not in out
+        # After a timeout, git is not asked which branches are here, so both notes count.
+        said = "2 fact(s) held back" if code is None else "1 short-term note(s) can belong"
+        assert said in out
+    out = run(capsys, "load")
+    assert mine["text"] in out and "can belong" not in out
+
+
+@pytest.mark.parametrize("code", [None, 128, 1, 129, 0], ids=lambda code: f"exit {code}")
+def test_the_board_says_when_git_did_not_list_the_checkouts(repo, mem, capsys, monkeypatch, code):
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "worktree list", code=code)
+        assert "This board can miss work." in run(capsys, "board")
+        assert cut
+    assert "can miss work" not in run(capsys, "board")
 
 
 def plain_folder(repo):
@@ -238,9 +298,10 @@ def test_an_ordinary_no_of_git_is_an_answer(repo, mem, capsys, monkeypatch, plac
     make(repo, monkeypatch) if make is old_git else make(repo)
     for folder in [repo, other] if place not in ("plain folder", "no commit") else [repo]:
         monkeypatch.chdir(folder)
-        for args in (["tidy"], ["export"], ["tidy", "--auto", "--dry-run"]):
+        for args in (["tidy"], ["export"], [*AUTO, "--dry-run"], ["load"], ["board"]):
             out = run(capsys, *args)
-            assert NOT_SURE not in out and "not checked" not in out, args
+            for words in (NOT_SURE, "not checked", "can miss work", "held back"):
+                assert words not in out, args
     run(capsys, "tidy", "--auto")
     assert gone["id"] in ended()
 

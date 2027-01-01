@@ -163,10 +163,8 @@ def run_git(
     With `counts=False`, a call whose answer can wait gets no answer quietly: its timeout does not
     mark git as stuck, and the caller's load does not say that it is partial.
 
-    `deadline.git_unsure` counts a call with no answer, and one that ended with an error. Exit 1
-    is the "no" of git, and USAGE says that this git does not know an option, which stays so. Any
-    other code is an error, but not in a folder with no repo (`_git_above`). So a question whose
-    "no" has another code is asked in a form that exits with 1.
+    `deadline.git_unsure` counts a call with no answer, and one that ended with no answer to its
+    question (`_ANSWERS`). In a folder with no repo (`_git_above`), an error is an answer too.
     """
     room = deadline.left()
     if room <= 0 or deadline.git_stuck():
@@ -199,14 +197,35 @@ def run_git(
         if counts and (_git_above(cwd, env) or shutil.which("git")):
             deadline.note_git_cut()
         return None
-    if counts and result.returncode not in (0, 1, USAGE) and _git_above(cwd, env):
+    said, (no, has_text) = result.stdout.strip(), _answers(args)
+    yes = result.returncode == 0 and bool(said or not has_text)
+    if counts and not yes and result.returncode not in no and _git_above(cwd, env):
         deadline.note_git_failure()
-    if result.returncode != 0:
-        return None
-    return result.stdout.strip()
+    return said if yes else None
 
 
-USAGE = 129
+# For the start of a question: the exit codes that say "no", and whether a "yes" always has text.
+# The first match counts. Any other question has no "no", and its text can be empty. 129 is the
+# usage text of a git that does not know an option. A question whose "no" has the code of an
+# error is asked in another form.
+_ANSWERS: tuple[tuple[str, tuple[int, ...], bool], ...] = (
+    ("worktree list", (), True),
+    ("rev-parse --verify --quiet", (1,), True),
+    ("rev-parse -q --verify", (1,), True),
+    ("rev-parse", (), True),
+    ("symbolic-ref", (1,), True),
+    ("merge-base --is-ancestor", (1,), False),
+    ("merge-base", (1,), True),
+    ("merge-tree", (1, 129), True),
+    ("config", (1,), False),
+    ("check-ignore", (1,), False),
+)
+
+
+def _answers(args: tuple[str, ...]) -> tuple[tuple[int, ...], bool]:
+    asked = " ".join(args)
+    known = ((no, has_text) for start, no, has_text in _ANSWERS if asked.startswith(start))
+    return next(known, ((), False))
 
 
 def git_missing(command: str = "") -> str | None:
@@ -1300,11 +1319,14 @@ def writer_name(root: Path) -> str:
     return safe or "main"
 
 
-def earlier_names(root: Path, branch: str | None) -> set[str]:
-    """The names this branch had before `git branch -m`, from its reflog."""
+def earlier_names(root: Path, branch: str | None) -> set[str] | None:
+    """The names this branch had before `git branch -m`, from its reflog. None when git gives no
+    sure answer. A branch with no commit has no ref and no reflog."""
     if not branch:
         return set()
-    log = run_git(root, "reflog", "show", "--format=%gs", f"refs/heads/{branch}", timeout=1.0) or ""
+    log = run_git(root, "reflog", "show", "--format=%gs", f"refs/heads/{branch}", timeout=1.0)
+    if log is None:
+        return None if branch_exists(root, branch) else set()
     prefix = "Branch: renamed refs/heads/"
     return {
         line[len(prefix) :].split(" to ", 1)[0]
@@ -1492,7 +1514,8 @@ def _bases(root: Path, branch: str, default: str) -> list[str]:
 
 def _read_branch(root: Path, branch: str, base: str) -> str:
     refs = _branch_refs(root)
-    if refs is None:
+    if not refs:  # a main line is here, so a list with no branch is no answer
+        deadline.note_git_failure()
         return OPEN
     seen = {branch}
     while f"refs/heads/{branch}" not in refs:

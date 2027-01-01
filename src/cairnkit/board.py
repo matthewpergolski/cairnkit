@@ -445,7 +445,7 @@ def _card_rows(memory: Memory, found: list[dict], at_work, pairs, show_all: bool
 def read_board(memory: Memory, show_all: bool = False) -> Board:
     rows: list[Row] = []
     unread = 0
-    cut = deadline.git_cuts_in_budget() > 0
+    cut = deadline.git_cuts_in_budget() > 0 or memory.project.unlisted
     at_work = _sessions_at_work(memory)
     pairs: list[tuple[helpers.Helper, Row]] = []
     held: set[Path] = set()
@@ -590,7 +590,7 @@ def board_text(memory: Memory, board: Board, rows: list[Row], show_all: bool, fi
         ]
     if board.cut:
         why = git_missing("`memory board`") or (
-            "Git did not answer in time while it found the checkouts."
+            "Git gave no sure answer while it listed the checkouts."
         )
         out += ["", f"{why} This board can miss work."]
     if not board.cards_read:

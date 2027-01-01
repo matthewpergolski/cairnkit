@@ -10,15 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - No note ends, and none is left out, when Git gives no sure answer about its branch or about the checkouts.
-  This now holds in each command, and also when a Git call ends with an error. Before, only the automatic tidy had it,
-  and only for a call that took too long. It also holds when a `.git` is there that Git cannot use, such as in a
-  worktree whose repository is away.
+  This now holds in each command, and also when a Git call ends with an error or gives no text where it must.
+  Before, only the automatic tidy had it, and only for a call that took too long.
+  It also holds when a `.git` is there that Git cannot use, such as in a worktree whose repository is away.
   `memory tidy` and `memory tidy --auto` say when they could not check everything. `memory tidy --apply` checks again,
   and writes nothing that it cannot prove. `memory export` keeps such a note, and says how many there are.
 - One branch that Git cannot read no longer holds back the tidy of notes on other branches in the same run.
 - `memory add` writes a note when an equal pinned note or rule can be over already. Before, it could say "already exists".
-- On a computer without Git, `memory load`, the session start, `memory board`, `memory add`, `memory tidy` and
-  `memory export` say that Git is missing. Before, some of them said that Git did not answer, or said nothing.
+  It now names that older note.
+- `memory load` says when it cannot read the earlier names of a renamed branch, and a note can belong to one of them.
+- `memory board` says that it can miss work when Git ends with an error while it lists the checkouts.
+- On a computer without Git, `memory load`, the session start, `memory board`, `memory add` and `memory tidy` say that
+  Git is missing. `memory tidy --auto` and `memory export` say it when they have a note that they could not check.
+  Before, some of them said that Git did not answer, or said nothing.
   In a folder with no repository, they do not ask for Git.
 
 ## [0.6.3] - 2027-01-01

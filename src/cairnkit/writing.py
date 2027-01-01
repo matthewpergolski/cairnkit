@@ -497,6 +497,7 @@ def add_fact(memory: Memory, args) -> str | None:
         bare = False  # the owner typed a bare "replace ID", and the new words are the agent's
         # A note that can be over must not stand in for the new one.
         old = None if args.supersedes else _find_repeat(memory, args, moment, maybe_over)
+        twin = None if args.supersedes or old else _find_repeat(memory, args, moment, is_merged)
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
             lifts = data_rule and owner_rule({"author": running_tool(), **mine})
@@ -636,6 +637,11 @@ def add_fact(memory: Memory, args) -> str | None:
         print(
             f"note: {cut} This fact went to facts/{writer}.jsonl, and the checks that need git "
             "were skipped."
+        )
+    if twin:
+        print(
+            f"note: {twin['id']} has the same words, and its branch can be over already. "
+            "So both notes stay."
         )
     if why:
         print(
