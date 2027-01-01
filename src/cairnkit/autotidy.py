@@ -32,7 +32,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from cairnkit import not_landed, plainfile
+from cairnkit import deadline, not_landed, plainfile
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.hygiene import source_paths
 from cairnkit.memory import Memory
@@ -116,13 +116,8 @@ def _file_gone(memory: Memory, state: dict) -> str | None:
 
 
 def find(memory: Memory) -> list[Retirement]:
-    if memory.project.common_dir is None:
-        return _find(memory)
-    with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir):
-        return _find(memory)
-
-
-def _find(memory: Memory) -> list[Retirement]:
+    """The clear cases. Each check of a branch can use up the time, so a cut run says where the
+    next one starts, and it settles no repeat of a note that it could not check."""
     moment = now()
     is_merged = merged_checker(memory.project.root)
     candidates = [
@@ -132,18 +127,28 @@ def _find(memory: Memory) -> list[Retirement]:
     ]
     found: list[Retirement] = []
     taken: set[str] = set()
-    for state in candidates:
-        computed, why = effective_status(state, moment, is_merged)
-        gone = _file_gone(memory, state) if state["scope"] == "short" else None
-        text = " ".join(str(state.get("text", "")).split())[:SNIPPET]
-        if computed == "expired":
-            found.append(Retirement(state["id"], "ended", "expired", why or "Ended.", text))
-        elif gone:
-            reason = f"Source {gone} is in no checkout."
-            found.append(Retirement(state["id"], "file-gone", "expired", reason, text))
-        else:
-            continue
-        taken.add(state["id"])
+    unsure: list[str] = []
+    cuts = deadline.git_cuts()
+    with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir) as run:
+        # False sorts first, so the notes before the start come last.
+        for state in sorted(candidates, key=lambda s: s["id"] < run.start):
+            computed, why = effective_status(state, moment, is_merged)
+            gone = _file_gone(memory, state) if state["scope"] == "short" else None
+            text = " ".join(str(state.get("text", "")).split())[:SNIPPET]
+            if computed == "expired":
+                found.append(Retirement(state["id"], "ended", "expired", why or "Ended.", text))
+            elif gone:
+                reason = f"Source {gone} is in no checkout."
+                found.append(Retirement(state["id"], "file-gone", "expired", reason, text))
+            else:
+                if _end_branch(state) and deadline.git_cuts() != cuts:
+                    unsure.append(state["id"])
+                continue
+            taken.add(state["id"])
+        # A note that git cannot answer in time must not stop each run at the same place.
+        stuck = len(unsure) > 1 and unsure[0] == run.start
+        run.start = unsure[stuck] if unsure else ""
+    taken.update(unsure)
 
     groups: dict[tuple, list[dict]] = {}
     for state in candidates:
@@ -430,6 +435,8 @@ def _age_days(data: dict, memory: Memory) -> float | None:
             return (now() - parse_time(mark)).total_seconds() / 86400
         except (ValueError, TypeError):
             return None
+    if "tidy_cut_at" in data:  # no tidy was ever whole, and each cut one renews the file's time
+        return math.inf
     path = memory.dir / STATE_NAME
     if not path.exists():
         return None

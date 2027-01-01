@@ -718,8 +718,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   exits 0.
 - `stop`: when `stop_hook_active` or `stopHookActive` is true, or `loop_count` or `loopCount`
   is above 0, it says nothing more. Else it runs auto-tidy when the last whole tidy is more than
-  one day old, for at most 4 seconds. A tidy that ran out of time goes on at a later stop, but
-  not within an hour of the last try, and at each session start.
+  one day old. Its Git calls get about 4 seconds. A tidy that ran out of time goes on at each
+  session start, and at a later stop about once in an hour. It starts at the note where the last
+  run stopped, and it settles no repeat of a note whose branch it could not check.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
@@ -1009,15 +1010,20 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   A timeout in the separate history search does not affect this comparison.
   Other comparison errors show the line and save no answer.
 - `not-landed/<16 hex of the git folder path>.json`: answers of auto-tidy, so that the next run
-  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`).
+  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`;
+  `start`: the id of the note where the next run starts, because the last one ran out of time).
   A pair says that the work of the first commit is not in the second one, which is the tip of a
   main line. Both are full commit ids, so a branch or a main line that moves is asked again.
-  Only this "no" is kept, so the file never ends a note. An answer is not kept when Git failed
-  or ran out of time. All worktrees of a repo share the file. It holds the 1000 pairs that were
-  used last. A file that is damaged, or that names another repo, holds no answers.
-  Some Git changes can turn a "no" into a yes with the same commits: merge, diff or attribute
-  settings, grafts or replaced commits, more history in a shallow clone, or a newer Git.
-  Then a note waits until its branch or that main line moves. To ask at once, delete the file.
+  Only this "no" is kept. An answer is not kept when Git failed or ran out of time.
+  All worktrees of a repo share the file. When two programs save at the same moment, one of them
+  can lose its answers, and the next run asks again. The file holds at most 1000 pairs. When it
+  is full, the pairs that the saving run did not use go first. A file that cannot be read, or that
+  names another repo, holds no answers. An entry of the list that is not a pair is left out.
+  In a shallow clone, or with a grafts file, no answer is kept or used, because a later fetch can
+  show more history for the same commits. Other Git changes can also turn a "no" into a yes with
+  the same commits: merge, diff or attribute settings, replaced commits, or a newer Git. Then the
+  tidy can see a landed branch as open until the branch or that main line moves. To ask at once,
+  delete the file.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
 - `wheels/update.lock`: the lock that one update holds from the check to the
