@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `memory check` and `memory status` report an incomplete search or comparison across worktrees.
 - `memory hooks install`, `memory instructions --write-instructions`, `memory init` and `memory migrate` no longer record the new build when Git does not answer in time.
   They exit with code 1 and ask for another run. Before, a warning about old files could be lost for good.
-- `memory hooks install` changes no hook when Git does not say where the Git hooks are. Before, it could end in a Python error on a damaged hook file.
+- `memory hooks install` writes no Git hook and no agent file when Git does not say where the Git hooks are. Before, it could end in a Python error on a damaged hook file.
+- When Git does not answer, `memory hooks install` no longer marks the rule that the commit-message guard checks as advisory.
 - In a repository on a computer without the Git program, `memory init` asks for Git. Before, it ended in a Python error.
   `memory hooks install` asks for it too, and exits with code 1. Before, it skipped the agent files and exited with code 0.
 - A lookup of the running build that hangs costs its 3 seconds once in a command. Before, `memory status` could wait for it five times.
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When Git does not answer while a session start connects a new agent app, the next session start tries again. Before, the app stayed unconnected.
 - `memory update` from a local folder no longer takes a Git timeout for an answer, such as "up to date". It stops with an error.
   `memory status` no longer says "No update found" when its check for an update did not finish.
+- After a check for an update failed, a load and `memory status` no longer show the update that an older check found.
 - Sessions start faster in a project with many worktrees and notes on open branches.
   The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
   The first starts after an update still take as long as before. In a shallow clone each start does.

@@ -914,12 +914,17 @@ def refresh(source: Source, version: str, commit: str | None, timeout: float) ->
     except SourceError:
         found = None
     if found is None or (source.kind == "folder" and found.version is None):
-        record = {"checked": stamp(now()), "source": source.shown, "failed": True}
-        record |= {"installed": [version, commit], "newer": False}
-        _write_cache(record)
-        return record
+        return _save_failed(source, version, commit)
     save_check(source, version, commit, found, newer)
     return _cached(source, version, commit)[0]
+
+
+def _save_failed(source: Source, version: str, commit: str | None) -> dict:
+    """A check with no answer yet. It keeps nothing of an older answer, which can be out of date."""
+    record = {"checked": stamp(now()), "source": source.shown, "failed": True}
+    record |= {"installed": [version, commit], "newer": False}
+    _write_cache(record)
+    return record
 
 
 def update_line(background: bool = True) -> str | None:
@@ -933,15 +938,7 @@ def update_line(background: bool = True) -> str | None:
         if not fresh:
             if source.kind == "git" and background:
                 # Mark the check as started, so the next sessions do not start it again.
-                _write_cache(
-                    {
-                        **data,
-                        "checked": stamp(now()),
-                        "source": source.shown,
-                        "installed": [version, commit],
-                        "failed": True,
-                    }
-                )
+                data = _save_failed(source, version, commit)
                 spawn_check()
             else:
                 data = refresh(source, version, commit, 1.0 if source.kind == "folder" else 3.0)

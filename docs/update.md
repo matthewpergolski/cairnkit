@@ -185,8 +185,9 @@ Use the next release tag once it exists. After that, `memory update` works.
 `memory status` shows one line when the source is newer. A load shows it once per
 version pair. The answer is cached for a day. A local folder is read with local git
 only. A git URL is checked in the background, so the session start never
-waits. Offline, a load shows no line, and `memory status` says that the last
-check did not finish.
+waits. While that check runs, and after it failed, a load shows no line, and
+`memory status` says that the last check did not finish. Neither shows an older
+answer then.
 
 ## Repo files
 
@@ -231,9 +232,9 @@ updated stay in place. A plain folder needs no Git repository. The same is
 true for `memory hooks install` and `memory instructions --write-instructions`,
 also when `memory init` or `memory migrate` does their work. Each command
 records the build once, at its end. If Git does not say where the Git hooks
-are, `memory hooks install` stops before it changes a hook. In a repository on
-a computer without the Git program, these commands ask for Git and exit with
-code 1.
+are, `memory hooks install` stops before it writes a Git hook or an agent
+file, also with `--no-git-hook`. In a repository on a computer without the
+Git program, these commands ask for Git and exit with code 1.
 
 A commit lookup that hangs uses its 3 seconds once in a command. The command
 does not ask again, and it treats the build as unknown until it ends.

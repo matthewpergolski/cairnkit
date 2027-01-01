@@ -69,7 +69,9 @@ def _sync_rules(project: Project, flag: str | None, dry_run: bool) -> list[str]:
         memory = Memory.open(project, flag)
     except MemoryMissing:
         return []
-    return rules.sync_guard(memory, githook.guard_installed(project))
+    guarded = githook.guard_installed(project)
+    # After a cut, a guard that works can read as no guard. The rule then stays as it is.
+    return [] if refresh.was_cut(project) else rules.sync_guard(memory, guarded)
 
 
 # Tests turn this off, so that a test of something else does not read the real machine's tools.
@@ -473,8 +475,8 @@ def run_install(
     memdir, _ = resolve_memory_dir(project, flag)
     # `migrate` ran the install, and its own command is over.
     again = "`memory hooks install`" if this_checkout else "this command"
-    if project.is_git and hooks and not githook.git_folder(project) and refresh.was_cut(project):
-        # Nobody can tell which hook files are there, or whether one is damaged.
+    if project.is_git and not githook.git_folder(project) and refresh.was_cut(project):
+        # Nobody can tell which hook files are there, whether one is damaged, or if the guard runs.
         if not dry_run and (memdir / "facts").is_dir():
             _remember_apps(project, memdir, agent, names, project.checkouts, set(names))
         print(refresh.not_done(again))
