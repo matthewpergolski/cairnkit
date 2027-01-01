@@ -755,21 +755,18 @@ def test_history_timeout_does_not_hide_refresh(repo, monkeypatch, capsys, comman
 
 
 @pytest.mark.parametrize("command", ["check", "status"])
-def test_hook_folder_timeout_inside_comparison(repo, monkeypatch, capsys, command):
+def test_hook_lookup_timeout_inside_comparison(repo, monkeypatch, capsys, command):
     files_from_another_build(monkeypatch)
-    hooks = refresh._local_hooks
-    calls = []
+    plan, cuts = refresh._plan, []
 
-    def cut_folder(project):
-        found = hooks(project)
-        calls.append(1)
-        if len(calls) == 2:
-            cut_once(monkeypatch, HOOKS)
-        return found
+    def cut_plan(*args, **kwargs):
+        cuts.append(cut_git(monkeypatch, "config", "--local", "--get", "hook.cairnkit-"))
+        return plan(*args, **kwargs)
 
-    monkeypatch.setattr(refresh, "_local_hooks", cut_folder)
+    monkeypatch.setattr(refresh, "_plan", cut_plan)
     capsys.readouterr()
     main([command])
+    assert cuts and cuts[0]
     assert "comparison is incomplete" in capsys.readouterr().out
 
 
