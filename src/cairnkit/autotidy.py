@@ -122,13 +122,16 @@ class Round:
 
     start: str = ""  # the next run starts at this note
     seen: set[str] = field(default_factory=set)  # the notes whose branch was checked
+    whole: bool = False  # each note was checked, in this run or in an earlier one
 
 
 def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
     """The clear cases. Each check of a branch can use up the time, so a cut run moves `turn` to
-    the place where the next one starts. An empty `turn` at the end means that the round is whole.
+    the place where the next one starts. `turn.whole` says whether the round came to its end.
 
     Equal notes stand together in the walk. A run settles them only when it checked all of them.
+    When git did not list the checkouts, a file that is not here can be in another one. Then no
+    note ends for it, and the round is not whole.
     """
     turn = turn or Round()
     moment = now()
@@ -147,7 +150,8 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
 
     found: list[Retirement] = []
     taken: set[str] = set()
-    unsure: list[str] = []
+    unsure: list[str] = []  # git gave no answer about the branch
+    hidden: list[str] = []  # the file can be in a checkout that git did not list
     cuts = deadline.git_cuts()
     with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir):
         # False sorts first, so the notes before the start come last.
@@ -159,25 +163,25 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
             text = " ".join(str(state.get("text", "")).split())[:SNIPPET]
             if computed == "expired":
                 found.append(Retirement(state["id"], "ended", "expired", why or "Ended.", text))
+                taken.add(state["id"])
+            elif gone and memory.project.discovery_cut:
+                hidden.append(state["id"])
             elif gone:
                 reason = f"Source {gone} is in no checkout."
                 found.append(Retirement(state["id"], "file-gone", "expired", reason, text))
-            else:
-                if _end_branch(state) and deadline.git_cuts() != cuts:
-                    unsure.append(state["id"])
-                continue
-            taken.add(state["id"])
+                taken.add(state["id"])
+            if computed != "expired" and _end_branch(state) and deadline.git_cuts() != cuts:
+                unsure.append(state["id"])
 
     asked = {state["id"] for state in candidates if _end_branch(state)}
     turn.seen |= asked.difference(unsure)
-    if asked <= turn.seen:
-        turn.start, turn.seen = "", set()
-    else:
+    turn.whole = asked <= turn.seen and not hidden
+    if not asked <= turn.seen:
         places = list(dict.fromkeys(place[fact_id] for fact_id in unsure))
         # A note that git cannot answer in time must not stop each run at the same place.
         turn.start = places[len(places) > 1 and places[0] == turn.start]
 
-    unchecked = {place[fact_id] for fact_id in unsure}
+    unchecked = {place[fact_id] for fact_id in [*unsure, *hidden]}
     for same in groups.values():
         if same[0]["id"] in unchecked:
             continue
@@ -281,11 +285,11 @@ def print_unknown(memory: Memory) -> None:
     print('To end one that is over: memory change ID --status expired --reason "..."')
 
 
-def retire(memory: Memory, dry_run: bool = False) -> list[Retirement]:
+def retire(memory: Memory, dry_run: bool = False, *, timed: bool = False) -> list[Retirement]:
     """Retire the clear cases. Write the change records and the log. Return what was retired.
 
     A lock keeps two sessions apart. The second one reads the memory again inside
-    the lock, so it finds nothing left to retire.
+    the lock, so it finds nothing left to retire. For `timed`, see `_save_round`.
     """
     if dry_run:
         return find(memory)
@@ -305,18 +309,21 @@ def retire(memory: Memory, dry_run: bool = False) -> list[Retirement]:
                 records.append(rec)
             append_records(memory.writer_file(WRITER), records, root=memory.dir)
             write_log(memory, found, at)
-        _save_round(memory, turn)
+        _save_round(memory, turn, timed)
     if found:
         memory.reload()
     return found
 
 
-def report(memory: Memory) -> list[Retirement]:
+def report(memory: Memory, *, timed: bool = False) -> list[Retirement]:
     """Say what `retire` would do. Log it once per distinct report. Change no status."""
     record_branch_tips(memory)
-    turn = _round(memory)
-    found = find(memory, turn)
-    _save_round(memory, turn)
+    # The same lock as in `retire`, so no other run moves the round between the read and the save.
+    with locked(memory.dir / LOCK_NAME, root=memory.dir):
+        memory.reload()
+        turn = _round(memory)
+        found = find(memory, turn)
+        _save_round(memory, turn, timed)
     if not found:
         return found
     line = f"would retire {len(found)}: {', '.join(item.id for item in found)}"
@@ -384,16 +391,20 @@ def _round(memory: Memory) -> Round:
     )
 
 
-def _save_round(memory: Memory, turn: Round) -> None:
-    """Keep an open round for the next run, and take a whole one out of the state."""
-    new = {"start": turn.start, "seen": sorted(turn.seen)} if turn.start else None
-    data = _state(memory)
-    if new is None and ROUND not in data:
-        return
-    with locked(memory.dir / LOCK_NAME, root=memory.dir):
-        data = _state(memory)
-        data.pop(ROUND, None)
-        _save(memory, data if new is None else {**data, ROUND: new})
+def _save_round(memory: Memory, turn: Round, timed: bool) -> None:
+    """Keep an open round for the next run, and take a whole one out of the state.
+
+    With `timed`, record the time in the same write: of a whole tidy, or of one that was cut. The
+    caller holds the lock since it read the round.
+    """
+    old = _state(memory)
+    data = {key: value for key, value in old.items() if key != ROUND}
+    if not turn.whole:
+        data[ROUND] = {"start": turn.start, "seen": sorted(turn.seen)}
+    if timed:
+        data["last_tidy_at" if turn.whole else "tidy_cut_at"] = stamp(now())
+    if data != old:
+        _save(memory, data)
 
 
 def open_undos(memory: Memory) -> list[dict]:
@@ -500,14 +511,6 @@ def _age_days(data: dict, memory: Memory) -> float | None:
     if not path.exists():
         return None
     return (now().timestamp() - path.stat().st_mtime) / 86400
-
-
-def mark_tidied(memory: Memory) -> None:
-    """Record the time. Only a round that looked at each note counts as a whole tidy."""
-    with locked(memory.dir / LOCK_NAME, root=memory.dir):
-        data = _state(memory)
-        data["tidy_cut_at" if ROUND in data else "last_tidy_at"] = stamp(now())
-        _save(memory, data)
 
 
 def run_auto(memory: Memory, dry_run: bool) -> int:
