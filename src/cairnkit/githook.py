@@ -30,7 +30,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from cairnkit import markers, plainfile
+from cairnkit import deadline, markers, plainfile
 from cairnkit.paths import LINK_NAME, PATH_FILE, Project, run_git
 from cairnkit.selection import clean_path
 from cairnkit.store import changing
@@ -170,15 +170,18 @@ class HookState(NamedTuple):
 def git_folder(project: Project) -> Path | None:
     """The folder that git reads hooks from. core.hooksPath can put it in the repo.
 
-    The project keeps the answer. A command needs the folder at many steps, and a git that stops
-    answering must not take it away between two of them."""
-    found = project.hook_folders.get(project.root)
-    if found is None:
-        out = run_git(project.root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-        if not out:
-            return None
-        found = project.hook_folders[project.root] = Path(out)
-    return found
+    The project keeps the answer, and also that git gave none in time. A command needs the folder
+    at many steps, and each step must see the same. After a cut each step counts as cut too."""
+    kept = project.hook_folders
+    if project.root in kept:
+        if kept[project.root] is None:
+            deadline.note_git_cut()
+        return kept[project.root]
+    cuts = deadline.git_cuts()
+    out = run_git(project.root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    if out or deadline.git_cuts() != cuts:
+        kept[project.root] = Path(out) if out else None
+    return Path(out) if out else None
 
 
 def _private_dir(project: Project) -> Path | None:

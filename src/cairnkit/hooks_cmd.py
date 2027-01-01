@@ -13,6 +13,7 @@ from pathlib import Path
 from cairnkit import (
     adapters,
     branchgate,
+    deadline,
     githook,
     instructions,
     markers,
@@ -318,7 +319,7 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
     left out of `memory hooks install --agent NAME` does not come back. On the quiet path
     this reads a few small files and looks on PATH, and it runs no program.
     """
-    since = refresh.cuts()
+    before = deadline.command_cuts()  # an earlier step of the session start can be cut too
     try:
         memdir, _ = resolve_memory_dir(project, flag)
         if not (memdir / "facts").is_dir():
@@ -342,7 +343,7 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
             # A file to fix stays out of the record, so the next look tries it again.
             with contextlib.suppress(adapters.BadConfig):
                 connect(project, name, targets, False)
-                if refresh.cut_since(project, since):
+                if project.discovery_cut or deadline.command_cuts() != before:
                     return  # git did not say whether it tracks the file, so the next look asks
                 _remember_seen(memdir, [name], [name + FILE_TOLD])
     except Exception:
@@ -430,6 +431,25 @@ def _grok_record(
     return ([], []) if agent == "cursor" else ([GROK_PASSED], [])
 
 
+def _remember_apps(
+    project: Project,
+    memdir: Path,
+    agent: str,
+    names: list[str],
+    targets: list[Path],
+    undone: Collection[str],
+) -> None:
+    """Record the apps that this install settled. An app in `undone` stays out, so the next look
+    tries it again. An app that the person left out is in the record, whatever git answered."""
+    settled = [n for n in [*names, *to_connect(project)] if n not in undone and n != "grok"]
+    about_grok, drop = (
+        ([], [])
+        if "grok" in undone
+        else _grok_record(project, agent, names, targets, _seen(memdir) or [])
+    )
+    _remember_seen(memdir, [*settled, *about_grok], drop)
+
+
 def run_install(
     project: Project,
     agent: str,
@@ -440,8 +460,9 @@ def run_install(
     quiet: bool = False,
     this_checkout: bool = False,
     initializing: bool = False,
+    last: bool = True,
 ) -> int:
-    since = refresh.cuts()
+    """Without `last`, another step of the command writes files too, and it records the build."""
     if inside_git_folder(Path.cwd()):
         print(GIT_FOLDER_REFUSAL.format(cwd=Path.cwd()), file=sys.stderr)
         return 1
@@ -449,13 +470,21 @@ def run_install(
     guard, tool_added, remove_guard = _plan_guard(project, flag, guard, git_hook)
     hooks = ["pre-commit", "post-checkout", "pre-push", "post-merge"] if git_hook else []
     hooks += ["commit-msg"] if guard == "local" or remove_guard else []
+    memdir, _ = resolve_memory_dir(project, flag)
+    # `migrate` ran the install, and its own command is over.
+    again = "`memory hooks install`" if this_checkout else "this command"
+    if project.is_git and hooks and not githook.git_folder(project) and refresh.was_cut(project):
+        # Nobody can tell which hook files are there, or whether one is damaged.
+        if not dry_run and (memdir / "facts").is_dir():
+            _remember_apps(project, memdir, agent, names, project.checkouts, set(names))
+        print(refresh.NOT_DONE.format(again))
+        return 1
     broken = githook.broken_paths(project, hooks)
     if broken:
         for path in broken:
             print(markers.broken_message(path, "memory hooks install"))
         return 1
     steps: list[str] = []
-    memdir, _ = resolve_memory_dir(project, flag)
     # Link every checkout that can be linked before writing agent config into it.
     if not dry_run:
         steps += ensure_all_linked(project, flag)
@@ -523,15 +552,9 @@ def run_install(
         missing.append("grok")
         steps.append(GROK_SKIP)
     names = [name for name in names if name not in bad]
-    if has_memory and not dry_run and not refresh.cut_since(project, since):
-        # A file to fix stays out of the record, so the next look tries it again.
-        remember = [n for n in [*names, *to_connect(project)] if n not in bad and n != "grok"]
-        about_grok, drop = (
-            ([], [])
-            if "grok" in bad
-            else _grok_record(project, agent, names, targets, _seen(memdir) or [])
-        )
-        _remember_seen(memdir, [*remember, *about_grok], drop)
+    if has_memory and not dry_run:
+        undone = bad | set(names) if refresh.was_cut(project) else bad
+        _remember_apps(project, memdir, agent, names, targets, undone)
     if project.is_git and git_hook:
         steps += githook.install(project, "pre-commit", githook.pre_commit_body(), dry_run)
         steps += githook.install(project, "post-checkout", githook.post_checkout_body(), dry_run)
@@ -546,7 +569,7 @@ def run_install(
     steps += _sync_rules(project, flag, dry_run)
     if dry_run:
         print("Dry run: nothing will change.")
-    done = refresh.record(project, flag, since, write=not dry_run)
+    done = refresh.record(project, flag, build=last and not dry_run)
     code = 1 if bad and agent != "auto" else 0
     names = [name for name in names if name not in missing]
     shown = [
@@ -562,8 +585,7 @@ def run_install(
     for step in steps:
         plain = step.startswith(("skip", "note"))
         print(("would " if dry_run and not plain else "") + clean_path(step))
-    if not done:  # `migrate` ran the install, and its own command is over
-        again = "`memory hooks install`" if this_checkout else "this command"
+    if not done:
         print(refresh.NOT_DONE.format(again))
         return 1
     if initializing and names == ["generic"]:

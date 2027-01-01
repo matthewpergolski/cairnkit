@@ -364,13 +364,19 @@ def _tracked_link(project, rel: str) -> str | None:
     return None
 
 
-def write_instructions(project, mode: str, file: str | None, dry_run: bool) -> int:
-    """Write the block to an untracked local file. Never write a tracked rules file."""
+def write_instructions(
+    project, mode: str, file: str | None, dry_run: bool, hooks_done: bool = False
+) -> int:
+    """Write the block to an untracked local file. Never write a tracked rules file.
+
+    With `hooks_done`, this command installed the hooks before, and the build goes on record here
+    for them too, also when the rules are refused."""
     from cairnkit import refresh
 
-    since, written = refresh.cuts(), []
+    written: list[str] = []
     code = _write_instructions(project, mode, file, dry_run, written)
-    if refresh.record(project, None, since, written, write=code == 0 and not dry_run):
+    build = not dry_run and (code == 0 or hooks_done)
+    if refresh.record(project, None, [] if dry_run else written, build=build):
         return code
     print(refresh.NOT_DONE.format("this command"))
     return 1

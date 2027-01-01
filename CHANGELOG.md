@@ -17,12 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - If worktree discovery, hook checks or the build lookup time out, `memory init --refresh` keeps the previous build on record.
 - After a build change, `memory load` checks the shared Git hooks and the current checkout's agent hooks and rules.
   `memory check` and `memory status` report an incomplete search or comparison across worktrees.
-- `memory hooks install` and `memory instructions --write-instructions` no longer record the new build when Git does not answer in time.
+- `memory hooks install`, `memory instructions --write-instructions`, `memory init` and `memory migrate` no longer record the new build when Git does not answer in time.
   They exit with code 1 and ask for another run. Before, a warning about old files could be lost for good.
+- `memory hooks install` changes no hook when Git does not say where the Git hooks are. Before, it could end in a Python error on a damaged hook file.
 - A lookup of the running build that hangs costs its 3 seconds once in a command. Before, `memory status` could wait for it five times.
 - `memory init --refresh`, `memory check` and `memory status` no longer end in a Python error when Git stops answering while they read the Git hooks.
 - When Git does not answer while a session start connects a new agent app, the next session start tries again. Before, the app stayed unconnected.
-- `memory update` from a local folder no longer says "up to date" when Git gives no answer about that folder. It stops with an error.
+- `memory update` from a local folder no longer takes a Git timeout for an answer, such as "up to date". It stops with an error.
+  `memory status` no longer says "No update found" when its check for an update did not finish.
 - Sessions start faster in a project with many worktrees and notes on open branches.
   The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
   The first starts after an update still take as long as before. In a shallow clone each start does.

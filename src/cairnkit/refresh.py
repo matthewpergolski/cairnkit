@@ -30,7 +30,7 @@ from cairnkit import (
 )
 from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
-from cairnkit.deadline import git_cuts
+from cairnkit.deadline import build_cuts, command_cuts, git_cuts
 from cairnkit.ignore import NO_ANSWER, exclude, tracked_where_it_is
 from cairnkit.paths import Project, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
@@ -101,54 +101,48 @@ def read_stamp(memdir: Path) -> dict:
 NOT_DONE = "This is not done. Run {} again when git answers."
 
 
-def cuts() -> tuple[int, int]:
-    """How many calls got no answer so far: git in the project, and lookups of the running build."""
-    return git_cuts(), install_source.build_cuts
-
-
-def cut_since(project: Project, since: tuple[int, int]) -> bool:
-    """True when a step after `since`, or the search for the worktrees, got no answer from git.
-    The step can then have left out a file. A plain folder needs no git."""
-    git, build = cuts()
-    return bool(project.discovery_cut or (project.is_git and git != since[0]) or build != since[1])
+def was_cut(project: Project) -> bool:
+    """True when git gave no answer in this command, so a step can have left out a file. A plain
+    folder needs no git."""
+    git, build = command_cuts()
+    return bool(project.discovery_cut or (project.is_git and git) or build)
 
 
 def record(
-    project: Project,
-    flag: str | None,
-    since: tuple[int, int] | None = None,
-    blocks: Collection[str] = (),
-    write: bool = True,
+    project: Project, flag: str | None, blocks: Collection[str] = (), *, build: bool = True
 ) -> bool:
     """Record this build as the one that wrote the repo files, and `blocks` as files with a rules
-    block. Never raises.
+    block. Call it once, at the end of a command. Never raises.
 
-    It returns False and records nothing when git gave no answer since `since`, the `cuts()` at
-    the start of the work. A file can be old then, and only the old record makes a later load
-    warn about it. With `write=False` it only says whether git answered.
+    It returns False when git gave no answer in this command. Then a file can be old, and only
+    the old build on record makes a later load warn about it, so that stays. `blocks` are noted
+    also then, because nothing else finds a file that the person chose. With `build=False` it
+    records no build.
     """
-    since = since or cuts()
     memdir = commit = None
-    if write:
-        with contextlib.suppress(Exception):
-            memdir, commit = _memdir(project, flag), build_commit()
-    if cut_since(project, since):
-        return False
+    with contextlib.suppress(Exception):
+        memdir = _memdir(project, flag)
+        commit = build_commit() if build else None
+    answered = not was_cut(project)
     if memdir is not None:
-        _write_stamp(memdir, commit, blocks)
-    return True
+        _write_stamp(memdir, commit, blocks, build and answered)
+    return answered
 
 
-def _write_stamp(memdir: Path, commit: str | None, files: Collection[str]) -> None:
+def _write_stamp(memdir: Path, commit: str | None, files: Collection[str], build: bool) -> None:
+    """With `build=False`, add only the files and keep the build that is on record."""
     with contextlib.suppress(Exception):
         old = read_stamp(memdir)
-        blocks = {*(old.get("blocks") or []), *files}
-        same = old.get("version") == tool_version() and old.get("commit") == commit
-        if same and old.get("blocks") == sorted(blocks):
-            return  # nothing new: a second run changes nothing
-        data = {"version": tool_version(), "at": stamp(now()), "blocks": sorted(blocks)}
+        blocks = sorted({*(old.get("blocks") or []), *files})
+        data = {"version": tool_version(), "at": stamp(now()), "blocks": blocks}
         if commit:
             data["commit"] = commit
+        if not build:
+            if not files:
+                return
+            data = {**old, "blocks": blocks}
+        if {**data, "at": None} == {**old, "at": None}:
+            return  # nothing new: a second run changes nothing
         path = plainfile.inside(memdir, memdir / STAMP)
         plainfile.write_text(path, json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
@@ -355,9 +349,9 @@ def repo_line(
         if version:
             current = not is_behind(version, tool_version()) and not stale_hook
             if compare and current and version == tool_version() and recorded:
-                before = install_source.build_cuts
+                before = build_cuts()
                 running = build_commit()
-                if install_source.build_cuts != before:
+                if build_cuts() != before:
                     return INCOMPLETE if compare is True else None
             if current and not (running and recorded != running):
                 return None
@@ -528,7 +522,6 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
     if project.discovery_cut:
         print(RETRY_REFRESH)
         return 1
-    since = cuts()
     memdir = _memdir(project, flag)
     if memdir is None:
         print("error: there is no memory here. Run `memory init` first.", file=sys.stderr)
@@ -549,8 +542,8 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(own)
     for path in broken:
         print(markers.broken_message(path, COMMAND))
-    write = not (dry_run or broken)
-    if _unanswered(steps) or not record(project, flag, since, write=write):
+    build = not (dry_run or broken or _unanswered(steps))
+    if not record(project, flag, build=build) or _unanswered(steps):
         print(RETRY_REFRESH)
         return 1
     if broken:
