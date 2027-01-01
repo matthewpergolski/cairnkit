@@ -914,12 +914,12 @@ def refresh(source: Source, version: str, commit: str | None, timeout: float) ->
     except SourceError:
         found = None
     if found is None or (source.kind == "folder" and found.version is None):
-        return _save_failed(source, version, commit)
+        return save_failed(source, version, commit)
     save_check(source, version, commit, found, newer)
     return _cached(source, version, commit)[0]
 
 
-def _save_failed(source: Source, version: str, commit: str | None) -> dict:
+def save_failed(source: Source, version: str, commit: str | None) -> dict:
     """A check with no answer yet. It keeps nothing of an older answer, which can be out of date."""
     record = {"checked": stamp(now()), "source": source.shown, "failed": True}
     record |= {"installed": [version, commit], "newer": False}
@@ -938,18 +938,19 @@ def update_line(background: bool = True) -> str | None:
         if not fresh:
             if source.kind == "git" and background:
                 # Mark the check as started, so the next sessions do not start it again.
-                data = _save_failed(source, version, commit)
+                data = save_failed(source, version, commit)
                 spawn_check()
             else:
                 data = refresh(source, version, commit, 1.0 if source.kind == "folder" else 3.0)
+        if data.get("failed"):
+            late = (
+                "The last check for an update did not finish. `memory update --check` asks again."
+            )
+            return None if background else late
         if data.get("newer"):
             return (
                 f"memory: a newer memory is at {source.shown} ({data['from']} -> {data['to']}). "
                 "Tell the owner. `memory update` installs it."
-            )
-        if data.get("failed") and not background:
-            return (
-                "The last check for an update did not finish. `memory update --check` asks again."
             )
     except Exception:
         return None
@@ -994,7 +995,7 @@ def pending_change_lines() -> list[str]:
         if source is None or source.editable:
             return []
         data, _ = _cached(source, current_version(), commit)
-        if not data.get("newer"):
+        if data.get("failed") or not data.get("newer"):
             return []
         found = data.get("found_commit")
         if not isinstance(found, str):

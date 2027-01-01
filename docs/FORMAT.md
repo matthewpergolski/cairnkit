@@ -999,7 +999,8 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
 
 - `update-check.json`: the last update check (`checked`, `source`,
   `installed`, `newer`, `from`, `to`, and `failed` after a failure). It is
-  fresh for one day, or one hour after a failure. In `source`, the user name
+  fresh for one day, or one hour after a failure. With `failed`, `newer` does not
+  count. In `source`, the user name
   and password of a URL are replaced by `***`.
 - `update-notice.json`: the last update notice that a load showed. It holds
   the notice to once per version pair. It holds no user name or password.

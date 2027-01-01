@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When Git does not answer while a session start connects a new agent app, the next session start tries again. Before, the app stayed unconnected.
 - `memory update` from a local folder no longer takes a Git timeout for an answer, such as "up to date". It stops with an error.
   `memory status` no longer says "No update found" when its check for an update did not finish.
-- After a check for an update failed, a load and `memory status` no longer show the update that an older check found.
+- After a check for an update failed, in the background or with `memory update --check`, a load and `memory status` no longer show the update that an older check found.
 - Sessions start faster in a project with many worktrees and notes on open branches.
   The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
   The first starts after an update still take as long as before. In a shallow clone each start does.
