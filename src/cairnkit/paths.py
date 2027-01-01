@@ -50,6 +50,8 @@ class Project:
     home: Path | None = None
     bare: bool = False
     discovery_cut: Literal["root", "worktrees"] | None = None
+    # A git call of the discovery was cut or failed, so a checkout can be missing in `checkouts`.
+    unlisted: bool = False
     # What `githook.git_folder` heard from git in each checkout. None: no answer in time.
     hook_folders: dict[Path, Path | None] = field(default_factory=dict, compare=False, repr=False)
 
@@ -160,6 +162,11 @@ def run_git(
 
     With `counts=False`, a call whose answer can wait gets no answer quietly: its timeout does not
     mark git as stuck, and the caller's load does not say that it is partial.
+
+    `deadline.git_unsure` counts a call with no answer, and one that ended with an error. Exit 1
+    is the "no" of git, and USAGE says that this git does not know an option, which stays so. Any
+    other code is an error, but not in a folder with no repo. So a question whose "no" has another
+    code is asked in a form that exits with 1.
     """
     room = deadline.left()
     if room <= 0 or deadline.git_stuck():
@@ -191,22 +198,36 @@ def run_git(
         if counts:
             deadline.note_git_cut()
         return None
-    if result.returncode not in (0, 1, USAGE):
+    if counts and result.returncode not in (0, 1, USAGE) and _repo_above(cwd):
         deadline.note_git_failure()
     if result.returncode != 0:
         return None
     return result.stdout.strip()
 
 
-# Git exits with 1 for "no", and with this when it does not know an option, which stays so.
 USAGE = 129
 
 
-def git_missing(command: str) -> str | None:
+def git_missing(command: str = "") -> str | None:
     """What to say when the git program is not there. Then another run alone changes nothing."""
     if shutil.which("git"):
         return None
-    return f"Git is not on PATH, and this repo needs it. Install Git, then run {command} again."
+    again = f", then run {command} again" if command else ""
+    return f"Git is not on PATH, and this repo needs it. Install Git{again}."
+
+
+def no_answer() -> str:
+    """Why git said nothing, as a part of a sentence."""
+    return "git did not answer" if shutil.which("git") else "Git is not on PATH"
+
+
+def not_sure(command: str, effect: str) -> str:
+    """What a command says when `deadline.git_unsure` moved, and what that means for its output."""
+    why = git_missing(command) or (
+        f"Git gave no sure answer. Run {command} again. "
+        "If it says so each time, `git fsck` can show why."
+    )
+    return f"{why} {effect}"
 
 
 def git_names(listed: str | None) -> list[str]:
@@ -215,21 +236,25 @@ def git_names(listed: str | None) -> list[str]:
 
 
 def find_project(cwd: Path | None = None) -> Project:
-    cuts = deadline.git_cuts()
+    cuts, unsure = deadline.git_cuts(), deadline.git_unsure()
     project = _discover(Path(cwd or Path.cwd()).absolute(), cuts)
     if project.is_git and deadline.git_cuts() != cuts and not project.discovery_cut:
         project.discovery_cut = "root"
+    if project.is_git:
+        project.unlisted = deadline.git_unsure() != unsure
     return project
 
 
 def _discover(cwd: Path, cuts: int) -> Project:
     top = run_git(cwd, "rev-parse", "--show-toplevel")
     if top is None:
-        found = _repo_above(cwd) if deadline.git_cuts() > cuts else None
-        if found:
+        found = _repo_above(cwd)
+        if found and deadline.git_cuts() > cuts:
             return _project_from_files(*found)
         root = plain_root(cwd)
-        return Project(root=root, main_root=root, checkouts=[root])
+        # A bare repo and a git folder have no work tree to name, and that is an answer.
+        failed = found and run_git(cwd, "rev-parse", "--is-inside-work-tree") != "false"
+        return Project(root=root, main_root=root, checkouts=[root], unlisted=bool(failed))
     root = Path(top)
     shared = run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     first, bare, listed = _read_worktrees(root)
@@ -241,7 +266,7 @@ def _discover(cwd: Path, cuts: int) -> Project:
                 project.discovery_cut = "worktrees"
             return project
     if not shared:
-        return Project(root=root, main_root=root, checkouts=[root])
+        return Project(root=root, main_root=root, checkouts=[root], unlisted=True)
     common = Path(shared)
     home = first or root
     if home == common and not bare:
@@ -1278,7 +1303,8 @@ def default_branch(root: Path) -> str | None:
     return None
 
 
-OPEN, DONE, UNKNOWN = "open", "done", "unknown"
+# UNSURE has a space, so that no branch has this name.
+OPEN, DONE, UNKNOWN, UNSURE = "open", "done", "unknown", "not sure"
 # Work can land here first. A branch that merges only into another branch has not landed.
 INTEGRATION_BRANCHES = ("dev", "develop")
 _SAME_CHANGE_CHECKS = 30
@@ -1303,7 +1329,7 @@ def shared_branches() -> Iterator[None]:
 def branch_reader(root: Path):
     readers = _readers.get()
     # A cut during optional session work must not supply an incomplete answer to the load.
-    key = root, deadline.git_cuts()
+    key = root, deadline.git_unsure()
     if readers is None:
         return _branch_reader(root)
     if key not in readers:
@@ -1312,7 +1338,7 @@ def branch_reader(root: Path):
 
 
 def _branch_reader(root: Path):
-    """Return a cached function: (branch, recorded tip) to OPEN, DONE or UNKNOWN.
+    """Return a cached function: (branch, recorded tip) to OPEN, DONE, UNKNOWN or UNSURE.
 
     A false end is worse than a stale note, so each read needs evidence.
 
@@ -1325,15 +1351,29 @@ def _branch_reader(root: Path):
     Unknown: a branch in no ref with no such record. It can be a typo, a branch that comes later,
     a branch that is not fetched, a branch in another clone, or a branch deleted with work that
     did not land. A renamed branch reads as its new name.
+    Unsure: git gave no sure answer to a question behind this one, so the caller must not guess. An
+    unsure main line makes each branch unsure. Else another branch still gets its own answer.
     """
-    base = functools.cache(lambda: default_branch(root))
 
-    @functools.cache
+    def sure(ask):
+        @functools.cache
+        def asked(*args):
+            before = deadline.git_unsure()
+            answer = ask(*args)
+            return answer if deadline.git_unsure() == before else UNSURE
+
+        return asked
+
+    base = sure(lambda: default_branch(root))
+
+    @sure
     def current(branch: str) -> str:
         default = base()
+        if default == UNSURE:
+            return UNSURE
         return _read_branch(root, branch, default) if default and branch != default else OPEN
 
-    @functools.cache
+    @sure
     def read(branch: str, tip: str | None = None) -> str:
         status = current(branch)
         if status == UNKNOWN and tip and _recorded_landed(root, tip, _bases(root, branch, base())):
@@ -1343,9 +1383,10 @@ def _branch_reader(root: Path):
     return read
 
 
-def merged_checker(root: Path):
-    """Return a cached function: is the work of this branch done?"""
-    read = branch_reader(root)
+def merged_checker(root: Path, read=None):
+    """Return a cached function: is the work of this branch surely done? `read` is the
+    `branch_reader` of a caller that also asks which answers are UNSURE."""
+    read = read or branch_reader(root)
 
     def is_merged(branch: str, tip: str | None = None) -> bool:
         return read(branch, tip) == DONE
@@ -1465,12 +1506,12 @@ def _taken(root: Path, tip: str, base: str) -> str:
     """
     if not_landed.known(tip, base):
         return NOT_THERE
-    before = deadline.git_cuts(), deadline.git_failures()
+    before = deadline.git_unsure()
     if _in_base(root, tip, base):
         return IN_BASE
     if _squashed(root, tip, base):
         return SQUASHED
-    if (deadline.git_cuts(), deadline.git_failures()) == before:
+    if deadline.git_unsure() == before:
         not_landed.keep(tip, base)
     return NOT_THERE
 
@@ -1499,7 +1540,8 @@ def _recorded_landed(root: Path, recorded: str | None, bases: list[str]) -> bool
 
 def _commit_here(root: Path, commit: str | None) -> bool:
     """True when this clone has the commit. Another clone's unpushed tip is not here."""
-    return bool(commit) and run_git(root, "cat-file", "-e", f"{commit}^{{commit}}") is not None
+    ask = ("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    return bool(commit) and run_git(root, *ask) is not None
 
 
 def _in_base(root: Path, commit: str, base: str) -> bool:
@@ -1549,7 +1591,8 @@ def _squashed(root: Path, tip: str, base: str) -> bool:
     theirs = run_git(root, "log", stamp, f"{fork}..{base}")
     if ours is None or theirs is None or set(ours.splitlines()) & set(theirs.splitlines()):
         return False
-    merged = run_git(root, "merge-tree", "--write-tree", base, tip)
+    # With four arguments a git before 2.38 prints its usage. With three it ends with an error.
+    merged = run_git(root, "merge-tree", "--write-tree", "--no-messages", base, tip)
     if merged and merged.splitlines()[0] == run_git(root, "rev-parse", f"{base}^{{tree}}"):
         return True
     return _same_change(root, fork, tip, base)

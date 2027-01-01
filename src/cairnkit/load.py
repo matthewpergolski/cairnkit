@@ -36,6 +36,7 @@ from cairnkit.paths import (
     current_branch,
     default_branch,
     earlier_names,
+    git_missing,
     git_names,
     load_owner_line,
     merged_checker,
@@ -298,13 +299,15 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     cut = memory.project.is_git and deadline.git_cuts() > cuts
     held = len(other_short) if cut and not branch else 0
     if cut:
-        timed_out = deadline.left() <= 0
-        why = "the load reached its time limit" if timed_out else "git did not answer"
-        retry = "" if timed_out else " Run `memory load` again when git answers."
+        why, retry = "git did not answer.", " Run `memory load` again when git answers."
+        if missing := git_missing("`memory load`"):
+            why, retry = missing, ""
+        elif deadline.left() <= 0:
+            why, retry = "the load reached its time limit.", ""
         unread = "the branch, the changed files" if not branch else "the changed files"
         out.insert(
             1,
-            f"warning: this load is partial: {why}. Checks may be incomplete for {unread}, "
+            f"warning: this load is partial: {why} Checks may be incomplete for {unread}, "
             f"which branches merged and work in other checkouts. {held} fact(s) held back.{retry}",
         )
     hidden = len(bare) + held + len(held_rules)

@@ -32,17 +32,18 @@ import os
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from cairnkit import deadline, not_landed, plainfile
+from cairnkit import not_landed, plainfile
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.hygiene import source_paths
 from cairnkit.memory import Memory
 from cairnkit.paths import (
     UNKNOWN,
+    UNSURE,
     branch_reader,
     branch_tip,
     branch_tips,
-    git_missing,
     merged_checker,
+    not_sure,
 )
 from cairnkit.schema import validate_record
 from cairnkit.selection import clean, clean_path, person_said
@@ -127,24 +128,20 @@ def _file_gone(memory: Memory, state: dict) -> str | None:
 class Round:
     """One pass over the notes. It takes several runs when the time for git is short.
 
-    Each run makes one at its start, so that `cuts` counts from there. `_resume` then adds what
-    the last run left open.
+    `_resume` adds what the last run left open.
     """
 
     start: str = ""  # the next run starts at this note
     seen: set[str] = field(default_factory=set)  # the notes whose branch was checked
     whole: bool = False  # each note was checked, in this run or in an earlier one
     skipped: int = 0  # the notes that this run could not check
-    cuts: int = field(default_factory=deadline.git_cuts)  # git calls with no answer before this run
 
 
 def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
     """The clear cases. Each check of a branch can use up the time, so a cut run moves `turn` to
     the place where the next one starts. `turn.whole` says whether the round came to its end.
 
-    After a git call that got no answer, the run ends no note for its branch. That call can have
-    named the main line, and a guess then counts for each later note. A date still ends a note.
-    The run still asks git about the other branches.
+    When git gives no sure answer about a branch, no note ends for it. A date still ends a note.
 
     Equal notes stand together in the walk. A run settles them only when it checked all of them.
     When git did not list the checkouts, a file that is not here can be in another one. Then no
@@ -152,11 +149,8 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
     """
     turn = turn or Round()
     moment = now()
-    read = merged_checker(memory.project.root)
-
-    def is_merged(branch: str, tip: str | None = None) -> bool:
-        return read(branch, tip) and deadline.git_cuts() == turn.cuts
-
+    read = branch_reader(memory.project.root)
+    is_merged = merged_checker(memory.project.root, read)
     candidates = [
         s
         for s in sorted(memory.states.values(), key=lambda s: s["id"])
@@ -171,7 +165,7 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
 
     found: list[Retirement] = []
     taken: set[str] = set()
-    unsure: list[str] = []  # git gave no answer about the branch
+    unsure: list[str] = []  # git gave no sure answer about the branch
     hidden: list[str] = []  # the file can be in a checkout that git did not list
     with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir):
         # False sorts first, so the notes before the start come last.
@@ -184,13 +178,13 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
             if computed == "expired":
                 found.append(Retirement(state["id"], "ended", "expired", why or "Ended.", text))
                 taken.add(state["id"])
-            elif gone and memory.project.discovery_cut:
+            elif gone and memory.project.unlisted:
                 hidden.append(state["id"])
             elif gone:
                 reason = f"Source {gone} is in no checkout."
                 found.append(Retirement(state["id"], "file-gone", "expired", reason, text))
                 taken.add(state["id"])
-            if computed != "expired" and _end_branch(state) and deadline.git_cuts() != turn.cuts:
+            if computed != "expired" and end_unsure(state, read):
                 unsure.append(state["id"])
 
     asked = {state["id"] for state in candidates if _end_branch(state)}
@@ -245,6 +239,12 @@ def _end_branch(state: dict) -> str | None:
     if state.get("status") != "active" or state.get("scope") != "short":
         return None
     return state.get("until_branch_merged")
+
+
+def end_unsure(state: dict, read) -> bool:
+    """True when git gave no sure answer about the end branch, so the note stays for now."""
+    branch = _end_branch(state)
+    return bool(branch) and read(branch, state.get("branch_tip")) == UNSURE
 
 
 def record_branch_tips(memory: Memory) -> None:
@@ -543,13 +543,7 @@ def run_auto(memory: Memory, dry_run: bool) -> int:
     found = retire(memory, dry_run, turn=turn)
     print_unknown(memory)
     if turn.skipped:
-        missing = git_missing("this command")
-        print(
-            f"{missing} {turn.skipped} note(s) were not checked."
-            if missing
-            else f"Git did not answer in time, so {turn.skipped} note(s) were not checked. "
-            "The next run checks the rest."
-        )
+        print(not_sure("this command", f"{turn.skipped} note(s) were not checked."))
     if not found:
         print("Nothing to retire.")
         return 0

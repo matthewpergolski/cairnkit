@@ -170,14 +170,16 @@ def _wants(memory: Memory) -> list[_Want]:
     return kept
 
 
-def _landing_refs(root) -> list[str]:
-    """`<commit> <ref>` for each ref where work lands, one ref for each commit."""
+def _landing_refs(root, counts: bool = False) -> list[str]:
+    """`<commit> <ref>` for each ref where work lands, one ref for each commit. Empty also when
+    git gave no sure answer about the main line."""
+    before = deadline.git_unsure()
     base = default_branch(root)
-    if not base:
+    if not base or deadline.git_unsure() != before:
         return []
     names = sorted({base, *INTEGRATION_BRANCHES})
     wanted = [f"refs/heads/{n}" for n in names] + [f"refs/remotes/origin/{n}" for n in names]
-    out = run_git(root, "for-each-ref", "--format=%(objectname) %(refname)", *wanted, counts=False)
+    out = run_git(root, "for-each-ref", "--format=%(objectname) %(refname)", *wanted, counts=counts)
     by_commit = dict(line.split(" ", 1) for line in (out or "").splitlines() if " " in line)
     return sorted(f"{commit} {ref}" for commit, ref in by_commit.items())
 
@@ -206,7 +208,7 @@ def held_on_landing(root, paths: list[str]) -> set[str] | None:
 
 
 def _newest(
-    root, refs: list[str], paths: set[str], since: str, timeout: float
+    root, refs: list[str], paths: set[str], since: str, timeout: float, counts: bool
 ) -> dict[str, tuple] | None:
     """For each path, the newest commit after `since` that changed it: (time, Landed).
 
@@ -230,7 +232,7 @@ def _newest(
         *[line.split(" ", 1)[1] for line in refs],
         "--",
         timeout=timeout,
-        counts=False,
+        counts=counts,
     )
     if out is None:
         return None
@@ -296,11 +298,11 @@ def _write_cache(memory: Memory, tips: list[str], facts: dict) -> None:
             raise
 
 
-def _ask_git(root, refs: list[str], wants: list[_Want], timeout: float) -> dict:
+def _ask_git(root, refs: list[str], wants: list[_Want], timeout: float, counts: bool) -> dict:
     """The cache entry of each fact. When git does not answer, each is UNKNOWN."""
     oldest = min((want.since for want in wants), key=parse_time)
     paths = {p for want in wants for p in want.paths}
-    newest = _newest(root, refs, paths, oldest, timeout)
+    newest = _newest(root, refs, paths, oldest, timeout, counts)
     if newest is None:
         return {want.key: UNKNOWN for want in wants}
     facts = {}
@@ -315,7 +317,7 @@ def find(memory: Memory, git: bool = True, patient: bool = False) -> dict[str, L
 
     With `git=False`, only the cache answers, and no git runs: the prompt and shell hooks read it
     so. `patient`, for a command that the agent runs, asks git again where a hook got no answer,
-    with more time. Never raises.
+    with more time, and `deadline.git_unsure` then counts a call with no sure answer. Never raises.
     """
     with contextlib.suppress(Exception):
         return _find(memory, git, patient)
@@ -330,10 +332,12 @@ def _find(memory: Memory, git: bool, patient: bool) -> dict[str, Landed]:
     timeout = TIDY_TIMEOUT if patient else GIT_TIMEOUT
     # A git that cannot get its whole time would read as UNKNOWN, and that answer is kept.
     if git and deadline.left() >= timeout and not deadline.git_stuck():
-        refs = _landing_refs(memory.project.root)
+        refs = _landing_refs(memory.project.root, counts=patient)
+        if patient and not refs:
+            return {}  # `memory tidy` proposes an end only on what git says now
         unknown = patient and any(facts.get(want.key) == UNKNOWN for want in wants)
         if refs and (tips != refs or unknown or any(want.key not in facts for want in wants)):
-            facts = _ask_git(memory.project.root, refs, wants, timeout)
+            facts = _ask_git(memory.project.root, refs, wants, timeout, patient)
             _write_cache(memory, refs, facts)
     return {
         want.id: Landed(*facts[want.key]) for want in wants if isinstance(facts.get(want.key), list)

@@ -13,11 +13,11 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from cairnkit import followups, landed, owner_evidence, pending_asks, plainfile
-from cairnkit.autotidy import SNIPPET, outranks, print_unknown
+from cairnkit import deadline, followups, landed, owner_evidence, pending_asks, plainfile
+from cairnkit.autotidy import SNIPPET, end_unsure, outranks, print_unknown
 from cairnkit.clock import now, stamp
 from cairnkit.memory import Memory
-from cairnkit.paths import merged_checker
+from cairnkit.paths import branch_reader, merged_checker, not_sure
 from cairnkit.schema import validate_record
 from cairnkit.selection import clean, clean_path, person_said
 from cairnkit.similar import repeat_key
@@ -183,11 +183,15 @@ def _listed(ids: list[str]) -> str:
     return ", ".join(ids[:NAMED]) + (f" and {len(ids) - NAMED} more" if len(ids) > NAMED else "")
 
 
-def build_proposals(memory: Memory, is_merged) -> list[Proposal]:
-    moment = now()
+def build_proposals(memory: Memory, read) -> list[Proposal]:
+    """The proposals. `read` is a `branch_reader`. A note whose branch is not sure can be over, so
+    it ends no other note, and it does not end itself."""
+    moment, is_merged = now(), merged_checker(memory.project.root, read)
     states = {k: v for k, v in memory.states.items() if v.get("status") != "purged"}
     status = {k: effective_status(v, moment, is_merged) for k, v in states.items()}
-    active = [s for s in states.values() if status[s["id"]][0] == "active"]
+    active = [
+        s for s in states.values() if status[s["id"]][0] == "active" and not end_unsure(s, read)
+    ]
     proposals = _duplicates(active)
 
     for state in states.values():
@@ -242,13 +246,16 @@ def write_report(memory: Memory, proposals: list[Proposal]) -> str:
 
 
 def run_tidy(memory: Memory, apply: list[str] | None) -> int:
-    is_merged = merged_checker(memory.project.root)
-    proposals = build_proposals(memory, is_merged)
+    before, read = deadline.git_unsure(), branch_reader(memory.project.root)
+    proposals = build_proposals(memory, read)
+    unsure = deadline.git_unsure() != before
     if not apply:
         report = write_report(memory, proposals)
         for p in proposals:
             print(f"- {p.id} [{p.kind}] {p.summary}")
         print(f"{len(proposals)} proposal(s). Report: {clean_path(report)}")
+        if unsure:
+            print(not_sure("`memory tidy`", "This list can miss a proposal."))
         print_unknown(memory)
         if proposals:
             print("To apply: `memory tidy --apply ID [ID ...]`.")
@@ -267,6 +274,8 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
     unknown = [pid for pid in apply if pid not in by_id]
     if unknown:
         print(f"error: not a current proposal: {', '.join(unknown)}. Run `memory tidy` again.")
+        if unsure:
+            print(not_sure("this command", "Nothing was applied."))
         return 1
     moment = stamp(now())
     records = []
@@ -309,5 +318,5 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
     if records:
         append_records(memory.writer_file(WRITER), records, root=memory.dir)
     print(f"applied {len(chosen)} proposal(s): {len(records)} change record(s)")
-    print_dependents(memory, records, is_merged)
+    print_dependents(memory, records, merged_checker(memory.project.root, read))
     return 0

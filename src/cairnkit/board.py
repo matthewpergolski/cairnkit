@@ -27,6 +27,7 @@ from cairnkit import cards, deadline, helpers, live, plainfile
 from cairnkit.cli import AGENTS
 from cairnkit.load import NOTE_LINES, note_lines
 from cairnkit.memory import Memory
+from cairnkit.paths import git_missing
 from cairnkit.secretscan import mask
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, clean_path, name
 
@@ -588,10 +589,10 @@ def board_text(memory: Memory, board: Board, rows: list[Row], show_all: bool, fi
             f"{board.damaged} file(s) in the board folder are no card. `memory check` names them.",
         ]
     if board.cut:
-        out += [
-            "",
-            "Git did not answer in time while it found the checkouts, so this board can miss work.",
-        ]
+        why = git_missing("`memory board`") or (
+            "Git did not answer in time while it found the checkouts."
+        )
+        out += ["", f"{why} This board can miss work."]
     if not board.cards_read:
         out += ["", CARDS_NOT_READ]
     if board.unread:

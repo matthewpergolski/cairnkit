@@ -80,9 +80,10 @@ def note_git_cut() -> None:
     _git_cuts += 1
 
 
-def git_failures() -> int:
-    """How many git calls of this process ended with an error, which is not the answer "no"."""
-    return _git_failures
+def git_unsure() -> int:
+    """How many git calls of this process gave no sure answer: the cuts, and the calls that ended
+    with an error (`paths.run_git`). No note ends, and none is left out, on such an answer."""
+    return _git_cuts + _git_failures
 
 
 def note_git_failure() -> None:

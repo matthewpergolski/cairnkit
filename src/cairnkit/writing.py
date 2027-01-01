@@ -16,13 +16,18 @@ from cairnkit.clock import now, parse_time, stamp
 from cairnkit.landed import one_work
 from cairnkit.memory import Memory
 from cairnkit.paths import (
+    DONE,
+    UNSURE,
     branch_exists,
+    branch_reader,
     branch_tip,
     branch_tips,
     current_branch,
     default_branch,
     disk_spelling,
+    git_missing,
     merged_checker,
+    no_answer,
     repo_path_problem,
     run_git,
     writer_name,
@@ -187,10 +192,8 @@ def _no_end_event(memory: Memory, fact: dict, cuts: int) -> str | None:
         return "this folder is not in git"
     branch = fact.get("until_branch_merged")
     if not branch:
-        no_answer = deadline.git_cuts() > cuts
-        return (
-            "git did not answer, so no branch is known" if no_answer else "this is a detached HEAD"
-        )
+        cut = deadline.git_cuts() > cuts
+        return f"{no_answer()}, so no branch is known" if cut else "this is a detached HEAD"
     base = default_branch(memory.project.root)
     if not base:
         return None if deadline.git_cuts() > cuts else "this repo has no default branch"
@@ -472,7 +475,7 @@ def add_fact(memory: Memory, args) -> str | None:
         named = "" if args.until_merged == "HEAD" else args.until_merged
         branch = named or current_branch(root)
         if not branch and not branch_note:
-            why = "git did not answer" if deadline.git_cuts() > cuts else "HEAD is detached"
+            why = no_answer() if deadline.git_cuts() > cuts else "HEAD is detached"
             raise Refused(f"--until-merged needs a branch name ({why})")
         _check_secrets(memory, names=(branch,))
         if branch:
@@ -480,14 +483,20 @@ def add_fact(memory: Memory, args) -> str | None:
             tip = branch_tip(branch_tips(root), branch)
             if tip:
                 ends["branch_tip"] = tip
-    is_merged = merged_checker(root)
+    read = branch_reader(root)
+    is_merged = merged_checker(root, read)
+
+    def maybe_over(branch: str, tip: str | None = None) -> bool:
+        return read(branch, tip) in (DONE, UNSURE)
+
     near = None if args.supersedes else _find_similar(memory, args, moment, is_merged)
     retired = _retired_match(memory, args, moment, is_merged)
     with write_lock(memory.dir):
         memory.reload()
         repeat = kept = None
         bare = False  # the owner typed a bare "replace ID", and the new words are the agent's
-        old = None if args.supersedes else _find_repeat(memory, args, moment, is_merged)
+        # A note that can be over must not stand in for the new one.
+        old = None if args.supersedes else _find_repeat(memory, args, moment, maybe_over)
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
             lifts = data_rule and owner_rule({"author": running_tool(), **mine})
@@ -623,9 +632,10 @@ def add_fact(memory: Memory, args) -> str | None:
         )
     why = _no_end_event(memory, fact, cuts)
     if memory.project.is_git and deadline.git_cuts() > cuts:
+        cut = git_missing() or "git did not answer in time."
         print(
-            f"note: git did not answer in time. This fact went to facts/{writer}.jsonl, and the "
-            "checks that need git were skipped."
+            f"note: {cut} This fact went to facts/{writer}.jsonl, and the checks that need git "
+            "were skipped."
         )
     if why:
         print(

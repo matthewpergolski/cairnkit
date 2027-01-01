@@ -21,13 +21,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cairnkit import plainfile
+from cairnkit.autotidy import end_unsure
 from cairnkit.clock import now
 from cairnkit.instruction_files import BLOCK_ENDS, FENCE_RE, home
 from cairnkit.instruction_files import items as instruction_items
 from cairnkit.load import NOTE_LINES, note_head
 from cairnkit.memory import Memory
 from cairnkit.native import _claude_store
-from cairnkit.paths import merged_checker, run_git
+from cairnkit.paths import branch_reader, merged_checker, not_sure, run_git
 from cairnkit.schema import MAX_TEXT, RULE_MAX_TEXT, STATUSES, file_problem
 from cairnkit.secretscan import find_secrets, holds_mask, mask
 from cairnkit.selection import DATA_LABEL, clean, clean_path, owner_rule
@@ -195,9 +196,13 @@ def _status_entries(memory: Memory) -> tuple[list[Entry], int]:
     return found, left
 
 
-def export_text(memory: Memory, include_ended: bool) -> str:
+def export_text(memory: Memory, include_ended: bool) -> tuple[str, str]:
+    """The export, and its line about the notes that git gave no sure answer for. Such a note is
+    in the export as active: a reader can pass over a line too many, but not see one that is gone.
+    """
     moment = now()
-    is_merged = merged_checker(memory.project.root)
+    read = branch_reader(memory.project.root)
+    is_merged = merged_checker(memory.project.root, read)
     rows: list[tuple[Entry, str]] = []  # (entry, learned_at): learned_at orders one day
     count = Counter()
     for state in memory.states.values():
@@ -205,6 +210,7 @@ def export_text(memory: Memory, include_ended: bool) -> str:
             continue
         status = effective_status(state, moment, is_merged)[0]
         count["active" if status == "active" else "ended"] += 1
+        count["unsure"] += status == "active" and end_unsure(state, read)
         if status == "active" or include_ended:
             day = str(state.get("happened_at") or "")[:10] or "unknown"
             text = _with_files(str(state.get("text", "")), state.get("files"))
@@ -240,11 +246,16 @@ def export_text(memory: Memory, include_ended: bool) -> str:
         missing.append(f"{_n(count['ended'], 'ended fact')} (`memory export --all` adds them)")
     if status_left:
         missing.append(f"{_n(status_left, 'more line')} of notes/status.md")
+    unsure = ""
+    if count["unsure"]:
+        kept = f"Shown as active, but can be over: {_n(count['unsure'], 'short-term note')}."
+        unsure = not_sure("`memory export`", kept)
+        out.append(unsure)
     if missing:
         out.append(f"This set is not complete: {what}. Left out: {'; '.join(missing)}.")
     else:
         out.append(f"This set is complete: {what}.")
-    return "\n".join(out) + "\n"
+    return "\n".join(out) + "\n", unsure
 
 
 def _refuse_tracked(path: Path) -> None:
@@ -261,7 +272,7 @@ def _refuse_tracked(path: Path) -> None:
 
 
 def run_export(memory: Memory, output: str | None, include_ended: bool, force: bool) -> int:
-    text = export_text(memory, include_ended)
+    text, unsure = export_text(memory, include_ended)
     if not output:
         sys.stdout.write(text)
         return 0
@@ -288,6 +299,8 @@ def run_export(memory: Memory, output: str | None, include_ended: bool, force: b
         raise Refused(f"cannot write {path}: {exc.strerror or exc}") from None
     print(f"wrote {clean_path(path)}")
     print(READER_NOTE)
+    if unsure:
+        print(unsure)
     return 0
 
 

@@ -467,6 +467,10 @@ A reader computes the status of a fact; it does not only read it:
   unknown: the fact stays
   active, and `memory tidy` names it. A fact from before `branch_tip` has none, so it
   stays until auto-tidy sees its branch, or until an agent ends it.
+- A branch is not sure when a Git call for it, or for the default branch, got no answer in time or
+  ended with an error. Then the fact stays active in each command, unless its `expires_at` is past.
+  An ordinary "no" of Git is a sure answer: a branch or a commit that is not there, no `origin`,
+  a repo with no commit, or a Git that does not know an option.
 
 A short-term fact loads when `until_branch_merged` is the current branch. With no
 such field, it loads when `writer` is the current writer.
@@ -725,12 +729,15 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   one day old. Its Git calls get about 4 seconds. A tidy that ran out of time goes on at each
   session start, and at a later stop about once in an hour. It starts at the note where the last
   run stopped. The tidy is whole when the branch of each note was checked, in one run or in
-  several. After a Git call that got no answer in time, a run, also of `memory tidy --auto`, ends
-  no more notes because of their branch, and they count as not checked. The run still asks Git
-  about the other branches. An end date still counts.
-  When Git did not list the checkouts in time, a run ends no note for a missing file.
+  several. A note whose branch is not sure (section 4) is not checked. The run still checks the
+  other branches. An end date still counts.
+  When Git gave no sure list of the checkouts, a run ends no note for a missing file.
   It is then not whole if it found such a note. A run settles a repeat only when it checked the
-  branch, and the missing file, of each note with the same text.
+  branch, and the missing file, of each note with the same text. All this also holds for
+  `memory tidy --auto`, which says how many notes it did not check. `memory tidy` proposes nothing
+  with such a note, and says that its list can miss a proposal. `memory tidy --apply` checks again.
+  It writes nothing when one of the named proposals is not proved now. `memory export` keeps such a
+  note as active, and says how many there are.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
