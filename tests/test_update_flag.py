@@ -241,6 +241,30 @@ def test_a_check_by_hand_that_failed_shows_no_old_update(
     assert "a newer memory" in status_output(capsys)
 
 
+def test_a_check_that_a_changed_folder_refused_shows_no_old_update(
+    repo,
+    machine,  # noqa: F811
+    monkeypatch,
+    capsys,
+):
+    assert main(["init"]) == 0
+    monkeypatch.setattr(install_source, "current_version", lambda: "0.2.0")
+    source = install_source.parse(str(machine.source))
+    install_source.write_record(source, "0" * 40, "0.2.0", None)
+    assert "a newer memory" in status_output(capsys)
+    with (machine.source / "pyproject.toml").open("a") as file:
+        file.write("# a change\n")
+    with monkeypatch.context() as patch:
+        asked = cut_git(patch, "merge-base")  # the history is not asked before the refusal
+        assert main(["update", "--check"]) == 1
+        assert not asked
+    assert "uncommitted changes" in capsys.readouterr().err
+    out = status_output(capsys)
+    assert "The last check for an update did not finish" in out
+    assert "a newer memory" not in out
+    assert "a newer memory" not in load_output(capsys)
+
+
 def test_a_failed_record_that_still_says_newer_shows_no_update(repo, machine, capsys):  # noqa: F811
     """An earlier version wrote such a record."""
     assert main(["init"]) == 0

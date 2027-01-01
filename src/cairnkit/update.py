@@ -145,18 +145,17 @@ def _checked_update(
     saves = not dry_run and not switching
     try:
         found = src.latest(source, on=want) if switching else src.latest(source)
-        changed = source.kind == "folder" and src.dirty(Path(source.spec))
+        if source.kind == "folder" and src.dirty(Path(source.spec)):
+            raise SourceError(
+                f"{source.spec} has uncommitted changes.",
+                "Commit or stash them in that folder. Then run `memory update` again.",
+            )
         # A switch of channel installs the other channel's commit, even at a lower version.
         newer = found.commit != commit if switching else src.is_newer(source, old, commit, found)
     except SourceError:
         if saves:
             src.save_failed(source, old, commit)
         raise
-    if changed:
-        raise SourceError(
-            f"{source.spec} has uncommitted changes.",
-            "Commit or stash them in that folder. Then run `memory update` again.",
-        )
     bar.done()
     if saves:
         src.save_check(source, old, commit, found, newer)

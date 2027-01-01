@@ -185,9 +185,10 @@ Use the next release tag once it exists. After that, `memory update` works.
 `memory status` shows one line when the source is newer. A load shows it once per
 version pair. The answer is cached for a day. A local folder is read with local git
 only. A git URL is checked in the background, so the session start never
-waits. While that check runs, and after it or `memory update --check` failed, a
-load shows no line, and `memory status` says that the last check did not finish.
-Neither shows an older answer then.
+waits. While that check runs, a load shows no line, and `memory status` says
+that the last check did not finish. The same is true after that check or
+`memory update --check` failed, also when it refused a folder with uncommitted
+changes. Neither shows an older answer then.
 
 ## Repo files
 
