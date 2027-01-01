@@ -421,3 +421,30 @@ def test_a_date_and_a_missing_file_end_a_note_also_after_a_cut(trunk, monkeypatc
             assert cut
     assert by_hand() == {dated["id"], lost["id"], LATE}
     assert not open_round(trunk)
+
+
+TIPS = ("for-each-ref", "--format=%(refname) %(objectname)")
+
+
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]], ids=["retire", "dry run"])
+@pytest.mark.parametrize("words", [TIPS, ("refs/remotes/origin/HEAD",)], ids=["tips", "main line"])
+def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, words, flags):
+    """The record of the branch commits is the first step of a run, so a cut there counts too."""
+    write_facts(trunk, [note(1, "topic1"), note(LATE, "finished")])
+    if flags and words == TIPS:
+        words = ("for-each-ref", "--format=%(refname)")  # a dry run records nothing
+
+    def said():
+        capsys.readouterr()
+        assert main(["tidy", "--auto", *flags]) == 0
+        return capsys.readouterr().out
+
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        out = said()
+        assert cut
+    assert set(statuses().values()) == {"active"}
+    assert "Git did not answer in time, so 2 note(s) were not checked." in out
+    out = said()
+    assert "did not answer" not in out and LATE in out
+    assert statuses()[LATE] == ("active" if flags else "expired")

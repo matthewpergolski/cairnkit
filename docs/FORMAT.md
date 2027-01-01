@@ -726,7 +726,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   session start, and at a later stop about once in an hour. It starts at the note where the last
   run stopped. The tidy is whole when the branch of each note was checked, in one run or in
   several. After a Git call that got no answer in time, a run, also of `memory tidy --auto`, ends
-  no more notes because of their branch, and they count as not checked. An end date still counts.
+  no more notes because of their branch, and they count as not checked. The run still asks Git
+  about the other branches. An end date still counts.
   When Git did not list the checkouts in time, a run ends no note for a missing file.
   It is then not whole if it found such a note. A run settles a repeat only when it checked the
   branch, and the missing file, of each note with the same text.

@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When Git does not answer while a session start connects a new agent app, the next session start tries again. Before, the app stayed unconnected.
 - `memory update` from a local folder no longer takes a Git timeout for an answer, such as "up to date". It stops with an error.
   `memory status` no longer says "No update found" when its check for an update did not finish.
-- After a check for an update failed, in the background or with `memory update --check`, a load and `memory status` no longer show the update that an older check found.
+- After a check for an update failed, in the background or with `memory update --check`, also because the source folder has uncommitted changes, a load and `memory status` no longer show the update that an older check found.
 - Sessions start faster in a project with many worktrees and notes on open branches.
   The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
   The first starts after an update still take as long as before. In a shallow clone each start does.
@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A tidy that runs out of time no longer counts as done until the branch of each note was checked. The next session start goes on with it, and so does the end of a turn, about once in an hour and with about 4 seconds for Git.
   The same is true when its progress cannot be written, and for a note whose source file is missing.
 - The tidy no longer ends a note because its source file is missing when Git did not list all checkouts in time. The file can be in another checkout.
-- After Git did not answer in time, a tidy ends no more notes because of their branch in that run, also `memory tidy --auto`. The next run checks them again. Before, it could take the wrong main line, or a branch with no change, for work that landed.
+- After Git did not answer in time, a tidy ends no more notes because of their branch in that run, also `memory tidy --auto`. The run still asks Git about the other branches. The next run checks the notes again, and `memory tidy --auto` says how many it could not check. Before, it could take the wrong main line, or a branch with no change, for work that landed.
 - Two tidies at the same time no longer overwrite the progress of each other.
 - Many notes on branches that are not in this clone no longer use up the time of the tidy.
 - A slow tidy no longer keeps the pstack update, new Claude Code notes and old instruction files from being checked at a session start.
