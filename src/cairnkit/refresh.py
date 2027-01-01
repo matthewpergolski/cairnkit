@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 from collections.abc import Collection
 from dataclasses import replace
@@ -33,7 +32,7 @@ from cairnkit.clock import now, stamp
 from cairnkit.config import load_config
 from cairnkit.deadline import build_cuts, command_cuts, git_cuts
 from cairnkit.ignore import NO_ANSWER, exclude, tracked_where_it_is
-from cairnkit.paths import Project, resolve_memory_dir
+from cairnkit.paths import Project, git_missing, resolve_memory_dir
 from cairnkit.selection import clean_path, shell_word
 from cairnkit.skills import cache_dir, is_behind
 
@@ -99,11 +98,8 @@ def read_stamp(memdir: Path) -> dict:
 
 
 def not_done(command: str) -> str:
-    """What a command that writes repo files says, with exit 1, when `record` returns False.
-    Without the git program, another run alone changes nothing."""
-    if shutil.which("git") is None:
-        return f"Git is not on PATH, and this repo needs it. Install Git, then run {command} again."
-    return f"This is not done. Run {command} again when git answers."
+    """What a command that writes repo files says, with exit 1, when `record` returns False."""
+    return git_missing(command) or f"This is not done. Run {command} again when git answers."
 
 
 def was_cut(project: Project) -> bool:
@@ -313,7 +309,10 @@ def changed_line(project: Project) -> str | None:
     )
 
 
-INCOMPLETE = "Git did not answer in time. The comparison is incomplete. Run this command again."
+def _incomplete() -> str:
+    return git_missing("this command") or (
+        "Git did not answer in time. The comparison is incomplete. Run this command again."
+    )
 
 
 def repo_line(
@@ -349,14 +348,14 @@ def repo_line(
         running = None
         fix = f"Run `{COMMAND}` now. It rewrites them in place."
         if compare is True and (project.discovery_cut or hook_cut or git_cuts() != cuts):
-            return INCOMPLETE
+            return _incomplete()
         if version:
             current = not is_behind(version, tool_version()) and not stale_hook
             if compare and current and version == tool_version() and recorded:
                 before = build_cuts()
                 running = build_commit()
                 if build_cuts() != before:
-                    return INCOMPLETE if compare is True else None
+                    return _incomplete() if compare is True else None
             if current and not (running and recorded != running):
                 return None
             if current:
@@ -369,7 +368,7 @@ def repo_line(
                         return None
                 except Exception:
                     if git_cuts() != cuts:
-                        return INCOMPLETE if compare is True else None
+                        return _incomplete() if compare is True else None
                     # A refresh fails for the same reason, so the line must not ask for one.
                     fix = (
                         f"The tool could not compare the files. `{COMMAND} --dry-run` shows why. "
@@ -382,7 +381,7 @@ def repo_line(
             f"{_origin(version, recorded, running or build_commit())}. {fix}"
         )
     except Exception:
-        return INCOMPLETE if compare is True and git_cuts() != cuts else None
+        return _incomplete() if compare is True and git_cuts() != cuts else None
 
 
 def _ensure_local_block(project: Project, dry_run: bool) -> list[str]:

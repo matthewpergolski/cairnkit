@@ -7,6 +7,7 @@ import contextlib
 import functools
 import itertools
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -199,6 +200,13 @@ def run_git(
 
 # Git exits with 1 for "no", and with this when it does not know an option, which stays so.
 USAGE = 129
+
+
+def git_missing(command: str) -> str | None:
+    """What to say when the git program is not there. Then another run alone changes nothing."""
+    if shutil.which("git"):
+        return None
+    return f"Git is not on PATH, and this repo needs it. Install Git, then run {command} again."
 
 
 def git_names(listed: str | None) -> list[str]:

@@ -36,7 +36,14 @@ from cairnkit import deadline, not_landed, plainfile
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.hygiene import source_paths
 from cairnkit.memory import Memory
-from cairnkit.paths import UNKNOWN, branch_reader, branch_tip, branch_tips, merged_checker
+from cairnkit.paths import (
+    UNKNOWN,
+    branch_reader,
+    branch_tip,
+    branch_tips,
+    git_missing,
+    merged_checker,
+)
 from cairnkit.schema import validate_record
 from cairnkit.selection import clean, clean_path, person_said
 from cairnkit.similar import repeat_key
@@ -536,8 +543,11 @@ def run_auto(memory: Memory, dry_run: bool) -> int:
     found = retire(memory, dry_run, turn=turn)
     print_unknown(memory)
     if turn.skipped:
+        missing = git_missing("this command")
         print(
-            f"Git did not answer in time, so {turn.skipped} note(s) were not checked. "
+            f"{missing} {turn.skipped} note(s) were not checked."
+            if missing
+            else f"Git did not answer in time, so {turn.skipped} note(s) were not checked. "
             "The next run checks the rest."
         )
     if not found:

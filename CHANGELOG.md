@@ -19,7 +19,7 @@ A small project hardly changes. Its sessions start about as fast as before.
   all worktrees, and say when they could not.
 - Sessions start quicker in a project with many worktrees and notes on open branches.
   The tidy at the start now remembers which branches have not landed, until a branch or a main line moves.
-  The first starts after this update take as long as before. In a shallow clone each start does.
+  The first starts after this update can take as long as before. In a shallow clone each start does.
 - When Git does not answer in time, the automatic tidy no longer ends a note on a guess.
   The next run checks the notes that are left, and `memory tidy --auto` says how many it could not check.
   Three cases still wait for a repair: a Git call that ends with an error, `memory tidy` without `--auto`, and `memory export`.
@@ -35,6 +35,7 @@ A small project hardly changes. Its sessions start about as fast as before.
 - `memory init --refresh`, `memory check` and `memory status` no longer end in a Python error when Git stops answering.
 - In a repository on a computer without Git, `memory init` and `memory hooks install` ask for Git and exit with code 1.
   Before, the first ended in a Python error, and the second could exit with code 0.
+  `memory check`, `memory status` and `memory tidy --auto` also say that Git is missing. Their exit codes stay.
 - When Git does not answer while a session start connects a new agent app, the next start tries again.
 - `memory update` from a local folder stops with an error when Git does not answer. Before, it could say "up to date".
   `memory status` says when a check for an update did not finish. After a failed check, no older update is shown.
