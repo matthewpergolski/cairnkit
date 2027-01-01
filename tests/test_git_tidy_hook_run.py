@@ -49,29 +49,34 @@ def push_with_path(repo: Path, path: str) -> tuple[subprocess.CompletedProcess[s
 
 
 def hook_wait(repo: Path, path: str, folder: Path, program: str = sys.executable, code: int = 0):
-    """The seconds that the hook adds to a push, when a tiny program stands in for `program`.
+    """The seconds of the hook itself, with a tiny program in place of `program`: the smallest of
+    five runs, as git starts it.
 
-    On a slow Mac the start of Python and the push itself need most of a second. So Python does
-    not run here, and the time of the same push with an empty hook does not count.
+    A wait in the hook is in each run. A slow moment of the machine is not. The start of Python and
+    the push need most of a second on a slow Mac, so they do not count here.
     """
     hook = repo / ".git" / "hooks" / "pre-push"
     fake, ran = folder / "fast-python", folder / "ran"
     fake.write_text(f"#!/bin/sh\necho \"$@\" >> '{ran}'\nexit {code}\n")
     fake.chmod(0o755)
-    subprocess.run([fake])  # macOS checks a new program at its first start, and that takes time
-    ran.unlink()
-    real = hook.read_text()
-    assert program in real
+    text = hook.read_text()
+    assert program in text
+    hook.write_text(text.replace(program, str(fake)))
     took = []
-    for text in ("#!/bin/sh\nexit 0\n", real.replace(program, str(fake))):
-        hook.write_text(text)
-        git_quiet(repo, "commit", "-q", "--allow-empty", "-m", "timed push")
-        result, elapsed = push_with_path(repo, path)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout == "" and result.stderr == ""
-        took.append(elapsed)
-    assert ran.read_text() == "-P -m cairnkit hook pre-push\n"
-    return took[1] - took[0]
+    for _ in range(5):
+        began = time.monotonic()
+        done = subprocess.run(
+            [hook, "origin", "url"],
+            cwd=repo,
+            env={**os.environ, "PATH": path},
+            input="",
+            capture_output=True,
+            text=True,
+        )
+        took.append(time.monotonic() - began)
+        assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert ran.read_text() == "-P -m cairnkit hook pre-push\n" * 5
+    return min(took)
 
 
 def ensure_origin(repo: Path) -> None:
@@ -428,7 +433,7 @@ def test_no_timeout_path_fast_push_is_quick_and_quiet(repo, mem, capsys, tmp_pat
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "" and result.stderr == ""
     wait = hook_wait(repo, str(bin_dir), tmp_path)
-    assert wait < 0.7, f"fast fallback stalled for {wait:.2f}s"
+    assert wait < 0.4, f"fast fallback stalled for {wait:.2f}s"
 
 
 @pytest.mark.alone
@@ -453,7 +458,7 @@ def test_no_timeout_path_is_silent_when_cairnkit_is_missing(repo, mem, capsys, t
     assert "No module named" not in result.stderr
     assert "cairnkit" not in result.stderr
     wait = hook_wait(repo, str(bin_dir), tmp_path, py, code=1)
-    assert wait < 0.7, f"missing-module fallback stalled for {wait:.2f}s"
+    assert wait < 0.4, f"missing-module fallback stalled for {wait:.2f}s"
 
 
 @pytest.mark.alone
@@ -472,7 +477,7 @@ def test_no_timeout_no_perl_path_fast_push_still_works(repo, mem, capsys, tmp_pa
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "" and result.stderr == ""
     wait = hook_wait(repo, str(bin_dir), tmp_path)
-    assert wait < 0.7, f"unbounded fallback stalled for {wait:.2f}s"
+    assert wait < 0.4, f"unbounded fallback stalled for {wait:.2f}s"
 
 
 def test_git_events_exit_0_when_the_store_is_locked(repo, mem, capsys):
