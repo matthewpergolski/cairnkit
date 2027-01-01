@@ -410,9 +410,16 @@ def release(memory: Memory) -> None:
 
 
 def periodic_due(memory: Memory) -> bool:
-    """True when the tidy state is older than a day, so a long session still tidies."""
+    """True when the tidy state is older than a day, so a long session still tidies.
+
+    A tidy that ran out of time goes on here, but only an hour after the last try, so that not
+    each turn end pays for it.
+    """
     data = _state(memory)
     age = _age_days(data, memory)
+    with contextlib.suppress(ValueError, TypeError, KeyError):
+        if 0 <= (now() - parse_time(data["tidy_cut_at"])).total_seconds() < 3600:
+            return False
     return age is not None and age >= 1
 
 
@@ -429,10 +436,10 @@ def _age_days(data: dict, memory: Memory) -> float | None:
     return (now().timestamp() - path.stat().st_mtime) / 86400
 
 
-def mark_tidied(memory: Memory) -> None:
+def mark_tidied(memory: Memory, whole: bool) -> None:
     with locked(memory.dir / LOCK_NAME, root=memory.dir):
         data = _state(memory)
-        data["last_tidy_at"] = stamp(now())
+        data["last_tidy_at" if whole else "tidy_cut_at"] = stamp(now())
         _save(memory, data)
 
 

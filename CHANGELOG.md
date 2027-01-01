@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
   The first starts after an update still take as long as before.
 - A finished note late in a long list is now found. Before, the tidy stopped at its time limit at the same place each time.
+- A tidy that runs out of time no longer counts as done. The next session start goes on with it, and so does the end of a turn, at most once in an hour and for at most 4 seconds.
+- A slow tidy no longer keeps the pstack update, new Claude Code notes and old instruction files from being checked at a session start.
 - `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
 
 ## [0.6.2] - 2026-12-31

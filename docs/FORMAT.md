@@ -141,7 +141,7 @@ stops before the home folder and the file system root.
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
   .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys], "start": true (optional)}]}: each change of a stated fact, or promotion of a private decision record, that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; one row for each promotion of a fact, whatever its path; `start` marks a promotion to the first project ADR of the project, and a no to it holds for the project; a row goes after 14 days, a declined promotion after 365 days (safe to delete: the asks are lost)
   .usage/<writer>.log           lookups for the rank: one line per lookup, a time and a fact id (safe to delete)
-  .auto-tidy-state.json         the time of the last tidy, and the window of `auto_tidy = "auto"` (safe to delete)
+  .auto-tidy-state.json         the last whole tidy (`last_tidy_at`), the last tidy that ran out of time (`tidy_cut_at`), and the window of `auto_tidy = "auto"` (safe to delete)
   .auto-tidy.lock               the lock for a retire
   .landed.json                  {"version": 2, "tips": [...], "facts": {KEY: [commit, date, subject] or null or "unknown"}}: the commit that landed the work of each one-time approval, kept until a main branch moves or the fact changes; "unknown" when git did not answer in time; a bad entry is ignored; written whole (safe to delete)
   .stop-problems.json           hashes of the problems that a stop already named (safe to delete)
@@ -717,8 +717,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   gives the text. A payload with `source: compact` keeps the same session. It always
   exits 0.
 - `stop`: when `stop_hook_active` or `stopHookActive` is true, or `loop_count` or `loopCount`
-  is above 0, it says nothing more. Else it runs auto-tidy when the last tidy is more than one
-  day old.
+  is above 0, it says nothing more. Else it runs auto-tidy when the last whole tidy is more than
+  one day old, for at most 4 seconds. A tidy that ran out of time goes on at a later stop, but
+  not within an hour of the last try, and at each session start.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events

@@ -94,6 +94,8 @@ STOP_SEEN = ".stop-problems.json"
 STDIN_WAIT = 1
 # Of the total session budget. The optional steps stop first, so the load keeps this much.
 LOAD_RESERVE = 3.0
+# A tidy takes at most this long at a session start or a turn end. The next one goes on from there.
+TIDY_TIME = 4.0
 SUBAGENT_BUDGET = 300
 # Agents that need a JSON empty object when memory exists but there is nothing to say.
 JSON_NEUTRAL = frozenset({"codex", "cursor"})
@@ -169,17 +171,26 @@ def gated_auto_tidy(project: Project, flag: str | None, *, count_session: bool):
     return decision, autotidy.report(memory), False
 
 
+def _recorded_tidy(project: Project, flag: str | None, *, count_session: bool):
+    """The gated tidy, with a record of when it ran, and whether git had the time to answer."""
+    cuts = deadline.git_cuts()
+    with deadline.within(TIDY_TIME):
+        result = gated_auto_tidy(project, flag, count_session=count_session)
+    if result is not None:
+        with contextlib.suppress(Exception):  # the stop hook tidies again a day after this
+            autotidy.mark_tidied(Memory.open(project, flag), whole=deadline.git_cuts() == cuts)
+    return result
+
+
 def auto_retire_note(project: Project, flag: str | None) -> str:
     """Retire (mode "on") or report (mode "report") the clear cases. Never raises.
 
     Return one line for the session, or an empty string.
     """
     try:
-        result = gated_auto_tidy(project, flag, count_session=True)
+        result = _recorded_tidy(project, flag, count_session=True)
         if result is None:
             return ""
-        with contextlib.suppress(Exception):  # the stop hook tidies again a day after this
-            autotidy.mark_tidied(Memory.open(project, flag))
         decision, items, retired = result
         lines = [f"auto-tidy {n}." for n in decision.notes]
         if retired:
@@ -324,21 +335,23 @@ def _legacy_clean(project: Project, flag: str | None) -> None:
 def _optional_work(project: Project, flag: str | None) -> str:
     """Do what can wait for a later session, in order, while time is left. Return its notes.
 
-    A step that it skips runs at the next session start. After a git timeout it skips the rest:
-    tidy reads which checkouts exist, and a timed-out git may have left some out.
+    A step that it skips runs at the next session start. The last three ask git about the branch
+    of each note, which can take all the time, so the quick steps come before them. After a git
+    timeout it skips the rest: tidy reads which checkouts exist, and a timed-out git may have
+    left some out.
     """
     steps = (
         _legacy_clean,
         sync_tools,
         blocked_note,
         grok_note,
-        auto_retire_note,
-        landed_note,
         skills_note,
         _native_note,
         _older_instructions_note,
-        refresh_followups,
         compact_usage,
+        auto_retire_note,
+        landed_note,
+        refresh_followups,
     )
     note = ""
     with deadline.within(deadline.left() - LOAD_RESERVE):
@@ -803,8 +816,7 @@ def stop(project: Project, flag: str | None, agent: str, payload: dict) -> int:
         with contextlib.suppress(Exception):
             memory = Memory.open(project, flag)
             if memory.config.get("auto_tidy") != "off" and autotidy.periodic_due(memory):
-                gated_auto_tidy(project, flag, count_session=False)
-                autotidy.mark_tidied(memory)
+                _recorded_tidy(project, flag, count_session=False)
     try:
         message = None if continued else stop_message(project, flag, agent, payload)
     except Exception:
