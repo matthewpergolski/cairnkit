@@ -94,7 +94,9 @@ def test_an_unusual_main_line_says_nothing(old_sentences, repo, capsys):
     git(repo, "branch", "-m", "main", "grok-hooks")
     git(repo, "update-ref", "refs/remotes/origin/grok-hooks", "HEAD")
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/grok-hooks")
-    assert sentences(load(capsys)) == 5
+    text = load(capsys)
+    assert sentences(text) == 5
+    assert TRAP_TEXT not in text
 
 
 @pytest.mark.parametrize(("said_on", "kept"), [("2026-11-19", 2), ("2026-11-10", 0)])
