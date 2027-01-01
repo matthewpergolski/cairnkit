@@ -76,7 +76,19 @@ semantic fact, it is the date the fact became true.
 branch, and then the best-ranked long-term facts. A fact that does not fit stays
 active and searchable.
 
-The rank is the sum of seven parts. `memory load --explain` prints each one.
+Five places after the pinned facts do not go by the rank:
+
+- They go to the facts that best match the words of the branch name, as `memory search` ranks
+  them. The part before the first `/` does not count, because it names a person or a kind of work.
+- The newest statements of a person take the places that are left. On a main line (the default
+  branch, `dev` or `develop`), in a helper's branch, on a detached HEAD or with no match, they
+  take all five.
+- Up to two statements of a person from the last two days keep a place in each case.
+
+A fact that does not fit in the word budget loses its place.
+
+The rank is the sum of seven parts. `memory load --explain` prints each one, and why each fact
+has its place.
 
 | Part | Value | When |
 |---|---|---|
@@ -88,8 +100,9 @@ The rank is the sum of seven parts. `memory load --explain` prints each one.
 | branch | 2.0 for each word, at most 2 words | A word of the branch name matches a tag or the area. |
 | use | 1.5, halved every 14 days since the last lookup | An agent looked up the fact on purpose. |
 
-The work is the set of uncommitted changes and the diff of the branch against the
-default branch. When that set is empty, the load has no signal. Then one third of the
+The work is the set of uncommitted changes and the files of the branch's own commits, the
+newest 200. A commit is the branch's own when no main line holds it, here or on `origin`. So a
+local `main` that nobody pulls adds no files. When that set is empty, the load has no signal. Then one third of the
 budget keeps one place for each area. The oldest fact of the area holds the place,
 so the newer facts of a busy area do not crowd it out. It can still miss the load when
 there are many areas (the places run out, and they go in rank order, newest first) or

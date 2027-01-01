@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A session start shows notes that fit the branch. Five places went to the newest statements of a person, whatever
+  the work was. Now the notes that best match the words of the branch name come first there. The newest statements
+  take what is left, and up to two from the last two days always keep a place. On `main` or `dev`, in a helper's branch
+  or with no match, the newest statements keep all five.
+- `memory load --explain` says why each note has its place.
+
+### Fixed
+
+- A session start no longer counts the work of others as files that you changed. It compared a branch with the local
+  `main` only, which can be old, or behind `dev`. Then almost each note matched a changed file. Now only the commits count
+  that no main line holds, here or on `origin`. The hint about notes for the files you changed gets better for the same reason.
+
 ## [0.6.3] - 2027-01-01
 
 A small project hardly changes. Its sessions start about as fast as before.

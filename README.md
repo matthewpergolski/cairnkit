@@ -897,9 +897,13 @@ else the end stays part of the text. An agent's `told` fact with a `--summary` b
 the summary, which loads in place of the text, is the owner's words too.
 
 The rank is the sum of seven parts: recency, kind, area, mention, trap, branch and
-use. `memory load --explain` prints each part. Recency only orders facts. It ends
-nothing, so a fact that waits a year still loads when its area is in use. When no
-files changed, the load has no signal about the work. Then one third of the budget
+use. `memory load --explain` prints each part, and why each fact has its place. Five
+places come before the rank. They go to the facts that best match the words of the
+branch name, and the newest statements of a person take what is left. Up to two of
+their statements from the last two days keep a place in each case. On a main line, in a
+helper's branch or with no match, the newest statements take all five. Recency only
+orders facts. It ends nothing, so a fact that waits a year still loads when its area is
+in use. When no files changed, the load has no signal about the work. Then one third of the budget
 keeps one place for each area. The oldest fact of the area holds it, or the oldest
 trap when the area has one.
 [The test record](docs/forgetting-tests.md) gives the numbers and the cost. Look up:
