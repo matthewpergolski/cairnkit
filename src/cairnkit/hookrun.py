@@ -153,11 +153,14 @@ def _names(items) -> str:
     return names + (f" and {len(items) - NOTE_IDS} more" if len(items) > NOTE_IDS else "")
 
 
-def gated_auto_tidy(project: Project, flag: str | None, *, count_session: bool):
+def gated_auto_tidy(
+    project: Project, flag: str | None, *, count_session: bool, timed: bool = False
+):
     """Run the gated tidy step. Return `(decision, items, retired)` or None when off.
 
     `retired` is true when `items` were retired. Otherwise `items` is a report.
     A git event passes `count_session=False`, so it does not move the gate counter.
+    With `timed`, it records when it ran, and the stop hook tidies again a day after a whole tidy.
     """
     memory = Memory.open(project, flag)
     mode = memory.config["auto_tidy"]
@@ -167,18 +170,14 @@ def gated_auto_tidy(project: Project, flag: str | None, *, count_session: bool):
     if mode == "auto":
         decision = autotidy.decide(memory, count_session=count_session)
     if decision.mode == "on":
-        return decision, autotidy.retire(memory), True
-    return decision, autotidy.report(memory), False
+        return decision, autotidy.retire(memory, timed=timed), True
+    return decision, autotidy.report(memory, timed=timed), False
 
 
 def _recorded_tidy(project: Project, flag: str | None, *, count_session: bool):
-    """The gated tidy, with a record of when it ran, and whether it came to the end."""
+    """The gated tidy in its own time, with a record of when it ran."""
     with deadline.within(TIDY_TIME):
-        result = gated_auto_tidy(project, flag, count_session=count_session)
-    if result is not None:
-        with contextlib.suppress(Exception):  # the stop hook tidies again a day after this
-            autotidy.mark_tidied(Memory.open(project, flag))
-    return result
+        return gated_auto_tidy(project, flag, count_session=count_session, timed=True)
 
 
 def auto_retire_note(project: Project, flag: str | None) -> str:
