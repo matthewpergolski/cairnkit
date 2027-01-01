@@ -49,6 +49,8 @@ class Project:
     home: Path | None = None
     bare: bool = False
     discovery_cut: Literal["root", "worktrees"] | None = None
+    # What `githook.git_folder` heard from git, for each checkout that it asked in.
+    hook_folders: dict[Path, Path] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         self.home = self.home or self.main_root

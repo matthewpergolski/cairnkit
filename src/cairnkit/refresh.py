@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
@@ -96,20 +97,52 @@ def read_stamp(memdir: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def record(project: Project, flag: str | None, block_file: str | None = None) -> None:
-    """Record this tool version as the one that wrote the repo files. Never raises."""
-    with contextlib.suppress(Exception):
-        memdir = _memdir(project, flag)
-        if memdir is not None:
-            _write_stamp(memdir, build_commit(), block_file)
+# A command that writes repo files says this, and exits with 1, when `record` returns False.
+NOT_DONE = "This is not done. Run {} again when git answers."
 
 
-def _write_stamp(memdir: Path, commit: str | None, block_file: str | None = None) -> None:
+def cuts() -> tuple[int, int]:
+    """How many calls got no answer so far: git in the project, and lookups of the running build."""
+    return git_cuts(), install_source.build_cuts
+
+
+def cut_since(project: Project, since: tuple[int, int]) -> bool:
+    """True when a step after `since`, or the search for the worktrees, got no answer from git.
+    The step can then have left out a file. A plain folder needs no git."""
+    git, build = cuts()
+    return bool(project.discovery_cut or (project.is_git and git != since[0]) or build != since[1])
+
+
+def record(
+    project: Project,
+    flag: str | None,
+    since: tuple[int, int] | None = None,
+    blocks: Collection[str] = (),
+    write: bool = True,
+) -> bool:
+    """Record this build as the one that wrote the repo files, and `blocks` as files with a rules
+    block. Never raises.
+
+    It returns False and records nothing when git gave no answer since `since`, the `cuts()` at
+    the start of the work. A file can be old then, and only the old record makes a later load
+    warn about it. With `write=False` it only says whether git answered.
+    """
+    since = since or cuts()
+    memdir = commit = None
+    if write:
+        with contextlib.suppress(Exception):
+            memdir, commit = _memdir(project, flag), build_commit()
+    if cut_since(project, since):
+        return False
+    if memdir is not None:
+        _write_stamp(memdir, commit, blocks)
+    return True
+
+
+def _write_stamp(memdir: Path, commit: str | None, files: Collection[str]) -> None:
     with contextlib.suppress(Exception):
         old = read_stamp(memdir)
-        blocks = set(old.get("blocks") or [])
-        if block_file:
-            blocks.add(block_file)
+        blocks = {*(old.get("blocks") or []), *files}
         same = old.get("version") == tool_version() and old.get("commit") == commit
         if same and old.get("blocks") == sorted(blocks):
             return  # nothing new: a second run changes nothing
@@ -282,7 +315,7 @@ def changed_line(project: Project) -> str | None:
 
 
 INCOMPLETE = "Git did not answer in time. The comparison is incomplete. Run this command again."
-RETRY_REFRESH = f"This is not done. Run `{COMMAND}` again when git answers."
+RETRY_REFRESH = NOT_DONE.format(f"`{COMMAND}`")
 
 
 def repo_line(
@@ -495,7 +528,7 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
     if project.discovery_cut:
         print(RETRY_REFRESH)
         return 1
-    cuts = git_cuts()
+    since = cuts()
     memdir = _memdir(project, flag)
     if memdir is None:
         print("error: there is no memory here. Run `memory init` first.", file=sys.stderr)
@@ -516,16 +549,12 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(own)
     for path in broken:
         print(markers.broken_message(path, COMMAND))
-    before = install_source.build_cuts
-    commit = None if dry_run else build_commit()
-    cut = project.is_git and git_cuts() != cuts
-    if cut or _unanswered(steps) or install_source.build_cuts != before:
+    write = not (dry_run or broken)
+    if _unanswered(steps) or not record(project, flag, since, write=write):
         print(RETRY_REFRESH)
         return 1
     if broken:
         return 1
-    if not dry_run:
-        _write_stamp(memdir, commit)
     if not steps:
         print("The repo files are current. Nothing to do.")
     return 0

@@ -829,6 +829,9 @@ def _quiet_stdout() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from cairnkit import deadline
+
+    deadline.new_command()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "card" and args.card_command == "list":
@@ -838,7 +841,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    from cairnkit import deadline
     from cairnkit.store import LockBusy
 
     # A load and a hook never block a session, whatever went wrong.

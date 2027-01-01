@@ -226,7 +226,12 @@ comparison times out. A slow history search does not hide a refresh notice.
 If Git times out during discovery or refresh, including the commit lookup
 for an editable install, `memory init --refresh` exits with code 1. It keeps
 the previous build on record. Run it again when Git answers. Files already
-updated stay in place. A plain folder needs no Git repository.
+updated stay in place. A plain folder needs no Git repository. The same is
+true for `memory hooks install` and `memory instructions --write-instructions`,
+also when `memory init` does their work.
+
+A commit lookup that hangs uses its 3 seconds once in a command. The command
+does not ask again, and it treats the build as unknown until it ends.
 
 A release that changes these files raises the version in `__init__.py`.
 `pyproject.toml` reads that file. A test checks that, and that

@@ -687,6 +687,8 @@ and hooks of this repo, and the commit of that build when the tool knows it:
 dev builds can have one version number, so the refresh line names both builds:
 "come from memory 0.3.1 @6b4bdf0; this is 0.3.1 @81f8499". A record with no
 `commit` reads as an older build of that version.
+When Git gives no answer in time, a command that writes these files leaves this
+record as it is and exits with code 1. Run that command again.
 When `version` is lower than the running tool, the session start prints one
 line that asks for `memory init --refresh`. For the same `version`, when
 `commit` and the running build's commit are both known and differ, the session

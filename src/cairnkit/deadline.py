@@ -38,6 +38,7 @@ COMMAND_BUDGET = {
 
 _end: float | None = None
 _git_stuck = False
+_build_stuck = False
 _git_cuts = 0
 _git_failures = 0
 _cuts_at_start = 0
@@ -90,6 +91,23 @@ def note_git_failure() -> None:
 def note_git_timeout() -> None:
     global _git_stuck
     _git_stuck = _end is not None
+
+
+def build_stuck() -> bool:
+    """True after a lookup of the running build used its whole timeout. It asks the folder of an
+    editable install, so one that hangs must not cost its time again in the same command."""
+    return _build_stuck
+
+
+def note_build_timeout() -> None:
+    global _build_stuck
+    _build_stuck = True
+
+
+def new_command() -> None:
+    """The next command of this process asks for the running build again."""
+    global _build_stuck
+    _build_stuck = False
 
 
 @contextlib.contextmanager

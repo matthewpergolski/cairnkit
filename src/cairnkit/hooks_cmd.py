@@ -318,6 +318,7 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
     left out of `memory hooks install --agent NAME` does not come back. On the quiet path
     this reads a few small files and looks on PATH, and it runs no program.
     """
+    since = refresh.cuts()
     try:
         memdir, _ = resolve_memory_dir(project, flag)
         if not (memdir / "facts").is_dir():
@@ -341,6 +342,8 @@ def connect_new_tools(project: Project, flag: str | None) -> None:
             # A file to fix stays out of the record, so the next look tries it again.
             with contextlib.suppress(adapters.BadConfig):
                 connect(project, name, targets, False)
+                if refresh.cut_since(project, since):
+                    return  # git did not say whether it tracks the file, so the next look asks
                 _remember_seen(memdir, [name], [name + FILE_TOLD])
     except Exception:
         return
@@ -438,6 +441,7 @@ def run_install(
     this_checkout: bool = False,
     initializing: bool = False,
 ) -> int:
+    since = refresh.cuts()
     if inside_git_folder(Path.cwd()):
         print(GIT_FOLDER_REFUSAL.format(cwd=Path.cwd()), file=sys.stderr)
         return 1
@@ -519,7 +523,7 @@ def run_install(
         missing.append("grok")
         steps.append(GROK_SKIP)
     names = [name for name in names if name not in bad]
-    if has_memory and not dry_run:
+    if has_memory and not dry_run and not refresh.cut_since(project, since):
         # A file to fix stays out of the record, so the next look tries it again.
         remember = [n for n in [*names, *to_connect(project)] if n not in bad and n != "grok"]
         about_grok, drop = (
@@ -542,8 +546,7 @@ def run_install(
     steps += _sync_rules(project, flag, dry_run)
     if dry_run:
         print("Dry run: nothing will change.")
-    else:
-        refresh.record(project, flag)
+    done = refresh.record(project, flag, since, write=not dry_run)
     code = 1 if bad and agent != "auto" else 0
     names = [name for name in names if name not in missing]
     shown = [
@@ -553,12 +556,16 @@ def run_install(
         for name in names
         if name != "generic"
     ]
-    if quiet:
+    if quiet and done:
         _print_summary(project, names, shown, missing, guard, git_hook, steps)
         return code
     for step in steps:
         plain = step.startswith(("skip", "note"))
         print(("would " if dry_run and not plain else "") + clean_path(step))
+    if not done:  # `migrate` ran the install, and its own command is over
+        again = "`memory hooks install`" if this_checkout else "this command"
+        print(refresh.NOT_DONE.format(again))
+        return 1
     if initializing and names == ["generic"]:
         print(NO_AGENT)
         print(GENERIC_HINT)

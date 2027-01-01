@@ -166,12 +166,14 @@ build_cuts = 0
 def git(args: list[str], timeout: float = 3.0, *, build: bool = False) -> str | None:
     """Stdout of a git command, or None when it fails.
 
-    Empty stdout on exit 0 stays ``""``. A failed command is ``None``.
+    Empty stdout on exit 0 stays ``""``. A failed command is ``None``. With ``build``, it asks
+    about the running build. After one such call used its whole time, each later one in the same
+    command gets no answer at once, and each counts as a cut.
     """
     global build_cuts
     refuse_pinned_args(args)
     room = deadline.left()
-    if room <= 0 or deadline.git_stuck():
+    if room <= 0 or deadline.git_stuck() or (build and deadline.build_stuck()):
         if build:
             build_cuts += 1
         return None
@@ -188,8 +190,8 @@ def git(args: list[str], timeout: float = 3.0, *, build: bool = False) -> str | 
     except subprocess.TimeoutExpired:
         if build:
             build_cuts += 1
-        elif timeout <= room:
-            deadline.note_git_timeout()
+        if timeout <= room:
+            deadline.note_build_timeout() if build else deadline.note_git_timeout()
         return None
     except OSError:
         return None
@@ -473,7 +475,7 @@ def _channel_name(source: Source | None) -> str | None:
         return channel(source)
     if not source.editable:
         return "folder"
-    branch = git(["-C", source.spec, "rev-parse", "--abbrev-ref", "HEAD"])
+    branch = git(["-C", source.spec, "rev-parse", "--abbrev-ref", "HEAD"], build=True)
     return "dev" if branch == DEV_BRANCH else f"checkout {branch or 'unknown'}"
 
 
@@ -673,6 +675,11 @@ def latest(source: Source, timeout: float = 3.0, on: str | None = None) -> Lates
             )
         if is_git_folder(folder):
             commit = git(["-C", str(folder), "rev-parse", "HEAD"], timeout)
+            if commit is None:  # with no commit to compare, the install would read as current
+                raise SourceError(
+                    f"Could not read the commit of {folder}.",
+                    "Check that Git works in that folder. Then run `memory update` again.",
+                )
         else:
             commit = content_id(folder)
         return Latest(commit, folder_version(folder))
