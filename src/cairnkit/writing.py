@@ -18,6 +18,7 @@ from cairnkit.memory import Memory
 from cairnkit.paths import (
     branch_exists,
     branch_tip,
+    branch_tips,
     current_branch,
     default_branch,
     disk_spelling,
@@ -476,7 +477,7 @@ def add_fact(memory: Memory, args) -> str | None:
         _check_secrets(memory, names=(branch,))
         if branch:
             ends["until_branch_merged"] = branch
-            tip = branch_tip(root, branch)
+            tip = branch_tip(branch_tips(root), branch)
             if tip:
                 ends["branch_tip"] = tip
     is_merged = merged_checker(root)

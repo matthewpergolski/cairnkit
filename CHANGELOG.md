@@ -19,10 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `memory check` and `memory status` report an incomplete search or comparison across worktrees.
 - Sessions start faster in a project with many worktrees and notes on open branches.
   The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
-  The first starts after an update still take as long as before.
-- A finished note late in a long list is now found. Before, the tidy stopped at its time limit at the same place each time. Now the next run starts where the last one stopped.
-- A tidy that runs out of time no longer ends the older of two equal notes when it could not check the branch of one of them.
-- A tidy that runs out of time no longer counts as done. The next session start goes on with it, and so does the end of a turn, about once in an hour and with about 4 seconds for Git.
+  The first starts after an update still take as long as before. In a shallow clone each start does.
+- A finished note late in a long list is now found. Before, the tidy stopped at its time limit at the same place each time. Now the next run starts where the last one stopped, also in a shallow clone.
+- A tidy that runs out of time no longer settles equal notes when it could not check the branch of each of them.
+- A tidy that runs out of time no longer counts as done until the branch of each note was checked. The next session start goes on with it, and so does the end of a turn, about once in an hour and with about 4 seconds for Git.
+- Many notes on branches that are not in this clone no longer use up the time of the tidy.
 - A slow tidy no longer keeps the pstack update, new Claude Code notes and old instruction files from being checked at a session start.
 - `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
 

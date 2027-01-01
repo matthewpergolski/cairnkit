@@ -141,7 +141,7 @@ stops before the home folder and the file system root.
   .sessions/helpers/open.json   each helper with no recorded end: why it started, and where (safe to delete)
   .sessions/asks.json           {"asks": [{"id", "status", "path", "new", "reason", "at", "state": "open" or "declined", "shown": [session keys], "start": true (optional)}]}: each change of a stated fact, or promotion of a private decision record, that waits for the owner's yes, written whole under `.sessions/asks.lock`; no ask text and no command; one row for each promotion of a fact, whatever its path; `start` marks a promotion to the first project ADR of the project, and a no to it holds for the project; a row goes after 14 days, a declined promotion after 365 days (safe to delete: the asks are lost)
   .usage/<writer>.log           lookups for the rank: one line per lookup, a time and a fact id (safe to delete)
-  .auto-tidy-state.json         the last whole tidy (`last_tidy_at`), the last tidy that ran out of time (`tidy_cut_at`), and the window of `auto_tidy = "auto"` (safe to delete)
+  .auto-tidy-state.json         the last whole tidy (`last_tidy_at`), the last tidy that ran out of time (`tidy_cut_at`), the round that it left open (`tidy_round`: `start`, the id of the note where the next run starts, and `seen`, the ids of the notes whose branch was checked; a value that cannot be read starts a new round), and the window of `auto_tidy = "auto"` (safe to delete)
   .auto-tidy.lock               the lock for a retire
   .landed.json                  {"version": 2, "tips": [...], "facts": {KEY: [commit, date, subject] or null or "unknown"}}: the commit that landed the work of each one-time approval, kept until a main branch moves or the fact changes; "unknown" when git did not answer in time; a bad entry is ignored; written whole (safe to delete)
   .stop-problems.json           hashes of the problems that a stop already named (safe to delete)
@@ -720,7 +720,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   is above 0, it says nothing more. Else it runs auto-tidy when the last whole tidy is more than
   one day old. Its Git calls get about 4 seconds. A tidy that ran out of time goes on at each
   session start, and at a later stop about once in an hour. It starts at the note where the last
-  run stopped, and it settles no repeat of a note whose branch it could not check.
+  run stopped. The tidy is whole when the branch of each note was checked, in one run or in
+  several. A run settles a repeat only when it checked the branch of each note with the same text.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next
   prompt or tool result names those lines once), the loop nudge, the load that a tool holds, and the events of this session. The events
@@ -1010,8 +1011,7 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   A timeout in the separate history search does not affect this comparison.
   Other comparison errors show the line and save no answer.
 - `not-landed/<16 hex of the git folder path>.json`: answers of auto-tidy, so that the next run
-  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`;
-  `start`: the id of the note where the next run starts, because the last one ran out of time).
+  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`).
   A pair says that the work of the first commit is not in the second one, which is the tip of a
   main line. Both are full commit ids, so a branch or a main line that moves is asked again.
   Only this "no" is kept. An answer is not kept when Git failed or ran out of time.

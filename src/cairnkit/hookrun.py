@@ -172,13 +172,12 @@ def gated_auto_tidy(project: Project, flag: str | None, *, count_session: bool):
 
 
 def _recorded_tidy(project: Project, flag: str | None, *, count_session: bool):
-    """The gated tidy, with a record of when it ran, and whether git had the time to answer."""
-    cuts = deadline.git_cuts()
+    """The gated tidy, with a record of when it ran, and whether it came to the end."""
     with deadline.within(TIDY_TIME):
         result = gated_auto_tidy(project, flag, count_session=count_session)
     if result is not None:
         with contextlib.suppress(Exception):  # the stop hook tidies again a day after this
-            autotidy.mark_tidied(Memory.open(project, flag), whole=deadline.git_cuts() == cuts)
+            autotidy.mark_tidied(Memory.open(project, flag))
     return result
 
 

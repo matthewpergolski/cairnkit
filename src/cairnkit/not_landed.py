@@ -28,7 +28,6 @@ _PAIR = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64})")
 @dataclass
 class Run:
     old: dict[str, None] = field(default_factory=dict)
-    start: str = ""  # the note where the last run was cut
     used: dict[str, None] = field(default_factory=dict)  # in the order of use
     asked: bool = False
 
@@ -41,12 +40,12 @@ def _read(path: Path, repo: str) -> Run:
         data = json.loads(plainfile.read_text(path, encoding="utf-8"))
         if data["repo"] == repo and isinstance(data["pairs"], list):
             found = [p for p in data["pairs"] if isinstance(p, str) and _PAIR.fullmatch(p)]
-            return Run(dict.fromkeys(found[-MOST:]), str(data.get("start") or ""))
+            return Run(dict.fromkeys(found[-MOST:]))
     return Run()
 
 
 @contextlib.contextmanager
-def kept(folder: Path, common_dir: Path | None) -> Iterator[Run]:
+def kept(folder: Path, common_dir: Path | None) -> Iterator[None]:
     """In this block, `known` reads the answers of earlier runs, and `keep` adds to them.
 
     All worktrees of a repo share one file. Another program can write it at the same time. So the
@@ -56,21 +55,20 @@ def kept(folder: Path, common_dir: Path | None) -> Iterator[Run]:
     So no answer is kept or used there.
     """
     if common_dir is None or any((common_dir / n).exists() for n in ("shallow", "info/grafts")):
-        yield Run()
+        yield
         return
     repo = str(common_dir)
     path = folder / f"{hashlib.sha1(repo.encode()).hexdigest()[:16]}.json"
     run = _read(path, repo)
-    start = run.start
     token = _run.set(run)
     try:
-        yield run
-    finally:  # also when a time limit ends the block, so that the next run goes on from here
+        yield
+    finally:  # also when a time limit ends the block, so that the next run has these answers
         _run.reset(token)
-        if run.asked or run.start != start:
+        if run.asked:
             older = [pair for pair in _read(path, repo).old if pair not in run.used]
             pairs = [*older, *run.used][-MOST:]
-            text = json.dumps({"repo": repo, "start": run.start, "pairs": pairs}) + "\n"
+            text = json.dumps({"repo": repo, "pairs": pairs}) + "\n"
             with contextlib.suppress(OSError):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 plainfile.write_text(path, text, encoding="utf-8")

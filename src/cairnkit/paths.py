@@ -1349,12 +1349,16 @@ def branch_exists(root: Path, name: str) -> bool:
     return refs is None or f"refs/heads/{name}" in refs or _has_remote_copy(refs, name)
 
 
-def branch_tip(root: Path, name: str) -> str | None:
-    """The commit of a local branch, else of a remote copy. None when no ref has the name."""
+def branch_tips(root: Path) -> dict[str, str]:
+    """The commit of each local and remote branch ref."""
     out = run_git(
         root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"
     )
-    tips = dict(line.split(" ", 1) for line in (out or "").splitlines())
+    return dict(line.split(" ", 1) for line in (out or "").splitlines())
+
+
+def branch_tip(tips: dict[str, str], name: str) -> str | None:
+    """The commit of a local branch, else of a remote copy. None when no ref has the name."""
     local = tips.get(f"refs/heads/{name}")
     return local or next((tip for ref, tip in tips.items() if _has_remote_copy([ref], name)), None)
 
