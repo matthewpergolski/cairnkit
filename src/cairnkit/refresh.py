@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 from collections.abc import Collection
 from dataclasses import replace
@@ -97,8 +98,12 @@ def read_stamp(memdir: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-# A command that writes repo files says this, and exits with 1, when `record` returns False.
-NOT_DONE = "This is not done. Run {} again when git answers."
+def not_done(command: str) -> str:
+    """What a command that writes repo files says, with exit 1, when `record` returns False.
+    Without the git program, another run alone changes nothing."""
+    if shutil.which("git") is None:
+        return f"Git is not on PATH, and this repo needs it. Install Git, then run {command} again."
+    return f"This is not done. Run {command} again when git answers."
 
 
 def was_cut(project: Project) -> bool:
@@ -309,7 +314,6 @@ def changed_line(project: Project) -> str | None:
 
 
 INCOMPLETE = "Git did not answer in time. The comparison is incomplete. Run this command again."
-RETRY_REFRESH = NOT_DONE.format(f"`{COMMAND}`")
 
 
 def repo_line(
@@ -520,7 +524,7 @@ def _writes_other_files(
 
 def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
     if project.discovery_cut:
-        print(RETRY_REFRESH)
+        print(not_done(f"`{COMMAND}`"))
         return 1
     memdir = _memdir(project, flag)
     if memdir is None:
@@ -544,7 +548,7 @@ def run_refresh(project: Project, flag: str | None, dry_run: bool) -> int:
         print(markers.broken_message(path, COMMAND))
     build = not (dry_run or broken or _unanswered(steps))
     if not record(project, flag, build=build) or _unanswered(steps):
-        print(RETRY_REFRESH)
+        print(not_done(f"`{COMMAND}`"))
         return 1
     if broken:
         return 1

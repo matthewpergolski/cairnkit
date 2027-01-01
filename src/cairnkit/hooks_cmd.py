@@ -477,7 +477,7 @@ def run_install(
         # Nobody can tell which hook files are there, or whether one is damaged.
         if not dry_run and (memdir / "facts").is_dir():
             _remember_apps(project, memdir, agent, names, project.checkouts, set(names))
-        print(refresh.NOT_DONE.format(again))
+        print(refresh.not_done(again))
         return 1
     broken = githook.broken_paths(project, hooks)
     if broken:
@@ -586,7 +586,7 @@ def run_install(
         plain = step.startswith(("skip", "note"))
         print(("would " if dry_run and not plain else "") + clean_path(step))
     if not done:
-        print(refresh.NOT_DONE.format(again))
+        print(refresh.not_done(again))
         return 1
     if initializing and names == ["generic"]:
         print(NO_AGENT)

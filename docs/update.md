@@ -231,7 +231,9 @@ updated stay in place. A plain folder needs no Git repository. The same is
 true for `memory hooks install` and `memory instructions --write-instructions`,
 also when `memory init` or `memory migrate` does their work. Each command
 records the build once, at its end. If Git does not say where the Git hooks
-are, `memory hooks install` stops before it changes a hook.
+are, `memory hooks install` stops before it changes a hook. In a repository on
+a computer without the Git program, these commands ask for Git and exit with
+code 1.
 
 A commit lookup that hangs uses its 3 seconds once in a command. The command
 does not ask again, and it treats the build as unknown until it ends.

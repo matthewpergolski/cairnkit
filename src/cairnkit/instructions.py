@@ -378,7 +378,7 @@ def write_instructions(
     build = not dry_run and (code == 0 or hooks_done)
     if refresh.record(project, None, [] if dry_run else written, build=build):
         return code
-    print(refresh.NOT_DONE.format("this command"))
+    print(refresh.not_done("this command"))
     return 1
 
 
