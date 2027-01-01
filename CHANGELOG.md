@@ -7,41 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.6.3] - 2027-01-01
 
-- Pull requests into `dev` run macOS tests on Python 3.12 only. Pushes to `dev` and `main`
-  and pull requests into other branches still test both Python versions on macOS.
+A small project hardly changes. Its sessions start about as fast as before.
 
 ### Fixed
 
-- If worktree discovery, hook checks or the build lookup time out, `memory init --refresh` keeps the previous build on record.
-- After a build change, `memory load` checks the shared Git hooks and the current checkout's agent hooks and rules.
-  `memory check` and `memory status` report an incomplete search or comparison across worktrees.
-- `memory hooks install`, `memory instructions --write-instructions`, `memory init` and `memory migrate` no longer record the new build when Git does not answer in time.
-  They exit with code 1 and ask for another run. Before, a warning about old files could be lost for good.
-- `memory hooks install` writes no Git hook and no agent file when Git does not say where the Git hooks are. Before, it could end in a Python error on a damaged hook file.
-- When Git does not answer, `memory hooks install` no longer marks the rule that the commit-message guard checks as advisory.
-- In a repository on a computer without the Git program, `memory init` asks for Git. Before, it ended in a Python error.
-  `memory hooks install` asks for it too, and exits with code 1. Before, it skipped the agent files and exited with code 0.
-- A lookup of the running build that hangs costs its 3 seconds once in a command. Before, `memory status` could wait for it five times.
-- `memory init --refresh`, `memory check` and `memory status` no longer end in a Python error when Git stops answering while they read the Git hooks.
-- When Git does not answer while a session start connects a new agent app, the next session start tries again. Before, the app stayed unconnected.
-- `memory update` from a local folder no longer takes a Git timeout for an answer, such as "up to date". It stops with an error.
-  `memory status` no longer says "No update found" when its check for an update did not finish.
-- After a check for an update failed, in the background or with `memory update --check`, also because the source folder has uncommitted changes, a load and `memory status` no longer show the update that an older check found.
-- Sessions start faster in a project with many worktrees and notes on open branches.
-  The tidy at the start now remembers which branches have not landed, and asks Git again only after a branch or a main line moves.
-  The first starts after an update still take as long as before. In a shallow clone each start does.
-- A finished note late in a long list is now found. Before, the tidy stopped at its time limit at the same place each time. Now the next run starts where the last one stopped, also in a shallow clone.
-- A tidy that runs out of time no longer settles equal notes when it could not check the branch of each of them.
-- A tidy that runs out of time no longer counts as done until the branch of each note was checked. The next session start goes on with it, and so does the end of a turn, about once in an hour and with about 4 seconds for Git.
-  The same is true when its progress cannot be written, and for a note whose source file is missing.
-- The tidy no longer ends a note because its source file is missing when Git did not list all checkouts in time. The file can be in another checkout.
-- After Git did not answer in time, a tidy ends no more notes because of their branch in that run, also `memory tidy --auto`. The run still asks Git about the other branches. The next run checks the notes again, and `memory tidy --auto` says how many it could not check. Before, it could take the wrong main line, or a branch with no change, for work that landed.
-- Two tidies at the same time no longer overwrite the progress of each other.
-- Many notes on branches that are not in this clone no longer use up the time of the tidy.
-- A slow tidy no longer keeps the pstack update, new Claude Code notes and old instruction files from being checked at a session start.
-- `memory load` spends less time checking notes from other branches and says when it reaches its time limit.
+- `memory load` is quicker when many notes belong to other branches, also right after an update.
+  It says when it reaches its time limit. After a new build of the same version, as on the `dev` channel,
+  it compares only the current checkout and the shared Git hooks. `memory check` and `memory status` compare
+  all worktrees, and say when they could not.
+- Sessions start quicker in a project with many worktrees and notes on open branches.
+  The tidy at the start now remembers which branches have not landed, until a branch or a main line moves.
+  The first starts after this update take as long as before. In a shallow clone each start does.
+- When Git does not answer in time, the automatic tidy no longer ends a note on a guess.
+  The next run checks the notes that are left, and `memory tidy --auto` says how many it could not check.
+  Three cases still wait for a repair: a Git call that ends with an error, `memory tidy` without `--auto`, and `memory export`.
+- A command that writes hooks or rules now says when it is not done because Git did not answer.
+  `memory init`, also with `--refresh`, `memory migrate`, `memory hooks install` and `memory instructions --write-instructions`
+  then exit with code 1. Before, they could exit with code 0, and a warning about old files was lost.
+- The automatic tidy now finds a finished note that stands late in a long list.
+  Before, it stopped at its time limit at the same place each time. Now the next session start goes on from there,
+  and so does the end of a turn, about once in an hour. The checks for a pstack update,
+  new Claude Code notes and old instruction files now run before the tidy.
+- `memory hooks install` writes no Git hook and no agent file when Git does not say where the Git hooks are.
+  It then also keeps the state of the rule behind the commit-message guard.
+- `memory init --refresh`, `memory check` and `memory status` no longer end in a Python error when Git stops answering.
+- In a repository on a computer without Git, `memory init` and `memory hooks install` ask for Git and exit with code 1.
+  Before, the first ended in a Python error, and the second could exit with code 0.
+- When Git does not answer while a session start connects a new agent app, the next start tries again.
+- `memory update` from a local folder stops with an error when Git does not answer. Before, it could say "up to date".
+  `memory status` says when a check for an update did not finish. After a failed check, no older update is shown.
+
+### Changed
+
+- For contributors, pull requests into `dev` run the macOS tests on Python 3.12 only.
 
 ## [0.6.2] - 2026-12-31
 
