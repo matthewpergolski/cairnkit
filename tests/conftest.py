@@ -202,6 +202,14 @@ def processes_with_marker(marker: str) -> list[str]:
     return found
 
 
+def processor_seconds() -> float:
+    """Processor time of this process and of the programs that it waited for.
+
+    A machine that is busy with other work does not add to it, as it does to the clock."""
+    used = os.times()
+    return used.user + used.system + used.children_user + used.children_system
+
+
 def assert_marker_gone(marker: str, *, label: str = "hung process") -> None:
     """Fail if any process still carries *marker* in its argv."""
     leftover = processes_with_marker(marker)

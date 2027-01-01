@@ -1,7 +1,5 @@
-import time
-
 import pytest
-from conftest import add_worktree, git, make_fact, write_facts
+from conftest import add_worktree, git, make_fact, processor_seconds, write_facts
 
 from cairnkit import load as load_module
 from cairnkit.cli import main
@@ -244,7 +242,8 @@ def test_unexpected_error_never_blocks(mem, capsys, monkeypatch):
 
 
 @pytest.mark.alone
-def test_one_thousand_facts_load_fast(mem, capsys):
+def test_thousands_of_facts_load_fast(mem, capsys):
+    """With the time of its git calls, so one git call for each fact is too slow too."""
     facts = [
         make_fact(
             f"f-2026{(i % 9) + 1:02d}01-{i:04x}",
@@ -252,12 +251,12 @@ def test_one_thousand_facts_load_fast(mem, capsys):
             area=f"a{i % 7}",
             tags=[f"t{i % 11}"],
         )
-        for i in range(1000)
+        for i in range(8000)
     ]
     write_facts(mem, facts)
-    start = time.perf_counter()
+    start = processor_seconds()
     load(capsys)
-    assert time.perf_counter() - start < 1.0
+    assert processor_seconds() - start < 4.0
 
 
 def test_fresh_status_template_is_not_printed(mem, capsys):

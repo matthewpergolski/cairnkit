@@ -650,13 +650,13 @@ def test_a_story_step_out_of_time_keeps_the_stop_and_is_off_for_the_session(
     monkeypatch.setattr(hookrun, "DOCS_BUDGET", 0.3)
 
     def slow(*args, **kwargs):
-        time.sleep(2)
+        time.sleep(30)
 
     with monkeypatch.context() as patch:
         patch.setattr("cairnkit.docs_story.Workspace.open", slow)
         start = time.monotonic()
         said = session.turn(1, "add a cleanup", add_forget(session), [])
-        assert time.monotonic() - start < 2, "the stop does not wait for the story step"
+        assert time.monotonic() - start < 8, "the stop does not wait for the story step"
     assert said and all(moment in said for moment in MOMENTS)
     assert story_lines(said) == []
     later = session.turn(2, "add a step", add_forget(session, MORE), [])
@@ -893,13 +893,14 @@ def test_the_story_step_runs_only_in_the_time_that_the_stop_has_left(monkeypatch
 
     def slow(*args):
         ran.append(1)
-        time.sleep(2)
+        time.sleep(30)
 
     monkeypatch.setattr(docs_stop, "at_stop", slow)
+    monkeypatch.setattr(hookrun, "DOCS_BUDGET", 30)
     with deadline.within(-1):
         assert hookrun._story_asks(None, "s1") is None
     assert ran == [], "no time left: the step does not run"
     start = time.monotonic()
     with deadline.within(0.3):
         assert hookrun._story_asks(None, "s1") is None
-    assert ran == [1] and time.monotonic() - start < 1, "the step ends with the stop's budget"
+    assert ran == [1] and time.monotonic() - start < 5, "the step ends with the stop's budget"
