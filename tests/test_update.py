@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import cut_git, git
 
 from cairnkit import install_source
 from cairnkit.cli import main
@@ -109,6 +109,25 @@ def test_update_from_a_local_folder_shows_each_step_and_both_versions(machine, c
     assert record["source"] == str(machine.source)
     assert record["commit"] == head(machine.source)
     assert record["version"] == "0.2.0"
+
+
+@pytest.mark.parametrize("command", [["update", "--check"], ["update"]])
+def test_update_says_nothing_is_current_when_git_did_not_answer(
+    machine, monkeypatch, capsys, command
+):
+    monkeypatch.setenv("FAKE_NEW_VERSION", "0.1.0")
+    monkeypatch.setattr(install_source, "current_version", lambda: "0.2.0")
+    install_source.write_record(install_source.parse(str(machine.source)), "0" * 40, "0.2.0", None)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, "-C", str(machine.source), "rev-parse", "HEAD")
+        assert main(command) == 1
+        assert cut
+    done = capsys.readouterr()
+    assert "p to date" not in done.out
+    assert "Could not read the commit" in done.err
+    assert main(["update", "--check"]) == 0
+    assert "Update available" in capsys.readouterr().out
 
 
 def install_line(machine) -> str:

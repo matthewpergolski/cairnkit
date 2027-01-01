@@ -334,6 +334,24 @@ def git_that_lists_nothing(monkeypatch, folder):
         yield
 
 
+def cut_git(monkeypatch, *words: str, after: int = 0) -> list[list[str]]:
+    """One git call whose arguments hold `words` in this order runs past its time: the first one,
+    or the one after `after` of them. The returned list then holds that call."""
+    real, seen, cut = subprocess.run, [], []
+
+    def run(argv, *args, **kwargs):
+        text = " ".join(argv) if isinstance(argv, list) else ""
+        if text.startswith("git ") and " ".join(words) in text:
+            seen.append(argv)
+            if len(seen) == after + 1:
+                cut.append(argv)
+                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return cut
+
+
 def add_worktree(repo: Path, branch: str) -> Path:
     path = repo / ".worktrees" / branch
     git(repo, "worktree", "add", "-q", "-b", branch, str(path))

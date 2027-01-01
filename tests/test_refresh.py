@@ -6,7 +6,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import add_worktree, git, git_that_lists_nothing
+from conftest import add_worktree, cut_git, git, git_that_lists_nothing
 
 from cairnkit import __version__, adapters, githook, instructions, refresh
 from cairnkit.cli import main
@@ -809,22 +809,23 @@ def test_editable_build_timeout_leaves_the_stamp_for_retry(repo, monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["check", "status"])
-def test_editable_build_timeout_reports_incomplete(repo, monkeypatch, capsys, command):
-    editable_build(repo, monkeypatch, timeout="always")
-    capsys.readouterr()
-    main([command])
-    assert "comparison is incomplete" in capsys.readouterr().out
-
-
-def test_status_reports_a_finished_comparison_after_a_build_retry(repo, monkeypatch, capsys):
+def test_a_build_lookup_that_hangs_costs_its_time_once(repo, monkeypatch, capsys, command):
     calls = editable_build(repo, monkeypatch)
     remove_start_hook(repo)
     capsys.readouterr()
-    assert main(["status"]) == 0
+    main([command])
     out = capsys.readouterr().out
-    assert len(calls) == 2
-    assert "memory init --refresh" in out
-    assert "comparison is incomplete" not in out
+    assert len(calls) == 1
+    assert "comparison is incomplete" in out and "memory check: ok" not in out
+    main([command])  # the next command asks again
+    assert "memory init --refresh" in capsys.readouterr().out
+
+
+def test_a_load_waits_once_for_a_build_lookup_that_hangs(repo, monkeypatch, capsys):
+    calls = editable_build(repo, monkeypatch, timeout="always")
+    remove_start_hook(repo)
+    load_text(capsys)
+    assert len(calls) == 1
 
 
 def test_editable_build_without_a_commit_is_checked_once(repo, monkeypatch):
@@ -841,3 +842,72 @@ def test_editable_build_timeout_does_not_cut_the_load(repo, monkeypatch, capsys)
     cuts = deadline.git_cuts()
     assert "this load is partial" not in load_text(capsys)
     assert calls and deadline.git_cuts() == cuts
+
+
+CLAUDE = adapters.ADAPTERS["claude"].rel
+INSTALL = ["hooks", "install", "--agent", "claude"]
+WRITE = ["instructions", "--write-instructions"]
+
+
+@pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        (INSTALL, WORKTREES),
+        (INSTALL, HOOKS),
+        (INSTALL, ("ls-files", "--", CLAUDE)),
+        (WRITE, WORKTREES),
+        (WRITE, ("ls-files", "--", "CLAUDE.local.md")),
+        (WRITE, ("ls-files", "--", ".pi/APPEND_SYSTEM.md")),
+    ],
+)
+def test_a_command_that_writes_files_keeps_the_old_build_after_a_cut(
+    repo, monkeypatch, capsys, command, words
+):
+    files_from_another_build(monkeypatch)
+    remove_start_hook(repo)
+    before = stamp(repo)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, *words)
+        assert main(command) == 1
+        assert cut
+    out = capsys.readouterr().out
+    assert "This is not done. Run this command again" in out and "Nothing to do" not in out
+    assert stamp(repo) == before
+    assert main(command) == 0
+    assert stamp(repo)["commit"] == NEW_BUILD
+
+
+@pytest.mark.parametrize("command", [INSTALL, WRITE])
+def test_a_cut_build_lookup_keeps_the_old_build_on_record(repo, monkeypatch, command):
+    calls = editable_build(repo, monkeypatch)
+    before = stamp(repo)
+    assert main(command) == 1
+    assert len(calls) == 1
+    assert stamp(repo) == before
+    assert main(command) == 0
+    assert stamp(repo)["commit"] == git(repo, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("command", [["init", "--refresh"], ["check"], ["status"]])
+def test_no_cut_lookup_of_the_hooks_folder_ends_in_a_python_error(
+    repo, monkeypatch, capsys, command
+):
+    files_from_another_build(monkeypatch)
+    before = (repo.parent / "proj.memory" / refresh.STAMP).read_bytes()
+    for after in range(20):
+        new_process(monkeypatch)
+        (repo.parent / "proj.memory" / refresh.STAMP).write_bytes(before)
+        capsys.readouterr()
+        with monkeypatch.context() as patch:
+            cut = cut_git(patch, *HOOKS, after=after)
+            code = main(command)
+        out = capsys.readouterr().out
+        assert "unexpected error" not in out
+        if not cut:
+            break
+        if command == ["init", "--refresh"]:
+            assert code == 1 and "This is not done" in out
+        else:
+            assert "comparison is incomplete" in out
+    assert after and not cut
