@@ -5,6 +5,9 @@ import subprocess
 from conftest import git, make_fact, write_facts
 
 from cairnkit.cli import main
+from cairnkit.memory import Memory
+from cairnkit.paths import find_project
+from cairnkit.signals import lookup_facts
 
 
 def git_calls(monkeypatch):
@@ -135,3 +138,24 @@ def test_next_step_rechecks_a_branch_after_a_cut(repo):
         with deadline.within(0):
             assert branch_reader(repo)("topic") == UNSURE
         assert branch_reader(repo)("topic") == DONE
+
+
+def test_a_lookup_client_asks_nothing_about_the_notes_of_other_branches(repo, mem, monkeypatch):
+    for branch in ("topic", "other"):
+        git(repo, "switch", "-qc", branch, "main")
+        git(repo, "commit", "--allow-empty", "-qm", f"work on {branch}")
+    git(repo, "switch", "-q", "topic")
+    short = {"scope": "short", "kind": "fact"}
+    write_facts(
+        mem,
+        [
+            make_fact("f-20261001-0001", "A lasting fact."),
+            make_fact("f-20261001-0002", "Work here.", until_branch_merged="topic", **short),
+            make_fact("f-20261001-0003", "Work there.", until_branch_merged="other", **short),
+        ],
+    )
+    memory = Memory.open(find_project(repo), None)
+    tip = git(repo, "rev-parse", "other").strip()
+    calls = git_calls(monkeypatch)
+    assert [s["id"] for s in lookup_facts(memory)] == ["f-20261001-0001", "f-20261001-0002"]
+    assert not [call for call in calls if tip in " ".join(call)]
