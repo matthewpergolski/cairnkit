@@ -467,7 +467,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=int,
         help="print this many facts, each one whole (without it: 20 facts, and a long one "
-        "far below the best score shows one sentence, marked `cut`)",
+        "far below the best score shows the part that fits best, marked `cut`)",
     )
 
     p = sub.add_parser(

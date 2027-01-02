@@ -20,8 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `memory search` prints fewer words when the notes are long. The best notes print whole. Each other long note shows
-  the one sentence that fits the search words, with the label `cut`. `memory show ID` prints it whole. No note that
-  the search found before is missing. Short notes, the owner's rules and notes with basis `told` stay whole.
+  the sentence that fits the search words best, or its first one when only an area, a tag, a file or a reason matches.
+  A short sentence beside it stays with it. `...` stands where text is missing, and the line has the label `cut`.
+  `memory show ID` prints it whole. No note that the search found before is missing.
+  On a made-up set of long notes this saves about half of the words, on real notes less, and on short notes nothing.
+  Short notes, the owner's rules and notes with basis `told` stay whole.
   For a script that reads the text: `memory search WORDS --limit 20` prints what the search printed before.
   `--strict` and the lookup tool of the MCP server did not change.
 

@@ -141,10 +141,21 @@ NOTE_LINES = 5  # note lines shown per search
 NOTE_WIDTH = 120  # characters shown of one note line
 USE_SHARE = 0.8  # a hit counts as use when its score is this share of the best score
 SEARCH_HITS = 20  # facts shown without --limit
-WHOLE_HITS = 4  # the best facts of a search print whole
-WHOLE_SHARE = 0.6  # so does each fact with at least this share of the best score
-SHORT_WORDS = 30  # a text up to this many words stays whole
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# The next four numbers come from a comparison of forms on two made-up sets of notes, one with
+# long notes and one with short ones. They are no law: measure again when real notes say otherwise.
+WHOLE_HITS = 4  # the best facts of a search print whole: with 3, more needed notes were cut
+WHOLE_SHARE = 0.6  # so does each fact with at least this share of the best score; 0.7 cut more
+SHORT_WORDS = 30  # a text up to this many words stays whole: a cut there saved nothing
+NEAR_WORDS = 8  # a sentence up to this long stays with its neighbour ("That is no longer true.")
+# Where a sentence can end: after `!` or `?`, or after a dot that follows a word of 3 letters or
+# more. "e.g.", "z. B.", "1.", "..." and "file.json." give no sure end.
+SENTENCE_END = re.compile(r"(?:[!?]|(?<![\w.])(?P<word>[^\W\d_]{3,})\.)\s+")
+KNOWN_SHORT = (
+    "abb abs allg approx apr art aug bspw bzgl bzw capt corp dec dept dez etc evtl excl exkl feb "
+    "fig ggf inc incl inkl jan jul jun kap ltd max min mio mrd mrs nos nov oct okt prof ref resp "
+    "sec sep sept sog std str tel ungef usw ver vgl vol zzgl"
+)
+ABBREVIATIONS = frozenset(KNOWN_SHORT.split())
 
 
 def note_files(folder: Path) -> list[Path]:
@@ -254,20 +265,40 @@ def _owners(state: dict) -> bool:
     return state.get("basis") == "told" or (state.get("kind") == "rule" and owner_rule(state))
 
 
-def _best_sentence(state: dict, terms: list[str], prefix: bool) -> str | None:
-    """The sentence of a long text that fits the query best, or None when a cut saves nothing."""
+def _sentences(text: str) -> list[str]:
+    """The text in parts that end where a sentence surely ends. A doubtful end is no end, so a
+    part can hold more than one sentence and never starts or stops inside one."""
+    parts, start = [], 0
+    for end in SENTENCE_END.finditer(text):
+        known = (end["word"] or "").lower() in ABBREVIATIONS
+        if text[end.end() : end.end() + 1].isupper() and not known:
+            parts.append(text[start : end.end()].rstrip())
+            start = end.end()
+    return [*parts, text[start:]]
+
+
+def _excerpt(state: dict, terms: list[str], prefix: bool) -> str | None:
+    """The sentence of a long text that fits the query best, with a short one beside it, which can
+    turn its meaning. `...` stands where text is missing. When only an area, a tag, a file or a
+    reason matches, it is the first sentence. None when a cut saves nothing."""
     text = clean(load_text(state))
     if len(text.split()) <= SHORT_WORDS:
         return None
-    sentences = SENTENCE_END.split(text)
-    scores = ranking.bm25(sentences, terms, prefix)
-    best = sentences[scores.index(max(scores))]
-    return best if len(best.split()) + 1 < len(text.split()) else None
+    parts = _sentences(text)
+    scores = ranking.bm25(parts, terms, prefix)
+    first = last = scores.index(max(scores))
+    if first and len(parts[first - 1].split()) <= NEAR_WORDS:
+        first -= 1
+    if last + 1 < len(parts) and len(parts[last + 1].split()) <= NEAR_WORDS:
+        last += 1
+    after = " ..." if last + 1 < len(parts) else ""
+    shown = ("..." if first else "") + " ".join(parts[first : last + 1]) + after
+    return shown if len(shown.split()) + 1 < len(text.split()) else None
 
 
-def _cut_line(state: dict, sentence: str) -> str:
-    """The line of a fact with one sentence of its text, and `cut` as the last label."""
-    line = render({**state, "text": sentence, "summary": None, "about": None})
+def _cut_line(state: dict, excerpt: str) -> str:
+    """The line of a fact with a part of its text, and `cut` as the last label."""
+    line = render({**state, "text": excerpt, "summary": None, "about": None})
     return f"{line.removesuffix(')')}; cut)"
 
 
@@ -275,7 +306,7 @@ def run_search(
     memory: Memory, query: str, include_all: bool, limit: int | None = None, strict: bool = False
 ) -> int:
     """Print the facts that match, best first. Without a `limit` and without `strict`, a long
-    fact far below the best score shows one sentence. A `limit` asks for that many whole facts."""
+    fact far below the best score shows an excerpt. A `limit` asks for that many whole facts."""
     may_cut = limit is None and not strict
     limit = SEARCH_HITS if limit is None else limit
     if strict:
@@ -323,15 +354,15 @@ def run_search(
     for place, (state, status, reason) in enumerate(hits[:limit]):
         near = place < WHOLE_HITS or ranked[place][1] >= WHOLE_SHARE * ranked[0][1]
         whole = not may_cut or near or _owners(state)
-        sentence = None if whole else _best_sentence(state, terms, prefix)
-        line = _cut_line(state, sentence) if sentence else render(state)
-        cut += bool(sentence)
+        excerpt = None if whole else _excerpt(state, terms, prefix)
+        line = _cut_line(state, excerpt) if excerpt else render(state)
+        cut += bool(excerpt)
         if status != "active":
             line += f" [{status}" + (f": {clean(reason)}" if reason else "") + "]"
         lines.append(line)
     if cut:
         print(
-            f"{cut} note{'s are' if cut > 1 else ' is'} cut to one sentence and marked `cut`. "
+            f"{cut} note{'s are' if cut > 1 else ' is'} cut at `...` and marked `cut`. "
             "Before you use one, read it whole: `memory show ID`."
         )
     print(FRAME_HEADER)
