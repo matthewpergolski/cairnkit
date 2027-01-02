@@ -10,7 +10,7 @@ from conftest import add_worktree, git
 from cairnkit import autotidy
 from cairnkit.cli import main
 from cairnkit.memory import Memory
-from cairnkit.paths import branch_exists, find_project, merged_checker
+from cairnkit.paths import UNKNOWN, branch_exists, branch_reader, find_project, merged_checker
 
 ADD = ["--area", "x", "--basis", "seen", "--source", "session:1"]
 
@@ -178,12 +178,20 @@ def test_a_renamed_branch_ends_when_its_new_name_merges(repo):
     assert merged_checker(repo)("work") is True
 
 
-def test_a_renamed_branch_ends_when_its_new_name_is_deleted(repo):
+@pytest.mark.parametrize("landed", [False, True], ids=["open work", "squash"])
+def test_a_rename_is_no_sign_that_the_work_landed(mem, repo, landed):
+    """With no branch left, the recorded commit decides, as for a branch that kept its name."""
     _work(repo, "a")
+    assert main(["add", "Renamed work.", "--short", *ADD]) == 0
     git(repo, "branch", "-m", "work", "better")
     git(repo, "switch", "-q", "main")
+    if landed:
+        git(repo, "merge", "-q", "--squash", "better")
+        git(repo, "commit", "-qm", "better (#1)")
     git(repo, "branch", "-qD", "better")
-    assert merged_checker(repo)("work") is True
+    assert branch_reader(repo)("work") == UNKNOWN
+    found = [item.case for item in autotidy.find(Memory.open(find_project(), None))]
+    assert found == (["ended"] if landed else [])
 
 
 def test_a_branch_renamed_to_the_base_is_live(repo):

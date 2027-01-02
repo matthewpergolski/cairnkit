@@ -1522,7 +1522,7 @@ class BranchReader:
     and a branch whose reflog shows no commit of its own in a base.
     Done: a branch that is not checked out and whose own commits landed by a merge or a squash,
     a remote copy with no local branch whose tip a squash or a merge commit took, and a branch in
-    no ref whose recorded tip landed, or that a reflog shows was renamed.
+    no ref whose recorded tip landed.
     Unknown: a branch in no ref with no such record. It can be a typo, a branch that comes later,
     a branch that is not fetched, a branch in another clone, or a branch deleted with work that
     did not land. A renamed branch reads as its new name.
@@ -1624,7 +1624,7 @@ def _read_branch(root: Path, branch: str, ask: Callable) -> str:
             return DONE if landed else OPEN
         renamed = _renamed_to(root, branch)
         if renamed == "":
-            return DONE if len(names) > 1 else UNKNOWN
+            return UNKNOWN
         if renamed is None or renamed in names:
             return OPEN
         names.add(renamed)
