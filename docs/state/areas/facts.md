@@ -22,7 +22,7 @@ diagramLinks: {}
 |---|---|
 | `check` | hooks, load, tidy, board, rules, trust, setup, core |
 | `ranking` | none |
-| `reading` | load, trust, core |
+| `reading` | load, tidy, trust, setup, core |
 | `similar` | core |
 | `transfer` | load, tidy, rules, trust, core |
 | `usage` | core |

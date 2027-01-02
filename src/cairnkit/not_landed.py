@@ -1,6 +1,7 @@
-"""The answers "this commit is not in that commit", which the tidy keeps for its next run.
+"""The answers "this commit is not in that commit", which the tidy and a search keep for the next
+run.
 
-The tidy asks git about the branch of each short-term note. For a branch that is still open, the
+Both ask git about the branch of each short-term note. For a branch that is still open, the
 answer is the same until the branch or a main line moves, and it is the slowest one to find.
 
 Only this "no" is kept, with the two full commit ids. So the file can make a note wait, but it can

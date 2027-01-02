@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from cairnkit import plainfile, ranking, usage
+from cairnkit import not_landed, plainfile, ranking, usage
 from cairnkit.clock import now
 from cairnkit.memory import Memory
 from cairnkit.paths import merged_checker
 from cairnkit.secretscan import mask, readable
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, clean_path, render
+from cairnkit.skills import cache_dir
 from cairnkit.state import effective_status
 
 OWNER_WORDS = {
@@ -248,13 +249,14 @@ def run_search(
     moment = now()
     is_merged = merged_checker(memory.project.root)
     shown = []  # (state, status, reason) of every fact that may match
-    for state in memory.states.values():
-        if state["status"] == "purged":
-            continue
-        status, reason = effective_status(state, moment, is_merged)
-        if status != "active" and not include_all:
-            continue
-        shown.append((state, status, reason))
+    with not_landed.kept(cache_dir() / not_landed.FOLDER, memory.project.common_dir):
+        for state in memory.states.values():
+            if state["status"] == "purged":
+                continue
+            status, reason = effective_status(state, moment, is_merged)
+            if status != "active" and not include_all:
+                continue
+            shown.append((state, status, reason))
     by_id = {s["id"]: (status, reason) for s, status, reason in shown}
     states = [s for s, _, _ in shown]
     ranked = ranking.rank_strict(states, query) if strict else ranking.rank_facts(states, terms)

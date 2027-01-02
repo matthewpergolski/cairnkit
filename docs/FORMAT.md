@@ -1039,8 +1039,8 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   if discovery, the hook or build lookup, or the comparison times out.
   A timeout in the separate history search does not affect this comparison.
   Other comparison errors show the line and save no answer.
-- `not-landed/<16 hex of the git folder path>.json`: answers of auto-tidy, so that the next run
-  does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`).
+- `not-landed/<16 hex of the git folder path>.json`: answers of auto-tidy and of `memory search`,
+  so that the next run does not ask Git again (`repo`: the git folder; `pairs`: a list of `"<commit> <commit>"`).
   A pair says that the work of the first commit is not in the second one, which is the tip of a
   main line. Both are full commit ids, so a branch or a main line that moves is asked again.
   Only this "no" is kept. An answer is not kept when Git failed or ran out of time.
@@ -1051,7 +1051,7 @@ The user cache is `$XDG_CACHE_HOME/cairnkit`, else `~/.cache/cairnkit`:
   In a shallow clone, or with a grafts file, no answer is kept or used, because a later fetch can
   show more history for the same commits. Other Git changes can also turn a "no" into a yes with
   the same commits: merge, diff or attribute settings, replaced commits, or a newer Git. Then the
-  tidy can see a landed branch as open until the branch or that main line moves. To ask at once,
+  tidy and a search can see a landed branch as open until the branch or that main line moves. To ask at once,
   delete the file.
 - `wheels/<12 hex of the environment path>/install-*/<wheel>`: the wheel that
   the uv receipt points to after `memory update`.
