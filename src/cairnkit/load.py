@@ -79,9 +79,12 @@ WATCH_MAX = 50
 WATCH_RESERVE = 1.0  # the seconds of the load budget that the watch leaves to the rest of the load
 
 
-def changed_paths(root: Path, branch: str | None) -> list[str]:
-    """The files of the work in progress: uncommitted changes, and the branch's own diff."""
+def changed_paths(root: Path, branch: str | None, changed: set[Path] | None = None) -> list[str]:
+    """The files of the work in progress: uncommitted changes, and the branch's own diff. With
+    uncommitted changes, `root` is added to `changed`."""
     paths = git_names(run_git(root, "diff", "--name-only", "-z", "HEAD", timeout=GIT_TIMEOUT))
+    if paths and changed is not None:
+        changed.add(root.resolve())
     base = default_branch(root)
     if base and branch and base != branch:
         args = ("diff", "--name-only", "-z", f"{base}...HEAD")
@@ -147,7 +150,13 @@ def active_states(memory: Memory, include: Callable[[dict], bool] | None = None)
     return active
 
 
-def build_output(memory: Memory, area: str | None, budget: int, explain: bool = False) -> list[str]:
+def build_output(
+    memory: Memory,
+    area: str | None,
+    budget: int,
+    explain: bool = False,
+    changed: set[Path] | None = None,
+) -> list[str]:
     root = memory.project.root
     cuts = deadline.git_cuts()
     branch = current_branch(root)
@@ -188,7 +197,7 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     short = [s for s in states if s.get("scope") == "short" and mine(s)]
     other_short = [s for s in states if s.get("scope") == "short" and not mine(s)]
     long = [s for s in states if s.get("scope", "long") == "long"]
-    paths = changed_paths(root, branch)
+    paths = changed_paths(root, branch, changed)
     long += [s for s in unlanded(memory, moment) if not area or s.get("area") == area]
     areas = areas_for_paths(paths, memory.config["areas"])
     words = branch_words(branch)
@@ -436,19 +445,21 @@ def _run_load(
             print(health.answer())
             return 0
         memory = health.memory or Memory.open(project, flag)
-        lines = build_output(memory, area, budget, explain)
+        changed: set[Path] = set()  # the checkouts that a step found with uncommitted changes
+        lines = build_output(memory, area, budget, explain, changed)
         cards_of: dict[str, str] = {}
         with contextlib.suppress(Exception):
             cards_of = board.card_of(memory)
         with contextlib.suppress(Exception):  # after the build, so that a slow git cuts only this
             lines = live.add_lines(
-                memory, lines, session, hide_helpers_of, own_helpers_of, card_of=cards_of
+                memory, lines, session, hide_helpers_of, own_helpers_of, cards_of, changed
             )
         # After the live work, which moves the cards of helpers that left no work to done, and
         # which names the title of each card that a helper line names.
         with contextlib.suppress(Exception):
             named = board.named_in(lines)
-            lines = board.insert(lines, board.section(memory, session, board_helper, named)[0])
+            section, _ = board.section(memory, session, board_helper, named, changed)
+            lines = board.insert(lines, section)
         # Right under the header, so the agent sees them first. No detail from a stored record
         # goes here: this text is outside the frame that marks stored text as data.
         notice = install_source.notice_once() if update_notice and notices is None else None

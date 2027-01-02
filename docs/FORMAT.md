@@ -274,6 +274,13 @@ worked in a folder that is no listed checkout, or when the start of the helper w
 work is unknown, and the card stays `doing`: unknown work never moves a card. A card with
 `source: agent` never moves by the tool. No card ends or hides because of its age.
 
+A `doing` card is maybe finished when it did not move for 72 hours, or for 12 hours after its helper
+ended, and no work on it is known. Work is known when its session, or the lead of its helper, reads
+the card or has a marker in `.sessions/live/`, and when its checkout is one that the command found
+with uncommitted changes. A helper that had its own checkout, or may have had one, never counts. This
+is a guess with no git call of its own, and nothing is stored. The card stays in its place. Its line
+in the load says "maybe finished" and since when, and `memory board` adds the command that closes it.
+
 ### Pages, front matter and index
 
 There is no page front matter and no index file. Notes and branch files are
@@ -901,7 +908,8 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   blocked card waits on), the short id, the quoted title (cut at 200 characters), who holds it
   and where, and the badges
   "helper ended" (the newest hook line says so) and "no agent at work" (a `doing` card of another
-  session that has no marker in `.sessions/live/`). Before it adds the section, the load makes the
+  session that has no marker in `.sessions/live/`). "maybe finished 3d ago" stands in place of
+  these two (section 2, Cards), and the card keeps its place. Before it adds the section, the load makes the
   one move of the tool (section 2, Cards). A cut (`hookrun.CUT_ORDER`) drops `## Board` after
   `## Short-term` and before `## Pinned`.
 - `prompt` and `after-shell` also write the marker in `.sessions/live/` for this session and

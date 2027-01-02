@@ -542,6 +542,7 @@ def add_lines(
     hide_helpers_of: str | None = None,
     own_helpers_of: str | None = None,
     card_of: dict[str, str] | None = None,
+    changed: set[Path] | None = None,
 ) -> list[str]:
     """The load with its live work added, or as it was when there is none.
 
@@ -554,6 +555,7 @@ def add_lines(
     first, say so, and are not marked as told: a told record ends at the next stop.
     `card_of` maps a helper's call and id to the short id of the open card that it holds. A card
     whose helper ended with no work left goes to done here (`cards.settle`).
+    Each checkout found with uncommitted changes is added to `changed`.
     """
     if FRAME_HEADER not in lines:
         return lines
@@ -585,6 +587,8 @@ def add_lines(
             here = session is not None and str(memory.project.root) in at_work
             skip = {Path(h.checkout or "").resolve() for h in named if h.has_checkout}
             found, unread, statuses = _read_checkouts(memory, at_work, here, skip)
+    if changed is not None:
+        changed |= {checkout.path.resolve() for checkout in found if checkout.files}
     # Before the records go: they hold the helper ids that the cards name.
     with contextlib.suppress(Exception):
         from cairnkit import cards

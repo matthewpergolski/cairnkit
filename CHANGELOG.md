@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An open card says "maybe finished" when it did not move for days and no work on it is known: no session at work,
+  and no uncommitted changes in its checkout. It stays in the list of open work, and `memory board` shows the command
+  that closes it. Nothing closes it by itself.
+
 ### Fixed
 
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
