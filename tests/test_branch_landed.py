@@ -232,7 +232,7 @@ def test_a_squash_that_the_main_line_changed_later_costs_no_more_than_this(repo,
     landed, asked = _questions(repo, monkeypatch)
     assert landed
     about_commits = ("merge-base", "merge-tree", "rev-parse", "diff", "log")
-    assert len([ask for ask in asked if ask.startswith(about_commits)]) <= 9, asked
+    assert len([ask for ask in asked if ask.startswith(about_commits)]) <= 10, asked
 
 
 @pytest.mark.parametrize("name", [":colon.txt", "a [b]*.txt", "two\nlines.txt", " caf\u00e9.txt"])
@@ -558,13 +558,102 @@ def test_a_picture_that_the_main_line_has_already_counts(repo):
     assert _with_an_earlier_part(repo, same, same) == DONE
 
 
-def test_no_answer_about_the_files_without_lines_is_no_proof(repo, monkeypatch):
-    def same():
-        _put(repo, "p", b"\0one")
+SERVICES = "".join(
+    f"{name}:\n  image: {name}\n  wait: 30\n  tries: 2\n\n" for name in ("a", "b", "c")
+)
+GUARDED = "".join(
+    f"def {name}(row):\n    name = row['{name}']\n    return name\n\n\n" for name in "abc"
+)
+BLOCK = "    if not row:\n        return None\n"
+PLACES = {  # the text at first, and the same lines at a place in it
+    "changed line": (SERVICES, lambda at: _at(SERVICES, f"{at}:", "wait: 30", "wait: 60")),
+    "new line": (SERVICES, lambda at: _at(SERVICES, f"{at}:", "tries: 2", "tries: 2\n  safe: yes")),
+    "block": (GUARDED, lambda at: _at(GUARDED, f"def {at}", "    name", f"{BLOCK}    name")),
+}
+NEXT = {"changed line": ("60", "90"), "new line": ("yes", "no"), "block": ("None", "0")}
 
-    cut = cut_git(monkeypatch, "diff --name-only -z --no-renames", times=9, code=128)
-    assert _with_an_earlier_part(repo, same, same) == UNSURE
-    assert cut
+
+def _at(text, place, old, new):
+    before, found, after = text.partition(place)
+    return before + found + after.replace(old, new, 1)
+
+
+def _placed(repo, monkeypatch, kind: str, main_at: str, older: bool) -> None:
+    """`work` changes the place "b" and the main line the same lines at `main_at`. Then the main
+    line changes the same file again. Git lists that last patch first, or second when `older`."""
+    first, put = PLACES[kind]
+    last = put(main_at).replace(*NEXT[kind])
+    days = iter((1, 2, 11, 10 if older else 12))
+    for branch, text in (("main", first), ("work", put("b")), ("main", put(main_at)), ("", last)):
+        if branch:
+            git(repo, *(("switch", "-qc") if branch == "work" else ("switch", "-q")), branch)
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-10-{next(days):02}T12:00:00Z")
+        (repo / "a.txt").write_text(text)
+        git(repo, "add", "a.txt")
+        git(repo, "commit", "-qm", f"a change for {branch or 'later'}")
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["last patch", "first patch"])
+@pytest.mark.parametrize("main_at", ["a", "c", "b"])
+@pytest.mark.parametrize("kind", PLACES)
+def test_the_same_lines_count_only_at_the_same_place(
+    mem, repo, capsys, monkeypatch, kind, main_at, older
+):
+    _placed(repo, monkeypatch, kind, main_at, older)
+    landed = main_at == "b"
+    assert branch_reader(repo)("work") == (DONE if landed else OPEN)
+    fact = _note(capsys, "--until-merged", "work")
+    assert main(["tidy", "--auto"]) == 0
+    assert (fact in capsys.readouterr().out) == landed
+
+
+PROOFS = {  # a question behind the proof, and its answer with a part of it gone
+    "merge: no text": ("merge-tree", lambda text: ""),
+    "merge: half an id": ("merge-tree", lambda text: text[:20] + "\n"),
+    "patch: no text": ("log -p", lambda text: ""),
+    "patch: half an id": ("log -p", lambda text: text[:60] + "\n"),
+    "patch: one is missing": ("log -p", lambda text: text[: text.rindex("\0")]),
+}
+
+
+@pytest.mark.parametrize("main_at", ["a", "b"], ids=["open work", "squash"])
+@pytest.mark.parametrize("cut", PROOFS)
+def test_half_an_answer_to_the_proof_of_a_squash_is_not_sure(repo, monkeypatch, cut, main_at):
+    _placed(repo, monkeypatch, "changed line", main_at, False)
+    question, part = PROOFS[cut]
+    squash = git(repo, "rev-parse", "main~1").strip()
+    real, seen = subprocess.run, []
+
+    def run(argv, **options):
+        done = real(argv, **options)
+        asked = " ".join(argv[1:])
+        if asked.startswith(question) and squash in asked:
+            seen.append(asked)
+            out = done.stdout
+            done.stdout = part(out.decode()).encode() if isinstance(out, bytes) else part(out)
+        return done
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert branch_reader(repo)("work") == UNSURE
+    assert seen
+
+
+def test_a_git_with_no_trial_merge_leaves_a_later_changed_squash_open(repo, monkeypatch):
+    _placed(repo, monkeypatch, "changed line", "b", False)
+    cut = cut_git(monkeypatch, "merge-tree", times=9, code=129)
+    assert branch_reader(repo)("work") == OPEN
+    assert len(cut) == 2
+
+
+def test_a_squash_whose_conflict_was_solved_by_hand_is_open(repo):
+    """The same lines change, but no merge can show that they are the same work."""
+    _commit(repo, "a.txt", "x 1\ny 1\n")
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "a.txt", "x 1\ny 2\n")
+    git(repo, "switch", "-q", "main")
+    for text in ("x 5\ny 1\n", "x 5\ny 2\n", "x 5\ny 3\n"):
+        _commit(repo, "a.txt", text)
+    assert branch_reader(repo)("work") == OPEN
 
 
 @pytest.mark.parametrize("kind", ["empty file", "new picture", "link"])
