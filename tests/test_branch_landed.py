@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 from conftest import git
 
 from cairnkit.cli import main
+from cairnkit.paths import merged_checker
 
 
 def _commit(path, name, text="one\n"):
@@ -182,3 +185,66 @@ def test_a_rule_until_merged_stops_loading_after_a_squash_and_a_later_change(mem
     capsys.readouterr()
     assert main(["load"]) == 0
     assert "Rebase this work first." not in capsys.readouterr().out
+
+
+def _questions(repo, monkeypatch, branch="work") -> tuple[bool, list[str]]:
+    """Did the branch land, and what git was asked for that."""
+    asked, real = [], subprocess.run
+
+    def run(argv, **options):
+        asked.append(" ".join(map(str, argv[1:])))
+        return real(argv, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", run)
+        return merged_checker(repo)(branch), asked
+
+
+def test_git_shows_no_patch_when_no_commit_touches_each_file_of_the_branch(repo, monkeypatch):
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "work.txt")
+    _commit(repo, "second.txt")
+    git(repo, "switch", "-q", "main")
+    _commit(repo, "work.txt")
+    _commit(repo, "third.txt")
+    landed, asked = _questions(repo, monkeypatch)
+    assert not landed
+    assert [ask for ask in asked if ask.startswith("log")]
+    assert not [ask for ask in asked if ask.startswith("log -p")]
+
+
+def test_a_branch_that_goes_on_from_the_main_line_costs_one_question(repo, monkeypatch):
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "work.txt")
+    git(repo, "switch", "-q", "--detach")
+    landed, asked = _questions(repo, monkeypatch)
+    assert not landed
+    about_commits = ("merge-base", "merge-tree", "diff", "log")
+    assert [ask.split()[0] for ask in asked if ask.startswith(about_commits)] == ["merge-base"]
+
+
+@pytest.mark.parametrize("kind", ["rename", "mode", "binary"])
+def test_a_squash_counts_when_a_change_with_no_lines_came_before_it(repo, monkeypatch, kind):
+    def change():
+        if kind == "rename":
+            git(repo, "mv", "old.txt", "new.txt")
+        elif kind == "mode":
+            git(repo, "update-index", "--chmod=+x", "old.txt")
+        else:
+            (repo / "old.txt").write_bytes(b"\0two")
+            git(repo, "add", "old.txt")
+        git(repo, "commit", "-qm", f"a {kind}")
+        git(repo, "reset", "-q", "--hard")
+
+    (repo / "old.txt").write_bytes(b"\0one" if kind == "binary" else b"one\ntwo\nthree\n")
+    git(repo, "add", "old.txt")
+    git(repo, "commit", "-qm", "start")
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "work.txt")
+    change()
+    git(repo, "switch", "-q", "main")
+    change()
+    git(repo, "commit", "--amend", "-qm", "the same by another hand")
+    _squash(repo, "work")
+    _commit(repo, "work.txt", "two\n")
+    assert _questions(repo, monkeypatch)[0]
