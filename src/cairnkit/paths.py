@@ -1755,22 +1755,28 @@ def _squashed(root: Path, fork: str, tip: str, base: str) -> bool:
 
 def _merge_changes_nothing(root: Path, fork: str, tip: str, base: str) -> bool:
     """True when the branch changes something and the base has all of it."""
-    # With four arguments a git before 2.38 prints its usage. With three it ends with an error.
-    merged = run_git(root, "merge-tree", "--write-tree", "--no-messages", base, tip)
-    if not merged:
+    both = _merged(root, base, tip)
+    if not both:
         return False
     trees = run_git(root, "rev-parse", *(f"{commit}^{{tree}}" for commit in (base, tip, fork)))
-    both, three = _ids(merged.split("\n")[0], 1, base), _ids(trees, 3, base)
-    return bool(both and three) and both[0] == three[0] and three[1] != three[2]
+    three = _ids(trees, 3, base)
+    return bool(three) and both == three[0] and three[1] != three[2]
 
 
-# The whole change, whatever the settings of the repo: each file, its own bytes and full ids.
+def _merged(root: Path, commit: str, tip: str) -> str | None:
+    """The files, as a tree id, that a merge of `tip` into `commit` gives. None for a conflict."""
+    # With four arguments a git before 2.38 prints its usage. With three it ends with an error.
+    merged = run_git(root, "merge-tree", "--write-tree", "--no-messages", commit, tip)
+    ids = _ids(merged and merged.split("\n")[0], 1, commit.removesuffix("^"))
+    return ids[0] if ids else None
+
+
+# The patch of each file, whatever the settings of the repo.
 _ALL_FILES = "--ignore-submodules=none"
 _PATCH = (
-    *("--no-ext-diff", "--no-textconv", "--no-color", "--full-index", "--submodule=short"),
+    *("--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short"),
     *("--src-prefix=a/", "--dst-prefix=b/", _ALL_FILES),
 )
-_SAID = ("old mode ", "new mode ", "new file mode ", "deleted file mode ", "rename ", "copy ")
 
 
 def _parts(patch: str | None) -> list[str]:
@@ -1782,39 +1788,29 @@ def _has_lines(part: str) -> bool:
     return "\n@@ " in part
 
 
-class _Change(NamedTuple):
-    """What the part of one file in a patch says. Context and line numbers move when the base
-    moves, so they are not here."""
-
-    lines: list[str]  # the name, and each added and removed line; empty when there is no such line
-    rest: list[str]  # the name, the mode, a rename, and with no line the id of the new content
-
-
-def _change(part: str) -> _Change:
-    head, _, hunks = part.partition("\n@@ ")
-    name, *more = head.split("\n")
-    rest = [name, *(line for line in more if line.startswith(_SAID))]
-    if not hunks:
-        ids = (line.split()[1] for line in more if line.startswith("index "))
-        return _Change([], rest + [both.partition("..")[2] for both in ids])
-    lines, changed = [name], False
-    for line in hunks.split("\n")[1:]:
-        # "\\ No newline at end of file" belongs to the line above it.
-        changed = line[:1] in ("+", "-") or (changed and line[:1] == "\\")
-        if changed:
-            lines.append(line)
-    return _Change(lines, rest)
-
-
-def _lines(changes: list[_Change]) -> list[list[str]]:
-    return [change.lines for change in changes if change.lines]
+def _lines(parts: list[str]) -> list[list[str]]:
+    """The name, and each added and removed line, of each file that has one. Context and line
+    numbers move when the base moves, so they are not here, and equal lines prove nothing."""
+    found = []
+    for part in filter(_has_lines, parts):
+        head, _, hunks = part.partition("\n@@ ")
+        lines, changed = [head.split("\n")[0]], False
+        for line in hunks.split("\n")[1:]:
+            # "\\ No newline at end of file" belongs to the line above it.
+            changed = line[:1] in ("+", "-") or (changed and line[:1] == "\\")
+            if changed:
+                lines.append(line)
+        found.append(lines)
+    return found
 
 
 def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
-    """True when one recent commit of the base makes the whole change of the branch (`_change`).
+    """True when one recent commit of the base is a squash of the branch.
 
-    A patch is long, and the names of its files are short. So git shows the patches only of the
-    commits that touch each file of the branch.
+    The proof: a merge of the branch into the parent of that commit gives exactly its files. Git
+    makes that merge only for a commit that changes the same lines. A patch is long, and the names
+    of its files are short. So git shows the patches only of the commits that touch each file of
+    the branch.
     """
     files = git_names(run_git(root, "diff", "--name-only", "-z", _ALL_FILES, fork, tip))
     if not files:
@@ -1842,31 +1838,17 @@ def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
     if aligned:  # git shows one part for each file, in order
         lined = {file for file, part in zip(files, parts, strict=True) if _has_lines(part)}
     commits = [commit for commit, there in touched.items() if lined <= there]
-    if not any(map(_has_lines, parts)) or not commits:
+    want = _lines(parts)
+    if not want or not commits:
         return False
-    want = [_change(part) for part in parts]
-    form = (_UTF_8, "--format=%x00%H", "--no-walk")
+    form = (_UTF_8, "--format=%x00%H %T", "--no-walk=unsorted")
     log = exactly("log", "-p", *_PATCH, *form, *commits) or ""
     # A line can hold a NUL too.
-    steps = re.split("^\0([0-9a-f]{40,64})$", log, flags=re.MULTILINE)[1:]
-    for commit, step in zip(steps[::2], steps[1::2], strict=True):
-        found = [_change(part) for part in _parts(step)]
-        if _lines(found) != _lines(want):
-            continue
-        if found == want:
-            return True
-        # The lines are the same. Each other file must be the same too in this commit.
-        seen = {f for f, one in zip(files, want, strict=True) if one in found} if aligned else set()
-        if _same_files(root, fork, tip, commit, touched[commit], seen):
+    whole = f"([0-9a-f]{{{len(fork)}}})"
+    steps = re.split(f"^\0{whole} {whole}$", log, flags=re.MULTILINE)[1:]
+    if steps[::3] != commits:
+        deadline.note_git_failure()
+    for commit, tree, patch in zip(steps[::3], steps[1::3], steps[2::3], strict=True):
+        if _lines(_parts(patch)) == want and _merged(root, f"{commit}^", tip) == tree:
             return True
     return False
-
-
-def _same_files(root: Path, fork: str, tip: str, commit: str, more: set[str], seen: set) -> bool:
-    """True when each file of the branch, and each file of `more`, is the same in `commit` and in
-    the branch: its content, its mode, or that it is gone. The files in `seen` need no look."""
-    ask = ("diff", "--name-only", "-z", "--no-renames", _ALL_FILES)
-    ours, other = (run_git(root, *ask, *pair) for pair in ((fork, tip), (tip, commit)))
-    if ours is None or other is None:
-        return False
-    return not (({*git_names(ours)} | more) - seen) & {*git_names(other)}
