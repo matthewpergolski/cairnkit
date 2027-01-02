@@ -90,3 +90,19 @@ def test_the_rules_say_how_to_save_what_the_owner_said():
     """Sonnet wrote the owner's words before any stop asked, with no basis, so they ranked as a
     guess and a busy load held them back."""
     assert "`--basis told` if the owner said it" in RULES_SHORT
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_a_session_start_says_that_a_short_note_ends(thirty_facts, capsys, monkeypatch, agent):
+    """Agents put a cause that stays true into the note on a branch. The note ended at the merge,
+    and a later session looked for the same cause again."""
+    words = " ".join(model_text(capsys, monkeypatch, agent).split())
+    assert "`--short` is for a branch's state and ends with it" in words
+    assert "save what stays true as its own note" in words
+
+
+def test_the_instructions_ask_for_a_note_of_its_own_also_at_a_replacement(capsys):
+    assert main(["instructions"]) == 0
+    words = " ".join(capsys.readouterr().out.split())
+    assert "Save what stays true after it as its own note, without `--short`" in words
+    assert "also when you replace a short-term note" in words
