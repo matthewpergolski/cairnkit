@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and no uncommitted changes in its checkout. For the card of a session, that time is 72 hours. For the card of a helper
   that ended, it is 12 hours. When the command did not read the checkout, the card says nothing. The card stays in the
   list of open work, and `memory board` shows the command that closes it. Nothing closes it by itself.
+- `memory add --basis told --about "TOPIC"`: an agent can say in at most 8 words what the owner's words are about.
+  The topic shows after the owner's words and is marked as the agent's. It never stands in their place.
+  The same words about two topics stay two notes. A rule takes no topic.
 
 ### Fixed
 

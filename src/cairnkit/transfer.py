@@ -31,7 +31,7 @@ from cairnkit.native import _claude_store
 from cairnkit.paths import branch_reader, merged_checker, not_sure, run_git
 from cairnkit.schema import MAX_TEXT, RULE_MAX_TEXT, STATUSES, file_problem
 from cairnkit.secretscan import find_secrets, holds_mask, mask
-from cairnkit.selection import DATA_LABEL, clean, clean_path, owner_rule
+from cairnkit.selection import DATA_LABEL, TOPIC_MARK, clean, clean_path, owner_rule, topic
 from cairnkit.similar import repeat_key
 from cairnkit.state import effective_status
 from cairnkit.writing import Refused, _find_similar, add_fact
@@ -213,7 +213,7 @@ def export_text(memory: Memory, include_ended: bool) -> tuple[str, str]:
         count["unsure"] += status == "active" and end_unsure(state, read)
         if status == "active" or include_ended:
             day = str(state.get("happened_at") or "")[:10] or "unknown"
-            text = _with_files(str(state.get("text", "")), state.get("files"))
+            text = _with_files(str(state.get("text", "")) + topic(state), state.get("files"))
             entry = Entry(_export_section(state, status), text, day)
             rows.append((entry, str(state.get("learned_at", ""))))
     status_lines, status_left = _status_entries(memory)
@@ -512,6 +512,8 @@ def _kind(entry: Entry, project: str) -> tuple[str | None, str]:
     }
     if kind in skips:
         return None, skips[kind]
+    if kind == "rule" and TOPIC_MARK in entry.text:
+        return None, "a rule takes no topic of an agent; write the rule in one full sentence"
     if kind == "rule" and len(entry.text) > RULE_MAX_TEXT:
         return "preference", f"longer than a rule may be ({RULE_MAX_TEXT} characters)"
     return kind, ""
@@ -541,9 +543,10 @@ def plan(memory: Memory, entries: list[tuple[str, Entry]]) -> list[Step]:
     moment = now()
     is_merged = merged_checker(memory.project.root)
     known = {
-        repeat_key(str(s.get("text", ""))): s
+        repeat_key(text): s
         for s in sorted(memory.states.values(), key=lambda s: s.get("learned_at", ""))
         if s.get("status") != "purged"
+        for text in (str(s.get("text", "")), str(s.get("text", "")) + topic(s))
     }
     in_status = _status_keys(memory)
     in_files = instruction_items(memory.project.root)

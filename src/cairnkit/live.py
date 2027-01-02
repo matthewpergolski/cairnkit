@@ -520,7 +520,10 @@ def _branch_note(memory: Memory, branch: str | None) -> str | None:
         and effective_status(state)[0] == "active"
     ]
     if notes:
-        return load_text(max(notes, key=lambda state: state.get("learned_at") or ""))
+        newest = max(notes, key=lambda state: state.get("learned_at") or "")
+        whole = load_text(newest)
+        room = len(whole.split()) <= NOTE_WORDS
+        return whole if room else load_text(newest, with_topic=False)
     head = note_head(memory.dir / "branches" / f"{branch}.md")
     return head[0] if head else None
 

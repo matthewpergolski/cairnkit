@@ -52,6 +52,15 @@ def repeat_key(text: str) -> str:
     return flat.rstrip(_FINAL_MARKS) or flat
 
 
+def said_key(state: dict) -> str:
+    """`repeat_key` of a fact. The same words of the owner about another topic are another fact.
+    A rule has no topic."""
+    key, about = repeat_key(str(state.get("text", ""))), str(state.get("about") or "")
+    if state.get("kind") == "rule":
+        return key
+    return f"{key}\n{' '.join(about.lower().split())}" if key and about else key
+
+
 def tokens(text: str) -> set[str]:
     return set(_WORD.findall(text.lower()))
 

@@ -53,7 +53,7 @@ from cairnkit.selection import (
     owner_rule,
     person_said,
 )
-from cairnkit.similar import analyze, possible_conflicts, repeat_key, similarity
+from cairnkit.similar import analyze, possible_conflicts, repeat_key, said_key, similarity
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, drop_id, drop_line, fact_files, scan, write_lock
@@ -209,12 +209,25 @@ def _is_peer(state: dict, args, moment, is_merged) -> bool:
 
 
 def _find_repeat(memory: Memory, args, moment, is_merged) -> dict | None:
-    """The newest active fact of the same kind and scope that has the same text."""
-    key = repeat_key(args.text)
+    """The newest active fact of the same kind and scope that has the same text and topic."""
+    key = said_key({"text": args.text, "about": args.about})
     same = [
         state
         for state in memory.states.values()
-        if repeat_key(state.get("text", "")) == key and _is_peer(state, args, moment, is_merged)
+        if said_key(state) == key and _is_peer(state, args, moment, is_merged)
+    ]
+    return max(same, key=lambda state: state.get("learned_at", ""), default=None)
+
+
+def _other_topic(memory: Memory, args, moment, is_merged) -> dict | None:
+    """The newest active peer with the same words about another topic, or with one topic missing."""
+    key, mine = repeat_key(args.text), said_key({"text": args.text, "about": args.about})
+    same = [
+        state
+        for state in memory.states.values()
+        if repeat_key(str(state.get("text", ""))) == key
+        and said_key(state) != mine
+        and _is_peer(state, args, moment, is_merged)
     ]
     return max(same, key=lambda state: state.get("learned_at", ""), default=None)
 
@@ -292,6 +305,8 @@ def _inherit(args, old: dict, clean_copy: bool) -> None:
     args.kind = old.get("kind", args.kind)
     args.pinned = args.pinned or bool(old.get("pinned"))
     args.area = args.area or old.get("area")
+    if args.kind != "rule":
+        args.about = old.get("about") or args.about  # another topic is another decision
     if clean_copy:
         rule = old.get("kind") == "rule" and owner_rule(old)
         args.basis = "told" if rule else old.get("basis", args.basis)
@@ -330,6 +345,13 @@ def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
     if verdict.bound and shown and not owner_evidence.check_claim(memory, summary, args.kind).bound:
         return owner_evidence.Verdict(False, "its --summary is no copy of the owner's words")
     return verdict
+
+
+WHOLE_RULE = (
+    "Nothing was written. A rule must say alone what it means, in the owner's words. Ask the "
+    'owner: end your message with "Shall I save the rule: RULE IN ONE FULL SENTENCE?" After the '
+    "owner's yes, save that sentence with --kind rule --basis told."
+)
 
 
 UNASKED = (
@@ -408,6 +430,7 @@ def add_fact(memory: Memory, args) -> str | None:
     claimed = args.basis
     args.basis = claimed or DEFAULT_BASIS
     args.source = args.source or f"session:{moment.date().isoformat()}"
+    args.about = " ".join(str(getattr(args, "about", None) or "").split()) or None
     root = memory.project.root
     writer = writer_name(root)
     links = [parse_link(v) for v in args.link or []]
@@ -423,6 +446,8 @@ def add_fact(memory: Memory, args) -> str | None:
     inherited = clean_copy
     if masked_target:
         _inherit(args, masked_target, clean_copy)
+    if args.about and args.kind == "rule":
+        raise Refused(f"a rule takes no --about. {WHOLE_RULE}")
     verdict = None if inherited else _told_check(memory, args)
     if verdict is not None and verdict.refusal:
         raise RefusedLines(verdict.refusal)
@@ -447,6 +472,7 @@ def add_fact(memory: Memory, args) -> str | None:
     _check_secrets(
         memory,
         args.text,
+        args.about,
         summary,
         args.source,
         args.reason,
@@ -489,6 +515,7 @@ def add_fact(memory: Memory, args) -> str | None:
         return read(branch, tip) in (DONE, UNSURE)
 
     near = None if args.supersedes else _find_similar(memory, args, moment, is_merged)
+    sibling = None if args.supersedes else _other_topic(memory, args, moment, is_merged)
     retired = _retired_match(memory, args, moment, is_merged)
     with write_lock(memory.dir):
         memory.reload()
@@ -556,6 +583,8 @@ def add_fact(memory: Memory, args) -> str | None:
         }
         if summary:
             fact["summary"] = summary
+        if args.about:
+            fact["about"] = args.about
         if getattr(args, "author", None):
             fact["author"] = args.author
         elif running_tool():
@@ -649,6 +678,11 @@ def add_fact(memory: Memory, args) -> str | None:
         print(
             f"note: no end event for this short note, because {why}. End it yourself: "
             f'memory change {fact["id"]} --status expired --reason "..."'
+        )
+    if sibling:
+        print(
+            f"note: {sibling['id']} has the same words, and its topic is not the same. Both stay "
+            "active."
         )
     if repeat:
         print(f"superseded {repeat}: the new fact has the same words")
@@ -905,7 +939,7 @@ def _owner_gate(memory: Memory, states: list[dict], status, reason: str, save: b
 
 
 COPIED = (
-    "kind", "text", "summary", "area", "happened_at", "source", "scope", "tags", "files",
+    "kind", "text", "summary", "about", "area", "happened_at", "source", "scope", "tags", "files",
     "pinned", "enforced_by", "expires_at", "until_branch_merged", "branch_tip",
 )  # fmt: skip
 
@@ -916,6 +950,8 @@ def _told_copy(memory: Memory, new: dict, words, moment, writer: str) -> dict:
     if new["id"] in memory.masked:
         raise Refused(f"{new['id']} holds a value that looks secret. {MASK_COPY}")
     fact = {key: new[key] for key in COPIED if key in new}
+    if fact.get("kind") == "rule":
+        fact.pop("about", None)
     fact.update(
         type="fact",
         id=_new_id(memory, moment.strftime("%Y%m%d")),

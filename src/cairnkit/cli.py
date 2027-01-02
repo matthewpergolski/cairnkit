@@ -219,6 +219,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--summary",
         help="optional load line, up to 200 characters. A longer fact without it is clipped",
     )
+    p.add_argument(
+        "--about",
+        metavar="TOPIC",
+        help="with --basis told: what the owner's words are about, in at most 8 words, when they "
+        "do not say it. It shows after them as your topic. Not for a rule",
+    )
     p.add_argument("--kind", choices=KINDS, default="fact")
     p.add_argument(
         "--area",
