@@ -468,7 +468,8 @@ A reader computes the status of a fact; it does not only read it:
   active, and `memory tidy` names it. A fact from before `branch_tip` has none, so it
   stays until auto-tidy sees its branch, or until an agent ends it.
 - A branch is not sure when a Git call for it, or for the default branch, got no answer in time or
-  ended with no answer, such as an error. Then the fact stays active in each command, unless its
+  ended with no answer, such as an error, or when two answers about where work landed cannot both
+  be true. Then the fact stays active in each command, unless its
   `expires_at` is past. A tidy can still end it because its `source` file is in no checkout.
   This is also so when a `.git` is there that Git cannot use: its repo is away, it is not whole, or
   nobody here can read it. An ordinary "no" of Git is a sure answer: a branch or a commit that is

@@ -208,27 +208,123 @@ def test_a_list_of_branches_with_no_branch_is_no_answer(repo, mem, capsys, monke
     git(repo, "branch", "fresh")
     write_facts(mem, [note(1, "fresh", git(repo, "rev-parse", "fresh").strip())])
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "for-each-ref --format=%(refname) refs/heads", code=0)
+        cut = cut_git(patch, "%(symref) refs/heads", code=0)
         assert "1 note(s) were not checked." in run(capsys, *AUTO)
         assert cut
     assert ended() == {}
 
 
+def in_turn(capsys, monkeypatch, *words, code):
+    """What the automatic tidy would do when the first call with `words` ends with `code`, then
+    when the second one does, and so on. The last item is for a run where each call is right."""
+    plans, cut = [], True
+    while cut:
+        with monkeypatch.context() as patch:
+            cut = cut_git(patch, *words, after=len(plans), code=code)
+            out = run(capsys, *AUTO, "--dry-run")
+        plans.append(re.findall(r"^- f-\S+ \[(.+?)\]", out, re.M))
+    return plans
+
+
+def equal_notes(branch):
+    """The older one is no repeat to settle while nobody knows if the branch is over."""
+    older, newer = note(1, branch), {**note(2, branch), "learned_at": "2026-10-02T12:00:00+00:00"}
+    return [older, {**newer, "text": older["text"]}]
+
+
+@pytest.mark.parametrize(
+    ("words", "code"), [("for-each-ref", 0), ("merge-base --is-ancestor", 1)], ids=["list", "no"]
+)
+def test_an_answer_that_another_one_contradicts_is_no_answer(
+    repo, mem, capsys, monkeypatch, words, code
+):
+    """Git lists main, and then no commit for it. Or the tip is not in main, and then it is."""
+    work(repo, "finished")
+    land(repo, "finished")
+    write_facts(mem, equal_notes("finished"))
+    *plans, right = in_turn(capsys, monkeypatch, words, code=code)
+    assert right == ["ended", "ended"]
+    assert [] in plans and all(plan in ([], right) for plan in plans), plans
+
+
+def test_a_false_yes_about_the_tip_ends_no_note(repo, mem, capsys, monkeypatch):
+    """Git says that the tip is in main. Then it says no for the same commit in the reflog."""
+    work(repo, "topic")
+    write_facts(mem, [note(1, "topic")])
+    plans = in_turn(capsys, monkeypatch, "merge-base --is-ancestor", code=0)
+    assert len(plans) > 1 and not any(plans), plans
+
+
+@pytest.mark.parametrize("main_line", ["main", None])
+def test_a_main_line_that_git_lists_and_does_not_name_is_no_answer(
+    trunk,  # noqa: F811
+    repo,
+    capsys,
+    monkeypatch,
+    main_line,
+):
+    if not main_line:
+        git(repo, "switch", "-q", "trunk")
+        git(repo, "branch", "-m", "main", "old")
+    write_facts(trunk, [note(1, "topic1"), *equal_notes("finished")[1:]])
+    with monkeypatch.context() as patch:
+        cut = cut_git(patch, MAIN_LINE, code=1)
+        assert "2 note(s) were not checked." in run(capsys, *AUTO)
+        assert cut
+    assert ended() == {}
+    run(capsys, *AUTO)
+    assert ended() == {"f-20261001-0002": "expired"}
+
+
+def test_a_main_line_that_is_gone_at_origin_is_no_contradiction(trunk, repo, capsys):  # noqa: F811
+    """A prune removes the branch and leaves origin/HEAD. Git then lists neither of them."""
+    git(repo, "update-ref", "-d", "refs/remotes/origin/trunk")
+    write_facts(trunk, [note(1, "topic1"), note(2, "finished")])
+    assert NOT_SURE not in run(capsys, *AUTO)
+    assert ended() == {"f-20261001-0002": "expired"}
+
+
+def test_a_copied_commit_is_no_squash_when_git_lists_no_commits(repo, mem, capsys, monkeypatch):
+    work(repo, "topic")
+    (repo / "more.txt").write_text("more\n")
+    git(repo, "add", "more.txt")
+    git(repo, "commit", "-qm", "more")
+    git(repo, "cherry-pick", "topic")
+    write_facts(mem, [note(1, "topic")])
+    plans = in_turn(capsys, monkeypatch, "log --format=%ae", code=0)
+    assert len(plans) > 2 and not any(plans), plans
+
+
+def test_a_branch_in_a_folder_named_dev_is_no_main_line(repo, mem, capsys):
+    """Git lists dev/topic too when it is asked for dev."""
+    git(repo, "switch", "-qc", "dev/topic")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "open work")
+    git(repo, "switch", "-q", "main")
+    write_facts(mem, [note(1, "dev/topic")])
+    run(capsys, *AUTO)
+    assert ended() == {}
+
+
+@pytest.mark.parametrize("still", [None, "at origin", "made again"])
 @pytest.mark.parametrize("code", [None, 128, 1, 129], ids=lambda code: f"exit {code}")
 def test_a_load_says_when_a_note_can_belong_to_an_earlier_name(
-    repo, mem, capsys, monkeypatch, code
+    repo, mem, capsys, monkeypatch, code, still
 ):
+    """The old name can still be there, at origin or as a new branch. That shows no answer."""
     git(repo, "branch", "other")
     git(repo, "switch", "-qc", "before")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "open work")
     git(repo, "branch", "-m", "after")
+    if still:
+        ref = "refs/remotes/origin/before" if still == "at origin" else "refs/heads/before"
+        git(repo, "update-ref", ref, "after")
     mine, other = note(1, "before"), note(2, "other")
     write_facts(mem, [mine, other])
     with monkeypatch.context() as patch:
         cut = cut_git(patch, "reflog show", code=code)
         out = run(capsys, "load")
         assert cut and mine["text"] not in out and other["text"] not in out
-        # After a timeout, git is not asked which branches are here, so both notes count.
-        said = "2 fact(s) held back" if code is None else "1 short-term note(s) can belong"
+        said = "2 fact(s) held back" if code is None else "2 short-term note(s) can belong"
         assert said in out
     out = run(capsys, "load")
     assert mine["text"] in out and "can belong" not in out

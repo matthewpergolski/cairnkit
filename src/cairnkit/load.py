@@ -33,8 +33,6 @@ from cairnkit.paths import (
     UNREAD_WRITER,
     Project,
     beside_line,
-    branch_tip,
-    branch_tips,
     current_branch,
     default_branch,
     earlier_names,
@@ -157,16 +155,10 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     moment = now()
     earlier = earlier_names(root, branch)
     names = {branch} | (earlier or set())
-    tips = branch_tips(root) if earlier is None else {}
 
     def mine(state: dict) -> bool:
         owner = state.get("until_branch_merged")
         return owner in names if owner else state.get("writer") in (writer, UNREAD_WRITER)
-
-    def maybe_mine(state: dict) -> bool:
-        """With no answer about the earlier names, a branch that is not here can be one of them."""
-        owner = state.get("until_branch_merged")
-        return bool(earlier is None and owner and not mine(state) and not branch_tip(tips, owner))
 
     def is_bare(s: dict) -> bool:
         return s.get("basis") == "told" and bare_answer(str(s.get("text", "")))
@@ -174,13 +166,14 @@ def build_output(memory: Memory, area: str | None, budget: int, explain: bool = 
     def include(s: dict) -> bool:
         if area and s.get("area") != area and not s.get("pinned"):
             return False
-        # The footer counts bare answers and notes held back when the branch is unknown.
+        # The footer counts bare answers and notes held back when the branch is unknown. With no
+        # answer about its earlier names, each other branch can be one: a name can be there again.
         return (
             not branch
             or s.get("scope") != "short"
             or s.get("kind") == "rule"
             or mine(s)
-            or maybe_mine(s)
+            or (earlier is None and s.get("until_branch_merged"))
             or is_bare(s)
         )
 

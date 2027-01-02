@@ -246,7 +246,7 @@ def test_a_note_with_a_missing_file_still_needs_its_branch_checked(
     (mem / "config.toml").write_text(f'auto_tidy = "{mode}"\n')
     write_state(mem, last_tidy_at=DAY1)
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "for-each-ref", "--format=%(refname)", "refs/heads")
+        cut = cut_git(patch, "%(symref) refs/heads")
         stop(patch, capsys, LATER)
         assert cut
     assert state(mem)["last_tidy_at"] == DAY1
@@ -457,7 +457,7 @@ def test_a_dry_run_skips_only_the_note_whose_question_was_cut(trunk, capsys, mon
         return out
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "for-each-ref", "--format=%(refname)", "refs/heads")
+        cut = cut_git(patch, "%(symref) refs/heads")
         assert "1 note(s) were not checked." in said()
         assert cut
     assert "not checked" not in said()
@@ -478,7 +478,7 @@ def test_a_cut_record_of_the_branch_commits_loses_nothing(trunk, capsys, monkeyp
         return {fact_id for fact_id, state in states.items() if state.get("branch_tip")}
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "for-each-ref", "--format=%(refname) %(objectname)")
+        cut = cut_git(patch, "%(objectname) refs/heads")
         out = said()
         assert cut
     assert statuses() == {"f-20261001-0001": "active", LATE: "expired"}
