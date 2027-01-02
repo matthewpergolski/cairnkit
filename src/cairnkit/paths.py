@@ -1364,7 +1364,8 @@ class Branches:
     _failed: int | None = None  # the count of git when it gave no sure list
 
     def checkouts(self) -> Checkouts | None:
-        """Read when a step needs them. With no sure answer, a later step asks again."""
+        """Read when a step first needs them. After no sure answer, this picture asks again only
+        when git gave one more unsure answer since then. A new picture always asks."""
         if not self._listed and self._failed != deadline.git_unsure():
             self._listed = _checkouts(self.root)
             self._failed = deadline.git_unsure()
@@ -1556,9 +1557,9 @@ class BranchReader:
         """For a write that now has its lock: what still stands in a new picture, and the checkouts.
 
         A branch stands when the new picture says the same to each question behind its answer, and
-        None, the main lines, when their commits are the same. This asks git for the branches and
-        the checkouts while the caller holds the lock, but nothing about history. The checkouts
-        need no sure answer about the branches."""
+        None, the main lines, when their commits are the same. While the caller holds the lock, this
+        asks git for the branches, and for the checkouts when an answer or a missing file needs
+        them, but never about history. They need no sure answer about the branches."""
         old, new = self._picture(), newest_branches(self._root)
 
         def stands(branch: str | None) -> bool:

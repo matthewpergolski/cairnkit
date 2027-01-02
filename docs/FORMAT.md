@@ -744,8 +744,9 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   It writes nothing when one of the named proposals is not proved now.
   Before it writes, each tidy takes the write lock and looks again at what shows the end. For a past
   date, that is the note. For a missing file, it is the note and the file. For a branch, it is the
-  note, the branch, the main lines and the checkouts. When one of them changed, the note stays for
-  the next run, and `memory tidy --apply` writes nothing. A commit after that check is not seen.
+  note and only what its answer used: the branch, its copies or later names, the main lines, and
+  whether a checkout has it. When one of them changed, the note stays for the next run, and
+  `memory tidy --apply` writes nothing. A commit after that check is not seen.
   `memory export` keeps such a
   note as active, and says how many there are.
   Then it builds a message from these parts: problems from `memory check --strict`,
