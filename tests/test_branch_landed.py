@@ -223,6 +223,30 @@ def test_a_branch_that_goes_on_from_the_main_line_costs_one_question(repo, monke
     assert [ask.split()[0] for ask in asked if ask.startswith(about_commits)] == ["merge-base"]
 
 
+def test_a_squash_that_the_main_line_changed_later_costs_no_more_than_this(repo, monkeypatch):
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "work.txt")
+    _commit(repo, "second.txt")
+    _squash(repo, "work")
+    _commit(repo, "work.txt", "two\n")
+    landed, asked = _questions(repo, monkeypatch)
+    assert landed
+    about_commits = ("merge-base", "merge-tree", "rev-parse", "diff", "log")
+    assert len([ask for ask in asked if ask.startswith(about_commits)]) <= 9, asked
+
+
+@pytest.mark.parametrize("name", [":colon.txt", "a [b]*.txt", "two\nlines.txt", " caf\u00e9.txt"])
+def test_a_squash_counts_whatever_its_files_are_called(repo, monkeypatch, name):
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "work.txt")
+    (repo / name).write_text("one\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "a file with a strange name")
+    _squash(repo, "work")
+    _commit(repo, "work.txt", "two\n")
+    assert _questions(repo, monkeypatch)[0]
+
+
 @pytest.mark.parametrize("kind", ["rename", "mode", "binary"])
 def test_a_squash_counts_when_a_change_with_no_lines_came_before_it(repo, monkeypatch, kind):
     def change():
