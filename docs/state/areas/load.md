@@ -27,5 +27,5 @@ diagramLinks: {}
 | `load` | guards, facts, tidy, board, rules, trust, setup, core |
 | `native` | trust, core |
 | `project_adrs` | core |
-| `selection` | core |
+| `selection` | trust, core |
 | `signals` | hooks, guards, facts, tidy, trust, core |

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A sentence of the owner that says nothing alone ("Those belong in the code") is saved only with one plain sentence
+  of what it is about. The session start shows that sentence as the agent's words, with the owner's beside it.
+  A question, or a wish to run something now, is no longer saved as what the owner said, and half a sentence is never a rule.
+- `memory add` asks for an end when a lasting note reads as the state of a pull request or a branch.
+- A card that no agent works on any more no longer shows as open work at a session start. It stands on one line of cards
+  that look finished, and `memory board` gives the command that closes it. Nothing closes by itself.
+
 ## [0.6.3] - 2027-01-01
 
 A small project hardly changes. Its sessions start about as fast as before.

@@ -894,7 +894,12 @@ it in the "match the files you changed" hint. A supersede with no `--files` keep
 the old fact. `memory export` writes them as `(files: a, b)` at the end of the line, and
 `memory import` reads them back, only when each path of that end is one that `--files` takes;
 else the end stays part of the text. An agent's `told` fact with a `--summary` binds only when
-the summary, which loads in place of the text, is the owner's words too.
+the summary, which loads in place of the text, is the owner's words too. One case differs: a
+sentence of the owner that does not say what it is about ("Those belong in the code"). `memory add`
+writes it only with a `--summary` that says so. The load then shows that summary as the agent's
+words, with the owner's sentence beside it. The summary cannot speak of an approval, and a yes to
+something unnamed ("ok, ship those") is refused. A question, or a wish to run something now, is no note, and no rule comes
+from half a sentence.
 
 The rank is the sum of seven parts: recency, kind, area, mention, trap, branch and
 use. `memory load --explain` prints each part. Recency only orders facts. It ends
