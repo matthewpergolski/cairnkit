@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The topic shows after the owner's words and is marked as the agent's. It never stands in their place.
   The same words about two topics stay two notes. A rule takes no topic.
 
+### Changed
+
+- Each command that asks Git whether the work of a branch has landed is quicker, such as a search, a load or a tidy.
+  Git first says which files changed, and compares whole patches only for a commit that touches each file of the branch.
+  The answers are the same.
+
 ### Fixed
 
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
