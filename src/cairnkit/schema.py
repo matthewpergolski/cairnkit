@@ -15,12 +15,18 @@ TYPES = ("fact", "change", "tombstone", "repair")
 MAX_TEXT = 2000  # fact body, every kind except rule
 RULE_MAX_TEXT = 400  # kind == rule; each rule loads in every session
 MAX_SUMMARY = 200  # optional load line
+MAX_ABOUT_WORDS = 8  # the agent's topic for a sentence of the owner
+MAX_ABOUT = 80
 MAX_FILES = 10  # repo paths beside the text, outside its limit
 MAX_FILE_PATH = 200
 ID_RE = re.compile(r"^f-\d{8}-[0-9a-f]{4}$")
 SOURCE_RE = re.compile(r"^(default$|[a-z][a-z0-9_-]*:\S)")
 # The check that fails when a rule is broken: githook:commit-msg, lint:ruff:T201, ci:<job>.
 ENFORCED_RE = re.compile(r"^[a-z][a-z0-9_-]*:\S{1,120}$")
+# Words, with no mark that could end a sentence, a quote or a bracket: a topic stands beside the
+# owner's words, also in a question to the owner, so it can neither ask nor close its own mark.
+ABOUT_RE = re.compile(r"[\w#/](?:[\w ,'&+#/-]|\.(?=\w))*")
+_ANY_ID = re.compile(r"(?i)\bf-\d{8}-[0-9a-f]{4}")
 TIP_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 
 FACT_REQUIRED = (
@@ -71,6 +77,22 @@ def _check_summary(value: object, kind: object) -> list[str]:
     return []
 
 
+def _check_about(value: object, rec: dict) -> list[str]:
+    if rec.get("kind") == "rule":
+        return ["a rule takes no about; write the rule in one full sentence"]
+    if rec.get("basis") != "told":
+        return ["about is only for basis 'told'; write what a note is about in its text"]
+    if rec.get("summary"):
+        return ["a fact has about or summary, not both"]
+    if not isinstance(value, str) or not ABOUT_RE.fullmatch(value) or value != value.strip():
+        return ["about must be a few plain words, with no quote, bracket or sentence mark"]
+    if _ANY_ID.search(value):
+        return ["about names no fact; use --supersedes or --link"]
+    if len(value.split()) > MAX_ABOUT_WORDS or len(value) > MAX_ABOUT:
+        return [f"about is a topic of at most {MAX_ABOUT_WORDS} words and {MAX_ABOUT} characters"]
+    return []
+
+
 def file_problem(path: object) -> str | None:
     """Why one entry of `files` is no clean repo path, or None."""
     if not isinstance(path, str) or not path:
@@ -116,6 +138,8 @@ def _check_fact(rec: dict) -> list[str]:
         errors.append(f"text has {len(text)} characters; the limit is {limit}")
     if "summary" in rec:
         errors += _check_summary(rec.get("summary"), rec.get("kind"))
+    if "about" in rec:
+        errors += _check_about(rec["about"], rec)
     if "source" in rec and not SOURCE_RE.match(str(rec["source"])):
         errors.append(f"source {rec['source']!r} is not <kind>:<value> or default")
     for name in ("happened_at", "learned_at", "expires_at"):

@@ -896,6 +896,21 @@ the old fact. `memory export` writes them as `(files: a, b)` at the end of the l
 else the end stays part of the text. An agent's `told` fact with a `--summary` binds only when
 the summary, which loads in place of the text, is the owner's words too.
 
+**A topic for the owner's words.** "Those go back on the top shelf." does not say what "those"
+are. An agent adds that with `--about "TOPIC"`, at most 8 plain words, and only with `--basis told`.
+The load, `memory search`, the lookup tool and the export show the owner's words first and whole,
+and then `[agent's topic, not the owner's words: "seed packets"]`. So no topic reads as something that
+the owner said or approved. The preview of another branch and a question to the owner leave the
+topic out when there is no room for both. The same words about another topic are another decision:
+both notes stay. To add a topic later, run the same add with `--about` and `--supersedes ID`. For a
+note that the owner confirmed this needs the owner's yes, as each replacement does.
+
+A rule takes no topic, because no words of an agent may stand among the orders that each session
+follows. `memory add --kind rule` with `--about` is refused. The message tells the agent to ask the
+owner "Shall I save the rule: RULE IN ONE FULL SENTENCE?", and after a yes that sentence is the rule.
+`memory import` skips a rule line that holds a topic. When a rule in a fact file has one anyway, each
+view leaves it out, and `memory check` names its line.
+
 The rank is the sum of seven parts: recency, kind, area, mention, trap, branch and
 use. `memory load --explain` prints each part. Recency only orders facts. It ends
 nothing, so a fact that waits a year still loads when its area is in use. When no

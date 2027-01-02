@@ -27,6 +27,7 @@ from cairnkit.similar import (
     differ_on_purpose,
     overlap,
     repeat_key,
+    said_key,
     similar_pairs,
 )
 from cairnkit.state import effective_status
@@ -68,7 +69,7 @@ def _returned(memory: Memory, active: dict[str, dict]) -> list[str]:
             old = memory.states.get(link["id"]) if link.get("rel") == "similar_to" else None
             if not old or old.get("status") not in ("wrong", "expired"):
                 continue
-            if repeat_key(str(old["text"])) != repeat_key(str(state["text"])):
+            if said_key(old) != said_key(state):
                 continue
             if frozenset((fid, old["id"])) in resolved:
                 continue
@@ -105,6 +106,8 @@ def open_pairs(
         for pair in similar_pairs(group, limit):
             a, b = active[pair.a], active[pair.b]
             same = repeat_key(str(a.get("text", ""))) == repeat_key(str(b.get("text", "")))
+            if same and said_key(a) != said_key(b):
+                continue  # the same words about two topics are two decisions
             if same and not (_protected(a) or _protected(b) or outranks(a, b) or outranks(b, a)):
                 continue  # `memory tidy --auto` retires an exact repeat
             found[frozenset((pair.a, pair.b))] = (pair.score, "found by scan")

@@ -100,7 +100,7 @@ from cairnkit.memory import Memory
 from cairnkit.ranking import ID
 from cairnkit.schema import MAX_TEXT
 from cairnkit.secretscan import mask
-from cairnkit.selection import clean, load_text, person_said, shell_word
+from cairnkit.selection import clean, load_text, person_said, shell_word, topic
 from cairnkit.session import state_path, write_state
 from cairnkit.signals import (
     NOT_TYPED,
@@ -1526,8 +1526,9 @@ def shown(memory: Memory, state: dict, width: int = SHOWN_CHARS) -> str:
     summary, or the start of the text, and a note that this is only a part."""
     text = _ask_words(memory, state.get("text"))
     if len(text) <= width:
-        return text
-    part = _ask_words(memory, load_text(state))
+        whole = _ask_words(memory, load_text(state)) if topic(state) else text
+        return whole if len(whole) <= width else text
+    part = _ask_words(memory, load_text(state, with_topic=False))
     if len(part) > width:
         part = part[: width - 1].rstrip() + "…"
     return part + part_note(state)
@@ -1539,9 +1540,9 @@ def _own_summary(memory: Memory, state: dict) -> str:
     the opposite of the text, so an ask names each other summary."""
     summary, text = (
         " ".join(str(words).split()).lower().removesuffix(".").rstrip()
-        for words in (load_text(state), state.get("text", ""))
+        for words in (load_text(state, with_topic=False), state.get("text", ""))
     )
-    return "" if summary == text else _ask_words(memory, load_text(state))
+    return "" if summary == text else _ask_words(memory, load_text(state, with_topic=False))
 
 
 def says(memory: Memory, state: dict) -> str:

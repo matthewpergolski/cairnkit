@@ -20,7 +20,7 @@ from cairnkit.memory import Memory
 from cairnkit.paths import branch_reader, merged_checker, not_sure
 from cairnkit.schema import validate_record
 from cairnkit.selection import clean, clean_path, person_said
-from cairnkit.similar import repeat_key
+from cairnkit.similar import said_key
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, write_lock
@@ -47,7 +47,7 @@ def _duplicates(active: list[dict]) -> list[Proposal]:
     """Exact repeats only. A near repeat is a flagged pair, which an agent task handles."""
     out = []
     ordered = sorted(active, key=lambda s: (s.get("learned_at", ""), s["id"]))
-    toks = {s["id"]: repeat_key(s.get("text", "")) for s in ordered}
+    toks = {s["id"]: said_key(s) for s in ordered}
     done: set[str] = set()
     for i, older in enumerate(ordered):
         if older["id"] in done:

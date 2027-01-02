@@ -814,6 +814,8 @@ def _show_match(memory: Memory, key: str | None, state: dict, fact: dict) -> str
         return None
     text = clean(load_text(fact))
     if len(text) > MATCH_WIDTH:
+        text = clean(load_text(fact, with_topic=False))
+    if len(text) > MATCH_WIDTH:
         text = text[:MATCH_WIDTH] + "…"
     return clean(f"- [{fact['id']}] {text}")
 

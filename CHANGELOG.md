@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `memory add --basis told --about "TOPIC"`: an agent can say in at most 8 words what the owner's words are about.
+  The topic shows after the owner's words and is marked as the agent's. It never stands in their place.
+  The same words about two topics stay two notes. A rule takes no topic.
+
 ### Fixed
 
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.

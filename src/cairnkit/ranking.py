@@ -129,6 +129,7 @@ def fact_text(state: dict) -> str:
         [
             state.get("id", ""),
             state.get("summary", "") or "",
+            str(state.get("about") or ""),
             state.get("text", ""),
             state.get("area", ""),
             " ".join(state.get("tags", [])),

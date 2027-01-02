@@ -49,7 +49,7 @@ from cairnkit.paths import (
 )
 from cairnkit.schema import validate_record
 from cairnkit.selection import clean, clean_path, person_said
-from cairnkit.similar import repeat_key
+from cairnkit.similar import said_key
 from cairnkit.skills import cache_dir
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, locked, write_lock
@@ -194,7 +194,7 @@ def find(
     ]
     groups: dict[object, list[dict]] = {}
     for state in candidates:
-        words = repeat_key(str(state.get("text", "")))
+        words = said_key(state)
         key = (state.get("kind"), state["scope"], state.get("until_branch_merged"), words)
         groups.setdefault(key if words else state["id"], []).append(state)
     place = {state["id"]: same[0]["id"] for same in groups.values() for state in same}

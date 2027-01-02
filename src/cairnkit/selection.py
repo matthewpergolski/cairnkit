@@ -218,12 +218,28 @@ def person_said(state: dict) -> bool:
     return owner_rule(state) if state.get("kind") == "rule" else stated(state)
 
 
-def load_text(state: dict) -> str:
-    """The short line load shows: summary when set, else the body."""
-    summary = state.get("summary")
+TOPIC_MARK = "[agent's topic, not the owner's words: "
+
+
+def topic(state: dict) -> str:
+    """What the agent says that the owner's words are about, marked as the agent's, or "". It goes
+    after the whole text, and a place with no room for both leaves it out. A rule has none, also
+    when a record by hand gives one: no word of an agent stands among the orders of a session."""
+    about = state.get("about")
+    if state.get("kind") == "rule" or not isinstance(about, str) or not about.strip():
+        return ""
+    words = re.sub(r"[\"\[\]]", " ", about)
+    return f' {TOPIC_MARK}"{" ".join(words.split())}"]'
+
+
+def load_text(state: dict, with_topic: bool = True) -> str:
+    """The line load shows: the text and its topic, or the summary when set, else the body."""
+    text, mark, summary = str(state.get("text", "")), topic(state), state.get("summary")
+    if mark:
+        return text + mark if with_topic else text
     if isinstance(summary, str) and summary.strip():
         return summary.strip()
-    return str(state.get("text", ""))
+    return text
 
 
 # A fact's files on its load line. `memory show` lists them all.
