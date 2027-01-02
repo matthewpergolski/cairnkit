@@ -198,7 +198,8 @@ def run_git(
         if counts and (_git_above(cwd, env) or shutil.which("git")):
             deadline.note_git_cut()
         return None
-    said, (no, has_text) = result.stdout.strip(), _answers(args)
+    out, (no, has_text) = result.stdout, _answers(args)
+    said = out if out.endswith("\0") else out.strip()  # with `-z`, a name can start with a space
     yes = result.returncode == 0 and bool(said or not has_text)
     if counts and not yes and result.returncode not in no and _git_above(cwd, env):
         deadline.note_git_failure()
@@ -1721,10 +1722,7 @@ def _squashed(root: Path, fork: str, tip: str, base: str) -> bool:
     """
     if fork == base:  # the branch goes on from the base, so nothing of it is there
         return False
-    if not (_merge_changes_nothing(root, tip, base) or _same_change(root, fork, tip, base)):
-        return False
-    trees = [run_git(root, "rev-parse", f"{commit}^{{tree}}") for commit in (tip, fork)]
-    if trees[0] == trees[1]:
+    if not (_merge_changes_nothing(root, fork, tip, base) or _same_change(root, fork, tip, base)):
         return False
     stamp = "--format=%ae %at %s"
     ours, theirs = (run_git(root, "log", stamp, f"{fork}..{end}") for end in (tip, base))
@@ -1734,15 +1732,25 @@ def _squashed(root: Path, fork: str, tip: str, base: str) -> bool:
     return not set(ours.splitlines()) & set(theirs.splitlines())
 
 
-def _merge_changes_nothing(root: Path, tip: str, base: str) -> bool:
+def _merge_changes_nothing(root: Path, fork: str, tip: str, base: str) -> bool:
+    """True when the branch changes something and the base has all of it."""
     # With four arguments a git before 2.38 prints its usage. With three it ends with an error.
     merged = run_git(root, "merge-tree", "--write-tree", "--no-messages", base, tip)
-    return bool(merged) and merged.splitlines()[0] == run_git(root, "rev-parse", f"{base}^{{tree}}")
+    if not merged:
+        return False
+    trees = run_git(root, "rev-parse", *(f"{commit}^{{tree}}" for commit in (base, tip, fork)))
+    there, *ends = (trees or "").split("\n")
+    return merged.splitlines()[0] == there and len({*ends}) == 2
 
 
 def _changed_lines(diff: str) -> list[str]:
     """The added and removed lines. Context and line numbers move when the base moves."""
     return [line for line in diff.splitlines() if line[:1] in ("+", "-")]
+
+
+def _parts(patch: str | None) -> list[list[str]]:
+    """The changed lines of each file in a patch."""
+    return [_changed_lines(part) for part in f"\n{patch}".split("\ndiff --git ")[1:]]
 
 
 def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
@@ -1751,35 +1759,35 @@ def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
     A patch is long, and the names of its files are short. So git shows the patches only of the
     commits that touch each file of the branch.
     """
-    told = iter(git_names(run_git(root, "diff", "--name-status", "-z", fork, tip)))
-    files: dict[str, str] = {}
-    for kind in told:
-        old = next(told, "")
-        files[next(told, "") if kind[0] in "RC" else old] = kind
+    files = git_names(run_git(root, "diff", "--name-only", "-z", fork, tip))
     if not files:
         return False
-    names = ("--name-only", "--no-renames", "--no-follow", "--no-show-signature", "-z")
-    paths = [*files][:_SAME_CHANGE_FILES]
-    recent = f"-{_SAME_CHANGE_CHECKS}", f"{fork}..{base}", "--", *paths
-    log = run_git(root, "log", "--format=%x00%x00%H", *names, *recent) or ""
+    names = ("--full-diff", "--name-only", "--no-renames", "--no-follow", "--no-show-signature")
+    form = ("--encoding=UTF-8", "--format=%x00%x00%H", "-z", f"-{_SAME_CHANGE_CHECKS}")
+    recent = (f"{fork}..{base}", "--", *files[:_SAME_CHANGE_FILES])
+    log = run_git(root, "log", *names, *form, *recent) or ""
     steps = (step.strip("\0").partition("\0\n") for step in log.split("\0\0") if step)
     touched = {commit: set(names.split("\0")) for commit, _, names in steps}
-
-    # A rename or a binary file can have no changed line, and then a commit without it still has
-    # the same lines. Only git knows that, so it shows a few files. When one has none, all stay.
-    plain = [path for path in paths if files[path] in ("A", "M")]
-    picked: set[str] = set()
-    for names_there in touched.values():
-        if picked <= names_there:
-            picked.update([path for path in plain if path not in names_there][:1])
-    show = ("--no-ext-diff", "--no-color")
-    few = ("diff", *show, fork, tip, "--", *sorted(picked))
-    shown = f"\n{run_git(root, '--literal-pathspecs', *few)}" if picked else ""
-    parts = shown.split("\ndiff --git ")[1:]
-    if len(parts) == len(picked) and all(map(_changed_lines, parts)):
-        touched = {commit: there for commit, there in touched.items() if picked <= there}
     if not touched:
         return False
-    want = _changed_lines(run_git(root, "diff", *show, fork, tip) or "")
-    log = run_git(root, "log", "-p", *show, "--format=%x00", "--no-walk", *touched) or ""
-    return bool(want) and any(_changed_lines(commit) == want for commit in log.split("\0"))
+
+    # A rename or a binary file can have no changed line, and then a commit without it can have the
+    # same lines. Only git knows that, so each file that decides must show a changed line.
+    show = ("diff", "--no-ext-diff", "--no-color")
+    left_out = [{*files} - there for there in touched.values()]
+    if all(left_out):  # a look at a few files can do, and the whole patch can be long
+        few = sorted({min(missing) for missing in left_out})
+        only = ("--diff-filter=M", fork, tip, "--", *few)  # a new file can be a rename
+        parts = _parts(run_git(root, "--literal-pathspecs", *show, *only))
+        if len(parts) == len(few) and all(parts):
+            return False
+    patch = run_git(root, *show, fork, tip) or ""
+    want, parts = _changed_lines(patch), _parts(patch)
+    lined = set()
+    if len(parts) == len(files):  # git shows one part for each file, in order
+        lined = {file for file, part in zip(files, parts, strict=True) if part}
+    commits = [commit for commit, there in touched.items() if lined <= there]
+    if not want or not commits:
+        return False
+    log = run_git(root, "log", "-p", *show[1:], "--format=%x00", "--no-walk", *commits) or ""
+    return any(_changed_lines(commit) == want for commit in log.split("\0"))

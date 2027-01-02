@@ -21,10 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Each command that asks Git whether the work of a branch has landed is quicker, such as a search, a load or a tidy.
   Git first says which files changed, and compares whole patches only for a commit that touches each file of the branch.
-  The answers are the same.
+  The answers are the same, except for the file names below.
 
 ### Fixed
 
+- A file name that starts with a space or a line break is read in full when Git lists names. Before, such a file could
+  hide that the work of its branch had landed.
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
   This now holds in each command, and also when a Git call ends with an error or gives no text where it must.
   Before, only the automatic tidy had it, and only for a call that took too long.

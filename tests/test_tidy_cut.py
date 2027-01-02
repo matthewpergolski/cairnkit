@@ -394,14 +394,13 @@ def test_a_cut_lookup_of_the_main_line_ends_no_note_by_hand(trunk, monkeypatch):
     assert not open_round(trunk)
 
 
-@pytest.mark.parametrize("which", ["topic", "main~1"])
-def test_a_cut_lookup_of_a_tree_makes_no_empty_change_a_squash(repo, mem, monkeypatch, which):
+def test_a_cut_lookup_of_the_trees_makes_no_empty_change_a_squash(repo, mem, monkeypatch):
     git(repo, "switch", "-qc", "topic")
     git(repo, "commit", "-q", "--allow-empty", "-m", "start the work")
     git(repo, "switch", "-q", "main")
     git(repo, "commit", "-q", "--allow-empty", "-m", "the main line goes on")
     write_facts(mem, [note(1, "topic")])
-    tree = git(repo, "rev-parse", which).strip() + "^{tree}"
+    tree = git(repo, "rev-parse", "main").strip() + "^{tree}"  # the first of the three in one call
     with monkeypatch.context() as patch:
         cut = cut_git(patch, "rev-parse", tree)
         assert by_hand() == set()
