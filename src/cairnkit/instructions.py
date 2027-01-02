@@ -49,8 +49,9 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   same text supersedes the old fact by itself. A near repeat is written and flagged; an
   agent task (`proposals/tidy-followups.md`) lists the likely pairs.
 - **Long or short.** Decisions, traps and lessons are long-term (the default).
-  Working notes for this branch or task are short-term: add `--short`. They end
-  when the branch is merged.
+  The state of this branch or task is short-term: add `--short`. It ends when the
+  branch is merged. Save what stays true after it as its own note, without `--short`,
+  also when you replace a short-term note.
 - **Change a fact, do not edit it.**
   A newer fact replaces it (superseded): `memory add "..." --supersedes ID --reason "..."`.
   It stopped being true: `memory change ID --status expired --reason "..."`.

@@ -146,7 +146,8 @@ def active_states(memory: Memory, include: Callable[[dict], bool] | None = None)
     is_merged = merged_checker(memory.project.root)
     active = []
     for state in memory.states.values():
-        if include and not include(state):
+        # A note that is over can lack its text, so a filter sees only active ones.
+        if state["status"] != "active" or (include and not include(state)):
             continue
         if effective_status(state, moment, is_merged)[0] == "active":
             active.append(state)

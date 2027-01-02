@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each command that asks Git whether the work of a branch has landed is quicker, such as a search, a load or a tidy.
   Git first says which files changed, and compares whole patches only for a commit that touches each file of the branch.
   What counts as landed is stricter now, see below.
+- The texts for agents now say that a `--short` note ends with its branch.
+  They ask the agent to save what stays true as its own note. Before, a cause could end together with the state of the branch.
+- The read-only memory server and the lookup of Antigravity and OpenCode 2 are quicker in a project with notes on open
+  branches. They ask Git only about the branches of the notes that they can show in this checkout.
 
 ### Fixed
 

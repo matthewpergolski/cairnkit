@@ -258,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--short",
         action="store_true",
-        help="short-term working note. It ends when its branch is merged, or when you end it",
+        help="the state of a branch. It ends when its branch is merged, or when you end it",
     )
     p.add_argument("--expires", type=_time, help="end date of a short-term fact")
     p.add_argument(

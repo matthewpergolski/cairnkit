@@ -7,6 +7,8 @@ import sys
 import pytest
 from conftest import git, make_fact, write_facts
 
+from cairnkit.cli import main
+
 
 @pytest.fixture
 def server(repo, mem):
@@ -97,6 +99,16 @@ def test_fresh_read_only_and_scoped(server, mem):
     recall = server("tools/call", name="cairnkit_recall", arguments={"id": "fresh"})["result"]
     text = recall["content"][0]["text"]
     assert "freshly added" in text and len(text) < 4500
+
+
+def test_a_purged_note_stops_no_lookup(server, mem):
+    write_facts(mem, [make_fact("good", "oranges"), make_fact("gone", "oranges too")])
+    assert main(["purge", "gone", "--reason", "secret", "--yes"]) == 0
+    result = server("tools/call", name="cairnkit_search", arguments={"query": "oranges"})["result"]
+    text = result["content"][0]["text"]
+    assert "good" in text and "gone" not in text
+    recall = server("tools/call", name="cairnkit_recall", arguments={"id": "gone"})["result"]
+    assert recall["isError"]
 
 
 def test_rejects_replaced_memory(server, mem):

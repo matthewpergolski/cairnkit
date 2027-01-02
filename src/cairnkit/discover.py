@@ -23,7 +23,7 @@ CAPTURE_GUIDE = (
 
 RULES_SHORT = """\
 Memory rules: save a decision, trap or lesson with `memory add "TEXT"`
-(`--basis told` if the owner said it, `--short` for branch notes). Replace one with
-`--supersedes ID`; end one with `memory change ID --status expired|wrong`, or
-`--status promoted --held-by FILE` when a tracked file holds it. Never store secrets or
-edit memory files."""
+(`--basis told` if the owner said it). `--short` is for a branch's state and ends with it.
+Save what stays true separately. Replace one with `--supersedes ID`; end one with
+`memory change ID --status expired|wrong`, or `--status promoted --held-by FILE` when a
+tracked file holds it. Never store secrets or edit memory files."""
