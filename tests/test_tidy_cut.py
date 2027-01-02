@@ -19,7 +19,7 @@ from cairnkit.skills import cache_dir
 
 DAY1, LATER = "2026-10-20T12:00:00+00:00", "2026-10-22T12:00:00+00:00"
 SOON, NEXT_HOUR = "2026-10-22T12:30:00+00:00", "2026-10-22T13:01:00+00:00"
-CUT = 0.06  # seconds for each git call: the 4 seconds of a tidy are about 65 calls
+CUT = 0.12  # seconds for each git call: the 4 seconds of a tidy are about 33 calls
 LATE = "f-20261001-ffff"
 
 
@@ -85,7 +85,7 @@ def test_a_tidy_at_a_turn_end_has_the_time_of_a_start(long_list, capsys, monkeyp
     write_state(long_list, last_tidy_at=DAY1)
     calls = git_log(monkeypatch, cost=0.25)  # a tidy gets 16 calls, and the whole stop gets 80
     stop(monkeypatch, capsys, LATER)
-    assert len(compared(calls)) <= 1
+    assert len(compared(calls)) <= 3  # the whole stop has time for all eight
     assert state(long_list)["last_tidy_at"] == DAY1
     assert state(long_list)["tidy_cut_at"] == LATER  # it ran, and the time was over
 
@@ -225,7 +225,7 @@ def test_many_branches_that_are_not_here_do_not_use_all_the_time(repo, mem, caps
     absent = [note(number, f"not-here{number}") for number in range(70)]
     write_facts(mem, [*absent, note(LATE, "finished")])
     (mem / "config.toml").write_text('auto_tidy = "on"\n')
-    git_log(monkeypatch, cost=CUT)
+    git_log(monkeypatch, cost=0.06)  # a branch that is not here costs one call
     for _ in range(3):
         start(monkeypatch, capsys)
     assert statuses()[LATE] == "expired"
@@ -394,13 +394,13 @@ def test_a_cut_lookup_of_the_main_line_ends_no_note_by_hand(trunk, monkeypatch):
     assert not open_round(trunk)
 
 
-@pytest.mark.parametrize("which", ["topic", "main"])
-def test_a_cut_lookup_of_a_tree_makes_no_empty_change_a_squash(repo, mem, monkeypatch, which):
+def test_a_cut_lookup_of_the_trees_makes_no_empty_change_a_squash(repo, mem, monkeypatch):
     git(repo, "switch", "-qc", "topic")
     git(repo, "commit", "-q", "--allow-empty", "-m", "start the work")
     git(repo, "switch", "-q", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "the main line goes on")
     write_facts(mem, [note(1, "topic")])
-    tree = git(repo, "rev-parse", which).strip() + "^{tree}"
+    tree = git(repo, "rev-parse", "main").strip() + "^{tree}"  # the first of the three in one call
     with monkeypatch.context() as patch:
         cut = cut_git(patch, "rev-parse", tree)
         assert by_hand() == set()

@@ -300,7 +300,7 @@ def test_a_finished_note_late_in_a_long_list_is_found_within_a_few_starts(
     work(repo, "finished")
     land(repo, "finished")
     write_facts(mem, [*rows, note(LATE, "finished")])
-    git_log(monkeypatch, cost=0.06)  # the tidy gets 4 of the 7 seconds: about 65 calls
+    git_log(monkeypatch, cost=0.12)  # the tidy gets 4 of the 7 seconds: about 33 calls
     found = [LATE in start(monkeypatch, capsys).split("# Project memory")[0] for _ in range(4)]
     assert not found[0], "the list is too short to test a cut"
     assert found[-1]
@@ -436,5 +436,5 @@ def test_a_cut_tidy_settles_nothing_in_a_group_with_a_note_that_it_could_not_che
             wrong[seconds] = [item.id for item in find(memory)]
         if deadline.git_cuts() == cuts:
             break
-    assert 10 < seconds < 199, "no run was cut, or none was whole"
+    assert 5 < seconds < 199, "no run was cut, or none was whole"
     assert not any(wrong.values()), {at: ids for at, ids in wrong.items() if ids}

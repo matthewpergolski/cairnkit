@@ -154,6 +154,7 @@ def run_git(
     timeout: float = 3.0,
     env: dict[str, str] | None = None,
     counts: bool = True,
+    exact: bool = False,
 ) -> str | None:
     """Run git. Return its output, or None when git fails, is missing or has no time left.
 
@@ -163,6 +164,9 @@ def run_git(
 
     With `counts=False`, a call whose answer can wait gets no answer quietly: its timeout does not
     mark git as stuck, and the caller's load does not say that it is partial.
+
+    `exact` is for a comparison: the output keeps each space, line end and byte. Else its ends are
+    trimmed, and a byte that is no text reads as a question mark.
 
     `deadline.git_unsure` counts a call with no answer, and one that ended with no answer to its
     question (`_ANSWERS`). In a folder with no repo (`_git_above`), an error is an answer too.
@@ -182,8 +186,8 @@ def run_git(
             ["git", *args],
             cwd=cwd,
             capture_output=True,
-            text=True,
-            errors="replace",
+            text=not exact,
+            errors=None if exact else "replace",
             timeout=min(timeout, room),
             env=env,
         )
@@ -198,7 +202,11 @@ def run_git(
         if counts and (_git_above(cwd, env) or shutil.which("git")):
             deadline.note_git_cut()
         return None
-    said, (no, has_text) = result.stdout.strip(), _answers(args)
+    out, (no, has_text) = result.stdout, _answers(args)
+    if isinstance(out, bytes):
+        said = out.decode("utf-8", "surrogateescape")
+    else:  # with `-z`, a name can start with a space
+        said = out if out.endswith("\0") else out.strip()
     yes = result.returncode == 0 and bool(said or not has_text)
     if counts and not yes and result.returncode not in no and _git_above(cwd, env):
         deadline.note_git_failure()
@@ -1514,7 +1522,7 @@ class BranchReader:
     and a branch whose reflog shows no commit of its own in a base.
     Done: a branch that is not checked out and whose own commits landed by a merge or a squash,
     a remote copy with no local branch whose tip a squash or a merge commit took, and a branch in
-    no ref whose recorded tip landed, or that a reflog shows was renamed.
+    no ref whose recorded tip landed.
     Unknown: a branch in no ref with no such record. It can be a typo, a branch that comes later,
     a branch that is not fetched, a branch in another clone, or a branch deleted with work that
     did not land. A renamed branch reads as its new name.
@@ -1595,9 +1603,8 @@ def _renamed_to(root: Path, name: str) -> str | None:
     It reads the reflogs, which git keeps for 90 days by default.
     """
     marker = f"Branch: renamed refs/heads/{name} to refs/heads/"
-    log = run_git(
-        root, "log", "-g", "--all", "--format=%gs", "--fixed-strings", f"--grep-reflog={marker}"
-    )
+    ask = ("log", "-g", "--all", "--format=%gs", _UTF_8, "--fixed-strings")
+    log = run_git(root, *ask, f"--grep-reflog={marker}")
     if log is None:
         return None
     lines = [line for line in log.split("\n") if line.startswith(marker)]
@@ -1617,7 +1624,7 @@ def _read_branch(root: Path, branch: str, ask: Callable) -> str:
             return DONE if landed else OPEN
         renamed = _renamed_to(root, branch)
         if renamed == "":
-            return DONE if len(names) > 1 else UNKNOWN
+            return UNKNOWN
         if renamed is None or renamed in names:
             return OPEN
         names.add(renamed)
@@ -1632,6 +1639,7 @@ def _read_branch(root: Path, branch: str, ask: Callable) -> str:
 
 
 IN_BASE, SQUASHED, NOT_THERE = "in base", "squashed", "not there"
+_UTF_8 = "--encoding=UTF-8"  # a setting can make `git log` print another one
 
 
 def _taken(root: Path, tip: str, base: str) -> str:
@@ -1663,7 +1671,7 @@ def _copy_landed(root: Path, tip: str, base: str) -> bool:
     how = _taken(root, tip, base)
     if how != IN_BASE:
         return how == SQUASHED
-    merges = run_git(root, "log", "--merges", "--format=%P", f"{tip}..{base}") or ""
+    merges = run_git(root, "log", "--merges", "--format=%P", _UTF_8, f"{tip}..{base}") or ""
     return any(tip in line.split()[1:] for line in merges.splitlines())
 
 
@@ -1682,7 +1690,20 @@ def _commit_here(root: Path, commit: str | None) -> bool:
 
 def _common(root: Path, commit: str, base: str) -> str | None:
     """The newest commit that both have. It is `commit` itself when the base holds that."""
-    return run_git(root, "merge-base", commit, base)
+    found = _ids(run_git(root, "merge-base", commit, base), 1, base)
+    return found[0] if found else None
+
+
+def _ids(answer: str | None, count: int, like: str) -> list[str] | None:
+    """The ids in an answer, each as long as the id `like`. An answer with other text, or with more
+    or fewer ids, is not sure."""
+    if answer is None:
+        return None
+    ids = answer.split("\n")
+    if len(ids) == count and all(re.fullmatch(f"[0-9a-f]{{{len(like)}}}", item) for item in ids):
+        return ids
+    deadline.note_git_failure()
+    return None
 
 
 # The reflog actions that make a new commit on the branch. A fast-forward, a reset and a
@@ -1697,7 +1718,7 @@ def _made_commit_landed(root: Path, branch: str, tip: str, base: str) -> bool:
     The tip is in the base. That proves nothing by itself: a new branch with no commits has one too.
     A rebase rewrites the commits that were made, so its result counts after one of them.
     """
-    log = run_git(root, "log", "-g", "--format=%H %gs", f"refs/heads/{branch}") or ""
+    log = run_git(root, "log", "-g", "--format=%H %gs", _UTF_8, f"refs/heads/{branch}") or ""
     commits, actions = [], []
     for line in log.split("\n"):
         commit, _, action = line.partition(" ")
@@ -1719,46 +1740,115 @@ def _squashed(root: Path, fork: str, tip: str, base: str) -> bool:
     commit there makes the same change, for a base that changed those lines later. A commit copied
     with its author date and subject is a cherry-pick, not a squash, so that branch stays open.
     """
-    trees = [run_git(root, "rev-parse", f"{commit}^{{tree}}") for commit in (tip, fork)]
-    if trees[0] == trees[1]:
+    if fork == base:  # the branch goes on from the base, so nothing of it is there
         return False
-    stamp = "--format=%ae %at %s"
-    ours = run_git(root, "log", stamp, f"{fork}..{tip}")
-    theirs = run_git(root, "log", stamp, f"{fork}..{base}")
-    if not ours or (not theirs and fork != base):  # a commit is there, so git must list it
+    if not (_merge_changes_nothing(root, fork, tip, base) or _same_change(root, fork, tip, base)):
+        return False
+    stamp = ("--format=%ae %at %s", _UTF_8)
+    logs = (run_git(root, "log", *stamp, f"{fork}..{end}", exact=True) for end in (tip, base))
+    ours, theirs = ({*(log or "").split("\n")} - {""} for log in logs)
+    if not ours or not theirs:  # a commit is there, so git must list it
         deadline.note_git_failure()
         return False
-    if set(ours.splitlines()) & set((theirs or "").splitlines()):
+    return not ours & theirs
+
+
+def _merge_changes_nothing(root: Path, fork: str, tip: str, base: str) -> bool:
+    """True when the branch changes something and the base has all of it."""
+    both = _merged(root, base, tip)
+    if not both:
         return False
+    trees = run_git(root, "rev-parse", *(f"{commit}^{{tree}}" for commit in (base, tip, fork)))
+    three = _ids(trees, 3, base)
+    return bool(three) and both == three[0] and three[1] != three[2]
+
+
+def _merged(root: Path, commit: str, tip: str) -> str | None:
+    """The files, as a tree id, that a merge of `tip` into `commit` gives. None for a conflict."""
     # With four arguments a git before 2.38 prints its usage. With three it ends with an error.
-    merged = run_git(root, "merge-tree", "--write-tree", "--no-messages", base, tip)
-    if merged and merged.splitlines()[0] == run_git(root, "rev-parse", f"{base}^{{tree}}"):
-        return True
-    return _same_change(root, fork, tip, base)
+    merged = run_git(root, "merge-tree", "--write-tree", "--no-messages", commit, tip)
+    ids = _ids(merged and merged.split("\n")[0], 1, commit.removesuffix("^"))
+    return ids[0] if ids else None
 
 
-def _changed_lines(diff: str) -> list[str]:
-    """The added and removed lines. Context and line numbers move when the base moves."""
-    return [line for line in diff.splitlines() if line[:1] in ("+", "-")]
+# The patch of each file, whatever the settings of the repo.
+_ALL_FILES = "--ignore-submodules=none"
+_PATCH = (
+    *("--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short"),
+    *("--src-prefix=a/", "--dst-prefix=b/", _ALL_FILES),
+)
+
+
+def _parts(patch: str | None) -> list[str]:
+    """The part of each file in a patch."""
+    return f"\n{patch or ''}".split("\ndiff --git ")[1:]
+
+
+def _has_lines(part: str) -> bool:
+    return "\n@@ " in part
+
+
+def _lines(parts: list[str]) -> list[list[str]]:
+    """The name, and each added and removed line, of each file that has one. Context and line
+    numbers move when the base moves, so they are not here, and equal lines prove nothing."""
+    found = []
+    for part in filter(_has_lines, parts):
+        head, _, hunks = part.partition("\n@@ ")
+        lines, changed = [head.split("\n")[0]], False
+        for line in hunks.split("\n")[1:]:
+            # "\\ No newline at end of file" belongs to the line above it.
+            changed = line[:1] in ("+", "-") or (changed and line[:1] == "\\")
+            if changed:
+                lines.append(line)
+        found.append(lines)
+    return found
 
 
 def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
-    """True when one recent commit of the base makes the whole change of the branch."""
-    want = _changed_lines(run_git(root, "diff", "--no-ext-diff", "--no-color", fork, tip) or "")
-    files = git_names(run_git(root, "diff", "--name-only", "-z", fork, tip))
-    if not want or not files:
+    """True when one recent commit of the base is a squash of the branch.
+
+    The proof: a merge of the branch into the parent of that commit gives exactly its files. Git
+    makes that merge only for a commit that changes the same lines. A patch is long, and the names
+    of its files are short. So git shows the patches only of the commits that touch each file of
+    the branch.
+    """
+    files = git_names(run_git(root, "diff", "--name-only", "-z", _ALL_FILES, fork, tip))
+    if not files:
         return False
-    log = run_git(
-        root,
-        "log",
-        "-p",
-        "--full-diff",
-        "--no-ext-diff",
-        "--no-color",
-        "--format=%x00",
-        f"-{_SAME_CHANGE_CHECKS}",
-        f"{fork}..{base}",
-        "--",
-        *files[:_SAME_CHANGE_FILES],
-    )
-    return any(_changed_lines(commit) == want for commit in (log or "").split("\0"))
+    names = ("--full-diff", "--name-only", "--no-renames", "--no-follow", "--no-show-signature")
+    form = (_ALL_FILES, _UTF_8, "--format=%x00%x00%H", "-z", f"-{_SAME_CHANGE_CHECKS}")
+    recent = (f"{fork}..{base}", "--", *files[:_SAME_CHANGE_FILES])
+    log = run_git(root, "log", *names, *form, *recent) or ""
+    steps = (step.strip("\0").partition("\0\n") for step in log.split("\0\0") if step)
+    touched = {commit: set(names.split("\0")) for commit, _, names in steps}
+    if not touched:
+        return False
+
+    # Git can show a rename under one name only. So a file decides here only when it shows a line.
+    exactly = functools.partial(run_git, root, exact=True)
+    left_out = [{*files} - there for there in touched.values()]
+    if all(left_out):  # a look at a few files can do, and the whole patch can be long
+        few = sorted({min(missing) for missing in left_out})
+        only = ("--diff-filter=M", fork, tip, "--", *few)  # a new file can be a rename
+        parts = _parts(exactly("--literal-pathspecs", "diff", *_PATCH, *only))
+        if len(parts) == len(few) and all(map(_has_lines, parts)):
+            return False
+    parts = _parts(exactly("diff", *_PATCH, fork, tip))
+    lined, aligned = set(), len(parts) == len(files)
+    if aligned:  # git shows one part for each file, in order
+        lined = {file for file, part in zip(files, parts, strict=True) if _has_lines(part)}
+    commits = [commit for commit, there in touched.items() if lined <= there]
+    want = _lines(parts)
+    if not want or not commits:
+        return False
+    form = (_UTF_8, "--format=%x00%H %T", "--no-walk=unsorted")
+    log = exactly("log", "-p", *_PATCH, *form, *commits) or ""
+    # A line can hold a NUL too.
+    whole = f"([0-9a-f]{{{len(fork)}}})"
+    steps = re.split(f"^\0{whole} {whole}$", log, flags=re.MULTILINE)[1:]
+    if steps[::3] != commits:
+        deadline.note_git_failure()
+    for commit, tree, patch in zip(steps[::3], steps[1::3], steps[2::3], strict=True):
+        if _lines(_parts(patch)) == want and _merged(root, f"{commit}^", tip) == tree:
+            return True
+    return False

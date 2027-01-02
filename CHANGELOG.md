@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Each command that asks Git whether the work of a branch has landed is quicker, such as a search, a load or a tidy.
+  Git first says which files changed, and compares whole patches only for a commit that touches each file of the branch.
+  What counts as landed is stricter now, see below.
 - The texts for agents now say that a `--short` note ends with its branch.
   They ask the agent to save what stays true as its own note. Before, a cause could end together with the state of the branch.
 - The read-only memory server and the lookup of Antigravity and OpenCode 2 are quicker in a project with notes on open
@@ -26,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A file name that starts with a space or a line break is read in full when Git lists names. Before, such a file could
+  hide that the work of its branch had landed.
+- A branch is taken as landed in fewer cases. When the main line changed a squash later, one commit there must be exactly
+  what a merge of the branch into its parent gives. Equal changed lines alone are not enough. A branch that was renamed
+  and is gone is not taken as landed for that reason. Settings of the repository for submodules, for converted text and
+  for the encoding of the log no longer change the answer. An answer of Git with only a part of an id is not sure.
+  A squash that the main line changed later stays open with a Git before 2.38, and after a conflict solved by hand.
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
   This now holds in each command, and also when a Git call ends with an error or gives no text where it must.
   Before, only the automatic tidy had it, and only for a call that took too long.

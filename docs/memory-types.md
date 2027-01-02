@@ -33,8 +33,10 @@ else `master`.
 - Its tip is in a base, and the reflog shows a commit of its own there.
 - A merge of its tip into a base changes nothing, which shows a squash merge. This
   needs git 2.38 or later.
-- One of the last 30 commits of a base on those files adds and removes the same lines
-  as the whole branch, which shows a squash that the base changed later.
+- A squash that the base changed later: a merge of its tip into the parent of one of the
+  last 30 commits of a base on those files gives exactly the files of that commit. The
+  branch stays open with a Git before 2.38, and when somebody solved a conflict of the
+  squash by hand.
 - It has only a remote copy, and a squash or a merge commit took the tip of that copy.
   Any other branch with only a remote copy is open work.
 - The branch is in no ref, and its recorded tip is here and landed. If not, merged is
