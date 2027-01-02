@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 from conftest import add_worktree, git
 
-from cairnkit import board, cards, helpers, live
+from cairnkit import board, cards, helpers, live, load
 from cairnkit.cli import main
 from cairnkit.clock import now, stamp
 from cairnkit.memory import Memory
@@ -40,8 +40,13 @@ def aged(repo, hours, helper=False, state="doing", session="gone", **more):
     return memory, cards.short(made["id"])
 
 
+def section(memory, session="reader"):
+    """The board of a load that read this checkout and found no uncommitted changes."""
+    return board.section(memory, session, changes={memory.project.root.resolve(): False})
+
+
 def load_line(memory, short, session="reader"):
-    lines = [line for line in board.section(memory, session)[0] if short in line]
+    lines = [line for line in section(memory, session)[0] if short in line]
     assert len(lines) == 1, lines
     return lines[0]
 
@@ -52,6 +57,15 @@ def board_text(capsys):
     return capsys.readouterr().out
 
 
+def views(capsys, short):
+    """The line of a card in `memory load`, and the text of `memory board`."""
+    capsys.readouterr()
+    assert main(["load"]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if short in line]
+    assert len(lines) == 1 and lines[0].startswith(f"- [doing] {short}"), lines
+    return lines[0], board_text(capsys)
+
+
 @pytest.mark.parametrize(("hours", "helper"), [(100, False), (20, True)])
 def test_a_quiet_card_keeps_its_place_and_says_maybe_finished(repo, mem, capsys, hours, helper):
     memory, short = aged(repo, hours, helper)
@@ -60,7 +74,7 @@ def test_a_quiet_card_keeps_its_place_and_says_maybe_finished(repo, mem, capsys,
     assert f"maybe finished; `memory card done {short}` closes it" in board_text(capsys)
     assert cards.scan(memory).cards[0]["state"] == "doing"
     assert main(["card", "done", short]) == 0
-    assert board.section(memory, "reader") == ([], set())
+    assert section(memory) == ([], set())
 
 
 @pytest.mark.parametrize(
@@ -78,7 +92,7 @@ def test_a_session_in_one_long_command_keeps_its_line_before_newer_cards(repo, m
     memory, short = aged(repo, 80)
     for hours in (76, 77, 78):
         aged(repo, hours, session=f"gone{hours}")
-    lines = board.section(memory, "reader")[0]
+    lines = section(memory)[0]
     assert sum(line.startswith("- [doing]") for line in lines) == 4, lines
     assert any(line.startswith(f"- [doing] {short}") for line in lines)
     assert short in board_text(capsys)
@@ -87,9 +101,9 @@ def test_a_session_in_one_long_command_keeps_its_line_before_newer_cards(repo, m
 def test_the_guess_takes_no_line_from_another_card(repo, mem, monkeypatch):
     for hours in range(74, 82):
         memory, _ = aged(repo, hours, session=f"gone{hours}")
-    shown = len(board.section(memory, "reader")[1])
+    shown = len(section(memory)[1])
     monkeypatch.setattr(cards, "maybe_finished", lambda *args, **more: False)
-    assert shown >= len(board.section(memory, "reader")[1])
+    assert shown >= len(section(memory)[1])
 
 
 def test_the_reader_s_own_card_is_not_finished(repo, mem, capsys, monkeypatch):
@@ -128,17 +142,39 @@ def test_a_checkout_with_changes_holds_work(repo, mem, capsys, helper, own):
     git(tree, "add", "list.txt")
     git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "list")
     _, short = aged(repo, 100, helper, checkout=str(tree))
-
-    def views():
-        capsys.readouterr()
-        assert main(["load"]) == 0
-        load = [line for line in capsys.readouterr().out.splitlines() if short in line]
-        assert len(load) == 1 and load[0].startswith(f"- [doing] {short}")
-        return load[0], board_text(capsys)
-
-    assert all("maybe finished" in view for view in views())
+    assert all("maybe finished" in view for view in views(capsys, short))
     (tree / "list.txt").write_text("two\n")
-    assert not any("maybe finished" in view for view in views())
+    assert not any("maybe finished" in view for view in views(capsys, short))
+
+
+@pytest.mark.parametrize("why", ["one-too-many", "git-too-slow"])
+def test_a_checkout_that_was_not_read_is_unknown(repo, mem, capsys, monkeypatch, why):
+    tree = add_worktree(repo, "quay")
+    _, short = aged(repo, 100, checkout=str(tree))
+    assert all("maybe finished" in view for view in views(capsys, short))
+    if why == "one-too-many":
+        monkeypatch.setattr(live, "MAX_CHECKOUTS", 0)
+    else:
+        monkeypatch.setattr(live, "_read_status", lambda path: None)
+    assert not any("maybe finished" in view for view in views(capsys, short))
+
+
+def test_this_checkout_is_unknown_when_git_gives_no_answer(repo, mem, capsys, monkeypatch):
+    _, short = aged(repo, 100)
+    real = load.run_git
+    monkeypatch.setattr(
+        load, "run_git", lambda root, *a, **k: None if "HEAD" in a else real(root, *a, **k)
+    )
+    monkeypatch.setattr(live, "_read_status", lambda path: None)
+    assert not any("maybe finished" in view for view in views(capsys, short))
+
+
+@pytest.mark.parametrize("disk", [True, False], ids=["removed", "disk-away"])
+def test_a_removed_checkout_holds_no_changes(repo, mem, capsys, disk):
+    """A folder whose parent is missing too can be on a disk that is away, so it is unknown."""
+    gone = repo.parent / "quay" if disk else repo.parent / "disk" / "quay"
+    _, short = aged(repo, 100, checkout=str(gone))
+    assert all(("maybe finished" in view) is disk for view in views(capsys, short))
 
 
 @pytest.mark.parametrize("known", ["base", "record", "no-folder", "start-not-heard"])
@@ -153,7 +189,7 @@ def test_a_helper_that_may_have_its_own_checkout_is_not_finished(repo, mem, know
         card = cards.scan(memory).cards[0]
         kept = [line for line in card["history"] if line["why"] != cards.HELPER_STARTED]
         card = {**card, "history": kept}
-        assert not cards.maybe_finished(memory, card, set())
+        assert not cards.maybe_finished(memory, card, set(), {repo.resolve(): False})
         return
     assert "maybe finished" not in load_line(memory, short)
 

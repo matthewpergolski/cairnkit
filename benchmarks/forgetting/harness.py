@@ -535,7 +535,9 @@ def run_load(states, specs, point, pol, ctx, budget, rng):
             now=lambda: when(point.day),
             current_branch=lambda root: point.branch,
             writer_name=lambda root: point.branch,
-            changed_paths=lambda root, branch: [f"{a}/x.py" for a in point.diff_areas],
+            changed_paths=lambda root, branch, changes=None: [
+                f"{a}/x.py" for a in point.diff_areas
+            ],
             active_states=lambda memory, include=None: [
                 s for s in states if include is None or include(s)
             ],

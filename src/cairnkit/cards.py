@@ -34,7 +34,7 @@ import re
 import secrets
 import tempfile
 import time
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -589,14 +589,16 @@ def maybe_finished(
     memory: Memory,
     card: dict,
     at_work: Collection[str],
-    changed: Collection[Path] = (),
+    changes: Mapping[Path, bool] | None = None,
     reader: str = "",
 ) -> bool:
     """A guess about a doing card, for its line alone: it stays in its place, and nothing closes
     it. True when the card did not move for a long time and no work on it is known: its session, or
     the lead of its helper, is not the `reader` and has no marker in `at_work`, and its checkout is
-    not one of `changed`, the resolved ones that the caller found with uncommitted changes. A
-    session in one long command has no fresh marker, so this can be wrong. No git call."""
+    gone or is in `changes` with False. `changes` holds each checkout that the caller read, by its
+    resolved path, and whether it has uncommitted changes. One that was not read is unknown, so
+    its card says nothing. A session in one long command has no fresh marker, so this can be
+    wrong. No git call."""
     from cairnkit.live import _key
 
     holder = agent_of(card)
@@ -605,7 +607,8 @@ def maybe_finished(
         return False
     if session == reader or _key(session) in at_work:
         return False
-    if card.get("checkout") and Path(card["checkout"]).resolve() in changed:
+    place = Path(card.get("checkout") or "")
+    if not card.get("checkout") or (changes or {}).get(place.resolve(), not _gone(place)):
         return False
     ended, moved_at = helper_ended(card), seconds(card["updated_at"])
     if moved_at is None or now().timestamp() - moved_at <= (
@@ -613,6 +616,11 @@ def maybe_finished(
     ):
         return False
     return not (ended and _maybe_own_checkout(memory, card))
+
+
+def _gone(path: Path) -> bool:
+    """True when this folder was removed. With no parent folder, its disk can be away."""
+    return path.parent.is_dir() and not os.path.lexists(path)
 
 
 def _maybe_own_checkout(memory: Memory, card: dict) -> bool:

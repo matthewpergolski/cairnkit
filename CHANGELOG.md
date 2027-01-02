@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- An open card says "maybe finished" when it did not move for days and no work on it is known: no session at work,
-  and no uncommitted changes in its checkout. It stays in the list of open work, and `memory board` shows the command
-  that closes it. Nothing closes it by itself.
+- An open card says "maybe finished" when it did not move for a time and no work on it is known: no session at work,
+  and no uncommitted changes in its checkout. For the card of a session, that time is 72 hours. For the card of a helper
+  that ended, it is 12 hours. When the command did not read the checkout, the card says nothing. The card stays in the
+  list of open work, and `memory board` shows the command that closes it. Nothing closes it by itself.
 
 ### Fixed
 
