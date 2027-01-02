@@ -82,6 +82,8 @@ def test_health_and_load_share_one_answer_until_the_next_command(repo, mem, monk
     assert main(["load"]) == 0
     assert rule["text"] in capsys.readouterr().out
     assert len([call for call in calls if call[:2] == ["git", "for-each-ref"]]) == 1
+    compared = [call for call in calls if call[1] == "merge-base"]
+    assert len(compared) == 1, "the two steps use one answer about the branch"
     git(repo, "merge", "--ff-only", "policy")
     assert main(["load"]) == 0
     assert rule["text"] not in capsys.readouterr().out
@@ -117,6 +119,8 @@ def test_session_start_checks_each_branch_once_for_tidy_and_load(repo, mem, monk
     assert f"auto-tidy would retire 1: {note['id']}" in out
     assert "A lasting fact." in out and rule["text"] not in out
     assert len([call for call in calls if call[:2] == ["git", "for-each-ref"]]) == 1
+    compared = [call for call in calls if call[1] == "merge-base"]
+    assert len(compared) == 1, "the two steps use one answer about the branch"
 
 
 def test_next_step_rechecks_a_branch_after_a_cut(repo):

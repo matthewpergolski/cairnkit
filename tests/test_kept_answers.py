@@ -10,7 +10,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from conftest import add_worktree, git, make_fact, write_facts
+from conftest import add_worktree, cut_git, git, make_fact, write_facts
 
 from cairnkit import deadline, not_landed, plainfile
 from cairnkit.autotidy import find
@@ -355,6 +355,28 @@ def test_a_branch_with_a_kept_answer_costs_no_git_call(repo, mem, capsys, monkey
     assert LATE in ended(capsys)
     assert calls and not [call for call in calls if any(tip in " ".join(call) for tip in tips)]
     assert not [call for call in calls if "refs/heads/open" in " ".join(call)]
+
+
+def test_a_note_after_many_kept_answers_ends_at_the_first_start(repo, mem, capsys, monkeypatch):
+    open_list(repo, mem, 8)
+    with monkeypatch.context() as patch:
+        git_log(patch, cost=0.2)  # 20 calls: two or three of the nine notes
+        assert LATE not in start(patch, capsys).split("# Project memory")[0]
+    for _ in range(4):
+        ended(capsys)  # every answer is kept
+    git_log(monkeypatch, cost=0.2)
+    assert LATE in start(monkeypatch, capsys).split("# Project memory")[0]
+
+
+def test_a_question_that_hangs_stops_no_write(repo, mem, capsys, monkeypatch):
+    """The run asks git no more about history then, but the check before the write still runs."""
+    work(repo, "finished")
+    land(repo, "finished")
+    write_facts(mem, [note("f-20261001-0000", "finished"), note(LATE, "gone")])
+    (mem / "config.toml").write_text('auto_tidy = "on"\n')
+    cut = cut_git(monkeypatch, "log -g --all", times=99)
+    start(monkeypatch, capsys)
+    assert cut and statuses() == {"f-20261001-0000": "expired", LATE: "active"}
 
 
 def test_a_branch_that_git_cannot_answer_does_not_hold_up_the_others(

@@ -112,7 +112,7 @@ def test_the_steps_after_a_cut_tidy_get_their_turn(long_list, capsys, monkeypatc
         )
     git_log(monkeypatch, cost=CUT)
     start(monkeypatch, capsys)
-    assert "landed_note" not in ran, "the list is too short to test a cut"
+    assert "tidy_cut_at" in state(long_list), "the list is too short to test a cut"
     assert set(names) <= set(ran)
     for _ in range(3):
         start(monkeypatch, capsys)

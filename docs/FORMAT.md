@@ -468,7 +468,7 @@ A reader computes the status of a fact; it does not only read it:
   active, and `memory tidy` names it. A fact from before `branch_tip` has none, so it
   stays until auto-tidy sees its branch, or until an agent ends it.
 - A branch is not sure when a Git call for it, or for the default branch, got no answer in time or
-  ended with no answer, such as an error or a list of branches that is not whole. Then the fact
+  ended with no answer, such as an error or a list with a row that is not whole. Then the fact
   stays active in each command, unless its
   `expires_at` is past. A tidy can still end it because its `source` file is in no checkout.
   This is also so when a `.git` is there that Git cannot use: its repo is away, it is not whole, or
@@ -741,7 +741,11 @@ nothing and exits 0, except that `pre-commit` still refuses a private memory pat
   branch, and the missing file, of each note with the same text. All this also holds for
   `memory tidy --auto`, which says how many notes it did not check. `memory tidy` proposes nothing
   with such a note, and says that its list can miss a proposal. `memory tidy --apply` checks again.
-  It writes nothing when one of the named proposals is not proved now. `memory export` keeps such a
+  It writes nothing when one of the named proposals is not proved now.
+  Before it writes, each tidy takes the write lock. Then it reads the notes, the branches and the
+  checkouts once more. A note stays when it, its branch or a main line changed, and the next run
+  checks it. `memory tidy --apply` then writes nothing. A commit after that check is not seen.
+  `memory export` keeps such a
   note as active, and says how many there are.
   Then it builds a message from these parts: problems from `memory check --strict`,
   except a line that looks secret in a file that this session did not write (the next

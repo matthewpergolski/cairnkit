@@ -25,23 +25,26 @@ to active. Age ends no fact: nothing here reads how old a long-term fact is.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from cairnkit import not_landed, plainfile
+from cairnkit import deadline, not_landed, plainfile
 from cairnkit.clock import now, parse_time, stamp
 from cairnkit.hygiene import source_paths
 from cairnkit.memory import Memory
 from cairnkit.paths import (
     UNKNOWN,
     UNSURE,
+    BranchReader,
     branch_reader,
-    branches,
     merged_checker,
+    newest_branches,
     not_sure,
 )
 from cairnkit.schema import validate_record
@@ -49,7 +52,7 @@ from cairnkit.selection import clean, clean_path, person_said
 from cairnkit.similar import repeat_key
 from cairnkit.skills import cache_dir
 from cairnkit.state import effective_status
-from cairnkit.store import append_records, locked
+from cairnkit.store import append_records, locked, write_lock
 
 WRITER = "auto-tidy"
 LOG_NAME = "auto-tidy.log"
@@ -113,12 +116,13 @@ def outranks(old: dict, new: dict) -> bool:
     return person_said(old) and not person_said(new)
 
 
-def _file_gone(memory: Memory, state: dict) -> str | None:
+def _file_gone(memory: Memory, state: dict, more: list[Path] | None = None) -> str | None:
     source = str(state.get("source", ""))
     rels = [PurePosixPath(path) for path in source_paths(source)]
     if not rels or any(not r.parts or r.is_absolute() or ".." in r.parts for r in rels):
         return None
-    if any(os.path.exists(checkout / r) for checkout in memory.project.checkouts for r in rels):
+    folders = [*memory.project.checkouts, *(more or [])]
+    if any(os.path.exists(checkout / r) for checkout in folders for r in rels):
         return None
     return source
 
@@ -134,9 +138,42 @@ class Round:
     seen: set[str] = field(default_factory=set)  # the notes whose branch was checked
     whole: bool = False  # each note was checked, in this run or in an earlier one
     skipped: int = 0  # the notes that this run could not check
+    changed: int = 0  # the notes that were not as this run had read them, at the time of the write
 
 
-def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
+def recheck(memory: Memory, read: BranchReader) -> Callable[..., bool]:
+    """For a write that now has its lock: does what this run decided about these notes still hold?
+
+    The run decides without the lock, because the questions about history can take long. So this
+    reads the notes again, and asks git for one new picture and one new list of the checkouts. A
+    note must be as it was, and its end branch too. With `source`, its file must still be gone,
+    and with `main`, the main lines must be as they were. A commit after this check is not seen."""
+    before = memory.states
+    memory.reload()
+    ask = functools.cache(read.recheck)
+
+    def holds(*ids: str, source: bool = False, main: bool = False) -> bool:
+        if main and not ask()[0](None):
+            return False
+        for state in map(memory.states.get, ids):
+            if state is None or state != before.get(state["id"]):
+                return False
+            if source:
+                folders = ask()[1]
+                if folders is None or not _file_gone(memory, state, folders):
+                    return False
+            elif effective_status(state, now())[0] == "active":  # else its date is past
+                branch = _end_branch(state)
+                if branch and not ask()[0](branch):
+                    return False
+        return True
+
+    return holds
+
+
+def find(
+    memory: Memory, turn: Round | None = None, read: BranchReader | None = None
+) -> list[Retirement]:
     """The clear cases. Each check of a branch can use up the time, so a cut run moves `turn` to
     the place where the next one starts. `turn.whole` says whether the round came to its end.
 
@@ -148,7 +185,7 @@ def find(memory: Memory, turn: Round | None = None) -> list[Retirement]:
     """
     turn = turn or Round()
     moment = now()
-    read = branch_reader(memory.project.root)
+    read = read or branch_reader(memory.project.root)
     is_merged = merged_checker(memory.project.root, read)
     candidates = [
         s
@@ -250,7 +287,7 @@ def record_branch_tips(memory: Memory) -> None:
     """Record the tip of each end branch with no record, so that its later absence means it ended.
 
     This covers a branch that came after the note, and a fact from before the record existed.
-    It changes no status. The first tip is enough. A cid keeps two sessions to one record.
+    It changes no status. The first tip is enough. The caller has the lock of the tidy.
     """
     at = stamp(now())
     records = []
@@ -260,7 +297,7 @@ def record_branch_tips(memory: Memory) -> None:
         if _end_branch(state) and "branch_tip" not in state
     ]
     # One question for all notes. A branch that is not here gets no record, so each run looks again.
-    seen = branches(memory.project.root) if missing else None
+    seen = newest_branches(memory.project.root) if missing else None
     for state in missing:
         tip = seen.tip(state["until_branch_merged"]) if seen else None
         if tip:
@@ -311,40 +348,66 @@ def retire(
     """Retire the clear cases. Write the change records and the log. Return what was retired.
 
     A lock keeps two sessions apart. The second one reads the memory again inside
-    the lock, so it finds nothing left to retire. For `timed`, see `_save_round`.
+    the lock, so it finds nothing left to retire. Other writers do not wait for the long checks:
+    they have a lock of their own, and this run takes it at the end (`recheck`). For `timed`, see
+    `_save_round`.
     """
     turn = turn or Round()
     if dry_run:
         return find(memory, turn)
-    record_branch_tips(memory)
     with locked(memory.dir / LOCK_NAME, root=memory.dir):
         memory.reload()
+        record_branch_tips(memory)
         _resume(memory, turn)
-        found = find(memory, turn)
+        read = branch_reader(memory.project.root)
+        # The rest of the time is for the check before the write. Else a cut run ends no note.
+        left = deadline.left()
+        with deadline.within(None if left == math.inf else left * 0.75):
+            found = find(memory, turn, read)
         if found:
-            at = stamp(now())
-            records = []
-            for item in found:
-                rec = item.record(at)
-                problems = validate_record(rec)
-                if problems:
-                    raise ValueError(f"{item.id}: {'; '.join(problems)}")
-                records.append(rec)
-            append_records(memory.writer_file(WRITER), records, root=memory.dir)
-            write_log(memory, found, at)
+            with write_lock(memory.dir):
+                found = _still_true(memory, read, turn, found)
+                _write(memory, found)
         _save_round(memory, turn, timed)
     if found:
         memory.reload()
     return found
 
 
+def _still_true(
+    memory: Memory, read: BranchReader, turn: Round, found: list[Retirement]
+) -> list[Retirement]:
+    """The cases that still hold, with the write lock held. The next run checks the others."""
+    holds = recheck(memory, read)
+    kept = [
+        item
+        for item in found
+        if holds(*filter(None, (item.id, item.superseded_by)), source=item.case == "file-gone")
+    ]
+    turn.changed = len(found) - len(kept)
+    turn.seen -= {item.id for item in found if item not in kept}
+    turn.whole = turn.whole and not turn.changed
+    return kept
+
+
+def _write(memory: Memory, found: list[Retirement]) -> None:
+    at = stamp(now())
+    records = [item.record(at) for item in found]
+    for rec in records:
+        if problems := validate_record(rec):
+            raise ValueError(f"{rec['id']}: {'; '.join(problems)}")
+    if records:
+        append_records(memory.writer_file(WRITER), records, root=memory.dir)
+        write_log(memory, found, at)
+
+
 def report(memory: Memory, *, timed: bool = False) -> list[Retirement]:
     """Say what `retire` would do. Log it once per distinct report. Change no status."""
     turn = Round()
-    record_branch_tips(memory)
     # The same lock as in `retire`, so no other run moves the round between the read and the save.
     with locked(memory.dir / LOCK_NAME, root=memory.dir):
         memory.reload()
+        record_branch_tips(memory)
         _resume(memory, turn)
         found = find(memory, turn)
         _save_round(memory, turn, timed)
@@ -543,6 +606,11 @@ def run_auto(memory: Memory, dry_run: bool) -> int:
     print_unknown(memory)
     if turn.skipped:
         print(not_sure("this command", f"{turn.skipped} note(s) were not checked."))
+    if turn.changed:
+        print(
+            f"{turn.changed} note(s) stay for now: a note, its branch or a checkout changed during "
+            "this run, or Git did not say. The next run checks them again."
+        )
     if not found:
         print("Nothing to retire.")
         return 0

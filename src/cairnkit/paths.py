@@ -13,7 +13,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -278,8 +278,8 @@ def _discover(cwd: Path, cuts: int) -> Project:
         return Project(root=root, main_root=root, checkouts=[root], unlisted=failed)
     root = Path(top)
     shared = run_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    first, bare, listed = _read_worktrees(root)
-    if not shared or first is None:  # no answer in time: the files of git say the same
+    seen = _checkouts(root)
+    if not shared or not seen:  # no answer in time: the files of git say the same
         found = _repo_above(root)
         if found:
             project = _project_from_files(*found)
@@ -289,7 +289,8 @@ def _discover(cwd: Path, cuts: int) -> Project:
     if not shared:
         return Project(root=root, main_root=root, checkouts=[root], unlisted=True)
     common = Path(shared)
-    home = first or root
+    first, bare, listed, _ = seen or (root, False, [], None)
+    home = first
     if home == common and not bare:
         # A submodule or a separate git dir: git lists its git dir, not its checkout.
         tree = run_git(common, "config", "core.worktree")
@@ -431,19 +432,26 @@ def plain_root(cwd: Path) -> Path:
     return cwd
 
 
-def _read_worktrees(root: Path) -> tuple[Path | None, bool, list[Path]]:
-    """Return git's first entry, whether it is a bare repo, and each checkout that exists."""
+class Checkouts(NamedTuple):
+    first: Path  # the main checkout, or the bare repo
+    bare: bool
+    folders: list[Path]  # each checkout that exists
+    branches: set[str]  # the branches that are checked out
+
+
+def _checkouts(root: Path) -> Checkouts | None:
+    """The list of git. None when git gave no sure answer."""
+    before = deadline.git_unsure()
     out = run_git(root, "worktree", "list", "--porcelain")
-    if not out:
-        return None, False, []
-    entries = [block.splitlines() for block in out.split("\n\n")]
-    paths = [
-        Path(lines[0].removeprefix("worktree "))
-        for lines in entries
-        if "bare" not in lines and not any(line.startswith("prunable") for line in lines)
-    ]
+    if not out:  # with no repo, this folder is the only one
+        return Checkouts(root, False, [root], set()) if deadline.git_unsure() == before else None
+    entries = [entry.split("\n") for entry in out.split("\n\n")]
+    live = [e for e in entries if not any(line.startswith("prunable") for line in e)]
+    folders = [Path(e[0].removeprefix("worktree ")) for e in live if "bare" not in e]
+    mark = "branch refs/heads/"
+    names = {line.removeprefix(mark) for e in live for line in e if line.startswith(mark)}
     first = Path(entries[0][0].removeprefix("worktree "))
-    return first, "bare" in entries[0], [p for p in paths if p.is_dir()]
+    return Checkouts(first, "bare" in entries[0], [p for p in folders if p.is_dir()], names)
 
 
 def resolve_memory_dir(project: Project, flag: str | None = None) -> tuple[Path, str]:
@@ -1380,9 +1388,10 @@ _shared: ContextVar[dict | None] = ContextVar("shared_branches", default=None)
 
 
 @contextlib.contextmanager
-def shared_branches() -> Iterator[None]:
-    """All steps of a command use one picture of the branches, and each branch is read once."""
-    if _shared.get() is not None:
+def shared_branches(new: bool = False) -> Iterator[None]:
+    """All steps of a command use one picture of the branches, and each branch is read once. In a
+    program that stays, each request needs a `new` one."""
+    if _shared.get() is not None and not new:
         yield
         return
     token = _shared.set({})
@@ -1404,6 +1413,19 @@ def branches(root: Path) -> Branches | None:
         return None
     if shared is not None:
         shared[root] = seen
+    return seen
+
+
+def newest_branches(root: Path) -> Branches | None:
+    """A new picture, for a write that now has its lock. Later steps of the command use it too."""
+    shared = _shared.get()
+    if shared is None:
+        return branches(root)
+    old = shared.pop(root, None)
+    seen = branches(root)
+    if seen != old:
+        for key in [key for key in shared if key != root]:
+            del shared[key]  # a reader with the old picture
     return seen
 
 
@@ -1434,16 +1456,28 @@ def default_branch(root: Path) -> str | None:
     return seen.main if seen else None
 
 
-def branch_reader(root: Path):
+def branch_reader(root: Path) -> BranchReader:
     shared = _shared.get()
     if shared is None:
-        return _branch_reader(root)
+        return BranchReader(root)
     # A cut during optional session work must not supply an incomplete answer to the load.
-    return shared.setdefault((root, deadline.git_unsure()), _branch_reader(root))
+    return shared.setdefault((root, deadline.git_unsure()), BranchReader(root))
 
 
-def _branch_reader(root: Path):
-    """Return a cached function: (branch, recorded tip) to OPEN, DONE, UNKNOWN or UNSURE.
+def _sure(ask):
+    """Keep each answer. It is UNSURE when git gave no sure answer to a question behind it."""
+
+    @functools.cache
+    def asked(*args):
+        before = deadline.git_unsure()
+        answer = ask(*args)
+        return answer if deadline.git_unsure() == before else UNSURE
+
+    return asked
+
+
+class BranchReader:
+    """Reads (branch, recorded tip) to OPEN, DONE, UNKNOWN or UNSURE, and keeps each answer.
 
     A false end is worse than a stale note, so each read needs evidence.
 
@@ -1461,30 +1495,48 @@ def _branch_reader(root: Path):
     branch still gets its own answer.
     """
 
-    def sure(ask):
-        @functools.cache
-        def asked(*args):
-            before = deadline.git_unsure()
-            answer = ask(*args)
-            return answer if deadline.git_unsure() == before else UNSURE
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._picture = functools.cache(lambda: branches(root))
+        self._listed = functools.cache(lambda: _checkouts(root))
+        self._current = _sure(self._read_current)
+        self._read = _sure(self._read_recorded)
 
-        return asked
+    def __call__(self, branch: str, tip: str | None = None) -> str:
+        return self._read(branch, tip)
 
-    picture = functools.cache(lambda: branches(root))
-    live = sure(lambda: _checked_out(root))
+    def _read_current(self, branch: str) -> str:
+        seen = self._picture()
+        return _read_branch(self._root, branch, seen, self._listed) if seen else UNSURE
 
-    @sure
-    def current(branch: str) -> str:
-        return _read_branch(root, branch, picture(), live) if picture() else UNSURE
+    def _read_recorded(self, branch: str, tip: str | None) -> str:
+        status = self._current(branch)
+        if status != UNKNOWN or not tip:
+            return status
+        landed = _recorded_landed(self._root, tip, self._picture().bases(branch))
+        return DONE if landed else status
 
-    @sure
-    def read(branch: str, tip: str | None = None) -> str:
-        status = current(branch)
-        if status == UNKNOWN and tip and _recorded_landed(root, tip, picture().bases(branch)):
-            return DONE
-        return status
+    def recheck(self) -> tuple[Callable[[str | None], bool], list[Path] | None]:
+        """For a write that now has its lock: one new picture, and one new list of the checkouts.
 
-    return read
+        The first item says if what was read about a branch still stands, or about the main lines
+        for None. No branch stands on an unsure picture. It asks nothing about history, so a slow
+        question never holds the lock. The second item is the folders, None with no sure list."""
+        old, old_list = self._picture(), self._listed.cache_info().currsize and self._listed()
+        seen, listed = newest_branches(self._root), _checkouts(self._root)
+
+        def view(seen: Branches, listed: Checkouts, branch: str | None) -> tuple:
+            own = seen.refs.get(f"refs/heads/{branch}")
+            if branch and not own:  # it can have a new name, so each other branch counts
+                return seen, listed.branches
+            return seen.main, seen.bases(branch), own, branch in listed.branches
+
+        def stands(branch: str | None) -> bool:
+            if not (old and seen and listed):
+                return False
+            return view(old, old_list or listed, branch) == view(seen, listed, branch)
+
+        return stands, listed.folders if listed else None
 
 
 def merged_checker(root: Path, read=None):
@@ -1520,20 +1572,7 @@ def _renamed_to(root: Path, name: str) -> str | None:
     return lines[0].removeprefix(marker) if lines else ""
 
 
-def _checked_out(root: Path) -> set[str]:
-    """The branches that a worktree that still exists has."""
-    out = run_git(root, "worktree", "list", "--porcelain") or ""
-    entries = [entry.split("\n") for entry in out.split("\n\n")]
-    return {
-        line.removeprefix("branch refs/heads/")
-        for lines in entries
-        if not any(line.startswith("prunable") for line in lines)
-        for line in lines
-        if line.startswith("branch refs/heads/")
-    }
-
-
-def _read_branch(root: Path, branch: str, seen: Branches, live) -> str:
+def _read_branch(root: Path, branch: str, seen: Branches, checkouts) -> str:
     if not seen.main or branch == seen.main:
         return OPEN
     names = {branch}
@@ -1549,9 +1588,10 @@ def _read_branch(root: Path, branch: str, seen: Branches, live) -> str:
             return OPEN
         names.add(renamed)
         branch = renamed
-    if live() == UNSURE:
+    listed = checkouts()
+    if not listed:
         return UNSURE
-    if branch == seen.main or branch in live():
+    if branch == seen.main or branch in listed.branches:
         return OPEN
     tip = seen.refs[f"refs/heads/{branch}"]
     return DONE if any(_landed(root, branch, tip, b) for b in seen.bases(branch)) else OPEN

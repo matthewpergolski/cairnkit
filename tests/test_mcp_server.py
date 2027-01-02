@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import make_fact, write_facts
+from conftest import git, make_fact, write_facts
 
 
 @pytest.fixture
@@ -152,3 +152,22 @@ def test_foreign_memory_dir_refused(repo, mem, tmp_path, monkeypatch):
     )
     assert run.returncode != 0 and not run.stdout
     assert "memory init" in run.stderr
+
+
+def test_each_request_reads_the_branches_again(server, repo, mem):
+    """The server lives for hours, and the developer changes branches meanwhile."""
+    git(repo, "switch", "-qc", "topic")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "work")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "topic")
+    fact = make_fact("f-20261001-0001", "apples", scope="short", until_branch_merged="topic")
+    write_facts(mem, [fact])
+
+    def found():
+        reply = server("tools/call", name="cairnkit_search", arguments={"query": "apples"})
+        return fact["id"] in reply["result"]["content"][0]["text"]
+
+    assert not found()
+    git(repo, "switch", "-q", "topic")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "more work")
+    assert found()

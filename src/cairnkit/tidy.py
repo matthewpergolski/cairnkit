@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 
 from cairnkit import deadline, followups, landed, owner_evidence, pending_asks, plainfile
-from cairnkit.autotidy import SNIPPET, end_unsure, outranks, print_unknown
+from cairnkit.autotidy import SNIPPET, end_unsure, outranks, print_unknown, recheck
 from cairnkit.clock import now, stamp
 from cairnkit.memory import Memory
 from cairnkit.paths import branch_reader, merged_checker, not_sure
@@ -23,7 +23,7 @@ from cairnkit.selection import clean, clean_path, person_said
 from cairnkit.similar import repeat_key
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
-from cairnkit.store import append_records
+from cairnkit.store import append_records, write_lock
 from cairnkit.writing import print_dependents
 
 WRITER = "tidy"
@@ -316,7 +316,16 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
                 return 1
             records.append(record)
     if records:
-        append_records(memory.writer_file(WRITER), records, root=memory.dir)
+        with write_lock(memory.dir):
+            holds = recheck(memory, read)
+            ids = [rec[key] for rec in records for key in ("id", "superseded_by") if key in rec]
+            if not holds(*ids, main=any(by_id[pid].kind == "landed" for pid in chosen)):
+                print(
+                    "error: a note, its branch or a checkout changed during this command, or Git "
+                    "did not say. Nothing was applied. Run `memory tidy` again."
+                )
+                return 1
+            append_records(memory.writer_file(WRITER), records, root=memory.dir)
     print(f"applied {len(chosen)} proposal(s): {len(records)} change record(s)")
     print_dependents(memory, records, merged_checker(memory.project.root, read))
     return 0

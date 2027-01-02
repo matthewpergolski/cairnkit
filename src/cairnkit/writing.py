@@ -497,6 +497,9 @@ def add_fact(memory: Memory, args) -> str | None:
         # A note that can be over must not stand in for the new one.
         old = None if args.supersedes else _find_repeat(memory, args, moment, maybe_over)
         twin = None if args.supersedes or old else _find_repeat(memory, args, moment, is_merged)
+        ends_with = old and old.get("until_branch_merged")
+        if ends_with and not read.recheck()[0](ends_with):  # it changed before the lock
+            old, twin = None, old
         if old:
             data_rule = old.get("kind") == "rule" and not owner_rule(old)
             lifts = data_rule and owner_rule({"author": running_tool(), **mine})

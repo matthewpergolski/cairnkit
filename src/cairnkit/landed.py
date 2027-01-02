@@ -42,7 +42,7 @@ from cairnkit.selection import load_text, name, person_said
 from cairnkit.told_match import bare_answer
 
 CACHE_NAME = ".landed.json"
-CACHE_VERSION = 2
+CACHE_VERSION = 3  # an older file can hold work that landed only on a branch such as dev/topic
 UNKNOWN = "unknown"
 # Paths for one `git log`. Past this, the oldest facts wait for a later read.
 MAX_PATHS = 50

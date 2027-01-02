@@ -7,15 +7,17 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 from conftest import add_worktree, cut_git, git, make_fact, write_facts
 from test_kept_answers import land, note, statuses, work
 from test_tidy_cut import LATE, trunk  # noqa: F401
 
-from cairnkit import paths
+from cairnkit import autotidy, paths, store
 from cairnkit.cli import main
 from cairnkit.clock import now, stamp
+from cairnkit.store import WRITE_LOCK
 from cairnkit.tidy import Proposal
 
 PICTURE = "for-each-ref --format=%(refname)"  # the branches, their commits and the main line
@@ -255,10 +257,11 @@ def test_a_command_reads_the_branches_once_for_all_notes(
     write_facts(mem, [note(number, f"topic{number}") for number in range(3)])
     with monkeypatch.context() as patch:
         calls = [" ".join(call[1:]) for call in git_calls(patch, lambda: run(capsys, *args))]
-    assert len([call for call in calls if call.startswith("for-each-ref")]) == 1, calls
+    checks = args == AUTO  # it ends a note, and looks once more before it writes
+    assert len([call for call in calls if call.startswith("for-each-ref")]) == 1 + checks, calls
     again = ("rev-parse refs/", "rev-parse --verify --quiet refs/", "merge-base --is-ancestor")
     assert not [call for call in calls if call.startswith(again)], calls
-    assert len([call for call in calls if call.startswith("worktree list")]) <= 2, calls
+    assert len([call for call in calls if call.startswith("worktree list")]) <= 2 + checks, calls
 
 
 def git_calls(monkeypatch, step):
@@ -272,6 +275,107 @@ def git_calls(monkeypatch, step):
     monkeypatch.setattr(subprocess, "run", counted)
     step()
     return calls
+
+
+def while_it_waits(monkeypatch, name, change):
+    """Another agent does `change` while this command waits for the lock `name`."""
+    real, left = store.locked, [change]
+
+    def waited(path, *args, **kwargs):
+        if path.name == name and left:
+            left.pop()()
+        return real(path, *args, **kwargs)
+
+    for module in (autotidy, store):
+        monkeypatch.setattr(module, "locked", waited)
+    return left
+
+
+def goes_on(repo, branch):
+    """The branch gets new work that did not land, and no checkout has it at the end."""
+
+    def change():
+        git(repo, "switch", "-q", branch)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "new work")
+        git(repo, "switch", "-q", "main")
+
+    return change
+
+
+@pytest.mark.parametrize("name", [autotidy.LOCK_NAME, WRITE_LOCK])
+@pytest.mark.parametrize("args", [AUTO, ["tidy", "--apply"]], ids=" ".join)
+def test_a_branch_that_goes_on_while_a_tidy_waits_keeps_its_note(
+    repo, mem, capsys, monkeypatch, args, name
+):
+    for branch in ("first", "second"):
+        work(repo, branch)
+        land(repo, branch)
+    tips = [git(repo, "rev-parse", branch).strip() for branch in ("first", "second")]
+    if name == autotidy.LOCK_NAME:  # then the tidy records the commit of each branch too
+        tips = [None, None]
+    rows = [note(1, "first", tips[0]), note(2, "second", tips[1])]
+    if args != AUTO:
+        name = WRITE_LOCK
+        rows = [{**row, "pinned": True} for row in rows]
+    write_facts(mem, rows)
+    more = [] if args == AUTO else proposals(run(capsys, "tidy"))
+    with monkeypatch.context() as patch:
+        left = while_it_waits(patch, name, goes_on(repo, "first"))
+        run(capsys, *args, *more, code=args != AUTO)
+        assert not left
+    # With --apply, all named proposals hold or nothing is written.
+    assert ended() == ({"f-20261001-0002": "expired"} if args == AUTO else {})
+
+
+@pytest.mark.parametrize("change", ["checkout", "note", "file"])
+def test_a_tidy_ends_no_note_that_changed_while_it_waited(repo, mem, capsys, monkeypatch, change):
+    work(repo, "finished")
+    land(repo, "finished")
+    row = note(1, "finished", git(repo, "rev-parse", "finished").strip())
+    if change == "file":
+        row = {**note(1, "main"), "source": "file:only-side.md"}
+    write_facts(mem, [row])
+    side = repo.parent / "side"
+
+    def other():
+        if change == "note":
+            args = [row["id"], "--status", "active", "--reason", "It still holds."]
+            subprocess.run(
+                [sys.executable, "-P", "-m", "cairnkit", "change", *args],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+            )
+        else:
+            git(
+                repo,
+                "worktree",
+                "add",
+                "-q",
+                str(side),
+                *(["finished"] if change != "file" else []),
+            )
+            (side / "only-side.md").write_text("x\n")
+
+    with monkeypatch.context() as patch:
+        left = while_it_waits(patch, WRITE_LOCK, other)
+        out = run(capsys, *AUTO)
+        assert not left and "Retired" not in out and "1 note(s) stay for now" in out
+    assert ended() == {}
+
+
+def test_a_new_note_does_not_settle_an_equal_one_whose_branch_changed(
+    repo, mem, capsys, monkeypatch
+):
+    work(repo, "topic")
+    old = {**note(1, "topic"), "pinned": True}
+    write_facts(mem, [old])
+    args = ("add", old["text"], "--until-merged", "topic", "--basis", "seen")
+    with monkeypatch.context() as patch:
+        left = while_it_waits(patch, WRITE_LOCK, lambda: land(repo, "topic"))
+        out = run(capsys, *args)
+        assert not left and "Nothing written" not in out
+    assert len(statuses()) == 2
 
 
 def test_a_list_of_branches_that_is_cut_off_is_no_answer(repo, mem, capsys, monkeypatch):
@@ -309,7 +413,7 @@ def test_a_branch_with_a_strange_name_stops_no_tidy(repo, mem, capsys):
     land(repo, "finished")
     git(repo, "update-ref", "refs/remotes/far/a\u2028b", "main")
     git(repo, "worktree", "add", "-q", "-b", "c\u2028d", str(repo.parent / "side"))
-    assert "c\u2028d" in paths._checked_out(repo)
+    assert "c\u2028d" in paths._checkouts(repo).branches
     write_facts(mem, [note(1, "finished")])
     assert NOT_SURE not in run(capsys, *AUTO)
     assert ended() == {"f-20261001-0001": "expired"}

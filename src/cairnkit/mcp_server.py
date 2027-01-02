@@ -9,7 +9,14 @@ from typing import NamedTuple
 
 from cairnkit import __version__, plainfile
 from cairnkit.memory import Memory, MemoryMissing
-from cairnkit.paths import Project, find_project, owns, read_identity, resolve_memory_dir
+from cairnkit.paths import (
+    Project,
+    find_project,
+    owns,
+    read_identity,
+    resolve_memory_dir,
+    shared_branches,
+)
 from cairnkit.ranking import query_terms, rank_facts
 from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean
 from cairnkit.signals import lookup_facts
@@ -61,6 +68,7 @@ def _content(text: str, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
+@shared_branches(new=True)
 def _notes(binding: Binding, key: str, value: str) -> dict:
     project, folder, memory_id = _binding(binding.project.root)
     if (
