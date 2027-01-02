@@ -34,7 +34,8 @@ else `master`.
 - A merge of its tip into a base changes nothing, which shows a squash merge. This
   needs git 2.38 or later.
 - One of the last 30 commits of a base on those files adds and removes the same lines
-  as the whole branch, which shows a squash that the base changed later.
+  as the whole branch, which shows a squash that the base changed later. What shows no
+  line must be the same there too: a mode, a rename, an empty or a binary file, a submodule.
 - It has only a remote copy, and a squash or a merge commit took the tip of that copy.
   Any other branch with only a remote copy is open work.
 - The branch is in no ref, and its recorded tip is here and landed. If not, merged is

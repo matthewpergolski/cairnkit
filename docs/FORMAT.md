@@ -469,7 +469,8 @@ A reader computes the status of a fact; it does not only read it:
   branch (a squash merge; git 2.38 or later).
 - A base is the default branch, `dev` or `develop`, local or on `origin`. Each test for
   merged runs against each base. A squash also counts when one of the last 30 commits of
-  the base on those files adds and removes the same lines as the whole branch.
+  the base on those files adds and removes the same lines as the whole branch, and has the
+  same modes, names and content for the files that show no line.
 - A branch with only a remote copy reads as open, unless a squash or a merge commit in a
   base took the tip of that copy.
 - A branch in no ref in `refs/heads` or `refs/remotes` reads as merged or deleted only
