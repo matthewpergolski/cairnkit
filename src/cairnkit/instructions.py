@@ -45,13 +45,12 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
 ### The rest
 
 - **Look before you add.** Run `memory search WORDS` first. If a fact already says
-  it, use `--supersedes ID`. `memory add` refuses text that looks like a secret. It
-  does not refuse a repeat: it supersedes the same text by itself. It writes a near
-  repeat, in another case or plural too, and flags the pair; an agent task
-  (`proposals/tidy-followups.md`) lists the flagged pairs most likely to repeat.
+  it, use `--supersedes ID`. `memory add` refuses text that looks like a secret. The same
+  text supersedes the old fact by itself. A near repeat is written, and
+  `proposals/tidy-followups.md` lists the likely pairs.
 - **Long or short.** Decisions, traps and lessons are long-term (the default).
-  Working notes for this branch or task are short-term: add `--short`. They end
-  when the branch is merged.
+  Working notes and the state of a pull request are short-term: add `--short`, or
+  `--until-merged BRANCH` for another branch. They end at the merge.
 - **Change a fact, do not edit it.**
   A newer fact replaces it (superseded): `memory add "..." --supersedes ID --reason "..."`.
   It stopped being true: `memory change ID --status expired --reason "..."`.
@@ -83,8 +82,9 @@ commit:HASH, file:PATH, pr:N, person:ROLE.
   it in brackets: "Shall I narrow the sidebar? (Or I leave it at 14 px.)". A to-do for the
   owner ("rotate the token", "check on your iPhone") is no ask and saves nothing.
   The owner can answer "yes", "1-3" or "all but 2". Save each approved item's words, never the
-  reply. A told fact holds the owner's words alone; save your own context in a second fact
-  with --basis seen. A reply such as "3" or "both" is no told fact: save your reading of it with
+  reply. A told fact holds the owner's words alone. If they do not say what they are about, add
+  `--summary "PLAIN SENTENCE"`: it loads as yours. Other context: a second fact with
+  --basis seen. A reply such as "3" or "both" is no told fact: save your reading of it with
   --basis seen, and quote the reply in it. The add output says if the claim is confirmed. If
   not, tell the owner, and do not say that it binds.
 - **Board.** `memory board` shows the owner what you and your helpers work on, what waits and

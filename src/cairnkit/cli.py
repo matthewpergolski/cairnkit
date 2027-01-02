@@ -217,7 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("text", help="the fact, up to 2000 characters (a rule: 400)")
     p.add_argument(
         "--summary",
-        help="optional load line, up to 200 characters. A longer fact without it is clipped",
+        help="optional load line, up to 200 characters: with --basis told, what a sentence of the "
+        "owner is about when it does not say so itself. It loads as your words",
     )
     p.add_argument("--kind", choices=KINDS, default="fact")
     p.add_argument(

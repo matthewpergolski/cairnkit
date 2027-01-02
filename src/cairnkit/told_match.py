@@ -605,6 +605,72 @@ def bare_answer(text: str) -> bool:
     )
 
 
+# What a typed sentence lacks when it says nothing alone. English only, and a missed one costs
+# only what each such note cost before.
+_ASIDE = re.compile(r"\([^()]*\)")
+# Words that can stand before the first word that points, as in "so all these should go".
+_FILLERS = (
+    r"(?:(?>so|and|but|also|then|well|yes|yeah|ok|okay|no|maybe|i think(?: that)?|assuming"
+    r"|all(?: of)?)\b[\s,]*)*"
+)
+# A first word that points outside the sentence. "This project" and "this week" name their thing.
+_POINTS = re.compile(
+    rf"(?i)^\W*{_FILLERS}(?:it|its|they|them|their|these|those|that|this)\b"
+    r"(?!\s+(?:repo|repository|project|codebase|product|tool|app|package|library|machine"
+    r"|day|week|month|year|time)s?\b)"
+)
+_HALF = re.compile(r"(?i)^\W*(?:assuming|so that|such as|for example|which|you know)\b")
+# "..., then yes, I want it": a yes to something that the sentence does not name.
+_YES_TO_IT = re.compile(
+    r"(?i)\b(?:yes|yeah|yep|sure|ok|okay)\b,?(?:\s+[\w'\u2019]+){0,3}"
+    r"\s+(?:it|that|this|them|these|those|one)\W*$"
+)
+_SAYS_YES = re.compile(r"(?i)\b(?:yes|yeah|yep|sure|approve[ds]?|(?<!you )agreed?|go ahead|lgtm)\b")
+_WISH = re.compile(
+    r"(?i)^\W*(?:i(?:['\u2019]d| would) like to|i want to|i wanna|let me|let['\u2019]?s)\s+"
+    r"(?:run|see|look|check|open|show|try|start)\b"
+)
+
+
+def lacks(text: str) -> str | None:
+    """Why a claim says nothing alone, or None: "question" and "wish" (to run or to see something
+    now) state nothing, "part" is half a sentence, or points at words it does not hold, and "yes"
+    is such a part that says yes, so what it approves is only the agent's reading."""
+    head, *rest = _UNIT_END.split(text.strip(), maxsplit=1)
+    if rest and _is_attribution(head.strip()):
+        text = rest[0]
+    bare = _ASIDE.sub(" ", text)
+    if not _LETTER_OR_DIGIT.search(bare):
+        return "part" if _LETTER_OR_DIGIT.search(text) else None
+    said = [part for part in _UNIT_END.split(bare) if _LETTER_OR_DIGIT.search(part)]
+    stated = [part for part in said if not (ends_in_question(part) or _QUESTION.match(part))]
+    if not stated:
+        return "question"
+    if all(_WISH.match(part) and not _STANDING.search(part) for part in stated):
+        return "wish"
+    if _YES_TO_IT.search(bare):
+        return "yes"
+    if _POINTS.match(stated[0]) or _HALF.match(stated[0]) or len(stated) < len(said):
+        return "yes" if _SAYS_YES.search(bare) else "part"
+    return None
+
+
+_APPROVAL_WORDS = re.compile(
+    r"(?i)\b(?:approv|authori[sz]|permi(?:t|ss)|allow|consent|agree|sign(?:ed|s)?[- ]off"
+    r"|green[- ]?light|go(?:es)?[- ]ahead|ok(?:ay)?(?:['\u2019]?e?d)?\b|lgtm|yes\b|confirm|may\b)"
+)
+
+
+def speaks_of_approval(text: str) -> bool:
+    """The text holds a word of an approval, which only the owner's own words may state."""
+    return bool(_APPROVAL_WORDS.search(text))
+
+
+def copies(text: str, kind: str, words: str) -> bool:
+    """`text` copies `words`, which the owner said (`owner_words` of a fact)."""
+    return best_match(text, [Evidence(kind, words)]) is not None
+
+
 def ends_in_question(sentence: str) -> bool:
     return sentence.rstrip(_CLOSING_MARKS).endswith("?")
 

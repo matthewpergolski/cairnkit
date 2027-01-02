@@ -9,6 +9,7 @@ from datetime import datetime
 
 from cairnkit.clock import parse_time
 from cairnkit.schema import stated
+from cairnkit.told_match import copies
 
 KIND_WEIGHT = {"trap": 1.0, "preference": 1.0}
 HALF_LIFE_DAYS = 30.0
@@ -218,12 +219,27 @@ def person_said(state: dict) -> bool:
     return owner_rule(state) if state.get("kind") == "rule" else stated(state)
 
 
+OWNER_CHARS = 200
+# What the owner did with the words of each kind of evidence (`owner_words.via`).
+OWNER_DID = {"pasted": "pasted", "choice": "picked", "approval": "approved", "recs": "approved"}
+
+
 def load_text(state: dict) -> str:
-    """The short line load shows: summary when set, else the body."""
+    """The short line load shows: summary when set, else the body. A summary of a told fact that
+    does not copy the owner's stored words is the agent's, so it says so and quotes the owner."""
     summary = state.get("summary")
-    if isinstance(summary, str) and summary.strip():
-        return summary.strip()
-    return str(state.get("text", ""))
+    if not (isinstance(summary, str) and summary.strip()):
+        return str(state.get("text", ""))
+    summary = summary.strip()
+    owner = state.get("owner_words")
+    if not stated(state) or not isinstance(owner, dict) or not owner.get("words"):
+        return summary
+    words = str(owner["words"])
+    if copies(summary, str(owner.get("via")), words):
+        return summary
+    quote = words if len(words) <= OWNER_CHARS else words[: OWNER_CHARS - 1].rstrip() + "\u2026"
+    did = OWNER_DID.get(str(owner.get("via")), "said")
+    return f'agent\'s words: {summary} (the owner {did}: "{quote}")'
 
 
 # A fact's files on its load line. `memory show` lists them all.

@@ -54,13 +54,23 @@ from cairnkit.similar import analyze, possible_conflicts, repeat_key, similarity
 from cairnkit.skills import running_tool
 from cairnkit.state import effective_status
 from cairnkit.store import append_records, drop_id, drop_line, fact_files, scan, write_lock
-from cairnkit.told_match import FACT_ID
+from cairnkit.told_match import FACT_ID, lacks, speaks_of_approval
 
 DEFAULT_BASIS = "guess"
 REASON_WIDTH = 200
 # A fact that opens like an order. In a real project "Never list processes with full command
 # lines" went in as a plain fact, and the session start held it back.
 RULE_START = re.compile(r"(?i)\s*(?:never|always|do not|don['\u2019]t|must)(?![\w-])")
+# A pull request or a branch by name, and its state in the same sentence.
+_WORK = (
+    r"(?:\b(?:prs?|pull requests?)\s*#?\d+|\bbranch\s+[\w.-]+/[\w.-]+"
+    r"|\b(?:fix|feat|feature|chore|release|refactor)/[\w.-]+)"
+)
+_STATE = (
+    r"\b(?:open|draft|merged|pushed|head|review|reviewed|ready|waits?|waiting|pending|accepted"
+    r"|committed|passed|next step|at [0-9a-f]{7,40})\b"
+)
+WORK_STATE = re.compile(rf"(?i){_WORK}[^\n]{{0,120}}?{_STATE}|{_STATE}[^\n.]{{0,60}}?{_WORK}")
 DATA_RULE = (
     "This rule loads as data, because an agent wrote it. "
     "If the owner stated it in this turn, the same command with --basis told lifts it."
@@ -326,9 +336,52 @@ def _told_check(memory: Memory, args) -> owner_evidence.Verdict | None:
     verdict = owner_evidence.check_claim(memory, args.text, args.kind)
     summary = getattr(args, "summary", None)
     shown = isinstance(summary, str) and summary.strip() and args.kind != "rule"
+    lack = None if verdict.refusal or _asked(verdict) else lacks(args.text)
+    if lack and (verdict.bound or lack == "question"):
+        refusal = _says_too_little(memory, args, lack, summary if shown else None)
+        return owner_evidence.Verdict(False, lack, refusal=refusal) if refusal else verdict
     if verdict.bound and shown and not owner_evidence.check_claim(memory, summary, args.kind).bound:
         return owner_evidence.Verdict(False, "its --summary is no copy of the owner's words")
     return verdict
+
+
+def _asked(verdict: owner_evidence.Verdict) -> bool:
+    """The claim holds the question of a dialog with its pick, so it says what it is about."""
+    return verdict.match is not None and verdict.match.asked
+
+
+def _says_too_little(memory: Memory, args, lack: str, summary: str | None) -> str:
+    """Why an agent cannot save the owner's sentence as it is, or "" when its `--summary` says what
+    the sentence is about. The load marks that summary as the agent's words."""
+    head = f'the told claim "{clean(mask(args.text, memory.env))}"'
+    if lack == "question" or lack == "wish":
+        what = "only asks" if lack == "question" else "is only a wish for this moment"
+        return (
+            f"{head} {what}, so it is no note. Nothing was written. If the owner decided "
+            "something, save the sentence that says it."
+        )
+    if lack == "yes":
+        return (
+            f"{head} says yes to something that it does not name. Nothing was written. Save your "
+            "reading with --basis seen, and quote the owner in it."
+        )
+    if args.kind == "rule":
+        return (
+            f"{head} does not say alone what the rule is. Nothing was written. Ask the owner: end "
+            'your message with "Shall I save the rule: RULE IN ONE FULL SENTENCE?"'
+        )
+    if summary is None:
+        return (
+            f"{head} does not say alone what it is about. Nothing was written. Run the same add "
+            'with --summary "ONE PLAIN SENTENCE OF WHAT WAS DECIDED". It loads as your words, '
+            "with the owner's beside it."
+        )
+    if speaks_of_approval(summary):
+        return (
+            "the --summary speaks of an approval, and only the owner's words can. Nothing was "
+            "written. Say only what the sentence is about."
+        )
+    return ""
 
 
 UNASKED = (
@@ -350,6 +403,8 @@ def _note(verdict: owner_evidence.Verdict, fact: dict) -> str:
     rule = fact["kind"] == "rule"
     if verdict.bound:
         force = " This rule loads as the owner's instruction." if rule else ""
+        if load_text(fact) not in (fact["text"], fact.get("summary")):
+            force = " The load shows your --summary as your words, with the owner's beside it."
         return f"told: confirmed by {verdict.via}.{force}"
     force = ", and this rule loads as data" if rule else ""
     status = (
@@ -590,6 +645,13 @@ def add_fact(memory: Memory, args) -> str | None:
         print(
             "note: this reads as a rule. A plain fact can be held back from the session start; "
             f'a rule loads each time. To make it one: memory add "TEXT" --kind rule '
+            f"--supersedes {fact['id']}"
+        )
+    lasting = fact["scope"] == "long" and not args.pinned and not person_said(fact)
+    if lasting and fact["kind"] in ("fact", "event") and WORK_STATE.search(fact["text"]):
+        print(
+            "note: this reads as the state of a pull request or a branch, and nothing ends it. "
+            'If it says nothing after the merge: memory add "TEXT" --until-merged BRANCH '
             f"--supersedes {fact['id']}"
         )
     if fact["kind"] == "rule" and one_work(fact["text"]):
