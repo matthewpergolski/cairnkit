@@ -277,11 +277,12 @@ work is unknown, and the card stays `doing`: unknown work never moves a card. A 
 A `doing` card is maybe finished when it did not move for 72 hours, or for 12 hours after its helper
 ended, and no work on it is known. Work is known when its session, or the lead of its helper, reads
 the card or has a marker in `.sessions/live/`, and when its checkout has uncommitted changes. A
-checkout that the command did not read is unknown, and then the card says nothing. A load and a
-board read at most 12 checkouts. A removed checkout has no uncommitted changes. A folder whose parent
-is missing too is unknown, because its disk can be away. Outside git no checkout is read. A helper
-that had its own checkout, or may have had one, never counts. This is a guess with no git call of its own, and nothing is stored. The card stays in its place. Its line
-in the load says "maybe finished" and since when, and `memory board` adds the command that closes it.
+checkout that the command did not read is unknown, and then the card says nothing. The list of live
+work reads at most 12 checkouts, and no checkout is read outside git. A removed checkout has no
+uncommitted changes. When its parent folder is missing too, it is unknown: its disk can be away. A
+helper that had its own checkout, or may have had one, never counts. This is a guess with no git call
+of its own, and nothing is stored. The card stays in its place. Its line in the load says "maybe
+finished" and since when, and `memory board` adds the command that closes it.
 
 ### Pages, front matter and index
 
