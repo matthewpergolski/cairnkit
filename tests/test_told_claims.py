@@ -2099,7 +2099,8 @@ def test_a_copy_of_the_whole_prompt_with_its_question_binds(mem, capsys, monkeyp
     unconfirmed, because the question in it stated no rule."""
     words = "ok let's make these optimizations.  how?"
     prompt(capsys, monkeypatch, words)
-    assert "told: confirmed" in agent_add(capsys, monkeypatch, words)
+    extra = ("--kind", "fact", "--summary", "Build the three optimizations of the parser.")
+    assert "told: confirmed" in agent_add(capsys, monkeypatch, words, *extra)
 
 
 # --- an agent ends a fact that a person stated, when the owner's words hold its id ---------
