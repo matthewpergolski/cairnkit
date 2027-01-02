@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from conftest import git
+from conftest import cut_git, git
 
 from cairnkit.cli import main
 from cairnkit.paths import DONE, OPEN, UNSURE, branch_reader, merged_checker
@@ -353,3 +353,236 @@ def test_half_an_answer_about_commits_proves_nothing(repo, monkeypatch, question
     monkeypatch.setattr(subprocess, "run", run)
     assert branch_reader(repo)("work") == UNSURE
     assert cut
+
+
+def _sign(repo, kind: str, step: int) -> None:
+    """Stage a change that shows no added or removed line, or that is more than its lines say."""
+    path = repo / "extra"
+    other = {1: "4" * 40, 2: "5" * 40}[step]
+    if kind == "empty file":
+        (repo / f"empty{step}").write_bytes(b"")
+        git(repo, "add", f"empty{step}")
+    elif kind == "no more empty file":
+        git(repo, "rm", "-q", f"gone{step}")
+    elif kind == "new picture":
+        (repo / f"picture{step}").write_bytes(b"\0picture")
+        git(repo, "add", f"picture{step}")
+    elif kind == "picture":
+        (repo / "picture").write_bytes(b"\0" + b"picture" * step)
+        git(repo, "add", "picture")
+    elif kind == "rename":
+        git(repo, "mv", f"name{step}", f"other{step}")
+    elif kind == "mode":
+        git(repo, "update-index", "--chmod=" + ("+x" if step == 1 else "-x"), "name1")
+    elif kind == "link":
+        path.unlink(missing_ok=True)
+        path.symlink_to(f"target{step}")
+        git(repo, "add", "extra")
+    elif kind.startswith("submodule"):
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{other},module")
+
+
+SIGNS = ["empty file", "no more empty file", "new picture", "picture", "rename", "mode", "link"]
+SIGNS += ["submodule", "submodule that settings hide"]
+
+
+def _signed_work(repo, monkeypatch, kind: str, older: bool, more: bool) -> None:
+    """`work` changes a text and makes a change of this kind, and both land in one commit. Then the
+    main line changes the text again. With `more`, `work` goes on with one more such change."""
+    days = iter((1, 2, 11, 10 if older else 12, 13))
+
+    def commit(text=None):
+        day = next(days)
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-10-{day:02}T12:00:00Z")
+        if text:
+            (repo / "a.txt").write_text(text)
+            git(repo, "add", "a.txt")
+        git(repo, "commit", "-qm", f"a change on day {day}")
+        git(repo, "reset", "-q", "--hard")
+
+    if "hide" in kind:
+        git(repo, "config", "diff.ignoreSubmodules", "all")
+    for number in (1, 2):
+        (repo / f"gone{number}").write_bytes(b"")
+        (repo / f"name{number}").write_text(f"one\ntwo\nthree\n{number}\n")
+    (repo / "picture").write_bytes(b"\0old")
+    git(repo, "add", "-A")
+    commit("0\n")
+    git(repo, "switch", "-qc", "work")
+    _sign(repo, kind, 1)
+    commit("1\n")
+    git(repo, "switch", "-q", "main")
+    _sign(repo, kind, 1)
+    commit("1\n")
+    commit("2\n")
+    git(repo, "switch", "-q", "work")
+    if more:
+        _sign(repo, kind, 2)
+        commit()
+    git(repo, "switch", "-q", "--detach", "main")
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["last patch", "first patch"])
+@pytest.mark.parametrize("kind", SIGNS)
+def test_more_work_that_shows_no_line_is_not_in_the_squash(repo, monkeypatch, kind, older):
+    _signed_work(repo, monkeypatch, kind, older, more=True)
+    assert branch_reader(repo)("work") == OPEN
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["last patch", "first patch"])
+@pytest.mark.parametrize("kind", SIGNS)
+def test_a_squash_with_a_change_that_shows_no_line_counts(repo, monkeypatch, kind, older):
+    _signed_work(repo, monkeypatch, kind, older, more=False)
+    assert branch_reader(repo)("work") == DONE
+
+
+@pytest.mark.parametrize("more", [False, True], ids=["all landed", "more work"])
+@pytest.mark.parametrize("kind", SIGNS)
+def test_a_tidy_ends_the_note_only_when_all_the_work_landed(
+    mem, repo, capsys, monkeypatch, kind, more
+):
+    _signed_work(repo, monkeypatch, kind, False, more)
+    fact = _note(capsys, "--until-merged", "work")
+    assert main(["tidy", "--auto"]) == 0
+    assert (fact in capsys.readouterr().out) != more
+
+
+def _same_text(repo, monkeypatch, ours, theirs) -> str:
+    """The same lines on both sides. `ours` and `theirs` stage what the lines do not say."""
+    for number, (name, stage) in enumerate((("work", ours), ("main", theirs))):
+        git(repo, "switch", "-qc" if number == 0 else "-q", name)
+        (repo / "a.txt").write_text("1\n")
+        git(repo, "add", "a.txt")
+        stage()
+        git(repo, "commit", "-qm", f"a change on {name}")
+        git(repo, "reset", "-q", "--hard")
+    _commit(repo, "a.txt", "2\n")
+    return branch_reader(repo)("work")
+
+
+def test_lines_with_another_mode_are_another_change(repo, monkeypatch):
+    """A file with a change of both its text and its mode, and a new file that can run."""
+    run = ("update-index", "--chmod=+x", "a.txt")
+    assert _same_text(repo, monkeypatch, lambda: git(repo, *run), lambda: None) == OPEN
+
+
+def test_a_link_and_a_file_with_the_same_text_are_another_change(repo, monkeypatch):
+    def link():
+        (repo / "b").symlink_to("target")
+        git(repo, "add", "b")
+
+    def text():
+        (repo / "b").write_text("target")
+        git(repo, "add", "b")
+
+    assert _same_text(repo, monkeypatch, link, text) == OPEN
+
+
+def test_a_missing_line_break_at_the_end_is_another_change(repo, monkeypatch):
+    def add(text):
+        (repo / "b").write_text(text)
+        git(repo, "add", "b")
+
+    ours, theirs = (lambda: add("target")), (lambda: add("target\n"))
+    assert _same_text(repo, monkeypatch, ours, theirs) == OPEN
+
+
+def test_a_setting_that_converts_the_text_hides_no_difference(repo, monkeypatch):
+    git(repo, "config", "diff.up.textconv", "wc -l <")
+    _commit(repo, ".gitattributes", "b diff=up\n")
+    _commit(repo, "b", "0\n0\n")
+
+    def add(text):
+        (repo / "b").write_text(text)
+        git(repo, "add", "b")
+
+    ours, theirs = (lambda: add("one\n")), (lambda: add("other\n"))
+    assert _same_text(repo, monkeypatch, ours, theirs) == OPEN
+
+
+@pytest.mark.parametrize("name", ["UTF-16", "ISO-8859-1"])
+def test_a_squash_counts_whatever_the_encoding_of_the_log(repo, monkeypatch, name):
+    git(repo, "config", "i18n.logOutputEncoding", name)
+    assert _lands_as(repo, monkeypatch, b"1", b"1", False) == DONE
+
+
+def test_a_cherry_pick_stays_one_whatever_the_encoding_of_the_log(repo, monkeypatch):
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "a.txt", "1\n")
+    git(repo, "switch", "-q", "main")
+    _commit(repo, "b.txt")
+    git(repo, "cherry-pick", "work")
+    _commit(repo, "c.txt")
+    git(repo, "config", "i18n.logOutputEncoding", "UTF-16")
+    assert branch_reader(repo)("work") == OPEN
+
+
+def _with_an_earlier_part(repo, work, main) -> str:
+    """`work` makes a change and a text change. The main line gets its own change first, then the
+    text change alone, and then it changes the text again."""
+    (repo / "old").write_text("one\ntwo\nthree\n")
+    git(repo, "add", "old")
+    _commit(repo, "a.txt", "0\n")
+    for branch, change in (("work", work), ("main", main)):
+        git(repo, *(("switch", "-qc") if branch == "work" else ("switch", "-q")), branch)
+        change()
+        git(repo, "commit", "-qm", f"first on {branch}")
+        _commit(repo, "a.txt", "1\n")
+        git(repo, "commit", "-q", "--amend", "-m", f"text on {branch}")
+    _commit(repo, "a.txt", "2\n")
+    return branch_reader(repo)("work")
+
+
+def _put(repo, name, data):
+    (repo / name).write_bytes(data)
+    git(repo, "add", name)
+
+
+def test_a_rename_counts_only_when_the_old_name_is_gone_too(repo):
+    """The main line has the file under its new name, and also still under the old one."""
+    rename = ("mv", "old", "new")
+    text = b"one\ntwo\nthree\n"
+    found = _with_an_earlier_part(repo, lambda: git(repo, *rename), lambda: _put(repo, "new", text))
+    assert found == OPEN
+
+
+def test_a_picture_that_the_main_line_has_in_another_form_is_open_work(repo):
+    ours, theirs = (lambda: _put(repo, "p", b"\0one")), (lambda: _put(repo, "p", b"\0two"))
+    assert _with_an_earlier_part(repo, ours, theirs) == OPEN
+
+
+def test_a_picture_that_the_main_line_has_already_counts(repo):
+    def same():
+        _put(repo, "p", b"\0one")
+
+    assert _with_an_earlier_part(repo, same, same) == DONE
+
+
+def test_no_answer_about_the_files_without_lines_is_no_proof(repo, monkeypatch):
+    def same():
+        _put(repo, "p", b"\0one")
+
+    cut = cut_git(monkeypatch, "diff --name-only -z --no-renames", times=9, code=128)
+    assert _with_an_earlier_part(repo, same, same) == UNSURE
+    assert cut
+
+
+@pytest.mark.parametrize("kind", ["empty file", "new picture", "link"])
+def test_work_that_takes_back_a_part_of_the_squash_is_open(repo, monkeypatch, kind):
+    _signed_work(repo, monkeypatch, kind, False, more=False)
+    git(repo, "switch", "-q", "work")
+    name = {"empty file": "empty1", "new picture": "picture1", "link": "extra"}[kind]
+    git(repo, "rm", "-q", name)
+    git(repo, "commit", "-qm", "not this one")
+    git(repo, "switch", "-q", "main")
+    assert branch_reader(repo)("work") == OPEN
+
+
+def test_the_new_name_of_a_branch_is_read_whatever_the_encoding_of_the_log(repo):
+    """The renamed branch is open work, and an answer that cannot be read must not end it."""
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "work.txt")
+    git(repo, "branch", "-m", "work", "better")
+    git(repo, "switch", "-q", "--detach", "main")
+    git(repo, "config", "i18n.logOutputEncoding", "UTF-16")
+    assert branch_reader(repo)("work") == OPEN
