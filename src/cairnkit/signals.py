@@ -611,7 +611,8 @@ def _for_this_branch(memory: Memory):
 def lookup_facts(memory: Memory) -> list[dict]:
     """Active notes for lookup-only clients in this checkout."""
     visible = _for_this_branch(memory)
-    return [s for s in active_states(memory) if visible(s) and not landed.is_approval(s)]
+    # First the quick checks: for the branch of each note that is left, this asks git.
+    return active_states(memory, lambda s: visible(s) and not landed.is_approval(s))
 
 
 def _capped(lines: list[str], ids: list[str], limit: int = MAX_LINES) -> list[str]:
