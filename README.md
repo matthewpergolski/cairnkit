@@ -170,6 +170,12 @@ and restart the client.
 - `memory load` prints what an agent sees at session start.
 - `memory search` finds facts by words or by a question. You do not need quotes
   around more than one word.
+  It shows 20 facts. The best ones print whole. A long fact far below the best score shows the one
+  sentence that fits your words, with the label `cut`, and `memory show ID` prints it whole.
+  A short fact, the owner's rule and a fact with basis `told` are never cut.
+  A fact that ended keeps its whole reason.
+  `--limit N` prints N facts, each one whole. Use `--limit 20` in a script that reads the text.
+  `--strict` also prints whole facts.
 - `memory check` checks the facts and the link, and looks for common secret
   shapes in the facts, damaged lines, `config.toml`, `notes/`, `branches/`,
   `proposals/`, the `.memory-old` copy of a migration, git history and Claude Code's own

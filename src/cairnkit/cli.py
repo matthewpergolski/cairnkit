@@ -463,7 +463,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="the old match: every word must appear, as a substring, no ranking by rarity",
     )
-    p.add_argument("--limit", type=int, default=20)
+    p.add_argument(
+        "--limit",
+        type=int,
+        help="print this many facts, each one whole (without it: 20 facts, and a long one "
+        "far below the best score shows one sentence, marked `cut`)",
+    )
 
     p = sub.add_parser(
         "export",

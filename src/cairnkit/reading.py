@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from cairnkit import plainfile, ranking, usage
@@ -10,7 +11,15 @@ from cairnkit.clock import now
 from cairnkit.memory import Memory
 from cairnkit.paths import merged_checker
 from cairnkit.secretscan import mask, readable
-from cairnkit.selection import FRAME_FOOTER, FRAME_HEADER, clean, clean_path, render
+from cairnkit.selection import (
+    FRAME_FOOTER,
+    FRAME_HEADER,
+    clean,
+    clean_path,
+    load_text,
+    owner_rule,
+    render,
+)
 from cairnkit.state import effective_status
 
 OWNER_WORDS = {
@@ -131,6 +140,11 @@ NOTE_SUFFIXES = {".md", ".markdown", ".txt"}
 NOTE_LINES = 5  # note lines shown per search
 NOTE_WIDTH = 120  # characters shown of one note line
 USE_SHARE = 0.8  # a hit counts as use when its score is this share of the best score
+SEARCH_HITS = 20  # facts shown without --limit
+WHOLE_HITS = 4  # the best facts of a search print whole
+WHOLE_SHARE = 0.6  # so does each fact with at least this share of the best score
+SHORT_WORDS = 30  # a text up to this many words stays whole
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def note_files(folder: Path) -> list[Path]:
@@ -235,9 +249,35 @@ def _used(
     ]
 
 
+def _owners(state: dict) -> bool:
+    """The owner's rule, or words that an agent says are the owner's, also not confirmed."""
+    return state.get("basis") == "told" or (state.get("kind") == "rule" and owner_rule(state))
+
+
+def _best_sentence(state: dict, terms: list[str], prefix: bool) -> str | None:
+    """The sentence of a long text that fits the query best, or None when a cut saves nothing."""
+    text = clean(load_text(state))
+    if len(text.split()) <= SHORT_WORDS:
+        return None
+    sentences = SENTENCE_END.split(text)
+    scores = ranking.bm25(sentences, terms, prefix)
+    best = sentences[scores.index(max(scores))]
+    return best if len(best.split()) + 1 < len(text.split()) else None
+
+
+def _cut_line(state: dict, sentence: str) -> str:
+    """The line of a fact with one sentence of its text, and `cut` as the last label."""
+    line = render({**state, "text": sentence, "summary": None, "about": None})
+    return f"{line.removesuffix(')')}; cut)"
+
+
 def run_search(
-    memory: Memory, query: str, include_all: bool, limit: int, strict: bool = False
+    memory: Memory, query: str, include_all: bool, limit: int | None = None, strict: bool = False
 ) -> int:
+    """Print the facts that match, best first. Without a `limit` and without `strict`, a long
+    fact far below the best score shows one sentence. A `limit` asks for that many whole facts."""
+    may_cut = limit is None and not strict
+    limit = SEARCH_HITS if limit is None else limit
     if strict:
         terms = [t for t in query.lower().split() if t]
     else:
@@ -279,13 +319,23 @@ def run_search(
         print(f"no whole-word match for {query!r}; showing words that start with yours instead")
     used = _used(hits, ranked, limit, terms, strict, prefix)
     usage.record(memory, used, moment)
-    print(FRAME_HEADER)
-    for state, status, reason in hits[:limit]:
-        line = render(state)
+    lines, cut = [], 0
+    for place, (state, status, reason) in enumerate(hits[:limit]):
+        near = place < WHOLE_HITS or ranked[place][1] >= WHOLE_SHARE * ranked[0][1]
+        whole = not may_cut or near or _owners(state)
+        sentence = None if whole else _best_sentence(state, terms, prefix)
+        line = _cut_line(state, sentence) if sentence else render(state)
+        cut += bool(sentence)
         if status != "active":
             line += f" [{status}" + (f": {clean(reason)}" if reason else "") + "]"
-        print(line)
-    for line in notes[:NOTE_LINES]:
+        lines.append(line)
+    if cut:
+        print(
+            f"{cut} note{'s are' if cut > 1 else ' is'} cut to one sentence and marked `cut`. "
+            "Before you use one, read it whole: `memory show ID`."
+        )
+    print(FRAME_HEADER)
+    for line in [*lines, *notes[:NOTE_LINES]]:
         print(line)
     print(FRAME_FOOTER)
     if len(hits) > limit:

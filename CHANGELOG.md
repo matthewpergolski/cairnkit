@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The topic shows after the owner's words and is marked as the agent's. It never stands in their place.
   The same words about two topics stay two notes. A rule takes no topic.
 
+### Changed
+
+- `memory search` prints fewer words when the notes are long. The best notes print whole. Each other long note shows
+  the one sentence that fits the search words, with the label `cut`. `memory show ID` prints it whole. No note that
+  the search found before is missing. Short notes, the owner's rules and notes with basis `told` stay whole.
+  For a script that reads the text: `memory search WORDS --limit 20` prints what the search printed before.
+  `--strict` and the lookup tool of the MCP server did not change.
+
 ### Fixed
 
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.

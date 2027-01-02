@@ -17,7 +17,7 @@ def long_notes(count, **fields):
     return [make_fact(f"f-20261001-{n:04x}", f"{LONG} Visit {n}.", **fields) for n in range(count)]
 
 
-def best(text="The crane cable: crane cable, harbour crane cable. Ask the harbour office."):
+def best(text="The crane cable: crane cable, harbour crane cable. Ask for it in spring."):
     """Notes that match far better than LONG does, so LONG is not near the best score."""
     return [make_fact(f"f-20261002-{n:04x}", f"{text} {n}") for n in range(4)]
 
