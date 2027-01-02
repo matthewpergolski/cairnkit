@@ -7,12 +7,13 @@ import contextlib
 import functools
 import itertools
 import os
+import re
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -1330,20 +1331,9 @@ def earlier_names(root: Path, branch: str | None) -> set[str] | None:
     prefix = "Branch: renamed refs/heads/"
     return {
         line[len(prefix) :].split(" to ", 1)[0]
-        for line in log.splitlines()
+        for line in log.split("\n")
         if line.startswith(prefix)
     }
-
-
-def default_branch(root: Path) -> str | None:
-    """The branch that work merges into: origin's HEAD, else main, else master."""
-    remote = run_git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
-    if remote:
-        return remote.split("/", 1)[-1]
-    for name in ("main", "master"):
-        if run_git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") is not None:
-            return name
-    return None
 
 
 # UNSURE has a space, so that no branch has this name.
@@ -1354,30 +1344,102 @@ _SAME_CHANGE_CHECKS = 30
 _SAME_CHANGE_FILES = 100
 
 
-_readers: ContextVar[dict | None] = ContextVar("branch_readers", default=None)
+class Branches(NamedTuple):
+    """One picture of the branches, for all notes of a command (`branches`). Whatever it holds
+    comes from here, and no second question to git can contradict it."""
+
+    main: str | None  # the branch that work merges into: origin's HEAD, else main, else master
+    refs: dict[str, str]  # each local and remote ref, with its commit
+
+    def copies(self, name: str) -> list[str]:
+        """The commits of the remote copies. `name` is `far` or `origin/far`."""
+        far = ((ref.removeprefix("refs/remotes/"), ref) for ref in self.refs)
+        return [
+            self.refs[ref]
+            for short, ref in far
+            if short != ref and name in (short, short.partition("/")[2])
+        ]
+
+    def tip(self, name: str) -> str | None:
+        """The commit of a local branch, else of a remote copy. None when no ref has the name."""
+        return self.refs.get(f"refs/heads/{name}") or next(iter(self.copies(name)), None)
+
+    def bases(self, branch: str | None = None) -> list[str]:
+        """The commits where work lands: of the local and `origin` copies, not of `branch`."""
+        if not self.main:
+            return []
+        names = {self.main, *INTEGRATION_BRANCHES} - {branch}
+        wanted = [
+            f"{place}/{name}" for place in ("refs/heads", "refs/remotes/origin") for name in names
+        ]
+        return sorted({self.refs[ref] for ref in wanted if ref in self.refs})
+
+
+_BRANCH_ROW = re.compile(r"(refs/[^ ]+) ([0-9a-f]{40,64}) ([^ ]*) \.")
+_shared: ContextVar[dict | None] = ContextVar("shared_branches", default=None)
 
 
 @contextlib.contextmanager
 def shared_branches() -> Iterator[None]:
-    if _readers.get() is not None:
+    """All steps of a command use one picture of the branches, and each branch is read once."""
+    if _shared.get() is not None:
         yield
         return
-    token = _readers.set({})
+    token = _shared.set({})
     try:
         yield
     finally:
-        _readers.reset(token)
+        _shared.reset(token)
+
+
+def branches(root: Path) -> Branches | None:
+    """The picture of the branches now. None when git gave no sure answer: then the next step of
+    the command asks again."""
+    shared = _shared.get()
+    if shared is not None and root in shared:
+        return shared[root]
+    before = deadline.git_unsure()
+    seen = _read_branches(root)
+    if deadline.git_unsure() != before:
+        return None
+    if shared is not None:
+        shared[root] = seen
+    return seen
+
+
+def _read_branches(root: Path) -> Branches:
+    form = "--format=%(refname) %(objectname) %(symref) ."
+    out = run_git(root, "for-each-ref", form, "refs/heads", "refs/remotes")
+    rows = [_BRANCH_ROW.fullmatch(line) for line in out.split("\n")] if out else []
+    if not all(rows):
+        deadline.note_git_failure()
+    if out == "" and run_git(
+        root, "rev-parse", "--verify", "--quiet", "--abbrev-ref", "HEAD"
+    ) not in (None, "HEAD"):
+        deadline.note_git_failure()  # a branch with a commit is checked out
+    found = {row[1]: row for row in rows if row}
+    head = found.get("refs/remotes/origin/HEAD")
+    if head:
+        name = head[3].split("/", 2)[-1]
+    else:  # git does not list an origin/HEAD whose branch is gone
+        name = run_git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD") or ""
+    others = (n for n in ("main", "master") if f"refs/heads/{n}" in found)
+    main = name.split("/", 1)[-1] or next(others, None)
+    return Branches(main, {ref: row[2] for ref, row in found.items()})
+
+
+def default_branch(root: Path) -> str | None:
+    """The branch that work merges into. None also when git gave no sure answer."""
+    seen = branches(root)
+    return seen.main if seen else None
 
 
 def branch_reader(root: Path):
-    readers = _readers.get()
-    # A cut during optional session work must not supply an incomplete answer to the load.
-    key = root, deadline.git_unsure()
-    if readers is None:
+    shared = _shared.get()
+    if shared is None:
         return _branch_reader(root)
-    if key not in readers:
-        readers[key] = _branch_reader(root)
-    return readers[key]
+    # A cut during optional session work must not supply an incomplete answer to the load.
+    return shared.setdefault((root, deadline.git_unsure()), _branch_reader(root))
 
 
 def _branch_reader(root: Path):
@@ -1394,8 +1456,9 @@ def _branch_reader(root: Path):
     Unknown: a branch in no ref with no such record. It can be a typo, a branch that comes later,
     a branch that is not fetched, a branch in another clone, or a branch deleted with work that
     did not land. A renamed branch reads as its new name.
-    Unsure: git gave no sure answer to a question behind this one, so the caller must not guess. An
-    unsure main line makes each branch unsure. Else another branch still gets its own answer.
+    Unsure: git gave no sure answer to a question behind this one, so the caller must not guess.
+    With no sure picture of the branches or the checkouts, each branch is unsure. Else another
+    branch still gets its own answer.
     """
 
     def sure(ask):
@@ -1407,21 +1470,18 @@ def _branch_reader(root: Path):
 
         return asked
 
-    base = sure(lambda: default_branch(root))
+    picture = functools.cache(lambda: branches(root))
+    live = sure(lambda: _checked_out(root))
 
     @sure
     def current(branch: str) -> str:
-        default = base()
-        if default == UNSURE:
-            return UNSURE
-        return _read_branch(root, branch, default) if branch != default else OPEN
+        return _read_branch(root, branch, picture(), live) if picture() else UNSURE
 
     @sure
     def read(branch: str, tip: str | None = None) -> str:
         status = current(branch)
-        if status == UNKNOWN and tip:
-            bases = _bases(_refs_beside(root, base()), branch, base())
-            return DONE if _recorded_landed(root, tip, bases) else status
+        if status == UNKNOWN and tip and _recorded_landed(root, tip, picture().bases(branch)):
+            return DONE
         return status
 
     return read
@@ -1439,64 +1499,10 @@ def merged_checker(root: Path, read=None):
 
 
 def branch_exists(root: Path, name: str) -> bool:
-    """True for a local branch, or a remote copy named `far` or `origin/far`."""
-    refs = _branch_refs(root)
-    return refs is None or f"refs/heads/{name}" in refs or _has_remote_copy(refs, name)
-
-
-def branch_tips(root: Path) -> dict[str, str]:
-    """The commit of each local and remote branch ref."""
-    out = run_git(
-        root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"
-    )
-    return dict(line.split(" ", 1) for line in (out or "").splitlines())
-
-
-def branch_tip(tips: dict[str, str], name: str) -> str | None:
-    """The commit of a local branch, else of a remote copy. None when no ref has the name."""
-    local = tips.get(f"refs/heads/{name}")
-    return local or next((tip for ref, tip in tips.items() if _has_remote_copy([ref], name)), None)
-
-
-class _Ref(NamedTuple):
-    commit: str
-    points_to: str  # the ref that origin/HEAD names, else ""
-
-
-def _branch_refs(root: Path) -> dict[str, _Ref] | None:
-    """Every local and remote branch ref. None when git cannot say, which is not "no branch"."""
-    form = "--format=%(refname) %(objectname) %(symref)"
-    out = run_git(root, "for-each-ref", form, "refs/heads", "refs/remotes")
-    if out is None:
-        return None
-    rows = (f"{line} ".split(" ") for line in out.splitlines())
-    return {name: _Ref(commit, target) for name, commit, target, *_ in rows}
-
-
-def _refs_beside(root: Path, base: str | None) -> dict[str, _Ref]:
-    """The branch refs, for a caller that has the main line from git (`default_branch`). Empty with
-    no sure answer: also when the list has no branch at all, or its origin/HEAD names another main
-    line. Git does not list an origin/HEAD whose branch is gone, and that is no contradiction."""
-    refs = _branch_refs(root) or {}
-    head = refs["refs/remotes/origin/HEAD"].points_to if "refs/remotes/origin/HEAD" in refs else ""
-    names = (head.split("/", 3)[-1], head.removeprefix("refs/remotes/"))
-    if (base and not refs) or (head and base not in names):
-        deadline.note_git_failure()
-        return {}
-    return refs
-
-
-def _remote_copies(refs: Iterable[str], name: str) -> list[str]:
-    remote = [r for r in refs if r.startswith("refs/remotes/")]
-    return [
-        ref
-        for ref in remote
-        if name in ((short := ref.removeprefix("refs/remotes/")), short.partition("/")[2])
-    ]
-
-
-def _has_remote_copy(refs: Iterable[str], name: str) -> bool:
-    return bool(_remote_copies(refs, name))
+    """True for a local branch, or a remote copy named `far` or `origin/far`, or when git cannot
+    say."""
+    seen = branches(root)
+    return seen is None or seen.tip(name) is not None
 
 
 def _renamed_to(root: Path, name: str) -> str | None:
@@ -1510,55 +1516,45 @@ def _renamed_to(root: Path, name: str) -> str | None:
     )
     if log is None:
         return None
-    lines = [line for line in log.splitlines() if line.startswith(marker)]
+    lines = [line for line in log.split("\n") if line.startswith(marker)]
     return lines[0].removeprefix(marker) if lines else ""
 
 
-def _checked_out(root: Path, branch: str) -> bool:
-    """True when a worktree that still exists has this branch, or when git cannot say."""
-    out = run_git(root, "worktree", "list", "--porcelain")
-    if out is None:
-        return True
-    entries = [entry.splitlines() for entry in out.split("\n\n")]
-    return any(
-        f"branch refs/heads/{branch}" in lines
-        and not any(line.startswith("prunable") for line in lines)
+def _checked_out(root: Path) -> set[str]:
+    """The branches that a worktree that still exists has."""
+    out = run_git(root, "worktree", "list", "--porcelain") or ""
+    entries = [entry.split("\n") for entry in out.split("\n\n")]
+    return {
+        line.removeprefix("branch refs/heads/")
         for lines in entries
-    )
+        if not any(line.startswith("prunable") for line in lines)
+        for line in lines
+        if line.startswith("branch refs/heads/")
+    }
 
 
-def _bases(refs: dict[str, _Ref], branch: str, default: str) -> list[str]:
-    """The commits where work lands: of the local and `origin` copies, not of `branch`. They come
-    from the list that shows the branch, so the two cannot contradict each other."""
-    names = {name for name in (default, *INTEGRATION_BRANCHES) if name != branch}
-    wanted = [f"refs/heads/{n}" for n in names] + [f"refs/remotes/origin/{n}" for n in names]
-    return sorted({refs[ref].commit for ref in wanted if ref in refs})
-
-
-def _read_branch(root: Path, branch: str, base: str | None) -> str:
-    refs = _refs_beside(root, base)
-    if not refs or not base:
+def _read_branch(root: Path, branch: str, seen: Branches, live) -> str:
+    if not seen.main or branch == seen.main:
         return OPEN
-    seen = {branch}
-    while f"refs/heads/{branch}" not in refs:
-        copies = _remote_copies(refs, branch)
+    names = {branch}
+    while f"refs/heads/{branch}" not in seen.refs:
+        copies, bases = seen.copies(branch), seen.bases(branch)
         if copies:
-            bases = _bases(refs, branch, base)
             landed = all(any(_copy_landed(root, c, b) for b in bases) for c in copies)
             return DONE if landed else OPEN
         renamed = _renamed_to(root, branch)
         if renamed == "":
-            if len(seen) > 1:
-                return DONE
-            return UNKNOWN
-        if renamed is None or renamed in seen:
+            return DONE if len(names) > 1 else UNKNOWN
+        if renamed is None or renamed in names:
             return OPEN
-        seen.add(renamed)
+        names.add(renamed)
         branch = renamed
-    if branch == base or _checked_out(root, branch):
+    if live() == UNSURE:
+        return UNSURE
+    if branch == seen.main or branch in live():
         return OPEN
-    tip = run_git(root, "rev-parse", f"refs/heads/{branch}") or ""
-    return DONE if any(_landed(root, branch, tip, b) for b in _bases(refs, branch, base)) else OPEN
+    tip = seen.refs[f"refs/heads/{branch}"]
+    return DONE if any(_landed(root, branch, tip, b) for b in seen.bases(branch)) else OPEN
 
 
 IN_BASE, SQUASHED, NOT_THERE = "in base", "squashed", "not there"
@@ -1573,9 +1569,10 @@ def _taken(root: Path, tip: str, base: str) -> str:
     if not_landed.known(tip, base):
         return NOT_THERE
     before = deadline.git_unsure()
-    if _in_base(root, tip, base):
+    fork = _common(root, tip, base)
+    if fork == tip:
         return IN_BASE
-    if _squashed(root, tip, base):
+    if fork and _squashed(root, fork, tip, base):
         return SQUASHED
     if deadline.git_unsure() == before:
         not_landed.keep(tip, base)
@@ -1587,9 +1584,8 @@ def _landed(root: Path, branch: str, tip: str, base: str) -> bool:
     return how == SQUASHED or (how == IN_BASE and _made_commit_landed(root, branch, tip, base))
 
 
-def _copy_landed(root: Path, ref: str, base: str) -> bool:
+def _copy_landed(root: Path, tip: str, base: str) -> bool:
     """A remote copy has no reflog of its work, so a tip in the base needs a merge that names it."""
-    tip = run_git(root, "rev-parse", ref) or ""
     how = _taken(root, tip, base)
     if how != IN_BASE:
         return how == SQUASHED
@@ -1610,8 +1606,9 @@ def _commit_here(root: Path, commit: str | None) -> bool:
     return bool(commit) and run_git(root, *ask) is not None
 
 
-def _in_base(root: Path, commit: str, base: str) -> bool:
-    return run_git(root, "merge-base", "--is-ancestor", commit, base) is not None
+def _common(root: Path, commit: str, base: str) -> str | None:
+    """The newest commit that both have. It is `commit` itself when the base holds that."""
+    return run_git(root, "merge-base", commit, base)
 
 
 # The reflog actions that make a new commit on the branch. A fast-forward, a reset and a
@@ -1628,7 +1625,7 @@ def _made_commit_landed(root: Path, branch: str, tip: str, base: str) -> bool:
     """
     log = run_git(root, "log", "-g", "--format=%H %gs", f"refs/heads/{branch}") or ""
     commits, actions = [], []
-    for line in log.splitlines():
+    for line in log.split("\n"):
         commit, _, action = line.partition(" ")
         commits.append(commit)
         actions.append(action)
@@ -1637,30 +1634,19 @@ def _made_commit_landed(root: Path, branch: str, tip: str, base: str) -> bool:
         return False
     rebased = [i for i, a in enumerate(actions[: made[-1]]) if a.startswith("rebase")]
     checks = sorted({*made, *rebased})[:_REFLOG_CHECKS]
-    for i in checks:
-        if _in_base(root, commits[i], base):
-            return True
-        if commits[i] == tip:  # git said before that the tip is in the base
-            deadline.note_git_failure()
-            return False
-    return False
+    made_here = (commits[i] for i in checks)
+    return any(made == tip or _common(root, made, base) == made for made in made_here)
 
 
-def _squashed(root: Path, tip: str, base: str) -> bool:
-    """True when the branch changes something and the base holds that change. The caller asked git
-    before, and the tip is not in the base.
+def _squashed(root: Path, fork: str, tip: str, base: str) -> bool:
+    """True when the branch changes something after `fork`, and the base holds that change.
 
     The base holds it when a merge of the branch changes nothing (needs git 2.38), or when one
     commit there makes the same change, for a base that changed those lines later. A commit copied
     with its author date and subject is a cherry-pick, not a squash, so that branch stays open.
     """
-    fork = run_git(root, "merge-base", base, tip)
-    if fork == tip:  # then the tip is in the base, so one of the two answers is false
-        deadline.note_git_failure()
-        return False
-    if not fork or run_git(root, "rev-parse", f"{tip}^{{tree}}") == run_git(
-        root, "rev-parse", f"{fork}^{{tree}}"
-    ):
+    trees = [run_git(root, "rev-parse", f"{commit}^{{tree}}") for commit in (tip, fork)]
+    if trees[0] == trees[1]:
         return False
     stamp = "--format=%ae %at %s"
     ours = run_git(root, "log", stamp, f"{fork}..{tip}")

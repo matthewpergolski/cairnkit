@@ -246,7 +246,7 @@ def test_a_note_with_a_missing_file_still_needs_its_branch_checked(
     (mem / "config.toml").write_text(f'auto_tidy = "{mode}"\n')
     write_state(mem, last_tidy_at=DAY1)
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "%(symref) refs/heads")
+        cut = cut_git(patch, "for-each-ref", times=9)
         stop(patch, capsys, LATER)
         assert cut
     assert state(mem)["last_tidy_at"] == DAY1
@@ -383,10 +383,10 @@ def trunk(repo, mem):
 
 
 def test_a_cut_lookup_of_the_main_line_ends_no_note_by_hand(trunk, monkeypatch):
-    """With no answer, main reads as the main line, for each note of the run."""
+    """With no answer, nobody knows which branch is the main line, for each note of the run."""
     write_facts(trunk, [note(1, "topic1"), note(2, "topic2"), note(LATE, "finished")])
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "refs/remotes/origin/HEAD")
+        cut = cut_git(patch, "for-each-ref", times=9)
         assert by_hand() == set()
         assert cut
     assert open_round(trunk)["seen"] == []
@@ -417,7 +417,7 @@ def test_a_date_and_a_missing_file_end_a_note_also_after_a_cut(trunk, monkeypatc
     write_facts(trunk, [dated, lost, note(3, "topic1"), note(LATE, "finished")])
     if cut_first:
         with monkeypatch.context() as patch:
-            cut = cut_git(patch, "refs/remotes/origin/HEAD")
+            cut = cut_git(patch, "for-each-ref", times=9)
             assert by_hand() == {dated["id"], lost["id"]}
             assert cut
     assert by_hand() == {dated["id"], lost["id"], LATE}
@@ -434,7 +434,7 @@ def test_a_run_by_hand_says_that_git_did_not_answer(trunk, capsys, monkeypatch, 
         return capsys.readouterr().out
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "refs/remotes/origin/HEAD")
+        cut = cut_git(patch, "for-each-ref", times=9)
         out = said()
         assert cut
     assert set(statuses().values()) == {"active"}
@@ -457,7 +457,7 @@ def test_a_dry_run_skips_only_the_note_whose_question_was_cut(trunk, capsys, mon
         return out
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "%(symref) refs/heads")
+        cut = cut_git(patch, "merge-base")
         assert "1 note(s) were not checked." in said()
         assert cut
     assert "not checked" not in said()
@@ -478,7 +478,7 @@ def test_a_cut_record_of_the_branch_commits_loses_nothing(trunk, capsys, monkeyp
         return {fact_id for fact_id, state in states.items() if state.get("branch_tip")}
 
     with monkeypatch.context() as patch:
-        cut = cut_git(patch, "%(objectname) refs/heads")
+        cut = cut_git(patch, "for-each-ref")
         out = said()
         assert cut
     assert statuses() == {"f-20261001-0001": "active", LATE: "expired"}

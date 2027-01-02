@@ -104,11 +104,10 @@ def test_long_excerpt_marks_the_cut(mem, capsys):
 def test_change_checks_each_branch_once(mem, capsys, monkeypatch):
     reads = []
 
-    def read(root, branch, base):
+    def read(root, branch, seen, live):
         reads.append(branch)
         return "open"
 
-    monkeypatch.setattr("cairnkit.paths.default_branch", lambda root: "main")
     monkeypatch.setattr("cairnkit.paths._read_branch", read)
     write_facts(
         mem,

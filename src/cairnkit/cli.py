@@ -832,6 +832,7 @@ def _quiet_stdout() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     from cairnkit import deadline
+    from cairnkit.paths import shared_branches
 
     deadline.new_command()
     parser = build_parser()
@@ -854,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
     # The budget starts before the first git call, because a slow git is what it must outlast.
     name = args.event if args.command == "hook" else args.command
     try:
-        with deadline.within(deadline.COMMAND_BUDGET.get(name)):
+        with deadline.within(deadline.COMMAND_BUDGET.get(name)), shared_branches():
             code = run(args)
     except LockBusy as exc:
         print(f"error: {exc}", file=sys.stderr)

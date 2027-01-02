@@ -37,7 +37,7 @@ from dataclasses import astuple, dataclass
 from cairnkit import deadline, plainfile
 from cairnkit.clock import parse_time
 from cairnkit.memory import Memory
-from cairnkit.paths import INTEGRATION_BRANCHES, default_branch, run_git
+from cairnkit.paths import branches, run_git
 from cairnkit.selection import load_text, name, person_said
 from cairnkit.told_match import bare_answer
 
@@ -170,20 +170,6 @@ def _wants(memory: Memory) -> list[_Want]:
     return kept
 
 
-def _landing_refs(root, counts: bool = False) -> list[str]:
-    """`<commit> <ref>` for each ref where work lands, one ref for each commit. Empty also when
-    git gave no sure answer about the main line."""
-    before = deadline.git_unsure()
-    base = default_branch(root)
-    if not base or deadline.git_unsure() != before:
-        return []
-    names = sorted({base, *INTEGRATION_BRANCHES})
-    wanted = [f"refs/heads/{n}" for n in names] + [f"refs/remotes/origin/{n}" for n in names]
-    out = run_git(root, "for-each-ref", "--format=%(objectname) %(refname)", *wanted, counts=counts)
-    by_commit = dict(line.split(" ", 1) for line in (out or "").splitlines() if " " in line)
-    return sorted(f"{commit} {ref}" for commit, ref in by_commit.items())
-
-
 LANDING_TIMEOUT = 1.0
 
 
@@ -191,11 +177,12 @@ def held_on_landing(root, paths: list[str]) -> set[str] | None:
     """The paths that the tip of some landing branch holds; None when git cannot say: the
     project is not git, has no landing branch, or git does not answer. The tip, not the
     history, so a squash or a rebase counts, and a file that a commit removed does not."""
-    refs = _landing_refs(root)
-    if not refs:
+    seen = branches(root)
+    tips = seen.bases() if seen else []
+    if not tips:
         return None
     held: set[str] = set()
-    for commit in sorted({line.split(" ", 1)[0] for line in refs}):
+    for commit in tips:
         # -z prints each name as it is, and a path is never pathspec magic such as ":(glob)".
         out = run_git(
             root, "--literal-pathspecs", "ls-tree", "-z", "--name-only", commit, "--", *paths,
@@ -208,7 +195,7 @@ def held_on_landing(root, paths: list[str]) -> set[str] | None:
 
 
 def _newest(
-    root, refs: list[str], paths: set[str], since: str, timeout: float, counts: bool
+    root, tips: list[str], paths: set[str], since: str, timeout: float, counts: bool
 ) -> dict[str, tuple] | None:
     """For each path, the newest commit after `since` that changed it: (time, Landed).
 
@@ -229,7 +216,7 @@ def _newest(
         f"--max-count={MAX_COMMITS}",
         f"--since={since}",
         "--format=%x00%h%x01%ct%x01%cs%x01%s",
-        *[line.split(" ", 1)[1] for line in refs],
+        *tips,
         "--",
         timeout=timeout,
         counts=counts,
@@ -298,11 +285,11 @@ def _write_cache(memory: Memory, tips: list[str], facts: dict) -> None:
             raise
 
 
-def _ask_git(root, refs: list[str], wants: list[_Want], timeout: float, counts: bool) -> dict:
+def _ask_git(root, tips: list[str], wants: list[_Want], timeout: float, counts: bool) -> dict:
     """The cache entry of each fact. When git does not answer, each is UNKNOWN."""
     oldest = min((want.since for want in wants), key=parse_time)
     paths = {p for want in wants for p in want.paths}
-    newest = _newest(root, refs, paths, oldest, timeout, counts)
+    newest = _newest(root, tips, paths, oldest, timeout, counts)
     if newest is None:
         return {want.key: UNKNOWN for want in wants}
     facts = {}
@@ -328,17 +315,18 @@ def _find(memory: Memory, git: bool, patient: bool) -> dict[str, Landed]:
     wants = _wants(memory)
     if not wants or not memory.project.is_git:
         return {}
-    tips, facts = _read_cache(memory)
+    kept, facts = _read_cache(memory)
     timeout = TIDY_TIMEOUT if patient else GIT_TIMEOUT
     # A git that cannot get its whole time would read as UNKNOWN, and that answer is kept.
     if git and deadline.left() >= timeout and not deadline.git_stuck():
-        refs = _landing_refs(memory.project.root, counts=patient)
-        if patient and not refs:
+        seen = branches(memory.project.root)
+        tips = seen.bases() if seen else []
+        if patient and not tips:
             return {}  # `memory tidy` proposes an end only on what git says now
         unknown = patient and any(facts.get(want.key) == UNKNOWN for want in wants)
-        if refs and (tips != refs or unknown or any(want.key not in facts for want in wants)):
-            facts = _ask_git(memory.project.root, refs, wants, timeout, patient)
-            _write_cache(memory, refs, facts)
+        if tips and (kept != tips or unknown or any(want.key not in facts for want in wants)):
+            facts = _ask_git(memory.project.root, tips, wants, timeout, patient)
+            _write_cache(memory, tips, facts)
     return {
         want.id: Landed(*facts[want.key]) for want in wants if isinstance(facts.get(want.key), list)
     }

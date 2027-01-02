@@ -40,8 +40,7 @@ from cairnkit.paths import (
     UNKNOWN,
     UNSURE,
     branch_reader,
-    branch_tip,
-    branch_tips,
+    branches,
     merged_checker,
     not_sure,
 )
@@ -261,9 +260,9 @@ def record_branch_tips(memory: Memory) -> None:
         if _end_branch(state) and "branch_tip" not in state
     ]
     # One question for all notes. A branch that is not here gets no record, so each run looks again.
-    tips = branch_tips(memory.project.root) if missing else {}
+    seen = branches(memory.project.root) if missing else None
     for state in missing:
-        tip = branch_tip(tips, state["until_branch_merged"])
+        tip = seen.tip(state["until_branch_merged"]) if seen else None
         if tip:
             records.append(
                 {

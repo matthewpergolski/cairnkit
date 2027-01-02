@@ -20,10 +20,8 @@ from cairnkit.paths import (
     UNSURE,
     branch_exists,
     branch_reader,
-    branch_tip,
-    branch_tips,
+    branches,
     current_branch,
-    default_branch,
     disk_spelling,
     git_missing,
     merged_checker,
@@ -194,10 +192,10 @@ def _no_end_event(memory: Memory, fact: dict, cuts: int) -> str | None:
     if not branch:
         cut = deadline.git_cuts() > cuts
         return f"{no_answer()}, so no branch is known" if cut else "this is a detached HEAD"
-    base = default_branch(memory.project.root)
-    if not base:
-        return None if deadline.git_cuts() > cuts else "this repo has no default branch"
-    return f"{branch} is the default branch" if branch == base else None
+    seen = branches(memory.project.root)
+    if seen and not seen.main:
+        return "this repo has no default branch"
+    return f"{branch} is the default branch" if seen and branch == seen.main else None
 
 
 def _is_peer(state: dict, args, moment, is_merged) -> bool:
@@ -480,7 +478,8 @@ def add_fact(memory: Memory, args) -> str | None:
         _check_secrets(memory, names=(branch,))
         if branch:
             ends["until_branch_merged"] = branch
-            tip = branch_tip(branch_tips(root), branch)
+            seen = branches(root)
+            tip = seen.tip(branch) if seen else None
             if tip:
                 ends["branch_tip"] = tip
     read = branch_reader(root)

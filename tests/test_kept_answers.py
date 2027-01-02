@@ -346,15 +346,15 @@ def open_list(repo, mem, count):
     write_facts(mem, [*rows, note(LATE, "finished")])
 
 
-def test_kept_answers_alone_can_take_all_the_time_and_the_end_is_still_reached(
-    repo, mem, capsys, monkeypatch
-):
+def test_a_branch_with_a_kept_answer_costs_no_git_call(repo, mem, capsys, monkeypatch):
+    """So kept answers cannot take the time of a note that stands late in the list."""
     open_list(repo, mem, 8)
     ended(capsys)  # every answer is kept
-    git_log(monkeypatch, cost=0.2)  # 20 calls: four or five of the nine notes
-    found = [LATE in start(monkeypatch, capsys).split("# Project memory")[0] for _ in range(4)]
-    assert not found[0], "the list is too short to test a cut"
-    assert any(found)
+    tips = [git(repo, "rev-parse", f"open{number}").strip() for number in range(8)]
+    calls = git_log(monkeypatch)
+    assert LATE in ended(capsys)
+    assert calls and not [call for call in calls if any(tip in " ".join(call) for tip in tips)]
+    assert not [call for call in calls if "refs/heads/open" in " ".join(call)]
 
 
 def test_a_branch_that_git_cannot_answer_does_not_hold_up_the_others(
