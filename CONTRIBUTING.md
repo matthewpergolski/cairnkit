@@ -144,7 +144,7 @@ src/cairnkit/
   ignore.py      .git/info/exclude
   tidy.py        memory tidy: lists exact repeats, ended pinned notes and chains (no AI)
   autotidy.py    memory tidy --auto: retire the clear cases; session start, stop and git hooks call it
-  not_landed.py  the answers "not landed" that auto-tidy keeps for its next run
+  not_landed.py  the answers "not landed" that auto-tidy and a search keep for the next run
   followups.py   the agent task for similar pairs and other follow-ups
   hygiene.py     the load line that names facts whose source is gone
   legacy.py      ends what the 0.3.1 commit miner wrote, and removes its files

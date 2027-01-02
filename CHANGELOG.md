@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The topic shows after the owner's words and is marked as the agent's. It never stands in their place.
   The same words about two topics stay two notes. A rule takes no topic.
 
+### Changed
+
+- `memory search` is quicker in a project with notes on open branches. It remembers which branches have not landed, as
+  the automatic tidy does, and both use the same answers. The first search after a branch or a main line moved takes as
+  long as before, when no tidy asked first.
+
 ### Fixed
 
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
