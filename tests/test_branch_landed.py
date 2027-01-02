@@ -8,7 +8,7 @@ import pytest
 from conftest import git
 
 from cairnkit.cli import main
-from cairnkit.paths import merged_checker
+from cairnkit.paths import DONE, OPEN, UNSURE, branch_reader, merged_checker
 
 
 def _commit(path, name, text="one\n"):
@@ -272,3 +272,84 @@ def test_a_squash_counts_when_a_change_with_no_lines_came_before_it(repo, monkey
     _squash(repo, "work")
     _commit(repo, "work.txt", "two\n")
     assert _questions(repo, monkeypatch)[0]
+
+
+LIKE = [b"1 ", b"1\t", b"1\r", b"1\x0c", b"1\xff", b"1\x0b2", "1\u20282".encode()]
+
+
+def _lands_as(repo, monkeypatch, ours: bytes, theirs: bytes, older: bool) -> str:
+    """`work` writes `ours`, the main line writes `theirs` and then something else. Git lists the
+    patch of that last change after the one that counts when its date is `older`."""
+
+    def commit(text, day):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-10-{day:02}T12:00:00Z")
+        (repo / "a.txt").write_bytes(text + b"\n")
+        git(repo, "add", "a.txt")
+        git(repo, "commit", "-qm", f"a change on day {day}")
+
+    commit(b"0", 1)
+    git(repo, "switch", "-qc", "work")
+    commit(ours, 2)
+    git(repo, "switch", "-q", "main")
+    commit(theirs, 11)
+    commit(b"2", 10 if older else 12)
+    return branch_reader(repo)("work")
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["last patch", "first patch"])
+@pytest.mark.parametrize("text", LIKE, ids=repr)
+def test_a_change_that_only_looks_alike_is_no_squash(repo, monkeypatch, text, older):
+    """The end of a line and a byte that is no text make another change, in each place of the
+    patches that git prints."""
+    assert _lands_as(repo, monkeypatch, b"1", text, older) == OPEN
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["last patch", "first patch"])
+@pytest.mark.parametrize("text", LIKE, ids=repr)
+def test_a_squash_counts_whatever_its_last_line_ends_with(repo, monkeypatch, text, older):
+    assert _lands_as(repo, monkeypatch, text, text, older) == DONE
+
+
+def test_two_bytes_that_are_no_text_are_not_alike(repo, monkeypatch):
+    assert _lands_as(repo, monkeypatch, b"\xfe", b"\xff", False) == OPEN
+
+
+def test_a_nul_in_a_line_does_not_end_the_patch(repo, monkeypatch):
+    (repo / ".gitattributes").write_text("a.txt diff\n")
+    git(repo, "add", ".gitattributes")
+    assert _lands_as(repo, monkeypatch, b"1", b"1\0" + b"2", False) == OPEN
+
+
+@pytest.mark.parametrize(
+    ("question", "rows"),
+    [
+        ("merge-base", ["half"]),
+        ("merge-tree", ["half"]),
+        ("rev-parse", [0, 1]),
+        ("rev-parse", [0, 1, 2, 2]),
+        ("rev-parse", [0, 1, "half"]),
+    ],
+    ids=str,
+)
+def test_half_an_answer_about_commits_proves_nothing(repo, monkeypatch, question, rows):
+    """`work` changes a file and restores it, so nothing of it can land."""
+    git(repo, "switch", "-qc", "work")
+    _commit(repo, "README.md", "other\n")
+    git(repo, "revert", "--no-edit", "HEAD")
+    git(repo, "switch", "-q", "main")
+    _commit(repo, "main.txt")
+    assert branch_reader(repo)("work") == OPEN
+    real, cut = subprocess.run, []
+
+    def run(argv, **options):
+        done = real(argv, **options)
+        if argv[1] == question and (question != "rev-parse" or "^{tree}" in argv[-1]):
+            lines = done.stdout.split()
+            lines = [lines[-1][:20] if row == "half" else lines[row] for row in rows]
+            done.stdout = "\n".join(lines) + "\n"
+            cut.append(question)
+        return done
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert branch_reader(repo)("work") == UNSURE
+    assert cut

@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A file name that starts with a space or a line break is read in full when Git lists names. Before, such a file could
   hide that the work of its branch had landed.
+- The check whether a branch landed by a squash compares each byte of the changed lines. Before, another space, line end
+  or byte that is no text could count as the same change. An answer of Git with only a part of an id is not sure.
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
   This now holds in each command, and also when a Git call ends with an error or gives no text where it must.
   Before, only the automatic tidy had it, and only for a call that took too long.

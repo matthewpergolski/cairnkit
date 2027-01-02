@@ -154,6 +154,7 @@ def run_git(
     timeout: float = 3.0,
     env: dict[str, str] | None = None,
     counts: bool = True,
+    exact: bool = False,
 ) -> str | None:
     """Run git. Return its output, or None when git fails, is missing or has no time left.
 
@@ -163,6 +164,9 @@ def run_git(
 
     With `counts=False`, a call whose answer can wait gets no answer quietly: its timeout does not
     mark git as stuck, and the caller's load does not say that it is partial.
+
+    `exact` is for a comparison: the output keeps each space, line end and byte. Else its ends are
+    trimmed, and a byte that is no text reads as a question mark.
 
     `deadline.git_unsure` counts a call with no answer, and one that ended with no answer to its
     question (`_ANSWERS`). In a folder with no repo (`_git_above`), an error is an answer too.
@@ -182,8 +186,8 @@ def run_git(
             ["git", *args],
             cwd=cwd,
             capture_output=True,
-            text=True,
-            errors="replace",
+            text=not exact,
+            errors=None if exact else "replace",
             timeout=min(timeout, room),
             env=env,
         )
@@ -199,7 +203,10 @@ def run_git(
             deadline.note_git_cut()
         return None
     out, (no, has_text) = result.stdout, _answers(args)
-    said = out if out.endswith("\0") else out.strip()  # with `-z`, a name can start with a space
+    if isinstance(out, bytes):
+        said = out.decode("utf-8", "surrogateescape")
+    else:  # with `-z`, a name can start with a space
+        said = out if out.endswith("\0") else out.strip()
     yes = result.returncode == 0 and bool(said or not has_text)
     if counts and not yes and result.returncode not in no and _git_above(cwd, env):
         deadline.note_git_failure()
@@ -1683,7 +1690,20 @@ def _commit_here(root: Path, commit: str | None) -> bool:
 
 def _common(root: Path, commit: str, base: str) -> str | None:
     """The newest commit that both have. It is `commit` itself when the base holds that."""
-    return run_git(root, "merge-base", commit, base)
+    found = _ids(run_git(root, "merge-base", commit, base), 1, base)
+    return found[0] if found else None
+
+
+def _ids(answer: str | None, count: int, like: str) -> list[str] | None:
+    """The ids in an answer, each as long as the id `like`. An answer with other text, or with more
+    or fewer ids, is not sure."""
+    if answer is None:
+        return None
+    ids = answer.split("\n")
+    if len(ids) == count and all(re.fullmatch(f"[0-9a-f]{{{len(like)}}}", item) for item in ids):
+        return ids
+    deadline.note_git_failure()
+    return None
 
 
 # The reflog actions that make a new commit on the branch. A fast-forward, a reset and a
@@ -1725,11 +1745,12 @@ def _squashed(root: Path, fork: str, tip: str, base: str) -> bool:
     if not (_merge_changes_nothing(root, fork, tip, base) or _same_change(root, fork, tip, base)):
         return False
     stamp = "--format=%ae %at %s"
-    ours, theirs = (run_git(root, "log", stamp, f"{fork}..{end}") for end in (tip, base))
+    logs = (run_git(root, "log", stamp, f"{fork}..{end}", exact=True) for end in (tip, base))
+    ours, theirs = ({*(log or "").split("\n")} - {""} for log in logs)
     if not ours or not theirs:  # a commit is there, so git must list it
         deadline.note_git_failure()
         return False
-    return not set(ours.splitlines()) & set(theirs.splitlines())
+    return not ours & theirs
 
 
 def _merge_changes_nothing(root: Path, fork: str, tip: str, base: str) -> bool:
@@ -1739,13 +1760,13 @@ def _merge_changes_nothing(root: Path, fork: str, tip: str, base: str) -> bool:
     if not merged:
         return False
     trees = run_git(root, "rev-parse", *(f"{commit}^{{tree}}" for commit in (base, tip, fork)))
-    there, *ends = (trees or "").split("\n")
-    return merged.splitlines()[0] == there and len({*ends}) == 2
+    both, three = _ids(merged.split("\n")[0], 1, base), _ids(trees, 3, base)
+    return bool(both and three) and both[0] == three[0] and three[1] != three[2]
 
 
 def _changed_lines(diff: str) -> list[str]:
     """The added and removed lines. Context and line numbers move when the base moves."""
-    return [line for line in diff.splitlines() if line[:1] in ("+", "-")]
+    return [line for line in diff.split("\n") if line[:1] in ("+", "-")]
 
 
 def _parts(patch: str | None) -> list[list[str]]:
@@ -1773,15 +1794,16 @@ def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
 
     # A rename or a binary file can have no changed line, and then a commit without it can have the
     # same lines. Only git knows that, so each file that decides must show a changed line.
+    exactly = functools.partial(run_git, root, exact=True)
     show = ("diff", "--no-ext-diff", "--no-color")
     left_out = [{*files} - there for there in touched.values()]
     if all(left_out):  # a look at a few files can do, and the whole patch can be long
         few = sorted({min(missing) for missing in left_out})
         only = ("--diff-filter=M", fork, tip, "--", *few)  # a new file can be a rename
-        parts = _parts(run_git(root, "--literal-pathspecs", *show, *only))
+        parts = _parts(exactly("--literal-pathspecs", *show, *only))
         if len(parts) == len(few) and all(parts):
             return False
-    patch = run_git(root, *show, fork, tip) or ""
+    patch = exactly(*show, fork, tip) or ""
     want, parts = _changed_lines(patch), _parts(patch)
     lined = set()
     if len(parts) == len(files):  # git shows one part for each file, in order
@@ -1789,5 +1811,6 @@ def _same_change(root: Path, fork: str, tip: str, base: str) -> bool:
     commits = [commit for commit, there in touched.items() if lined <= there]
     if not want or not commits:
         return False
-    log = run_git(root, "log", "-p", *show[1:], "--format=%x00", "--no-walk", *commits) or ""
-    return any(_changed_lines(commit) == want for commit in log.split("\0"))
+    log = exactly("log", "-p", *show[1:], "--format=%x00%H", "--no-walk", *commits) or ""
+    steps = re.split("^\0[0-9a-f]{40,64}$", log, flags=re.MULTILINE)  # a line can hold a NUL too
+    return any(_changed_lines(step) == want for step in steps)
