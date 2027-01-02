@@ -1011,7 +1011,7 @@ lines. A branch in no ref ends the note only when the tip that `memory add` or a
 recorded landed. If not, merged is unknown, the note stays, and `memory tidy` names it.
 A remote copy with no local branch counts as open work until a squash or a merge commit
 takes its tip. A note on the default branch itself never reads as merged. Outside git, or on a detached HEAD, `--short` has no branch, so the note
-ends only when an agent ends it. `--expires` takes effect only with `--short`.
+ends only when an agent ends it. `--expires` alone also makes a note short-term.
 
 **Forgetting is a status change.** `memory change ID --status expired` or `--status wrong`, with a
 reason. The fact leaves the load, and the archive keeps it, so an agent can answer "did we try this

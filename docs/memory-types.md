@@ -24,7 +24,7 @@ The README has the short table. This page has the detail.
 
 `--short` in a git repo ends with the current branch. `--short --expires DATE` ends
 on that date and has no branch. Outside git, or on a detached HEAD, `--short` alone
-has no end. An agent ends that note. `--expires` without `--short` has no effect.
+has no end. An agent ends that note. `--expires` alone also makes a note short-term.
 
 A branch reads as merged in these cases. A base is the default branch, `dev` or
 `develop`, local or on `origin`. The default branch is `origin/HEAD`, else `main`,
