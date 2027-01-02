@@ -1352,12 +1352,36 @@ _SAME_CHANGE_CHECKS = 30
 _SAME_CHANGE_FILES = 100
 
 
-class Branches(NamedTuple):
+@dataclass(eq=False)
+class Branches:
     """One picture of the branches, for all notes of a command (`branches`). Whatever it holds
     comes from here, and no second question to git can contradict it."""
 
+    root: Path
     main: str | None  # the branch that work merges into: origin's HEAD, else main, else master
     refs: dict[str, str]  # each local and remote ref, with its commit
+    _listed: Checkouts | None = None
+    _failed: int | None = None  # the count of git when it gave no sure list
+
+    def checkouts(self) -> Checkouts | None:
+        """Read when a step needs them. With no sure answer, a later step asks again."""
+        if not self._listed and self._failed != deadline.git_unsure():
+            self._listed = _checkouts(self.root)
+            self._failed = deadline.git_unsure()
+        return self._listed
+
+    def checked_out(self, name: str) -> bool | None:
+        """Does a checkout have this branch? None when git gave no sure list."""
+        listed = self.checkouts()
+        return name in listed.branches if listed else None
+
+    def holds(self, old: Branches) -> bool:
+        """True when nothing that was read into `old` is different here."""
+        same = (self.main, self.refs) == (old.main, old.refs)
+        return same and (not old._listed or old._listed == self.checkouts())
+
+    def local(self, name: str) -> str | None:
+        return self.refs.get(f"refs/heads/{name}")
 
     def copies(self, name: str) -> list[str]:
         """The commits of the remote copies. `name` is `far` or `origin/far`."""
@@ -1370,7 +1394,7 @@ class Branches(NamedTuple):
 
     def tip(self, name: str) -> str | None:
         """The commit of a local branch, else of a remote copy. None when no ref has the name."""
-        return self.refs.get(f"refs/heads/{name}") or next(iter(self.copies(name)), None)
+        return self.local(name) or next(iter(self.copies(name)), None)
 
     def bases(self, branch: str | None = None) -> list[str]:
         """The commits where work lands: of the local and `origin` copies, not of `branch`."""
@@ -1417,15 +1441,18 @@ def branches(root: Path) -> Branches | None:
 
 
 def newest_branches(root: Path) -> Branches | None:
-    """A new picture, for a write that now has its lock. Later steps of the command use it too."""
+    """A new picture, for a write that now has its lock. Later steps of the command use it too.
+    When nothing changed, the old one stays, with the answers of its readers."""
     shared = _shared.get()
     if shared is None:
         return branches(root)
     old = shared.pop(root, None)
     seen = branches(root)
-    if seen != old:
-        for key in [key for key in shared if key != root]:
-            del shared[key]  # a reader with the old picture
+    if old and seen and seen.holds(old):
+        shared[root] = old
+        return old
+    for key in [key for key in shared if key != root]:
+        del shared[key]  # a reader with the old picture
     return seen
 
 
@@ -1447,7 +1474,7 @@ def _read_branches(root: Path) -> Branches:
         name = run_git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD") or ""
     others = (n for n in ("main", "master") if f"refs/heads/{n}" in found)
     main = name.split("/", 1)[-1] or next(others, None)
-    return Branches(main, {ref: row[2] for ref, row in found.items()})
+    return Branches(root, main, {ref: row[2] for ref, row in found.items()})
 
 
 def default_branch(root: Path) -> str | None:
@@ -1498,45 +1525,49 @@ class BranchReader:
     def __init__(self, root: Path) -> None:
         self._root = root
         self._picture = functools.cache(lambda: branches(root))
-        self._listed = functools.cache(lambda: _checkouts(root))
+        self._evidence: dict[str, dict] = {}  # what the picture said for the answer on a branch
         self._current = _sure(self._read_current)
         self._read = _sure(self._read_recorded)
 
     def __call__(self, branch: str, tip: str | None = None) -> str:
         return self._read(branch, tip)
 
+    def _ask(self, branch: str) -> Callable:
+        """Ask the picture a question for the answer on `branch`, and keep what it said."""
+        said = self._evidence.setdefault(branch, {})
+
+        def ask(question, *args):
+            said[question, args] = answer = question(self._picture(), *args)
+            return answer
+
+        return ask
+
     def _read_current(self, branch: str) -> str:
-        seen = self._picture()
-        return _read_branch(self._root, branch, seen, self._listed) if seen else UNSURE
+        return _read_branch(self._root, branch, self._ask(branch)) if self._picture() else UNSURE
 
     def _read_recorded(self, branch: str, tip: str | None) -> str:
         status = self._current(branch)
         if status != UNKNOWN or not tip:
             return status
-        landed = _recorded_landed(self._root, tip, self._picture().bases(branch))
+        landed = _recorded_landed(self._root, tip, self._ask(branch)(Branches.bases, branch))
         return DONE if landed else status
 
-    def recheck(self) -> tuple[Callable[[str | None], bool], list[Path] | None]:
-        """For a write that now has its lock: one new picture, and one new list of the checkouts.
+    def recheck(self) -> tuple[Callable[[str | None], bool], Callable[[], Checkouts | None]]:
+        """For a write that now has its lock: what still stands in a new picture, and the checkouts.
 
-        The first item says if what was read about a branch still stands, or about the main lines
-        for None. No branch stands on an unsure picture. It asks nothing about history, so a slow
-        question never holds the lock. The second item is the folders, None with no sure list."""
-        old, old_list = self._picture(), self._listed.cache_info().currsize and self._listed()
-        seen, listed = newest_branches(self._root), _checkouts(self._root)
-
-        def view(seen: Branches, listed: Checkouts, branch: str | None) -> tuple:
-            own = seen.refs.get(f"refs/heads/{branch}")
-            if branch and not own:  # it can have a new name, so each other branch counts
-                return seen, listed.branches
-            return seen.main, seen.bases(branch), own, branch in listed.branches
+        A branch stands when the new picture says the same to each question behind its answer, and
+        None, the main lines, when their commits are the same. This asks git for the branches and
+        the checkouts while the caller holds the lock, but nothing about history. The checkouts
+        need no sure answer about the branches."""
+        old, new = self._picture(), newest_branches(self._root)
 
         def stands(branch: str | None) -> bool:
-            if not (old and seen and listed):
+            if not old or not new:
                 return False
-            return view(old, old_list or listed, branch) == view(seen, listed, branch)
+            said = self._evidence.get(branch) if branch else {(Branches.bases, ()): old.bases()}
+            return bool(said) and all(ask(new, *args) == said[ask, args] for ask, args in said)
 
-        return stands, listed.folders if listed else None
+        return stands, new.checkouts if new else functools.cache(lambda: _checkouts(self._root))
 
 
 def merged_checker(root: Path, read=None):
@@ -1572,13 +1603,15 @@ def _renamed_to(root: Path, name: str) -> str | None:
     return lines[0].removeprefix(marker) if lines else ""
 
 
-def _read_branch(root: Path, branch: str, seen: Branches, checkouts) -> str:
-    if not seen.main or branch == seen.main:
+def _read_branch(root: Path, branch: str, ask: Callable) -> str:
+    main = ask(getattr, "main")
+    if not main or branch == main:
         return OPEN
     names = {branch}
-    while f"refs/heads/{branch}" not in seen.refs:
-        copies, bases = seen.copies(branch), seen.bases(branch)
+    while not (tip := ask(Branches.local, branch)):
+        copies = ask(Branches.copies, branch)
         if copies:
+            bases = ask(Branches.bases, branch)
             landed = all(any(_copy_landed(root, c, b) for b in bases) for c in copies)
             return DONE if landed else OPEN
         renamed = _renamed_to(root, branch)
@@ -1588,13 +1621,13 @@ def _read_branch(root: Path, branch: str, seen: Branches, checkouts) -> str:
             return OPEN
         names.add(renamed)
         branch = renamed
-    listed = checkouts()
-    if not listed:
+    live = ask(Branches.checked_out, branch)
+    if live is None:
         return UNSURE
-    if branch == seen.main or branch in listed.branches:
+    if branch == main or live:
         return OPEN
-    tip = seen.refs[f"refs/heads/{branch}"]
-    return DONE if any(_landed(root, branch, tip, b) for b in seen.bases(branch)) else OPEN
+    bases = ask(Branches.bases, branch)
+    return DONE if any(_landed(root, branch, tip, b) for b in bases) else OPEN
 
 
 IN_BASE, SQUASHED, NOT_THERE = "in base", "squashed", "not there"

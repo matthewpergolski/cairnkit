@@ -145,9 +145,9 @@ def recheck(memory: Memory, read: BranchReader) -> Callable[..., bool]:
     """For a write that now has its lock: does what this run decided about these notes still hold?
 
     The run decides without the lock, because the questions about history can take long. So this
-    reads the notes again, and asks git for one new picture and one new list of the checkouts. A
-    note must be as it was, and its end branch too. With `source`, its file must still be gone,
-    and with `main`, the main lines must be as they were. A commit after this check is not seen."""
+    reads the notes again, and each note must be as it was. For a past date that is enough. Else its
+    end branch must still stand (`BranchReader.recheck`), or with `source` its file must still be
+    gone. With `main`, the main lines must be as they were. A commit after this is not seen."""
     before = memory.states
     memory.reload()
     ask = functools.cache(read.recheck)
@@ -159,8 +159,8 @@ def recheck(memory: Memory, read: BranchReader) -> Callable[..., bool]:
             if state is None or state != before.get(state["id"]):
                 return False
             if source:
-                folders = ask()[1]
-                if folders is None or not _file_gone(memory, state, folders):
+                listed = ask()[1]()
+                if not listed or not _file_gone(memory, state, listed.folders):
                     return False
             elif effective_status(state, now())[0] == "active":  # else its date is past
                 branch = _end_branch(state)

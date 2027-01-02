@@ -11,7 +11,7 @@ import sys
 
 import pytest
 from conftest import add_worktree, cut_git, git, make_fact, write_facts
-from test_kept_answers import land, note, statuses, work
+from test_kept_answers import land, note, start, statuses, work
 from test_tidy_cut import LATE, trunk  # noqa: F401
 
 from cairnkit import autotidy, paths, store
@@ -361,6 +361,71 @@ def test_a_tidy_ends_no_note_that_changed_while_it_waited(repo, mem, capsys, mon
         left = while_it_waits(patch, WRITE_LOCK, other)
         out = run(capsys, *AUTO)
         assert not left and "Retired" not in out and "1 note(s) stay for now" in out
+    assert ended() == {}
+
+
+def test_a_start_loads_a_note_whose_branch_was_checked_out_while_it_waited(
+    repo, mem, capsys, monkeypatch
+):
+    """No branch moved. Only the checkout is new, and the load must not use the older answer."""
+    (mem / "config.toml").write_text('auto_tidy = "on"\n')
+    work(repo, "topic")
+    land(repo, "topic")
+    row = note(1, "topic", git(repo, "rev-parse", "topic").strip())
+    write_facts(mem, [row])
+    with monkeypatch.context() as patch:
+        left = while_it_waits(patch, WRITE_LOCK, lambda: git(repo, "switch", "-q", "topic"))
+        out = start(patch, capsys)
+        assert not left and ended() == {}
+    assert row["text"] in out
+
+
+@pytest.mark.parametrize("gone", ["deleted", "renamed", "at origin"])
+def test_work_on_another_branch_does_not_keep_a_note_whose_branch_is_gone(
+    repo, mem, capsys, monkeypatch, gone
+):
+    tip = work(repo, "topic")
+    land(repo, "topic")
+    if gone == "renamed":
+        git(repo, "branch", "-m", "topic", "later")
+    else:
+        git(repo, "branch", "-D", "topic")
+    if gone == "at origin":
+        git(repo, "update-ref", "refs/remotes/origin/topic", tip)
+    git(repo, "branch", "busy")
+    write_facts(mem, [note(1, "topic", tip)])
+    with monkeypatch.context() as patch:
+        left = while_it_waits(patch, WRITE_LOCK, goes_on(repo, "busy"))
+        run(capsys, *AUTO)
+        assert not left
+    assert ended() == {"f-20261001-0001": "expired"}
+
+
+@pytest.mark.parametrize("change", ["copy", "new name", "main line", "made again"])
+def test_a_note_whose_branch_is_gone_stays_when_its_evidence_changed(
+    repo, mem, capsys, monkeypatch, change
+):
+    tip = work(repo, "topic")
+    land(repo, "topic")
+    if change == "new name":
+        git(repo, "branch", "-m", "topic", "later")
+    else:
+        git(repo, "branch", "-D", "topic")
+    write_facts(mem, [note(1, "topic", tip)])
+
+    def other():
+        if change == "main line":
+            git(repo, "reset", "-q", "--hard", "HEAD~1")
+        else:
+            git(repo, "commit", "-q", "--allow-empty", "-m", "new work")
+            name = {"copy": "remotes/origin/topic", "new name": "heads/later"}
+            git(repo, "update-ref", f"refs/{name.get(change, 'heads/topic')}", "HEAD")
+            git(repo, "reset", "-q", "--hard", "HEAD~1")
+
+    with monkeypatch.context() as patch:
+        left = while_it_waits(patch, WRITE_LOCK, other)
+        assert "1 note(s) stay for now" in run(capsys, *AUTO)
+        assert not left
     assert ended() == {}
 
 

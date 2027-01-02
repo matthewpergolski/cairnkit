@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It also holds when a `.git` is there that Git cannot use, such as in a worktree whose repository is away.
   `memory tidy` and `memory tidy --auto` say when they could not check everything. `memory tidy --apply` checks again,
   and writes nothing that it cannot prove. `memory export` keeps such a note, and says how many there are.
-- A tidy looks at the notes, the branches and the checkouts once more before it ends a note. A note stays when it or its
-  branch changed during the run. `memory add` does the same before it settles an equal note.
+- Before a tidy ends a note, it looks again at what shows the end: the note, and its missing file or its branch. When that
+  changed during the run, the note stays. `memory add` looks again at the branch of an equal note before it settles it.
 - One branch that Git cannot read no longer holds back the tidy of notes on other branches in the same run.
 - `memory add` writes a note when an equal pinned note or rule can be over already. Before, it could say "already exists".
   It now names that older note.

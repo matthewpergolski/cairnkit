@@ -327,5 +327,5 @@ def run_tidy(memory: Memory, apply: list[str] | None) -> int:
                 return 1
             append_records(memory.writer_file(WRITER), records, root=memory.dir)
     print(f"applied {len(chosen)} proposal(s): {len(records)} change record(s)")
-    print_dependents(memory, records, merged_checker(memory.project.root, read))
+    print_dependents(memory, records, merged_checker(memory.project.root))
     return 0
