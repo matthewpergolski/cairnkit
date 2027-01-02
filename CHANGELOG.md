@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The topic shows after the owner's words and is marked as the agent's. It never stands in their place.
   The same words about two topics stay two notes. A rule takes no topic.
 
+### Changed
+
+- The texts for agents now say that a `--short` note ends with its branch.
+  They ask the agent to save what stays true as its own note. Before, a cause could end together with the state of the branch.
+
 ### Fixed
 
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.

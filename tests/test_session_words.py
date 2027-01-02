@@ -12,8 +12,9 @@ from cairnkit.discover import DISCOVER, RULES_SHORT
 
 AGENTS = ("claude", "codex", "cursor", "pi", "opencode", "grok")
 # 102 words, and 9 more for the promote step: a codified fact that an agent marks expired reads as
-# no longer true.
-OTHER_WORDS_BUDGET = 111
+# no longer true. 11 more say that a short note ends with its branch: 28 of 74 such notes of one
+# project also held something that stays true.
+OTHER_WORDS_BUDGET = 122
 
 
 def hook(capsys, monkeypatch, event, agent, payload):
@@ -98,7 +99,7 @@ def test_a_session_start_says_that_a_short_note_ends(thirty_facts, capsys, monke
     and a later session looked for the same cause again."""
     words = " ".join(model_text(capsys, monkeypatch, agent).split())
     assert "`--short` is for a branch's state and ends with it" in words
-    assert "save what stays true as its own note" in words
+    assert "Save what stays true separately" in words
 
 
 def test_the_instructions_ask_for_a_note_of_its_own_also_at_a_replacement(capsys):
