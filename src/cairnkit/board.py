@@ -329,12 +329,18 @@ def card_badges(card: dict, at_work: dict[str, list[tuple[str, float]]]) -> list
         why = f": {blocked['why']}" if blocked.get("why") else ""
         since = _ago_of(blocked.get("since") or cards.since(card, "blocked"))
         badges.append(f"on {blocked['kind']}{' ' + ref if ref else ''}{why}; since {since}")
+    keys = {key for entries in at_work.values() for key, _ in entries}
     if state in ("doing", "blocked") and cards.helper_ended(card):
         badges.append(f"{cards.HELPER_ENDED} {_ago_of(cards.ended_at(card))}")
-    elif state == "doing" and holder.get("session") and not holder.get("call"):
-        keys = {key for entries in at_work.values() for key, _ in entries}
-        if live._key(holder["session"]) not in keys:
-            badges.append("no agent at work")
+    elif (
+        state == "doing"
+        and holder.get("session")
+        and not holder.get("call")
+        and live._key(holder["session"]) not in keys
+    ):
+        badges.append("no agent at work")
+    if cards.looks_finished(card, keys):
+        badges.append(f"looks finished; `memory card done {cards.short(card['id'])}` closes it")
     if state == "doing" and not holder:
         badges.append("no one holds it")
     if state in ("done", "dropped"):
@@ -651,6 +657,7 @@ LOAD_WORDS = 120
 # A word can be long, as a URL: each line is cut at this many characters too.
 LINE_CHARS = 2 * MAX_CHARS
 NEXT_SHOWN = 2
+FINISHED_SHOWN = 3
 WHY_SHOWN = 15
 
 
@@ -709,6 +716,13 @@ def _next_line(memory: Memory, shown: list[dict]) -> str:
     return _line_cut(mask(clean(f"- [next] {items}."), memory.env))
 
 
+def _finished_line(memory: Memory, shown: list[dict]) -> str:
+    items = "; ".join(f"{cards.short(c['id'])} {_quoted(_safe(memory, c['title']))}" for c in shown)
+    return _line_cut(
+        mask(clean(f"- [looks finished] `memory card done ID` closes it: {items}."), memory.env)
+    )
+
+
 def section(
     memory: Memory,
     session: str | None = None,
@@ -740,7 +754,9 @@ def section(
         lines = [_load_line(memory, card, at_work, session) for card in shown]
         return [HELPER_HEADING, *lines], {card["id"] for card in shown}
     blocked = [c for c in open_cards if c["state"] == "blocked"]
-    doing = [c for c in open_cards if c["state"] == "doing"]
+    keys = {key for entries in at_work.values() for key, _ in entries}
+    finished = [c for c in open_cards if cards.looks_finished(c, keys, session)]
+    doing = [c for c in open_cards if c["state"] == "doing" and c not in finished]
     waiting = sorted((c for c in open_cards if c["state"] == "next"), key=lambda c: c["rank"])
     backlog = sum(c["state"] == "backlog" for c in open_cards)
     blocked.sort(key=lambda c: c["updated_at"], reverse=True)
@@ -753,12 +769,17 @@ def section(
     if waiting:
         first = waiting[:NEXT_SHOWN]
         candidates.append((first, _next_line(memory, first)))
+    if finished:
+        finished.sort(key=lambda c: c["updated_at"], reverse=True)
+        first = finished[:FINISHED_SHOWN]
+        candidates.append((first, _finished_line(memory, first)))
     if not candidates and found.complete:
         return [], set()
     kept: list[tuple[list[dict], str]] = []
 
     def rest_line() -> str | None:
-        hidden = len(blocked) + len(doing) + len(waiting) - sum(len(c) for c, _ in kept)
+        listed = len(blocked) + len(doing) + len(waiting) + len(finished)
+        hidden = listed - sum(len(c) for c, _ in kept)
         parts = [f"{backlog} in backlog"] if backlog else []
         if hidden:
             parts.append(f"{hidden} more open card(s) not shown")

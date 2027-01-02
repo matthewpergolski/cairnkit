@@ -34,7 +34,7 @@ import re
 import secrets
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -578,6 +578,31 @@ def ended_at(card: dict) -> str:
     return next(
         (line["at"] for line in reversed(card["history"]) if line["why"] == HELPER_ENDED), ""
     )
+
+
+# An agent that stopped for the night comes back. After these hours, nobody holds the card.
+SESSION_QUIET = 72 * 3600
+HELPER_QUIET = 12 * 3600
+
+
+def looks_finished(card: dict, at_work: Collection[str], session: str | None = None) -> bool:
+    """A doing card that nobody works on, from the card alone: its helper, with no own checkout,
+    ended long ago, or its session is not in `at_work` and is not the reader's, and the card did
+    not move for days. It shows apart, and only a person or an agent closes it."""
+    from cairnkit.live import _key
+
+    holder = agent_of(card)
+    if card["state"] != "doing" or "docs" in card:
+        return False
+    lead = None if holder.get("helper") or holder.get("call") else holder.get("session")
+    if helper_ended(card) and not card.get("base"):
+        quiet, limit = ended_at(card), HELPER_QUIET
+    elif lead and lead != session and _key(lead) not in at_work:
+        quiet, limit = card["updated_at"], SESSION_QUIET
+    else:
+        return False
+    at = seconds(quiet)
+    return at is not None and now().timestamp() - at > limit
 
 
 def _retried(write: Callable[[], dict | None]) -> dict | None:
