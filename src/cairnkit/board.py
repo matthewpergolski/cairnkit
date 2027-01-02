@@ -20,6 +20,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -251,14 +252,15 @@ def _held_card(entries, held: dict[str, list[dict]], checkout: Path) -> dict | N
 
 def _checkout_rows(
     memory: Memory, at_work, skip: set[Path], held: dict[str, list[dict]] | None = None
-) -> tuple[list[Row], int, set[str]]:
+) -> tuple[list[Row], int, set[str], dict[Path, bool]]:
     """A row for each other checkout where a session is at work or that holds changes, how many
-    checkouts were not read, and the short ids of the cards that took a session row.
+    checkouts were not read, the short ids of the cards that took a session row, and each
+    checkout read with whether it has uncommitted changes.
 
     A session row takes the title of the doing card that the session holds, and has no title
     when it holds none: a branch note can be old, and it does not say what the session does."""
     newest = {path: max(at for _, at in entries) for path, entries in at_work.items()}
-    found, unread, _ = live._read_checkouts(memory, newest, True, skip)
+    found, unread, statuses = live._read_checkouts(memory, newest, True, skip)
     rows, used = [], set()
     for checkout in found:
         entries = next(
@@ -299,7 +301,7 @@ def _checkout_rows(
                 state=card["state"],
             )
         rows.append(row)
-    return rows, unread, used
+    return rows, unread, used, live._changes(found, statuses)
 
 
 def _queue_rows(memory: Memory) -> list[Row]:
@@ -332,10 +334,13 @@ def card_badges(card: dict, at_work: dict[str, list[tuple[str, float]]]) -> list
         badges.append(f"on {blocked['kind']}{' ' + ref if ref else ''}{why}; since {since}")
     if state in ("doing", "blocked") and cards.helper_ended(card):
         badges.append(f"{cards.HELPER_ENDED} {_ago_of(cards.ended_at(card))}")
-    elif state == "doing" and holder.get("session") and not holder.get("call"):
-        keys = {key for entries in at_work.values() for key, _ in entries}
-        if live._key(holder["session"]) not in keys:
-            badges.append("no agent at work")
+    elif (
+        state == "doing"
+        and holder.get("session")
+        and not holder.get("call")
+        and live._key(holder["session"]) not in _keys(at_work)
+    ):
+        badges.append("no agent at work")
     if state == "doing" and not holder:
         badges.append("no one holds it")
     if state in ("done", "dropped"):
@@ -348,11 +353,14 @@ def card_badges(card: dict, at_work: dict[str, list[tuple[str, float]]]) -> list
     return badges
 
 
-def _card_row(memory: Memory, card: dict, at_work, base: Row | None) -> Row:
-    """The row of a card. `base` is the row of the helper that holds it, with its work."""
+def _card_row(memory: Memory, card: dict, at_work, base: Row | None, changes=None) -> Row:
+    """The row of a card. `base` is the row of the helper that holds it, with its work. `changes`
+    holds the checkouts that were read (`cards.maybe_finished`)."""
     holder = cards.agent_of(card)
     group = card["state"] if card["state"] in cards.OPEN else "done"
     badges = [_safe(memory, badge) for badge in card_badges(card, at_work)]
+    if cards.maybe_finished(memory, card, _keys(at_work), changes, cards.shell_holder()["session"]):
+        badges.append(f"maybe finished; `memory card done {cards.short(card['id'])}` closes it")
     title = _safe(memory, card["title"])
     common = {
         "group": group,
@@ -409,7 +417,9 @@ def _done_window(done: list[dict], start: float | None) -> list[dict]:
     return done[: len(recent) + DONE_MORE]
 
 
-def _card_rows(memory: Memory, found: list[dict], at_work, pairs, show_all: bool, start=None):
+def _card_rows(
+    memory: Memory, found: list[dict], at_work, pairs, show_all: bool, start=None, changes=None
+):
     """The rows of the cards, the helper rows that no card holds, and the done cards not shown."""
     open_cards = [card for card in found if card["state"] in cards.OPEN]
     done = [card for card in found if card["state"] not in cards.OPEN]
@@ -429,9 +439,8 @@ def _card_rows(memory: Memory, found: list[dict], at_work, pairs, show_all: bool
         )
         if match is not None:
             used.add(match)
-        rows.append(
-            _card_row(memory, card, at_work, pairs[match][1] if match is not None else None)
-        )
+        base = pairs[match][1] if match is not None else None
+        rows.append(_card_row(memory, card, at_work, base, changes))
     # A helper whose card is done or dropped and not shown leaves no second row.
     held = {
         n
@@ -458,14 +467,17 @@ def read_board(memory: Memory, show_all: bool = False) -> Board:
     else:
         start = newest_session_start(memory)
         closed, not_read = cards.recent_closed(memory, start, DONE_MORE)
-    card_rows, helper_rows, older = _card_rows(
-        memory, [*stored.cards, *closed.cards], at_work, pairs, show_all, start
-    )
     taken: set[str] = set()
     found: list[Row] = []
+    changes: dict[Path, bool] = {}
     if memory.project.is_git:
-        found, more, taken = _checkout_rows(memory, at_work, held, _session_cards(stored.cards))
+        found, more, taken, changes = _checkout_rows(
+            memory, at_work, held, _session_cards(stored.cards)
+        )
         unread += more
+    card_rows, helper_rows, older = _card_rows(
+        memory, [*stored.cards, *closed.cards], at_work, pairs, show_all, start, changes
+    )
     rows += [row for row in card_rows if row.card not in taken] + helper_rows + found
     rows += _queue_rows(memory)
     order = [key for key, _ in GROUPS]
@@ -659,8 +671,12 @@ def _words(lines: list[str]) -> int:
     return sum(len(line.split()) for line in lines)
 
 
+def _keys(at_work: dict[str, list[tuple[str, float]]]) -> set[str]:
+    return {key for entries in at_work.values() for key, _ in entries}
+
+
 def _load_line(
-    memory: Memory, card: dict, at_work, session: str | None, in_live: bool = False
+    memory: Memory, card: dict, at_work, session: str | None, in_live: bool = False, changes=None
 ) -> str:
     """One line for a blocked or doing card: its state, short id, title and what holds it."""
     state = card["state"]
@@ -689,6 +705,9 @@ def _load_line(
     badges = [b for b in card_badges(card, at_work) if not b.startswith("on ")]
     if session and holder.get("session") == session:
         badges = [b for b in badges if b != "no agent at work"]
+    if cards.maybe_finished(memory, card, _keys(at_work), changes, session or ""):
+        # In the place of the other words, so that a guess never costs another card its line.
+        badges = [f"maybe finished {_ago_of(card['updated_at'])}"]
     detail += badges
     tail = f": {'; '.join(detail)}" if detail else ""
     return _line_cut(
@@ -715,6 +734,7 @@ def section(
     session: str | None = None,
     helper: str | None = None,
     in_live: dict[str, str] | None = None,
+    changes: Mapping[Path, bool] | None = None,
 ) -> tuple[list[str], set[str]]:
     """The `## Board` lines of a load, and the ids of the cards they name. Only open cards load.
 
@@ -723,6 +743,7 @@ def section(
     one line with what is not shown. A helper's own load shows only its card and the card that
     it waits on. `in_live` maps the short id of a card that a helper line names to the purpose
     that the line quotes. When that purpose is the card's title, the title is not said twice.
+    `changes` holds the checkouts that the load read, and whether each has uncommitted changes.
     """
     in_live = in_live or {}
     found = cards.scan(memory)
@@ -738,7 +759,7 @@ def section(
         shown = own + [c for c in open_cards if c["id"] in waits][:1]
         if not shown:
             return [], set()
-        lines = [_load_line(memory, card, at_work, session) for card in shown]
+        lines = [_load_line(memory, card, at_work, session, changes=changes) for card in shown]
         return [HELPER_HEADING, *lines], {card["id"] for card in shown}
     blocked = [c for c in open_cards if c["state"] == "blocked"]
     doing = [c for c in open_cards if c["state"] == "doing"]
@@ -748,7 +769,7 @@ def section(
     doing.sort(key=lambda c: c["updated_at"], reverse=True)
     doing.sort(key=lambda c: cards.agent_of(c).get("session") != session)
     candidates = [
-        ([c], _load_line(memory, c, at_work, session, _said(c, in_live)))
+        ([c], _load_line(memory, c, at_work, session, _said(c, in_live), changes))
         for c in [*blocked, *doing]
     ]
     if waiting:

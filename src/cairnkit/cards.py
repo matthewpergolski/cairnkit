@@ -34,7 +34,7 @@ import re
 import secrets
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -577,6 +577,64 @@ def started(card: dict) -> bool:
 def ended_at(card: dict) -> str:
     return next(
         (line["at"] for line in reversed(card["history"]) if line["why"] == HELPER_ENDED), ""
+    )
+
+
+# An agent that stopped for the night comes back. After these hours a card may be finished.
+SESSION_QUIET = 72 * 3600
+HELPER_QUIET = 12 * 3600
+
+
+def maybe_finished(
+    memory: Memory,
+    card: dict,
+    at_work: Collection[str],
+    changes: Mapping[Path, bool] | None = None,
+    reader: str = "",
+) -> bool:
+    """A guess about a doing card, for its line alone: it stays in its place, and nothing closes
+    it. True when the card did not move for a long time and no work on it is known: its session, or
+    the lead of its helper, is not the `reader` and has no marker in `at_work`, and its checkout is
+    gone or is in `changes` with False. `changes` holds each checkout that the caller read, by its
+    resolved path, and whether it has uncommitted changes. One that was not read is unknown, so
+    its card says nothing. A session in one long command has no fresh marker, so this can be
+    wrong. No git call."""
+    from cairnkit.live import _key
+
+    holder = agent_of(card)
+    session = holder.get("session")
+    if card["state"] != "doing" or "docs" in card or helper_holds(card) or not session:
+        return False
+    if session == reader or _key(session) in at_work:
+        return False
+    place = Path(card.get("checkout") or "")
+    if not card.get("checkout") or (changes or {}).get(place.resolve(), not _gone(place)):
+        return False
+    ended, moved_at = helper_ended(card), seconds(card["updated_at"])
+    if moved_at is None or now().timestamp() - moved_at <= (
+        HELPER_QUIET if ended else SESSION_QUIET
+    ):
+        return False
+    return not (ended and _maybe_own_checkout(memory, card))
+
+
+def _gone(path: Path) -> bool:
+    """True when this folder was removed. With no parent folder, its disk can be away."""
+    return path.parent.is_dir() and not os.path.lexists(path)
+
+
+def _maybe_own_checkout(memory: Memory, card: dict) -> bool:
+    """True when the helper of a card had an own checkout, or when that is not known. Such a
+    checkout can hold work. A start whose git call failed left no `base`, so the record of the
+    helper and the folder count too."""
+    holder = agent_of(card)
+    if card.get("base") or not started(card) or not os.path.isdir(card.get("checkout") or ""):
+        return True
+    return any(
+        record.checkout
+        for record in helpers._read(memory)
+        if (record.agent and record.agent == holder.get("helper"))
+        or (record.call and record.call == holder.get("call"))
     )
 
 

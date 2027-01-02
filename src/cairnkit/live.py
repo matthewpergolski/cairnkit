@@ -257,6 +257,12 @@ def _read_checkouts(memory: Memory, at_work: dict[str, float], here_counts: bool
     return found, unread, statuses
 
 
+def _changes(found: list[Checkout], statuses: dict[Path, Status]) -> dict[Path, bool]:
+    """Each checkout that `_read_checkouts` read, and whether it has uncommitted changes."""
+    with_files = {checkout.path.resolve() for checkout in found if checkout.files}
+    return {path: path in with_files for path in statuses}
+
+
 def _work_in(memory: Memory, path: Path, status: Status, tracked_count: bool = False):
     """The branch and the changed files that count, from a status of the checkout at `path`.
     In a list of live work, junk is filler, tracked or not. In a helper's own checkout
@@ -545,6 +551,7 @@ def add_lines(
     hide_helpers_of: str | None = None,
     own_helpers_of: str | None = None,
     card_of: dict[str, str] | None = None,
+    changes: dict[Path, bool] | None = None,
 ) -> list[str]:
     """The load with its live work added, or as it was when there is none.
 
@@ -557,6 +564,7 @@ def add_lines(
     first, say so, and are not marked as told: a told record ends at the next stop.
     `card_of` maps a helper's call and id to the short id of the open card that it holds. A card
     whose helper ended with no work left goes to done here (`cards.settle`).
+    `changes` gets each checkout read here, and whether it has uncommitted changes.
     """
     if FRAME_HEADER not in lines:
         return lines
@@ -588,6 +596,9 @@ def add_lines(
             here = session is not None and str(memory.project.root) in at_work
             skip = {Path(h.checkout or "").resolve() for h in named if h.has_checkout}
             found, unread, statuses = _read_checkouts(memory, at_work, here, skip)
+    if changes is not None:
+        for path, has in _changes(found, statuses).items():
+            changes[path] = has or changes.get(path, False)
     # Before the records go: they hold the helper ids that the cards name.
     with contextlib.suppress(Exception):
         from cairnkit import cards
