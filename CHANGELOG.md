@@ -31,10 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A file name that starts with a space or a line break is read in full when Git lists names. Before, such a file could
   hide that the work of its branch had landed.
-- A branch is taken as landed by a squash in fewer cases. One commit must hold its whole change: each byte of the changed
-  lines, and also what shows no line, such as a mode, a rename, an empty file, a picture or a submodule. Settings of the
-  repository for submodules, for converted text and for the encoding of the log no longer change the answer.
-  An answer of Git with only a part of an id is not sure.
+- A branch is taken as landed in fewer cases. When the main line changed a squash later, one commit there must be exactly
+  what a merge of the branch into its parent gives. Equal changed lines alone are not enough. A branch that was renamed
+  and is gone is not taken as landed for that reason. Settings of the repository for submodules, for converted text and
+  for the encoding of the log no longer change the answer. An answer of Git with only a part of an id is not sure.
+  A squash that the main line changed later stays open with a Git before 2.38, and after a conflict solved by hand.
 - No note ends, and none is left out without a word, when Git gives no sure answer about its branch or the checkouts.
   This now holds in each command, and also when a Git call ends with an error or gives no text where it must.
   Before, only the automatic tidy had it, and only for a call that took too long.
