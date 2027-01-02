@@ -5,6 +5,7 @@ import subprocess
 from conftest import git, make_fact, write_facts
 
 from cairnkit.cli import main
+from cairnkit.load import active_states
 from cairnkit.memory import Memory
 from cairnkit.paths import find_project
 from cairnkit.signals import lookup_facts
@@ -159,3 +160,18 @@ def test_a_lookup_client_asks_nothing_about_the_notes_of_other_branches(repo, me
     calls = git_calls(monkeypatch)
     assert [s["id"] for s in lookup_facts(memory)] == ["f-20261001-0001", "f-20261001-0002"]
     assert not [call for call in calls if tip in " ".join(call)]
+
+
+def test_a_filter_and_a_lookup_get_only_active_notes(repo, mem):
+    """A purged note has no text, so a filter that reads the text cannot take it."""
+    kept, ended, purged = (f"f-20261001-000{number}" for number in (1, 2, 3))
+    ids = kept, ended, purged
+    write_facts(mem, [make_fact(fact_id, f"Note {fact_id}.") for fact_id in ids])
+    assert main(["change", ended, "--status", "expired", "--reason", "over"]) == 0
+    assert main(["purge", purged, "--reason", "secret", "--yes"]) == 0
+    memory = Memory.open(find_project(repo), None)
+    assert memory.states[purged]["status"] == "purged" and "text" not in memory.states[purged]
+    seen = []
+    active_states(memory, lambda state: seen.append(state["id"]))
+    assert seen == [kept]
+    assert [state["id"] for state in lookup_facts(memory)] == [kept]
